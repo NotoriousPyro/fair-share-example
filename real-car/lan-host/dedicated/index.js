@@ -41,6 +41,7 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
 
   /* traffic, passers-by and police round every player */
   const population = populations.create({ read, log, walkers: snapshot.walkers,
+    surveyed: world.surveyed,
     send(type, data, id) {
       const p = session.players.get(id);
       if (p) p.link.send(JSON.stringify({ t: type, id: 1, d: data }), type !== 'busted');

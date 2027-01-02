@@ -9,6 +9,7 @@
 const { Worker } = require('node:worker_threads');
 
 const STEP = 50;              /* ms between steps */
+const SURVEY = 30;            /* m: a home this near a player is measured */
 /* the shell, and what only a person at a screen needs */
 const NOT = /^js\/(loading|first-draw|app|intro|credits|lan\/qr)\.js$/;
 
@@ -18,7 +19,7 @@ function town() {
   const { parentPort, workerData } = require('node:worker_threads');
   const vm = require('node:vm');
   const { performance } = require('node:perf_hooks');
-  const { files, step } = workerData;
+  const { files, step, survey } = workerData;
   const every = setInterval, real = console;
 
   /* anything asked of it is there, does nothing and counts as nought */
@@ -120,6 +121,17 @@ function town() {
     me.heading = w.h;
   }
 
+  const surveyed = new Set();
+  /* one home a step: its rooms are made to be measured, which takes a while */
+  function measure() {
+    const home = RC.homes.list.find(h => !surveyed.has(h.id) && [...walkers.values()].some(w =>
+      Math.hypot(w.x - h.shell.position.x, w.z - h.shell.position.z) < survey + h.over));
+    if (!home) return;
+    surveyed.add(home.id);
+    try { out.push(['home', RC.homes.survey(home)]); }
+    catch (e) { real.error('No survey of ' + home.id, e); }
+  }
+
   function advance(dt) {
     if (!peers.length) return;
     stand();
@@ -129,6 +141,7 @@ function town() {
     RC.emergency.update(dt);
     RC.police.update(dt);
     RC.lanPopulation.update(dt);
+    measure();
   }
 
   parentPort.on('message', ([type, data, from]) => {
@@ -163,9 +176,10 @@ function gameFiles(read) {
   return [...scripts].map(m => m[1]).filter(name => !NOT.test(name)).map(name => [name, load(name)]);
 }
 
-/* walkers: id -> where each player is; send(type, data, id) to one of them.
+/* walkers: id -> where each player is; send(type, data, id) to one of them;
+   surveyed(home) for each home near a player, once (js/homes.js survey).
    The thread starts with the first player. */
-function create({ read, walkers, send, log = () => {} }) {
+function create({ read, walkers, send, surveyed = () => {}, log = () => {} }) {
   let thread = null, over = false, empty = true;
 
   function stopped(e) {
@@ -178,10 +192,11 @@ function create({ read, walkers, send, log = () => {} }) {
   function start() {
     try {
       thread = new Worker('(' + town + ')()', { eval: true, stderr: false,
-        workerData: { files: gameFiles(read), step: STEP } });
+        workerData: { files: gameFiles(read), step: STEP, survey: SURVEY } });
     } catch (e) { return stopped(e); }
     thread.on('message', batch => {
-      if (!over) batch.forEach(([type, data, to]) => send(type, data, to));
+      if (over) return;
+      batch.forEach(([type, data, to]) => type === 'home' ? surveyed(data) : send(type, data, to));
     });
     thread.on('error', stopped);
     thread.on('exit', () => stopped('its thread ended'));

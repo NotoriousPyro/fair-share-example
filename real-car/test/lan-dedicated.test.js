@@ -11,6 +11,13 @@ const dedicated = require('../lan-host/dedicated/index.js');
 const rules = require('../lan-host/dedicated/rules.js');
 const pack = require('../lan-host/package.js');
 const places = require('../lan-host/dedicated/places.js');
+const surveys = require('./surveys.js');
+
+const BLUE = 'buildings.blueHouse -150,-450';
+const blueHouse = () => surveys(BLUE, -150, -450);
+/* a home's own x, z as the place in the world, `high` m over its ground */
+const inside = (home, x, z, high = home.floors[0].y) =>
+  ({ ...places.out(home.at, x, z), y: home.at.y + high });
 
 const root = path.join(__dirname, '..');
 const read = web.fromFolder(root);
@@ -84,14 +91,21 @@ test('the server walks its players, and no browser is the host', async t => {
 });
 
 test('the city goes on when everybody has left', async t => {
-  const h = await host(t);
+  /* with its town, which measures the doors */
+  const h = await host(t, undefined, true);
   const a = await join(h), b = await join(h);
   const seed = a.lan.seed;
+  a.lan.send('at', [-15000, -45700]);              /* at the blue house's door */
+  const opened = [];
+  b.lan.define('leaf', { valid: d => d });
+  b.lan.on('leaf', d => opened.push(d));
+  for (let i = 0; i < 300 && !opened.length; i++) {
+    a.lan.send('leaf', ['buildings.blueHouse -150,-450', 0, -1, 100]);
+    await pause(200);                              /* until the house is measured */
+  }
+  assert.ok(opened.length, 'the front door opens');
   b.lan.leave();
   await until(() => a.seen.leaves.length === 1 && h.city.info().players === 1);
-  a.lan.send('at', [-15000, -45000]);              /* driven to the blue house */
-  a.lan.send('leaf', ['buildings.blueHouse -150,-450', 0, -1, 100]);
-  await until(() => h.city.info().players === 1);
   await pause(50);
   a.lan.leave();
   await until(() => h.city.info().players === 0);
@@ -442,42 +456,115 @@ function town() {
     pass: ms => { now += ms; }, heard: () => JSON.parse(JSON.stringify(said.splice(0))) };
 }
 
-test('each thing of a robbery is taken where it is, and the vault takes time', () => {
-  const { world, session, bank, shop, pass: wait, heard } = town();
-  const p = { id: 7 }, till = places.out(shop, ...places.TILL), door = places.out(bank, ...places.DOOR);
-  const take = (n, at) => world.actions.heist(session, p, [n, 0], at);
-  take(6, bank);                              /* the till is not in the bank */
-  take(3, places.out(bank, ...places.BANK[3]));       /* behind a shut door */
-  take(7, door);
-  world.watch(new Map([[7, door]]));
-  wait(3000);
-  take(7, door);                              /* three seconds is no crack */
-  world.watch(new Map([[7, bank]]));          /* walked off: from the start */
-  world.watch(new Map([[7, door]]));
-  wait(5000);
-  take(7, door);
+test('the till is held up by one who aims, from inside the shop', () => {
+  const { world, session, shop, heard } = town();
+  const till = (at, aim) => world.actions.heist(session, { id: 7 }, [6, aim], at);
+  const [tx, tz] = places.TILL;
+  till(places.out(shop, tx, tz), 0);                   /* no gun on them */
+  till(places.out(shop, tx - 3.2, tz), 1);             /* through the wall */
+  till(places.out(shop, tx + 3.5, tz), 1);             /* too far */
   assert.deepStrictEqual(heard(), []);
-  wait(4000);
-  take(7, door);
-  take(3, places.out(bank, ...places.BANK[3]));
-  take(6, till);
-  assert.deepStrictEqual(heard().map(m => m[2]), [[7, 7], [3, 7], [6, 7]]);
+  till(places.out(shop, tx + 2, tz), 1);
+  assert.deepStrictEqual(heard(), [[0, 'heist', [6, 7]]]);
 });
 
-test('doors and pickups open only to one who is there', () => {
+test('the vault opens only to a drill started, kept up and finished', () => {
+  const { world, session, bank, pass, heard } = town();
+  const p = { id: 7 }, door = places.out(bank, ...places.DOOR);
+  const off = places.out(bank, places.DOOR[0] + 2.6, places.DOOR[1]);
+  const take = (n, at, start = 0) => world.actions.heist(session, p, [n, start], at);
+  const drill = (ms, at) => { world.watch(new Map([[7, at]])); pass(ms); };
+  take(3, places.out(bank, ...places.BANK[3]));        /* behind a shut door */
+  drill(20000, door);
+  take(7, door);                                       /* standing there is no start */
+  take(7, bank, 1);                                    /* nor is one from afar */
+  drill(9000, door);
+  take(7, door);
+  take(7, door, 1);
+  drill(8000, door);
+  take(7, door);                                       /* early */
+  drill(0, off);                                       /* walked off */
+  drill(9000, door);
+  take(7, door);
+  assert.deepStrictEqual(heard(), []);
+  take(7, door, 1);
+  drill(9000, door);
+  take(7, door);
+  take(3, places.out(bank, ...places.BANK[3]));
+  assert.deepStrictEqual(heard().map(m => m[2]), [[7, 7], [3, 7]]);
+});
+
+test('a door opens only to one at it, on its floor', async () => {
   const { world, session, heard } = town();
-  const id = 'buildings.blueHouse -150,-450', here = { x: -150, y: 0, z: -453 };
-  const leaf = (d, at) => world.actions.leaf(session, { id: 5 }, d, at);
-  leaf([id, 0, -1, 100], { x: -497, y: 0, z: -150 });
-  leaf([id, 1, 0, 100], here);                /* upstairs, from the ground */
-  leaf(['made up -1,-1', 0, -1, 100], { x: -1, y: 0, z: -1 });
+  const home = await blueHouse();
+  world.surveyed(home);
+  const leaf = (level, index, at) => world.actions.leaf(session, { id: 5 }, [BLUE, level, index, 100], at);
+  const front = far => inside(home, home.front.x, home.front.z + far);
+  leaf(0, -1, front(3));
+  leaf(0, -1, inside(home, home.front.x, home.front.z, 3.2));     /* from upstairs */
+  leaf(1, -1, inside(home, home.front.x, home.front.z, home.floors[1].y));
+  leaf(0, 31, front(0));                                          /* no such leaf */
+  const [x, z] = home.floors[0].doors[0][0];
+  const upper = home.floors[1].y;
+  leaf(0, 0, inside(home, x + 4, z));
+  leaf(0, 0, inside(home, x, z, upper));
+  leaf(1, 0, inside(home, ...home.floors[1].doors[0][0].slice(0, 2)));
   assert.deepStrictEqual(heard(), []);
-  leaf([id, 0, -1, 100], here);
-  leaf([id, 1, 0, 100], { x: -150, y: 3.2, z: -453 });
-  assert.strictEqual(heard().length, 2);
-  /* the shotgun's place, asked for from the start */
-  world.actions.spots(session, { id: 5 }, [90, 0, 0, 0, 0, 0, 0], { x: -497, z: -150 });
+  leaf(0, -1, front(1.4));
+  leaf(0, 0, inside(home, x, z));
+  leaf(1, 0, inside(home, ...home.floors[1].doors[0][0].slice(0, 2), upper));
+  assert.strictEqual(heard().length, 3);
+});
+
+test('a valuable goes only to one beside it, in its room and on its floor', async () => {
+  const { world, session, heard } = town();
+  const home = await blueHouse();
+  world.surveyed(home);
+  const take = (level, i, at) => world.actions.claim(session, { id: 5 },
+    [level ? BLUE + '/' + level : BLUE, i], at);
+  const room = (floor, p) => floor.rooms.findIndex(r => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1);
+  for (const level of [0, 1]) {
+    const floor = home.floors[level], v = floor.valuables[0];
+    const here = inside(home, v.x, v.z, floor.y);
+    take(level, 0, inside(home, v.x + 19, v.z, floor.y));
+    take(level, 0, inside(home, v.x, v.z, home.floors[1 - level].y));
+    take(level, 99, here);
+    const r = floor.rooms[room(floor, v)];
+    /* just over the nearest wall */
+    const [wx, wz] = [[r.x0 - 0.05, v.z], [r.x1 + 0.05, v.z], [v.x, r.z0 - 0.05], [v.x, r.z1 + 0.05]]
+      .sort((a, b) => Math.hypot(a[0] - v.x, a[1] - v.z) - Math.hypot(b[0] - v.x, b[1] - v.z))[0];
+    take(level, 0, inside(home, wx, wz, floor.y));
+    assert.deepStrictEqual(heard(), []);
+    take(level, 0, here);
+    assert.strictEqual(heard().length, 2);
+  }
+});
+
+test('a pickup is taken within its own reach, a stand or gun at its height', () => {
+  const { game, world, session, heard } = town();
+  const pistol = game.data.tuning.weapons.pistol;
+  const ask = (type, all, i, at) => {
+    const list = Array(all).fill(0);
+    list[i] = 30;
+    world.actions[type](session, { id: 5 }, list, at);
+  };
+  const spots = world.welcome && pistol.pickups.length + 3, ammo = pistol.pickups[0];
+  const start = game.data.pois.start, way = start.headingVector;
+  const len = Math.hypot(way.x, way.z), fx = way.x / len, fz = way.z / len;
+  const stand = { x: start.x - fz * 6 + fx * 3, z: start.z + fx * 6 + fz * 3 };
+  const gun = { x: places.GUNS[0][0], z: places.GUNS[0][1] };
+  const by = (p, far, y = 0) => ({ x: p.x + far, y, z: p.z });
+  ask('spots', spots, 0, by(ammo, 5));
+  ask('spots', spots, pistol.pickups.length, by(stand, 2.2));
+  ask('spots', spots, pistol.pickups.length, by(stand, 0, 3));
+  ask('spots', spots, pistol.pickups.length, by(stand, 0, -3));
+  ask('guns', 3, 0, by(gun, 2.2));
+  ask('guns', 3, 0, by(gun, 0, 3));
   assert.deepStrictEqual(heard(), []);
+  ask('spots', spots, 0, by(ammo, 4));
+  ask('spots', spots, pistol.pickups.length, by(stand, 1.2, 0.3));
+  ask('guns', 3, 0, by(gun, 1.2));
+  assert.strictEqual(heard().length, 3);
 });
 
 test('an alarm heard of while it rings is heard ringing', () => {

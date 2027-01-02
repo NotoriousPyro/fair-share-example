@@ -12,7 +12,7 @@ const ROOM = 0.8;             /* m, closer than this two figures overlap */
 const MEND = 120000, UNSEEN = 70; /* as js/world/garden-boundaries.js: ms, m */
 const CAN = 4.2;              /* m to a can (js/ammo-caches.js) */
 const TILL = 6, OPEN = 7;     /* of js/bank-robbery.js: the till, the vault door */
-const CRACK = 8000;           /* ms at the vault door; the game takes 9 s */
+const CRACK = 9000 - 250;     /* ms the game drills, less what two messages may differ */
 const ALARM = 65;             /* s: a house alarm's delay and ringing (js/burglary.js) */
 
 const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
@@ -51,20 +51,22 @@ function create(rules, now = Date.now) {
     let changed = false;
     all.forEach((p, i) => {
       if (!list[i]) list[i] = 0;
-      if (!d[i] || list[i] || !where.near(at, p, p.reach)) return;
+      /* the stands and guns are on the ground, and the game wants him there */
+      if (!d[i] || list[i] || !where.near(at, p, p.reach) ||
+          p.height && !(Math.abs(at.y || 0) <= p.height)) return;
       list[i] = p.wait;
       changed = true;
     });
     if (changed) session.broadcast(type, list.map(Math.ceil), player);
   }
   /* since when each player has stood at the vault door */
+  /* who is drilling the vault door, and since when */
   const cracking = new Map();
   function watch(walkers) {
-    walkers.forEach((w, id) => {
-      if (!where.atVault(w)) cracking.delete(id);
-      else if (!cracking.has(id)) cracking.set(id, now());
+    cracking.forEach((since, id) => {
+      const w = walkers.get(id);
+      if (!w || !where.atVault(w)) cracking.delete(id);
     });
-    cracking.forEach((since, id) => { if (!walkers.has(id)) cracking.delete(id); });
   }
   /* gates standing open, fence pieces down, suburb railings laid over */
   const gates = new Map(), pieces = new Map(), rails = new Map();
@@ -144,8 +146,11 @@ function create(rules, now = Date.now) {
       if (!Array.isArray(d) || !whole(d[0], 0, OPEN) || !at) return;
       const n = d[0];
       if (n === OPEN) {
-        if (!where.atVault(at) || !(now() - cracking.get(player.id) >= CRACK)) return;
-      } else if (!where.loot(n, at) || n > 2 && n < TILL && !robbed.has(OPEN)) return;
+        if (!where.atVault(at)) return;
+        if (d[1] === 1) return void cracking.set(player.id, now());    /* the drill starts */
+        if (!(now() - cracking.get(player.id) >= CRACK)) return;
+      } else if (n === TILL && d[1] !== 1 ||     /* a hold-up: he says he aims */
+          !where.loot(n, at) || n > 2 && n < TILL && !robbed.has(OPEN)) return;
       if (robbed.has(n)) return session.send(player, 'heist', [n, 0]);
       robbed.add(n);
       session.broadcast('heist', [n, player.id]);
@@ -160,7 +165,7 @@ function create(rules, now = Date.now) {
     spots(session, player, d, at) { pickup('spots', session, player, d, at); },
     guns(session, player, d, at) { pickup('guns', session, player, d, at); },
     claim(session, player, d, at) {
-      if (!thing(d) || !where.indoors(d[0], at)) return;
+      if (!thing(d) || !where.valuable(d[0], d[1], at)) return;
       const key = d.join(':');
       if (looted.has(key)) return session.send(player, 'looted', d);
       if (looted.size >= 2000) return;
@@ -223,7 +228,8 @@ function create(rules, now = Date.now) {
     }
   };
 
-  return { seed, time, place, welcome, mend, watch, actions, city, CLOCK };
+  return { seed, time, place, welcome, mend, watch, actions, city, CLOCK,
+    surveyed: where.surveyed };
 }
 
 module.exports = { create };
