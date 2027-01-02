@@ -599,5 +599,5 @@ RC.models.interiorDamage = (function () {
     });
   }
 
-  return { struck: struck, gap: gap, cleared: cleared, update: update, clear: clear };
+  return { struck: struck, gap: gap, cleared: cleared, bareOf: bareOf, update: update, clear: clear };
 })();
