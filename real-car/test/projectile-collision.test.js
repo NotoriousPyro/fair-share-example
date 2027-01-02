@@ -122,3 +122,9 @@ test('a line goes on past what it is told to pass through', () => {
   const hit = RC.projectileCollision.first(s.scene, cast, every, h => h.object === s.fence);
   assert.strictEqual(hit.object, s.ground);
 });
+
+test('a large mesh that has opted out of rays stops nothing', () => {
+  const s = street(), cast = ray([0, 0.6, 0], [1, -0.1, 0], 20);
+  s.ground.raycast = function () {};
+  assert.ok(!RC.projectileCollision.first(s.scene, cast, every, h => h.object === s.fence));
+});

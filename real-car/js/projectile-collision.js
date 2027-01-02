@@ -199,8 +199,10 @@ RC.projectileCollision = (function () {
     box.copy(ownBox(o)).applyMatrix4(o.matrixWorld);
     if (!meets(o.isSprite ? box.expandByScalar(o.scale.length()) : box)) return;
     var corners = g.index ? g.index.count : g.attributes.position.count;
-    if (o.isMesh && !o.isInstancedMesh && !g.morphAttributes.position && corners > LARGE * 3) large(o, ray, hits, through);
-    else o.raycast(ray, hits);
+    /* one with its own raycast, such as a mesh no ray meets, keeps it */
+    if (o.raycast === THREE.Mesh.prototype.raycast && !g.morphAttributes.position && corners > LARGE * 3) {
+      large(o, ray, hits, through);
+    } else o.raycast(ray, hits);
   }
 
   function first(scene, ray, rule, through) {
