@@ -35,7 +35,7 @@ RC.engineFamilies = (function () {
   };
   /* by how the model drives (vehicle-handling.js) */
   var BY_KIND = { compact: 'light', sports: 'muscle', police: 'sports', bike: 'sports',
-    van: 'heavy', truck: 'heavy' };
+    van: 'heavy', truck: 'heavy', firetruck: 'heavy' };
 
   function of(mesh, parts) {
     var handling = RC.vehicleHandling;
