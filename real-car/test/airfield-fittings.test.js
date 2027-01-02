@@ -34,7 +34,7 @@ function damage() {
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/civic-structure', 'models/airfield-structure', 'models/structural-parts',
-    'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'models/house-structure', 'models/residential-spans',
     'models/residential-stairs', 'models/airfield-fittings', 'rotor-strike',
     'world/building-registry', 'models/support-motion', 'building-damage'].forEach(name => {
