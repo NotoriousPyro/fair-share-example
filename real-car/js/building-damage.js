@@ -655,6 +655,10 @@ RC.buildingDamage = (function () {
       });
     });
     if (framed(body) && structure && structure.columns) addColumns(f, structure.columns);
+    /* only two column lines along an axis: one clear span between them,
+       and the panels it is cut into stand on nothing of their own */
+    f.span = structure && structure.columns &&
+      ['x', 'z'].filter(function (axis) { return structure.columns[axis].length === 2; })[0];
     /* what each support carries while all stands, which it was built for */
     shed(f);
     f.walls.concat(f.columns).forEach(function (w) { w.rest = w.force; });
@@ -716,8 +720,30 @@ RC.buildingDamage = (function () {
   function wallsAt(bay, level) { return (level ? bay.upper[level - 1] : bay.walls) || {}; }
   function live(w) { return !w.broken && w.level < w.bay.top; }
 
+  /* The walls that carry the strip of a clear span this bay is in: at each
+     end its own, or the two beside it, as a lintel spans. Null once an end
+     has neither, and then the roof over the whole strip has lost it. */
+  function bearers(f, bay, level) {
+    var found = [];
+    var beside = SIDES.filter(function (side) { return side[0].charAt(0) !== f.span; });
+    var both = SIDES.filter(function (side) { return side[0].charAt(0) === f.span; }).every(function (side) {
+      var end = bay;
+      while (next(f, end, side)) end = next(f, end, side);
+      function wallOf(b) {
+        var w = b && wallsAt(b, level)[side[0]];
+        return w && live(w) ? w : null;
+      }
+      var own = wallOf(end);
+      var piers = own ? [own] : beside.map(function (s) { return wallOf(next(f, end, s)); });
+      found.push.apply(found, piers);
+      return piers.every(Boolean);
+    });
+    return both ? found : null;
+  }
+
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
+    if (f.span) return !!bearers(f, bay, level);
     var walls = wallsAt(bay, level), own = Object.keys(walls);
     /* A floor rests on two columns, whatever the cladding does. Without them
        an inner one of a framed building comes down by itself, in the stiff
@@ -871,7 +897,8 @@ RC.buildingDamage = (function () {
         var area = (b.x1 - b.x0) * (b.z1 - b.z0);
         var weight = area * (level === b.top - 1 ? ROOF_LOAD : f.loads.floor) * 9.81;
         var below = wallsAt(b, level), above = wallsAt(b, level + 1);
-        var piers = Object.values(below).filter(live).concat(columnsAt(b, level).filter(upright));
+        var piers = f.span ? bearers(f, b, level) || [] :
+          Object.values(below).filter(live).concat(columnsAt(b, level).filter(upright));
         var transfer = weight;
         Object.values(above).forEach(function (upper) {
           if (!live(upper)) return;
@@ -881,7 +908,7 @@ RC.buildingDamage = (function () {
         });
         /* one that has lost all its columns is coming down: it leans on
            nobody */
-        if (!piers.length && !columnsAt(b, level).length) {
+        if (!f.span && !piers.length && !columnsAt(b, level).length) {
           SIDES.forEach(function (side) {
             var other = next(f, b, side);
             if (other) piers.push.apply(piers, Object.values(wallsAt(other, level)).filter(live));
@@ -909,11 +936,12 @@ RC.buildingDamage = (function () {
     f.walls.forEach(function (w) {
       if (!live(w)) return;
       var span = Math.hypot(w.bx - w.ax, w.bz - w.az);
-      /* a frame's piers are made for its height: whole, none is near giving
-         way, and one that takes a lost neighbour's share still holds. No
-         wall is built to give way under what it carries whole: the hangar's
-         end piers did, and the first crack brought its middle down. */
-      var made = (framed(f.body) ? SPARE : SOUND) * (w.rest || 0);
+      /* a frame's piers, a clear span's too, are made for its height: whole,
+         none is near giving way, and one that takes a lost neighbour's share
+         still holds. No wall is built to give way under what it carries
+         whole: the hangar's end piers did, and the first crack brought its
+         middle down. */
+      var made = (framed(f.body) || f.span ? SPARE : SOUND) * (w.rest || 0);
       var capacity = Math.max(span * 105000, made) * Math.max(0.025, w.section);
       w.stress = w.force / capacity + w.taken / (w.holds * Math.max(0.15, w.section));
     });
