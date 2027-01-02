@@ -4,19 +4,19 @@
  * itself sinks, on the game's clock. Only what is drawn moves; the walls
  * stay where building-damage.js has them.
  *
- * A real house merges its walls, floors and roof into one mesh per LOD
- * level, so there are no storey groups to shift. Instead the shell is carved
- * once, early, into a few big horizontal slabs with the same carve() the
- * real collapse uses: the roof, the upper storey, the ground storey. Each
- * slab is a clean piece of the real geometry, cut at a flat plane, so the
- * slabs fit together exactly and lean apart without opening gaps. They drop
- * on their own stagger of the same elapsed timeline — the ground storey
- * first, the roof last — buckling into the footprint. The true shell is
- * hidden while the slabs show and comes back for stand(), so work on the
- * true shape is unaffected. When the real cut pieces are ready, poses()
- * gives the slabs' current offset and tilt so the handoff needs no second
- * fall or sudden replacement. When carve() is not available the shell falls
- * back to one uniform scale.
+ * Models are section-aware: js/models/buildings.js records each horizontal
+ * band's vertex and index spans in the merged geometry's userData.sections
+ * at build time, before merging. The shell is therefore split into slabs by
+ * copying those spans — no triangle carving at impact, no extra detail
+ * copies. Each slab is real geometry from the shell, so slabs tile it
+ * exactly and lean apart without gaps. They drop on their own stagger of
+ * the same elapsed timeline — the ground storey first, the roof last —
+ * buckling into the footprint. The true shell is hidden while the slabs
+ * show and comes back for stand(), so work on the true shape is unaffected.
+ * Only the active LOD level is split. When the real cut pieces are ready,
+ * poses() gives the slabs' current offset and tilt so the handoff needs no
+ * second fall or sudden replacement. Meshes without section spans fall back
+ * to one uniform scale.
  *
  * RC.models.warheadCollapse = {
  *   sink(f, dt)   another dt seconds down
@@ -25,8 +25,8 @@
  *   lay(g, x, z, floor)  a cut piece that comes too late to fall, flat on
  *                 the heap at x, z
  *   poses(f)      the current per-slab pose for the collision follow-up:
- *                 [{ drop, tiltX, tiltZ, parts }] in the body's own frame,
- *                 or null when the shell is not sinking in slabs
+ *                 [{ drop, tiltX, tiltZ, parts, section }] in the body's
+ *                 own frame, or null when not sinking in slabs
  * } */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -67,116 +67,89 @@ RC.models.warheadCollapse = (function () {
     return true;
   }
 
-  /* Drain a carve() generator at once: a few big slabs are cheap enough to
-     make in one go, and doing it here means the slabs exist from the first
-     frame of the fall rather than trickling in behind it. */
-  function carveNow(geo, matrix, boxes) {
-    var work = RC.buildingDamage.carve(geo, matrix, boxes), step;
-    do { step = work.next(); } while (!step.done);
-    return step.value;
+  /* Extract one section's span from a merged geometry into a new geometry.
+     The span's vertices are copied as-is and its indices re-based to zero,
+     so the new geometry sits in the same local space as the original. */
+  function extractSpan(geo, span) {
+    var out = new THREE.BufferGeometry();
+    Object.keys(geo.attributes).forEach(function (name) {
+      var src = geo.attributes[name];
+      var itemSize = src.itemSize;
+      var arr = new src.array.constructor(span.vCount * itemSize);
+      var offset = span.vStart * itemSize;
+      for (var i = 0; i < span.vCount * itemSize; i++) {
+        arr[i] = src.array[offset + i];
+      }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, itemSize));
+    });
+    var srcIndex = geo.index;
+    var indices = new (span.vCount > 65535 ? Uint32Array : Uint16Array)(span.iCount);
+    for (var i = 0; i < span.iCount; i++) {
+      indices[i] = srcIndex.getX(span.iStart + i) - span.vStart;
+    }
+    out.setIndex(new THREE.BufferAttribute(indices, 1));
+    return out;
   }
 
-  /* Collect the shell's drawable meshes: effectively visible, real geometry,
-     not glass or stand-ins or ruin parts. */
-  function shellMeshes(body) {
+  /* Split every drawable mesh that carries section spans into slab meshes.
+     Returns { slabs, hidden } or null when no mesh has sections. */
+  function splitSections(f) {
+    var body = f.body;
+    if (typeof THREE === 'undefined' || !body.isObject3D) return null;
+    body.updateMatrixWorld(true);
     var meshes = [];
     body.traverse(function (o) {
       if (!o.isMesh || !shown(o, body) || o.userData.ruin) return;
       if (o.name === 'pane-stand-in' || o.name === 'window-glass') return;
       if (!o.geometry || !o.geometry.attributes.position || !o.geometry.index) return;
+      if (!o.geometry.userData.sections) return;
       meshes.push(o);
     });
-    return meshes;
-  }
-
-  /* Carve every drawable mesh into horizontal slabs at the given heights
-     (in the body's frame). Each slab is the 'took' of cutting everything
-     above its lower bound from what remains, so the slabs tile the original
-     geometry exactly. Returns { slabs, hidden } or null when carve() is not
-     available or there is nothing to carve. */
-  function carveSlabs(f, breaks) {
-    var body = f.body;
-    if (typeof THREE === 'undefined' || !body.isObject3D) return null;
-    if (!RC.buildingDamage || !RC.buildingDamage.carve) return null;
-    body.updateMatrixWorld(true);
-    var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert();
-    var meshes = shellMeshes(body);
     if (!meshes.length) return null;
-    var box = new THREE.Box3();
-    meshes.forEach(function (m) { box.expandByObject(m); });
-    if (box.isEmpty()) return null;
-    var lo = body.worldToLocal(box.min.clone());
-    var hi = body.worldToLocal(box.max.clone());
-    var pad = 1;
-    var slabs = [];
-    for (var b = 0; b < breaks.length - 1; b++) {
-      slabs.push({ parts: [], index: b, y0: breaks[b], y1: breaks[b + 1] });
-    }
+    /* collect section names across all meshes, ordered bottom to top */
+    var names = {};
+    meshes.forEach(function (m) {
+      var secs = m.geometry.userData.sections;
+      Object.keys(secs).forEach(function (name) { names[name] = true; });
+    });
+    var order = Object.keys(names).map(Number).sort(function (a, b) { return a - b; });
+    var slabs = order.map(function (name, i) {
+      return { parts: [], index: i, section: name };
+    });
     var hidden = [];
     meshes.forEach(function (mesh) {
-      mesh.updateWorldMatrix(true, false);
-      var matrix = new THREE.Matrix4().multiplyMatrices(toBody, mesh.matrixWorld);
-      var rest = mesh.geometry;
-      /* cut from the top down: each cut takes everything above the slab's
-         lower bound, leaving the slabs below for the next cut */
-      for (var b = breaks.length - 2; b >= 0; b--) {
-        var cutBox = [lo.x - pad, hi.x + pad, breaks[b], hi.y + pad, lo.z - pad, hi.z + pad];
-        var cut = carveNow(rest, matrix, [cutBox]);
-        if (!cut || !cut.took || !cut.took.attributes.position.count) {
-          if (cut && cut.keep) rest = cut.keep;
-          continue;
-        }
-        var g = cut.took;
-        /* bake the mesh-to-body transform into the slab geometry so the
-           slab mesh can sit directly under the body */
-        g.applyMatrix4(matrix);
+      var secs = mesh.geometry.userData.sections;
+      var made = false;
+      order.forEach(function (name, i) {
+        var span = secs[name];
+        if (!span || !span.vCount || !span.iCount) return;
+        var g = extractSpan(mesh.geometry, span);
         var m = new THREE.Mesh(g, mesh.material);
         m.castShadow = mesh.castShadow;
         m.receiveShadow = mesh.receiveShadow;
+        /* the slab sits where the original mesh sits, so the body's frame
+           and the mesh's local transform both apply unchanged */
+        m.position.copy(mesh.position);
+        m.quaternion.copy(mesh.quaternion);
+        m.scale.copy(mesh.scale);
+        /* the slab geometry is in the mesh's local space; to let the slab
+           move independently under the body, bake the mesh's transform
+           relative to the body into the geometry and reset the mesh */
+        var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert()
+          .multiply(mesh.matrixWorld);
+        g.applyMatrix4(toBody);
+        m.position.set(0, 0, 0);
+        m.quaternion.identity();
+        m.scale.set(1, 1, 1);
         body.add(m);
-        slabs[b].parts.push(m);
-        if (cut.keep && cut.keep !== rest) {
-          if (rest !== mesh.geometry) rest.dispose();
-          rest = cut.keep;
-        }
-      }
-      /* whatever is left below the lowest break is the bottom slab */
-      if (rest && rest.attributes.position.count && rest !== mesh.geometry) {
-        rest.applyMatrix4(matrix);
-        var m = new THREE.Mesh(rest, mesh.material);
-        m.castShadow = mesh.castShadow;
-        m.receiveShadow = mesh.receiveShadow;
-        body.add(m);
-        slabs[0].parts.push(m);
-      }
-      hidden.push(mesh);
+        slabs[i].parts.push(m);
+        made = true;
+      });
+      if (made) hidden.push(mesh);
     });
     if (!hidden.length) return null;
     hidden.forEach(function (m) { m.visible = false; });
     return { slabs: slabs.filter(function (s) { return s.parts.length; }), hidden: hidden };
-  }
-
-  /* Find the shell's height range and choose slab boundaries at storey
-     lines. Returns the breaks array, or null for a bare mock. */
-  function slabBreaks(f) {
-    var body = f.body;
-    if (typeof THREE === 'undefined' || !body.isObject3D) return null;
-    body.updateMatrixWorld(true);
-    var meshes = shellMeshes(body);
-    if (!meshes.length) return null;
-    var box = new THREE.Box3();
-    meshes.forEach(function (m) { box.expandByObject(m); });
-    if (box.isEmpty()) return null;
-    var lo = body.worldToLocal(box.min.clone()).y;
-    var hi = body.worldToLocal(box.max.clone()).y;
-    var height = hi - lo;
-    if (height < 0.5) return null;
-    var storey = f.storey || (body.userData && body.userData.size &&
-      body.userData.size.height / 2) || height / 2;
-    var count = Math.max(1, Math.min(4, Math.round(height / storey)));
-    var breaks = [];
-    for (var i = 0; i <= count; i++) breaks.push(lo + height * i / count);
-    return breaks;
   }
 
   function sink(f, dt) {
@@ -184,10 +157,9 @@ RC.models.warheadCollapse = (function () {
     s.t = Math.min(FALL, s.t + dt);
     if (!s.panes) s.panes = hideGlass(f.body);
     if (s.slabs === undefined) {
-      var breaks = slabBreaks(f);
-      var carved = breaks ? carveSlabs(f, breaks) : null;
-      s.slabs = carved ? carved.slabs : null;
-      s.hidden = carved ? carved.hidden : null;
+      var split = splitSections(f);
+      s.slabs = split ? split.slabs : null;
+      s.hidden = split ? split.hidden : null;
     }
     if (s.slabs && s.slabs.length) {
       if (s.hidden) s.hidden.forEach(function (m) { m.visible = false; });
@@ -250,14 +222,14 @@ RC.models.warheadCollapse = (function () {
 
   /* The current per-slab pose, for the collision follow-up in
      js/building-damage.js: one entry per slab, bottom first, with the
-     slab's drop in metres and lean in radians, and how many meshes it
-     carries. Null when the shell is not sinking in slabs (carve()
-     unavailable, a bare mock, or not sinking at all). */
+     slab's drop in metres and lean in radians, how many meshes it carries,
+     and its section number. Null when the shell is not sinking in slabs
+     (no section spans, a bare mock, or not sinking at all). */
   function poses(f) {
     if (!f.sinking || !f.sinking.slabs || !f.sinking.slabs.length) return null;
     return f.sinking.slabs.map(function (slab) {
       return { drop: slab.drop || 0, tiltX: slab.tiltX || 0, tiltZ: slab.tiltZ || 0,
-        parts: slab.parts.length };
+        parts: slab.parts.length, section: slab.section };
     });
   }
 

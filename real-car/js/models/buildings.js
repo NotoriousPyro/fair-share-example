@@ -476,15 +476,31 @@
   /* Merge geometries into one, each transformed by its matrix (positions
    * and normals; uvs when every geometry has them). An item may carry a
    * color, baked into a vertex-color attribute so differently colored
-   * parts can share one draw. Returns null when a geometry has no
-   * position attribute. */
+   * parts can share one draw, and a section naming the horizontal band of
+   * the building it belongs to; the merged geometry then records each
+   * section's vertex and index spans in userData.sections, so a collapse
+   * can split the shell into slabs without carving triangles at impact.
+   * Returns null when a geometry has no position attribute. */
   function mergeGeometries(items) {
+    /* Group items by section so each section's vertices and indices form
+     * one contiguous span in the merged buffers; without this the spans
+     * would interleave and could not be copied out as slabs. */
+    var hasSections = items.some(function (it) { return it.section !== undefined; });
+    if (hasSections) {
+      items = items.slice().sort(function (a, b) {
+        return (a.section || 0) - (b.section || 0);
+      });
+    }
     var positions = [], normals = [], uvs = [], colors = [], roughness = [], indices = [];
     var vTotal = 0;
     var vec = new THREE.Vector3();
     var hasColor = false;
+    var sections = null;
     for (var t = 0; t < items.length; t++) {
       if (items[t].color) hasColor = true;
+      if (items[t].section !== undefined) {
+        if (!sections) sections = {};
+      }
     }
     for (var t = 0; t < items.length; t++) {
       var geo = items[t].geo, matrix = items[t].matrix;
@@ -493,6 +509,8 @@
       if (!pos) return null;
       var nor = geo.attributes.normal, uv = geo.attributes.uv;
       var nm = new THREE.Matrix3().getNormalMatrix(matrix);
+      var vStart = vTotal;
+      var iStart = indices.length;
       for (var i = 0; i < pos.count; i++) {
         vec.fromBufferAttribute(pos, i).applyMatrix4(matrix);
         positions.push(vec.x, vec.y, vec.z);
@@ -512,6 +530,12 @@
         indices.push((idx ? idx.getX(k) : k) + vTotal);
       }
       vTotal += pos.count;
+      if (sections && items[t].section !== undefined) {
+        var name = items[t].section;
+        if (!sections[name]) sections[name] = { vStart: vStart, vCount: 0, iStart: iStart, iCount: 0 };
+        sections[name].vCount += pos.count;
+        sections[name].iCount += count;
+      }
     }
     if (!positions.length) return null;
     var out = new THREE.BufferGeometry();
@@ -529,6 +553,7 @@
       out.setAttribute('partRoughness', new THREE.Float32BufferAttribute(roughness, 1));
     }
     out.setIndex(indices);
+    if (sections) out.userData.sections = sections;
     return out;
   }
 
@@ -554,6 +579,38 @@
   function mergeStaticParts(g, look) {
     g.updateMatrixWorld(true);
     var inv = new THREE.Matrix4().copy(g.matrixWorld).invert();
+    /* Section bands for the collapse: horizontal slices of the group's
+     * height, so the shell can later be split into slabs by the spans
+     * mergeGeometries records, without carving triangles at impact. The
+     * band count follows the storey height when the group declares one;
+     * otherwise the drawn bounding box sets the extent. */
+    var sectionCount = 0, sectionHigh = 0, sectionLow = 0;
+    var size = g.userData && g.userData.size;
+    if (!size || !size.height) {
+      /* size not declared yet (homes set it after merging): measure */
+      var bb = new THREE.Box3();
+      g.traverse(function (o) {
+        if (o.isMesh && o.geometry && o.geometry.attributes.position) {
+          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+          var b = o.geometry.boundingBox.clone().applyMatrix4(
+            new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+          bb.union(b);
+        }
+      });
+      if (!bb.isEmpty()) {
+        sectionLow = bb.min.y;
+        sectionHigh = bb.max.y;
+        size = { height: sectionHigh - sectionLow };
+      }
+    }
+    if (size && size.height > 0) {
+      if (sectionHigh === 0 && sectionLow === 0) {
+        sectionLow = (g.userData.floorY || 0);
+        sectionHigh = sectionLow + size.height;
+      }
+      var storey = size.height / Math.max(1, Math.round(size.height / 3));
+      sectionCount = Math.max(1, Math.min(4, Math.round(size.height / storey)));
+    }
     var groups = {};
     g.traverse(function (o) {
       if (!o.isMesh || Array.isArray(o.material)) return;
@@ -585,6 +642,14 @@
         if (grp.vc) {
           item.color = o.material.color;
           item.roughness = o.material.roughness;
+        }
+        if (sectionCount > 0) {
+          /* which horizontal band this mesh's centre falls in */
+          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+          var mid = o.geometry.boundingBox.getCenter(new THREE.Vector3());
+          mid.applyMatrix4(item.matrix);
+          var band = Math.floor((mid.y - sectionLow) / (sectionHigh - sectionLow) * sectionCount);
+          item.section = Math.max(0, Math.min(sectionCount - 1, band));
         }
         return item;
       });

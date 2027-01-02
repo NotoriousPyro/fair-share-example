@@ -171,15 +171,17 @@ test('end reports late and restores the shell', () => {
   assert.strictEqual(c2.poses(f2), null, 'poses cleared');
 });
 
-test('without carve() the shell falls back to one uniform scale', () => {
+test('without section spans the shell falls back to one uniform scale', () => {
   const f = realHouse('cottage');
   const c = f.collapse;
-  /* remove carve() to simulate it being unavailable */
-  const saved = f.RC.buildingDamage.carve;
-  delete f.RC.buildingDamage.carve;
+  /* strip section spans to simulate models built before section-awareness */
+  f.body.traverse(o => {
+    if (o.isMesh && o.geometry && o.geometry.userData.sections) {
+      delete o.geometry.userData.sections;
+    }
+  });
   c.sink(f, 1);
-  assert.strictEqual(c.poses(f), null, 'no slab poses without carve');
+  assert.strictEqual(c.poses(f), null, 'no slab poses without spans');
   assert(f.body.scale.y < 1, 'uniform scale fallback');
-  f.RC.buildingDamage.carve = saved;
   c.end(f);
 });
