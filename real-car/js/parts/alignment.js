@@ -32,6 +32,17 @@
     return { lean: -setup.camber[axle] * side * rad, turn: setup.toe[axle] * side * rad };
   }
 
+  /* the camber as it shows on a car on the road; toe is too fine to see */
+  function lean(mesh, camber) {
+    (mesh.userData.wheels || []).forEach(function (w) {
+      var z = stance({ camber: camber, toe: [0, 0] }, w.position).lean;
+      if (w.rotation.z === z) return;
+      w.rotation.order = 'ZYX';
+      w.rotation.z = z;
+    });
+  }
+  RC.alignment = { lean: lean };
+
   RC.tuningParts.register({
     category: { id: 'alignment', name: 'Alignment', system: 'Chassis' },
     parts: [{ id: KIT, level: 1, name: 'Alignment kit', price: 350 }],
