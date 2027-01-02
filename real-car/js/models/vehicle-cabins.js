@@ -14,6 +14,7 @@ window.RC = window.RC || {};
 RC.vehicleCabins = (function () {
   'use strict';
 
+  var SEATING = 2;           /* ms of a frame of play for seating crews */
   var SEEN = '0.4';          /* how much of a pane is left over the cabin */
   var KINDS = {
     sedan: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
@@ -179,12 +180,19 @@ RC.vehicleCabins = (function () {
 
   function update() {
     var traffic = RC.traffic && RC.traffic.vehicles, mine = taken(), i, v;
-    /* few change in a frame: look at a handful each time */
+    /* few change in a frame: look at a handful each time. Seating a crew for
+       the first time builds it, so the handful shares the frame's spare time:
+       at the start of a drive one crew a frame, not a town's at once */
     if (traffic && traffic.length) {
-      for (i = 0; i < Math.min(8, traffic.length); i++) {
-        v = traffic[next++ % traffic.length];
-        if (v.mesh && v.mesh !== mine && v.mesh.crew) seats(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown);
-      }
+      var look = function (until) {
+        var left = Math.min(8, traffic.length);
+        do {
+          v = traffic[next++ % traffic.length];
+          if (v.mesh && v.mesh !== mine && v.mesh.crew) seats(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown);
+        } while (--left && (!until || performance.now() < until));
+      };
+      if (RC.frameBudget) RC.frameBudget.run(SEATING, look);
+      else look();
     }
     var flying = RC.flight && RC.flight.craft;
     if (RC.flight && RC.flight.crafts) {
