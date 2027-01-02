@@ -372,6 +372,37 @@ test('hits that keep coming do not hold a break off', () => {
   assert.ok(tore, 'the second blow tore the wall');
 }));
 
+test('a wall already bent keeps its bend when its mesh is struck meanwhile', () => {
+  const game = integration(), { RC, THREE } = game;
+  let clock = 0;
+  game.performance = { now: () => (clock += 0.5) };
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial());
+  body.add(mesh);
+  RC.core.scene.add(body);
+  RC.homes = { list: [] };
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  const f = RC.buildingDamage.frameOf(body);
+  let rec = null;
+  for (let i = 0; i < 900 && !rec; i++) {
+    RC.buildingDamage.update(1 / 30);
+    const r = f.kept.get(mesh);
+    if (r && mesh.geometry === r.geo) rec = r;
+  }
+  assert.strictEqual(!!rec, true, 'the wall bent and shows its bent copy');
+  const bent = mesh.geometry.uuid;
+  /* struck meanwhile, as a fractured wall prepares: the mesh shows a new shape */
+  const struck = rec.base.clone();
+  RC.buildingDamage.straight(body, function () { mesh.geometry = struck; });
+  assert.strictEqual(mesh.geometry.uuid, bent, 'the bent copy stays up until a fresh one is ready');
+  const after = f.kept.get(mesh);
+  assert.strictEqual(!!after, true, 'the bend record is kept');
+  assert.strictEqual(after && after.base.uuid, struck.uuid, 'the fresh copy is made from what it shows now');
+});
+
 test('what has bent stays bent when loads move away or another support goes', () => {
   const f = frame(1), wall = f.bays[0].walls.x0, out = new THREE.Vector3();
   const points = [];
