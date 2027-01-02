@@ -200,7 +200,8 @@ function skinCrossings(RC, kind, group, bay) {
   return out;
 }
 
-const REAL_PARTS = [['stock', {}], ['turbo', { turbo: 'turbo-conversion', stage: 'turbo-stage-3' }],
+/* the core does not see the engine's own parts: the turbo build stands for stock */
+const REAL_PARTS = [['turbo', { turbo: 'turbo-conversion', stage: 'turbo-stage-3' }],
   ['sports-ic', { turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-sports' }],
   ['race-ic', { turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-race' }]];
 
