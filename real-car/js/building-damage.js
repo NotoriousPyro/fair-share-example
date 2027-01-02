@@ -367,6 +367,17 @@ RC.buildingDamage = (function () {
     return pane;
   }
 
+  /* The airfield glass loses the very section that was struck, once the pane
+     has lost any: a crack leaves it in its frame. */
+  function openAirfield(body, win, pane) {
+    if (pane.gone && RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
+  }
+
+  /* What is left of that section hangs in an opening that is seen through. */
+  function seenThrough(body, win) {
+    return !!(win.clear || RC.models.airfieldFittings && RC.models.airfieldFittings.panes(body).length);
+  }
+
   /* An explosion takes the glass of every window that faces it within reach,
      on any side and storey. */
   function shatter(body, point, radius) {
@@ -380,13 +391,12 @@ RC.buildingDamage = (function () {
       var to = new THREE.Vector3(point.x, point.y, point.z).sub(center);
       var d = to.length();
       if (d >= radius || to.dot(normal) <= 0 || bayDown(body, center.x, center.z)) return;
-      var clear = !!win.clear || body.name === 'house' && !!body.userData.plan;
+      var clear = seenThrough(body, win) || body.name === 'house' && !!body.userData.plan;
       var pane = paneAt(body, center, normal, win.w, win.h, clear);
       /* near, only teeth stay in the frame; far off, a hole */
       pane.gone = pane.mesh.userData.hit(center, 20,
         Math.min(win.w, win.h) * (d < radius * 0.6 ? 0.55 : 1 - d / radius));
-      /* the airfield glass loses the very section that was struck */
-      if (RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
+      openAirfield(body, win, pane);
     });
   }
 
@@ -406,13 +416,12 @@ RC.buildingDamage = (function () {
       /* the car is wider than the one point of contact */
       if (Math.abs(depth) > 1.3 || Math.abs(along) > win.w / 2 + 0.5 || low > 1.6) return;   /* up to a car's roof */
       var pane = paneAt(body, body.localToWorld(new THREE.Vector3(win.x, win.y, win.z)),
-        new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn), win.w, win.h, !!win.clear);
+        new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn), win.w, win.h, seenThrough(body, win));
       var u = Math.max(-win.w / 2 + 0.1, Math.min(win.w / 2 - 0.1, along));
       var point = body.localToWorld(new THREE.Vector3(win.x + win.nz * u,
         Math.max(low + 0.2, 0.85), win.z - win.nx * u));
       pane.gone = pane.mesh.userData.hit(point, speed);
-      /* the airfield glass loses the very section that was struck */
-      if (RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
+      openAirfield(body, win, pane);
       struck = { point: point, normal: new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn),
         gone: pane.gone, below: null };
       if (body.name === 'home' && low > 0.8) {
