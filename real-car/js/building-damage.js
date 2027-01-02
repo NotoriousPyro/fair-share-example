@@ -367,8 +367,6 @@ RC.buildingDamage = (function () {
     return pane;
   }
 
-  /* An explosion takes the glass of every window that faces it within reach,
-     on any side and storey. */
   /* The airfield glass loses the very section that was struck, once the pane
      has lost any: a crack leaves it in its frame. */
   function openAirfield(body, win, pane) {
@@ -380,6 +378,8 @@ RC.buildingDamage = (function () {
     return !!(win.clear || RC.models.airfieldFittings && RC.models.airfieldFittings.panes(body).length);
   }
 
+  /* An explosion takes the glass of every window that faces it within reach,
+     on any side and storey. */
   function shatter(body, point, radius) {
     body.updateWorldMatrix(true, false);
     var turn = new THREE.Quaternion().setFromRotationMatrix(body.matrixWorld);
