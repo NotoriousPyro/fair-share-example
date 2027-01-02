@@ -3471,11 +3471,12 @@ RC.car = (function () {
       mass = physics.vehicle.massKg;
       wheelbase = physics.vehicle.wheelbaseM;
       tyreRadius = wheelRest[0] && wheelRest[0].r || 0.33;
+      if (root) root.userData.tyreRadius = tyreRadius;   /* for the workshop */
       return;
     }
     mass = RC.vehicleImpact.massOf(mesh);
     var list = mesh.userData.wheels || [];
-    tyreRadius = list.length && list[0].userData.radius || 0.33;
+    tyreRadius = RC.transmission.wheelRadius(mesh);
     wheelbase = physics.vehicle.wheelbaseM;
     if (list.length >= 2) {
       var zs = list.map(function (w) { return w.position.z; });
@@ -3582,8 +3583,9 @@ RC.car = (function () {
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
     var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
-    var box = RC.transmission.of(mesh === root ? null : mesh,
-      tuneId && RC.tuningParts.fitted(tuneId).transmission);
+    var boxId = tuneId && RC.tuningParts.fitted(tuneId).transmission;
+    var box = RC.transmission.of(mesh === root ? null : mesh, boxId,
+      boxId && RC.tuningParts.gearing(tuneId, boxId));
     var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
