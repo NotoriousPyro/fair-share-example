@@ -12,11 +12,11 @@ function game(options) {
   const touch = !!options.touch;
   const on = {}, canvas = {}, car = new THREE.Group(), buttons = {}, timers = [], flashes = [];
   const state = { mode: 'driving', car: { kind: 'own' } };
-  let owned = true, app = 'play', free = 1;
+  let owned = true, app = 'play', free = 1, ground = 0;
   const camera = new THREE.PerspectiveCamera();
   const RC = {
     app: { getState: () => app }, core: { scene: new THREE.Scene(), renderer: { domElement: canvas } },
-    player: { state, body: { rig: {} } }, car: { state: { heading: 0 }, exposedCabin: () => car, mesh: car },
+    player: { state, body: { rig: {} } }, car: { state: { heading: 0 }, exposedCabin: () => car, mesh: car, groundHeight: () => ground },
     camera: { camera, freeShare: () => free, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
     weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned, flashTexture: () => null },
     hud: { flash: t => flashes.push(t) },
@@ -51,7 +51,9 @@ function game(options) {
   const sandbox = { window, RC, THREE, document: { createElement: element, body },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => {} };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/drive-by.js', 'utf8'), sandbox);
+  const context = vm.createContext(sandbox);
+  ['drive-by-clearance', 'drive-by'].forEach(name => vm.runInContext(
+    fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
   const fire = (type, e) => (on[type] || []).forEach(f => f(Object.assign(
     { pointerType: 'mouse', target: canvas, preventDefault() {} }, e)));
   /* a finger on the compact aim button, and its lift anywhere */
@@ -70,7 +72,7 @@ function game(options) {
   const frames = n => { for (let i = 0; i < n; i++) RC.camera.update(0.05, {}); };
   return { RC, camera, fire, frames, state, canvas, flashes, buttons,
     menu: s => { app = s; }, lose: () => { owned = false; },
-    button: () => buttons['btn-drive-aim'], press, lift, wall: share => { free = share; },
+    button: () => buttons['btn-drive-aim'], press, lift, wall: share => { free = share; }, bank: height => { ground = height; },
     runTimers: () => { timers.splice(0).forEach(t => t.fn()); } };
 }
 
@@ -308,4 +310,64 @@ test('the driver window rolls down with the aim and shuts with it', () => {
   const shut = calls.length;
   g.frames(10);
   assert.strictEqual(calls.length, shut, 'no roll calls once the window is shut');
+});
+
+/* a piece of the car's own frame in front of the window, x across from..to */
+function pillar(g, from, to) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(to - from, 2, 0.1), new THREE.MeshBasicMaterial());
+  m.position.set((from + to) / 2, 1.2, -0.6);
+  g.RC.car.mesh.add(m);
+}
+
+function aiming() {
+  const g = game();
+  g.frames(2);
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  return g;
+}
+
+test('the arm goes out past a pillar that is in the way', () => {
+  const g = aiming();
+  const before = g.RC.driveBy.shot().from.x;
+  pillar(g, -0.86, -0.6);
+  g.frames(30);
+  const shot = g.RC.driveBy.shot();
+  assert.ok(!shot.obstructed && shot.from.x < before - 0.1, 'moved out: ' + (before - shot.from.x));
+});
+
+test('with the whole frame in the way the arm is drawn in and no round can leave', () => {
+  const g = aiming();
+  pillar(g, -2, 0.5);
+  g.frames(30);
+  const shot = g.RC.driveBy.shot();
+  assert.ok(shot.obstructed && shot.from.x > -0.85, 'drawn in: ' + shot.from.x);
+  g.RC.car.mesh.clear();
+  g.frames(30);
+  assert.ok(!g.RC.driveBy.shot().obstructed, 'out again once clear');
+});
+
+test('the eye stays above a bank beside the car', () => {
+  const g = aiming();
+  g.bank(5);
+  g.frames(2);
+  assert.ok(g.camera.position.y >= 5.3, 'eye at ' + g.camera.position.y);
+});
+
+test('a cab pane that cannot roll down does not hold the arm in; a window still up does', () => {
+  const pane = g => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1, 0.02),
+      new THREE.MeshBasicMaterial({ transparent: true }));
+    m.position.set(-0.75, 1.2, -0.15);     /* across the arm, short of the hand */
+    g.RC.car.mesh.add(m);
+    return m;
+  };
+  const cab = aiming();
+  pane(cab);
+  cab.frames(30);
+  assert.ok(!cab.RC.driveBy.shot().obstructed);
+  const car = aiming();
+  pane(car).geometry.userData.rolledLeft = { at: [0], open: 0 };
+  car.frames(30);
+  assert.ok(car.RC.driveBy.shot().obstructed);
 });
