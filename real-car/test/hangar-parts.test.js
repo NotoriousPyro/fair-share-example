@@ -14,7 +14,7 @@ function game() {
     'models/house-structure', 'models/airfield-structure', 'models/hangar-parts', 'models/structural-parts',
     'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion',
-    'building-damage'].forEach(name => {
+    'structural-debris', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
     vm.runInContext(source, context);
@@ -64,6 +64,8 @@ test('a blast high on the roof of the real hangar opens it there, and repair clo
   assert.ok(f.structure.byId['t2/top3'].gone, 'the truss under it has fallen');
   assert.ok(f.walls.every(w => !w.broken), 'the walls stand');
   assert.ok(f.saved.some(s => s.was.parameters && s.was.parameters.openEnded), 'the barrel is cut open over it');
+  const heights = Array.from(f.pieces, p => p.position.y);
+  assert.ok(heights.length && heights.every(y => y >= 0 && y < 2), 'the fallen steel lies on the floor: ' + heights);
   assert.ok(RC.buildingDamage.restore(body));
   assert.strictEqual(frame.geometry.attributes.position.count, whole);
 });

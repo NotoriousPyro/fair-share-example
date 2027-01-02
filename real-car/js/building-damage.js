@@ -1718,10 +1718,11 @@ RC.buildingDamage = (function () {
   }
 
   /* the floor or ground under (x, z) for what falls from height y */
-  function floorUnder(f, x, z, y) {
+  function memberFloor(f, x, z, y) {
     var body = f.body, at = body.worldToLocal(new THREE.Vector3(x, y, z)), size = body.userData.size;
     var ground = RC.car.groundHeight(x, z);
-    if (Math.abs(at.x) > size.x / 2 || Math.abs(at.z) > size.z / 2) return ground;
+    /* the hangar is one hall: nothing up there to catch its steel */
+    if (hangarOf(body) || Math.abs(at.x) > size.x / 2 || Math.abs(at.z) > size.z / 2) return ground;
     var floor = f.structure && body.userData.floorY || 0;
     var level = Math.max(0, Math.floor((at.y - floor - 0.5) / f.storey));
     return Math.max(ground, body.position.y + floor + level * f.storey);
@@ -1750,7 +1751,7 @@ RC.buildingDamage = (function () {
     v.x += odd(78.233); v.y += push ? 1 + odd(3.17) : 0; v.z += odd(39.42);
     var flight = RC.structuralDebris.body(piece, { v: v,
       w: new THREE.Vector3(odd(5.1) * 6, odd(9.7) * 4, odd(2.3) * 6),
-      floor: function (x, z, y) { return floorUnder(f, x, z, y); } });
+      floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
     (f.loose || (f.loose = [])).push(flight);
   }
 
