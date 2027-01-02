@@ -670,6 +670,7 @@ RC.blast = (function () {
 
   function update(dt) {
     if (RC.warheadImpact) RC.warheadImpact.tick(dt);
+    if (RC.warheadVehicles) RC.warheadVehicles.update();
     if (!built) return;
     /* one a frame: harm is the slow part */
     pending.forEach(function (e) { e.wait -= dt; });
@@ -711,6 +712,7 @@ RC.blast = (function () {
   function reset() {
     pending = [];
     walls = null;
+    if (RC.warheadVehicles) RC.warheadVehicles.reset();
     if (RC.warheadEffects) RC.warheadEffects.reset();
     if (RC.warheadWave) RC.warheadWave.reset();
     if (!built) return;

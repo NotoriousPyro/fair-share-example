@@ -3211,27 +3211,26 @@ RC.car = (function () {
     }
   }
 
+  /* The registry covers cars already damaged; weapon tagging adds the
+     untouched parked, standing, roadblock and traffic roots. */
+  function healthRoots() {
+    var roots = healthEntries.map(function (e) { return e.root; });
+    var scene = healthScene();
+    if (scene) {
+      scene.traverse(function (o) {
+        if (o.userData && o.userData.weaponTarget === 'car' && roots.indexOf(o) < 0) roots.push(o);
+      });
+    }
+    return roots;
+  }
+
   /* An explosion at (x, z) reaching outer m of its radius: the cars that
      sees() lets it reach are hurt and shoved. chain: whose blast it is. */
   function blast(at, radius, outer, damage, push, source, chain, sees) {
     var x = at.x, z = at.z;
     /* a car's middle, wherever it stands */
     function middle(p) { return { x: p.x, y: groundHeight(p.x, p.z) + 0.8, z: p.z }; }
-    var targets = [];
-    function add(target) {
-      if (target && target !== source && targets.indexOf(target) < 0) {
-        targets.push(target);
-      }
-    }
-    /* The registry covers cars already damaged; weapon tagging adds the
-       untouched parked, standing, roadblock and traffic roots. */
-    for (var i = 0; i < healthEntries.length; i++) add(healthEntries[i].root);
-    var scene = healthScene();
-    if (scene) {
-      scene.traverse(function (o) {
-        if (o.userData && o.userData.weaponTarget === 'car') add(o);
-      });
-    }
+    var targets = healthRoots().filter(function (target) { return target !== source; });
     for (var j = 0; j < targets.length; j++) {
       var target = targets[j];
       if (!target.parent) continue;
@@ -3273,14 +3272,16 @@ RC.car = (function () {
     }
   }
 
-  function explodeEntry(e) {
+  /* The car is done for: its rider is seen to and its driver's AI retired.
+     Returns where it stands. */
+  function destroy(e, cause) {
     var ps = RC.player && RC.player.state;
     var occupied = ps && ps.car && ps.car.mesh === e.root &&
       (ps.mode === 'driving' || ps.mode === 'passenger' || ps.mode === 'tank' || ps.mode === 'bail');
     var position = e.root.getWorldPosition(new THREE.Vector3());
     e.state = 'burnt';
     window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', {
-      detail: { mesh: e.root, position: position.clone(), cause: 'explosion' }
+      detail: { mesh: e.root, position: position.clone(), cause: cause }
     }));
     if (occupied) {
       state.speed = 0;
@@ -3298,19 +3299,8 @@ RC.car = (function () {
       RC.audio.siren();
     }
     var fx = window.RC && RC.carFirefx;
-    var scene = healthScene();
     if (e.fire && fx && typeof fx.remove === 'function') { fx.remove(e.fire); e.fire = null; }
-    /* The driver's view of every car shows this car's interior: keep it
-       out of the charring, or the next car he takes is black inside. */
-    var keepInside = e.root === root && interior;
-    if (keepInside) root.remove(interior);
-    if (fx && typeof fx.explode === 'function' && scene) {
-      var burst = fx.explode(e.root);
-      if (burst && burst.group) scene.add(burst.group);
-    }
-    if (RC.audio && typeof RC.audio.explosion === 'function') {
-      RC.audio.explosion(healthDistance(e.root));
-    }
+    stopSmoke(e);
     if (e.vehicle) {
       /* retire the AI but keep its mesh as a solid wreck */
       if (RC.traffic && typeof RC.traffic.removeVehicle === 'function') {
@@ -3318,21 +3308,62 @@ RC.car = (function () {
       }
       e.vehicle = null;
     }
+    return position;
+  }
+
+  function charLook(e, options) {
+    var fx = window.RC && RC.carFirefx;
+    var scene = healthScene();
+    /* The driver's view of every car shows this car's interior: keep it
+       out of the charring, or the next car he takes is black inside. */
+    var keepInside = e.root === root && interior;
+    if (keepInside) root.remove(interior);
     if (fx && typeof fx.burnt === 'function' && scene) {
-      e.burnt = fx.burnt(e.root);
+      e.burnt = fx.burnt(e.root, options);
       if (e.burnt && e.burnt.group) scene.add(e.burnt.group);
       else e.burnt = null;
     }
     healthLightsOff(e.root);
     if (keepInside) root.add(interior);
-    if (e.root === root && lightsRig) {
-      healthLightsOff(lightsRig);
+    if (e.root === root && lightsRig) healthLightsOff(lightsRig);
+  }
+
+  function explodeEntry(e) {
+    var position = destroy(e, 'explosion');
+    var fx = window.RC && RC.carFirefx;
+    var scene = healthScene();
+    if (fx && typeof fx.explode === 'function' && scene) {
+      var burst = fx.explode(e.root);
+      if (burst && burst.group) scene.add(burst.group);
     }
+    if (RC.audio && typeof RC.audio.explosion === 'function') {
+      RC.audio.explosion(healthDistance(e.root));
+    }
+    charLook(e);
     if (RC.blast) {
       RC.blast.detonate(position,
         { kind: 'car', source: e.root, chain: e.chain });
       e.chain = null;
     }
+  }
+
+  /* A wreck at once, with no burn and no blast of its own, that slides on
+     from the speed it had. False where nothing happens to it: another's car,
+     a protected one or a wreck already. dress() gives it the charred look. */
+  function wreckHealth(root) {
+    if (root.userData.lanGhost || RC.cheats && RC.cheats.protectsVehicle(root)) return false;
+    var e = healthEntry(root, true);
+    if (e.state === 'burnt') return false;
+    var v = e.vehicle, body = v && v.speed ? vehicleBody(v) : null;
+    e.health = 0;
+    destroy(e, 'warhead');
+    if (body) setSkid(v, body);
+    return true;
+  }
+
+  function dressHealth(root, options) {
+    var e = healthEntry(root, false);
+    if (e && e.state === 'burnt' && !e.burnt) charLook(e, options);
   }
 
   function updateHealth(dt) {
@@ -3422,16 +3453,9 @@ RC.car = (function () {
   function charHealth(root) {
     var e = healthEntry(root, true);
     if (!e || e.state === 'burnt') return;
-    var fx = window.RC && RC.carFirefx;
-    var scene = healthScene();
     e.health = 0;
     e.state = 'burnt';
-    if (fx && typeof fx.burnt === 'function' && scene) {
-      e.burnt = fx.burnt(root);
-      if (e.burnt && e.burnt.group) scene.add(e.burnt.group);
-      else e.burnt = null;
-    }
-    healthLightsOff(root);
+    charLook(e);
   }
 
   function resetHealth(onlyRoot) {
@@ -3883,6 +3907,9 @@ RC.car = (function () {
       of: healthOf,
       damage: damageHealth,
       char: charHealth,
+      all: healthRoots,
+      wreck: wreckHealth,
+      dress: dressHealth,
       reset: resetHealth,
       state: function (root) {
         var e = healthEntry(root, false);
