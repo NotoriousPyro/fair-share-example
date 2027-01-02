@@ -192,6 +192,7 @@ RC.lanVehicles = (function () {
         RC.lanTuning.pose(mesh, r[8], r[9]);
         RC.lanTuning.weigh(mesh, r.slice(10));
       }
+      if (RC.lanChassis) RC.lanChassis.dress(mesh, r[12]);
       mesh.position.set(r[3] / 100, r[4] / 100, r[5] / 100);
       mesh.rotation.y = r[6] / 1000;
       if (RC.parkedGround) RC.parkedGround.pose(mesh);
@@ -246,6 +247,7 @@ RC.lanVehicles = (function () {
     if (!r[6]) c.speed = 0;
     /* every row says it, so a refit or an older friend's row clears it */
     if (RC.lanTuning) RC.lanTuning.weigh(c.mesh, r.slice(22));
+    if (RC.lanChassis) RC.lanChassis.dress(c.mesh, r[24]);
   }
 
   function glide(c, dt) {
@@ -681,7 +683,7 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    var tuned = Array.isArray(r) && r.length >= 20 && r.length <= 24;
+    var tuned = Array.isArray(r) && r.length >= 20 && r.length <= 25;
     return whole(r, tuned ? r.length : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] < CODES &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
@@ -794,9 +796,10 @@ RC.lanVehicles = (function () {
     } });
     net.define('bought', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 7 && d.every(function (r) {
-        var tuned = Array.isArray(r) && (r.length === 10 || r.length === 12);
+        var tuned = Array.isArray(r) && (r.length === 10 || r.length === 12 || r.length === 13);
         return whole(r, tuned ? r.length : 8) && (!tuned || Math.abs(r[8]) <= 80 && Math.abs(r[9]) <= 80) &&
-          (r.length !== 12 || Math.abs(r[10]) <= 500 && Math.abs(r[11]) <= 500) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
+          (r.length < 12 || Math.abs(r[10]) <= 500 && Math.abs(r[11]) <= 500) &&
+          (r.length < 13 || r[12] >= 0 && r[12] <= 1619) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
           r[2] >= 0 && r[2] < CODES && Math.abs(r[3]) <= 150000 && Math.abs(r[5]) <= 150000;
       }) ? d : null;
     } });
