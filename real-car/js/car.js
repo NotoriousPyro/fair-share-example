@@ -1732,6 +1732,11 @@ RC.car = (function () {
       } else if (damage && wall.porch && wall.porch.name !== 'hospital') {
         damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
           1 / me.invMass);
+      } else if (wall.door && wall.door.bunker && RC.armyBunker && RC.armyBunker.carHit) {
+        /* the army bunker takes its own bounded damage at the contact */
+        RC.armyBunker.carHit({ x: best.x + best.nx * (best.pen + 0.06),
+          y: groundHeight(best.x, best.z) + 0.6, z: best.z + best.nz * (best.pen + 0.06) },
+          { x: best.nx, z: best.nz }, crash.energy);
       } else scatterImpact(best, impact, column ? column.body : wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);

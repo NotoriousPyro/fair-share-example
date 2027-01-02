@@ -428,6 +428,31 @@ test('the city mends the bunker once it is left alone, and later comers see it w
   assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunker', far], ['skip', []], ['restore', [-1]]]);
 });
 
+test('the city mends the bunker after a car has hit it, and later comers see it whole', () => {
+  let now = 0;
+  const city = require('../lan-host/dedicated/city.js').create(rules.load(read), () => now);
+  const heard = [], player = { id: 2 }, told = [];
+  const session = { players: new Set(), broadcast: (type, m) => told.push(m), send: (p, type, m) => heard.push(m) };
+  const pass = (s, walkers = []) => { now += s * 1000; city.tick(session, walkers); };
+  const at = [-440, 0.6, 450, -1, 0, 50000], far = [0, 0.6, 0, -1, 0, 50000];
+
+  city.blow(player, ['bunkerHit', far]);
+  city.blow(player, ['bunkerHit', at]);
+  city.blow(player, ['bunkerHit', [-440, 0.6, 450, -1, 0, 900000]]);   /* too hard: refused */
+  assert.strictEqual(city.log.length, 2, 'the far one is not the bunker\'s');
+  pass(301, [{ x: -440, z: 430 }]);
+  assert.strictEqual(city.log.length, 2, 'not while somebody stands there');
+  pass(1);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['bunkerHit', 'skip', 'restore']);
+  assert.deepStrictEqual(told.filter(m => m[0] === 'door').slice(-3),
+    [['door', 'front', false], ['door', 'vault', false], ['door', 'back', false]]);
+  city.welcome(session, player);
+  heard.splice(0);
+  session.players.add(player);
+  pass(1);
+  assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunkerHit', far], ['skip', []], ['restore', [-1]]]);
+});
+
 test('each browser mends the same building, whatever order its town stands in', async t => {
   const h = await host(t);
   const next = BESIDE;                          /* the house next door */
