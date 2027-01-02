@@ -92,6 +92,22 @@ test('ultra-reflections: no pass at all unless Ultra with reflections on', () =>
   assert.ok(api.texture(), 'Ultra has a cube texture');
 });
 
+test('ultra-reflections: shaders are made into the probe a step a frame before its first face', () => {
+  const { api, calls, context, renderer } = load();
+  let left = 2;
+  context.RC.firstDraw = { create: () => () => --left === 0 };
+  api.setQuality(ULTRA);
+  api.update();
+  assert.strictEqual(left, 1, 'one step a frame');
+  assert.ok(calls.targets[0][0], 'drawn into the probe, not the canvas');
+  assert.strictEqual(calls.targets[1][0], null);
+  assert.strictEqual(renderer.shadowMap.autoUpdate, true);
+  api.update();
+  assert.strictEqual(calls.renders.length, 0, 'no face until all are made');
+  api.update();
+  assert.strictEqual(calls.renders.length, 1);
+});
+
 test('ultra-reflections: one face per due update, round robin', () => {
   const { api, calls, clock } = load();
   api.setQuality(ULTRA);
