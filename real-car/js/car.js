@@ -3874,6 +3874,9 @@ RC.car = (function () {
        towards the left). Left steer gives a negative steerVis, hence
        the minus sign; the road wheels above use -steerVis in Y. */
     if (wheelSpin) wheelSpin.rotation.z = -steerVis * rack.ratio;
+    if (mesh !== root && RC.models.firetruckCabin) {
+      RC.models.firetruckCabin.update(mesh, -steerVis * rack.ratio, state);
+    }
     if (fitted) {
       if (fitted.wheel && wheelSpin) fitted.wheel.rotation.z = wheelSpin.rotation.z;
       if (fitted.pose && cockpit) fitted.pose(dt, !braking && !!(throttle || brake), braking);
