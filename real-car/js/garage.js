@@ -79,6 +79,9 @@ RC.garage = (function () {
      so the door faces west (the road) at x -4.75, the back wall stands at
      x +4.75, and the bay's width runs along z around z -2.9. */
   var BAY_RECT = { x0: -4.75, x1: 4.75, z0: -5, z1: -0.8 };
+  /* its opening in the front wall and a little of the pier on either side,
+     along the model's own x */
+  var BAY_FRONT = { x0: -5.1, x1: -0.7 };
   var BAY_CLEAR = 2.5;       /* m outside the rect: out there the bay re-arms */
   var BAY_KMH = 30;          /* faster than this he is not parking */
   var BAY_BRAKE = 12;        /* m/s^2, gentle enough not to count as a crash */
@@ -988,11 +991,36 @@ RC.garage = (function () {
     return car && car.mesh && car.kind !== 'tank' ? car.mesh : null;
   }
 
+  /* the workshop as it stands in the town, once it is built */
+  var shell = null;
+
+  /* false once the bay's piers or the roof over it are down:
+     struck by a car (building-parts.js) or blown down (building-damage.js) */
+  function bayStands() {
+    shell = shell || RC.core && RC.core.scene && RC.core.scene.getObjectByName('town-garage');
+    if (!shell) return true;
+    var damage = RC.buildingDamage;
+    if (damage && damage.fallenAt(shell, poi.building.x, poi.building.z + (BAY_RECT.z0 + BAY_RECT.z1) / 2)) return false;
+    var parts = RC.buildingParts, body = parts && parts.register(shell);
+    if (!body) return true;
+    /* the front of the building is its +z side, and the bay opens in it */
+    var front = body.faces.filter(function (f) { return f.alongX && f.out > 0; })[0];
+    var held = parts.supported(shell);
+    return held.has('floor1') && front.parts.every(function (p) {
+      return p.u1 < BAY_FRONT.x0 || p.u0 > BAY_FRONT.x1 || held.has(p.id);
+    });
+  }
+
+  /* asked every frame of a drive, so the cheap test of where he is goes first */
+  function bayFit() {
+    return inMarks() && bayStands();
+  }
+
   /* That car, all of it inside the marked bay and pointing along it
      (either way, so reversing in counts). openPanel
      guards on this with the rest check; the respray rules read inBay
      while the panel is open. */
-  function bayFit() {
+  function inMarks() {
     var mesh = atWheel(), st = RC.car && RC.car.state;
     if (!mesh || !st || !st.pos) return false;
     if (RC.flight && RC.flight.active && RC.flight.active()) return false;
@@ -1173,9 +1201,9 @@ RC.garage = (function () {
     var mesh = atWheel();
     var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z;
     var inside = dx > BAY_RECT.x0 && dx < BAY_RECT.x1 && dz > BAY_RECT.z0 && dz < BAY_RECT.z1;
-    /* pushed out of the bay, or the driver changed: cancel the stop and
-       give the controls back */
-    if (bayStopping && (!inside || mesh !== bayMesh)) {
+    /* pushed out of the bay, the driver changed or the bay came down:
+       cancel the stop and give the controls back */
+    if (bayStopping && (!inside || mesh !== bayMesh || !bayStands())) {
       bayStopping = false;
       bayMesh = null;
       releaseControls();
@@ -1201,13 +1229,13 @@ RC.garage = (function () {
         releaseControls();
       }
     }
-    /* re-arm only out in the clear, after leaving; inside without the
-       workshop opening (too fast, or mounted already parked) the visit
-       is spent */
+    /* re-arm only out in the clear, after leaving; all the way in without
+       the workshop opening (too fast, bay down) or inside on foot (mounting
+       a parked car) the visit is spent */
     if (dx < BAY_RECT.x0 - BAY_CLEAR || dx > BAY_RECT.x1 + BAY_CLEAR ||
         dz < BAY_RECT.z0 - BAY_CLEAR || dz > BAY_RECT.z1 + BAY_CLEAR) {
       bayArmed = true;
-    } else if (inside && !open) {
+    } else if (inside && !open && (!mesh || inMarks())) {
       bayArmed = false;
     }
   }
@@ -1261,6 +1289,10 @@ RC.garage = (function () {
     watchCar();
     updateDecals();
     updateSmoke(dt, st);
+    if (open && !bayStands()) {
+      closePanel();
+      toast('The workshop bay has collapsed');
+    }
     if (open) {
       if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
       if (RC.workshopLighting) RC.workshopLighting.update(drivenCar());
