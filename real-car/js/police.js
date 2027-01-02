@@ -4605,6 +4605,13 @@ RC.police = (function () {
     togglePlayerSiren: togglePlayerSiren,
     takeCruiser: takeCruiser, contest: contest, free: free, refusal: refusal,
     strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
+    /* the cars still answering, and the officer covering an arrest with
+       return fire: for shared events that put the force down */
+    get cruisers() { return cruisers; },
+    fireOfficerRoot: function () {
+      return fireOfficer && fireOfficer.visible && fireOfficer.parent ? fireOfficer : null;
+    },
+    downFireOfficer: function (dx, dz) { if (fireOfficer) dropFireOfficer({ x: dx, z: dz }); },
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },
     get fallenOfficers() { return fallenOfficers; },

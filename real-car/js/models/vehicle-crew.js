@@ -126,7 +126,9 @@ RC.models.vehicleCrew = (function () {
     var place = new THREE.Group();
     place.name = 'cabin-seat';
     place.visible = false;
-    place.userData = { role: role, variant: variant, driving: !!driving, gone: false };
+    /* victimType: who a shared event reports when this seat is struck */
+    place.userData = { role: role, variant: variant, driving: !!driving, gone: false,
+      victimType: role === 'officer' ? 'officer' : null };
     return place;
   }
 
