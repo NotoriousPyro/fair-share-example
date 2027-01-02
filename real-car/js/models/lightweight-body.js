@@ -173,6 +173,29 @@ RC.models.lightweightBody = (function () {
     return false;
   }
 
+  /* The cabin may have been rebuilt since this record was made: its hidden
+   * liners were disposed with the old cabin and new ones fitted visible.
+   * Drop the references to meshes no longer under the root, then hide what
+   * the patterns name now. Meshes still hidden are skipped by hideMatching,
+   * so the list takes no duplicates. */
+  function refreshHidden(root, rec) {
+    var stale = false;
+    rec.hidden = rec.hidden.filter(function (o) {
+      if (hangsOn(root, o)) return true;
+      stale = true;
+      return false;
+    });
+    if (!stale) return;
+    if (rec.level >= 1) hideMatching(root, TRIM, rec);
+    if (rec.level >= 2) {
+      ['hood', 'trunk'].forEach(function (name) {
+        var panelGroup = root.getObjectByName(name);
+        if (panelGroup) hideMatching(panelGroup, LINING, rec);
+      });
+    }
+    if (rec.level >= 3) hideMatching(root, LINING, rec);
+  }
+
   /* the level the save has fitted for this car, 0 for stock */
   function fittedLevel(carId) {
     if (!RC.tuningParts || !RC.tuningParts.fitted) return 0;
@@ -196,7 +219,10 @@ RC.models.lightweightBody = (function () {
     }
     var level = fittedLevel(carId);
     var seen = records.get(mesh);
-    if (seen && seen.level === level && hangsOn(mesh, seen.group)) return seen;
+    if (seen && seen.level === level && hangsOn(mesh, seen.group)) {
+      refreshHidden(mesh, seen);
+      return seen;
+    }
     if (!level) { dispose(mesh); return null; }
     return fit(mesh, level);
   }
