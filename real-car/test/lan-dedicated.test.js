@@ -533,6 +533,36 @@ test('traffic and passers-by live round players far apart, the police know who d
   assert.ok(got.stars > 0, 'still wanted');
 });
 
+test('a player takes a vehicle of the town from its driver', async t => {
+  const h = await host(t, 2, true);
+  const a = await join(h), cars = new Map();
+  const said = [];
+  a.lan.define('town', { valid: d => d });
+  a.lan.define('hijack', { valid: d => d });
+  a.lan.define('pull', { valid: d => d });
+  a.lan.on('town', d => { if (d[4] === 0) d[5].forEach(r => cars.set(r[0], r)); });
+  a.lan.on('hijack', d => said.push(d));
+  const long = async check => {
+    for (let i = 0; i < 3000; i++) { if (check()) return; await pause(10); }
+    assert.fail('waited in vain for ' + check);
+  };
+  await long(() => cars.size);
+  /* walk to one after another until one of them is standing */
+  let id;
+  await long(() => {
+    if (said.some(d => d[1] === 1)) return true;
+    const list = [...cars.values()].filter(r => r[1] !== 4);
+    const row = list[Math.floor(Date.now() / 500) % list.length];
+    id = row[0];
+    a.lan.send('at', [row[3] * 10, row[4] * 10]);
+    a.lan.send('hijack', [id, 0]);
+    return false;
+  });
+  id = said.find(d => d[1] === 1)[0];
+  a.lan.send('hijack', [id, -1]);
+  await long(() => cars.get(id)[6] & 256);
+});
+
 /* one city, its messages, and a walker to put where a check wants him */
 function town() {
   let now = 0;

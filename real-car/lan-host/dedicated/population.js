@@ -87,6 +87,10 @@ function town(fighting) {
   RC.police.init(scene);
   RC.emergency.init();
   RC.lanPopulation.init();
+  RC.lanVehicleCrew.init();
+  RC.lanTrafficEntry.init();
+  /* nobody here watches them climb out: they are simply gone */
+  RC.driverExtraction.watch = mesh => (mesh.crew || []).forEach(RC.models.vehicleCrew.vacate);
   /* the town itself never moves: place it once */
   scene.updateMatrixWorld(true);
   scene.getObjectByName('world').matrixWorldAutoUpdate = false;
@@ -156,6 +160,7 @@ function town(fighting) {
     RC.pedestrians.update(dt);
     RC.emergency.update(dt);
     RC.police.update(dt);
+    RC.lanTrafficEntry.update();
     RC.lanPopulation.update(dt);
     fights.update(dt, cars);
     measure();

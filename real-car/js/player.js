@@ -971,6 +971,12 @@ RC.player = (function () {
     return !!(RC.vehicleBreach && RC.car.mesh && RC.vehicleBreach.room(RC.car.mesh.position, 0, 0, 0));
   }
 
+  /* the town says this one is ours: in, if we are still at it */
+  function take(vehicle) {
+    var c = state.mode === 'foot' && nearestCar();
+    if (c && c.vehicle === vehicle) act();
+  }
+
   function act() {
     if (RC.vehicleEntry.active || RC.tankEntry && RC.tankEntry.active ||
         RC.arrest.holding && !atFreeCruiser()) return;
@@ -986,7 +992,12 @@ RC.player = (function () {
     var mesh = c.mesh || (c.prop ? c.prop.mesh : vehicle ? vehicle.mesh :
       c.entry ? parkedMesh(c.entry) : RC.car.mesh);
     if (!mesh || RC.car.sliding(mesh)) return;
+    if (taking && vehicle && RC.lanTrafficEntry && RC.lanTrafficEntry.needed(vehicle)) {
+      return RC.lanTrafficEntry.ask(vehicle);
+    }
     if (taking) fitCabin(mesh);
+    /* a friend's copy may not have them drawn yet */
+    if (taking && vehicle && vehicle.net) RC.vehicleCabins.board(mesh);
     var path = RC.vehicleEntry.opening(mesh, -1, taking ? state.pos : null);
     if (path === null || !rig) return a.run();  // bikes have no door
     if (!path) return tell('No room to open the door');
@@ -1204,7 +1215,10 @@ RC.player = (function () {
       .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
-      if (!v || v.net && RC.lanPopulation.guest() || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
+      if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
+      /* a friend asks for one of the town's; what is asked for is spoken for */
+      if (v.net && RC.lanTrafficEntry &&
+          (RC.lanPopulation.guest() ? !RC.lanTrafficEntry.offers(v) : RC.lanTrafficEntry.held(v))) continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
     }
@@ -2936,6 +2950,7 @@ RC.player = (function () {
     walk: stopAtWalls,
     floor: groundAt,
     ride: ride,
+    take: take,
     stolen: stolen,
     flee: flee,
     unride: unride,

@@ -3560,6 +3560,8 @@ RC.traffic = (function () {
     var k = Math.min(1, dt * 12);
     rows.forEach(function (r) {
       var c = have[r.id];
+      /* rows sent before the town heard that we drive it off */
+      if (!c && RC.lanTrafficEntry && RC.lanTrafficEntry.mine(r.id)) return;
       if (!c) {
         var mesh = buildMesh(r.type, r.colour);
         if (scene) scene.add(mesh);
