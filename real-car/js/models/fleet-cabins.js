@@ -18,10 +18,10 @@ RC.models.fleetCabins = (function () {
     coupe: { scale: 0.88, y: -0.08, z: 0.28, wheel: 0.85 },
     estate: { scale: 0.92, y: 0.02, z: 0.04, wheel: 1 },
     cruiser: { scale: 0.94, y: 0.01, z: -0.02, wheel: 0.95, eyeOffset: [0, 0, 0.12] },
-    van: { scale: 1, y: 0.15, z: -0.55, wheel: 1.05,
-      seatOffset: [0, 0, -0.15], wheelOffset: [0, 0, -0.10], eyeOffset: [0, 0, -0.10] },
-    ambulance: { scale: 0.95, y: 0.43, z: -0.65, wheel: 1,
-      seatOffset: [0, 0, -0.35], wheelOffset: [0, 0, -0.15], eyeOffset: [0, -0.11, -0.10] }
+    van: { scale: 1, y: 0.15, z: -0.35, wheel: 1.05,
+      seatOffset: [0, 0, -0.15], wheelOffset: [0, 0, -0.10], eyeOffset: [0, 0, 0] },
+    ambulance: { scale: 0.95, y: 0.43, z: -0.45, wheel: 1,
+      seatOffset: [0, 0, -0.35], wheelOffset: [0, 0, -0.15], eyeOffset: [0, -0.11, 0] }
   };
 
   function family(root) {

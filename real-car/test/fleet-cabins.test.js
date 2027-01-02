@@ -163,3 +163,23 @@ test('upper dash, pad and demisters stay behind every real windscreen', () => {
     RC.models.fleetCabins.dispose(root);
   }
 });
+
+test('every dashboard sits behind its windscreen foot at a readable distance', () => {
+  const { RC, THREE } = game();
+  for (const kind of KINDS) {
+    const { root, model } = build(RC, kind);
+    const cabin = RC.models.fleetCabins.fit(root);
+    root.updateMatrixWorld(true);
+    const inverse = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    function bounds(name) {
+      return new THREE.Box3().setFromObject(model.getObjectByName(name)).applyMatrix4(inverse);
+    }
+    const dash = bounds('cockpit-dashboard'), cluster = bounds('cockpit-cluster');
+    const footZ = model.userData.screen.post[0][2], eyeZ = cabin.fitted.anchors.eye.z;
+    assert.ok(dash.max.z >= footZ + 0.05,
+      kind + ' dash is behind the windscreen foot: ' + dash.max.z + ' vs ' + footZ);
+    assert.ok(eyeZ - cluster.max.z >= 0.62,
+      kind + ' instruments are readable, not pressed against the eye: ' + (eyeZ - cluster.max.z));
+    RC.models.fleetCabins.dispose(root);
+  }
+});
