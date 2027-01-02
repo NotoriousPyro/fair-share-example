@@ -49,3 +49,14 @@ test('the distance is saved, is a ceiling in Auto, and builds nothing again by i
   g.q.set({ mode: 'auto' });
   assert.strictEqual(g.q.effective.distance, 'off');
 });
+
+test('Auto does not judge the first frames of a round', () => {
+  const g = load();
+  g.q.init(0);
+  const clock = { now: 0 };
+  g.q.hold(6000);
+  drive(g.q, clock, 50, 5);
+  assert.strictEqual(g.q.effective.particles, 'high', 'nothing shed yet');
+  drive(g.q, clock, 50, 7);
+  assert.strictEqual(g.q.effective.particles, 'off');
+});
