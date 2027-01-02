@@ -8,7 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
-function build() {
+function build(...also) {
   /* canvas 2d calls all no-op through this proxy, so the painted maps cost
      nothing and need no canvas in node */
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
@@ -24,8 +24,11 @@ function build() {
     addEventListener() {}, performance: { now: () => 0 } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'town-garage.js'), 'utf8'), context);
-  return context.RC.models.buildings.townGarage();
+  [...also, 'models/town-garage'].forEach(name =>
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context));
+  const root = context.RC.models.buildings.townGarage();
+  root.RC = context.RC;
+  return root;
 }
 
 test('the bay builds batched: one merged mesh per material, props included', () => {
@@ -59,4 +62,27 @@ test('nothing new stands in the way of a car driving into the open bay', () => {
   const cart = stops.children.find(o => Math.abs(o.position.x + 1.45) < 0.01 &&
     Math.abs(o.position.z - 0.5) < 0.01);
   assert.ok(cart, 'the service cart stops cars and walkers');
+});
+
+test('each wall stops a car where it stands, and only a hole in it opens it', () => {
+  const root = build('models/building-parts', 'models/business-parts', 'vehicle-breach');
+  const RC = root.RC;
+  RC.buildingDamage = { version: () => 0, openings: () => null, breach() {} };
+  root.position.set(-279, 0, -22);
+  root.rotation.y = -Math.PI / 2;
+  root.updateMatrixWorld(true);
+  /* as js/car.js lists them */
+  const walls = root.getObjectByName('garage-walls').children.map(o => {
+    const at = o.getWorldPosition(new THREE.Vector3());
+    return { x: at.x, z: at.z, cos: Math.cos(root.rotation.y), sin: Math.sin(root.rotation.y),
+      hx: o.userData.size.x / 2, hz: o.userData.size.z / 2, obj: o };
+  });
+  assert.strictEqual(walls.filter(o => RC.vehicleBreach.solids(o)).length, 0, 'intact: as they stand');
+  /* the office window, in the front wall */
+  RC.vehicleBreach.open(root, [1, -9, -8, 5, 0, 0, 1, 0, 0, 0]);
+  const changed = walls.filter(o => RC.vehicleBreach.solids(o));
+  assert.strictEqual(changed.length, 1, 'the wall the hole is in, no other');
+  const pieces = RC.vehicleBreach.solids(changed[0]);
+  assert.ok(pieces.length && pieces.every(p => Math.hypot(p.x - changed[0].x, p.z - changed[0].z) < 3),
+    'what is left of it stays where it was');
 });
