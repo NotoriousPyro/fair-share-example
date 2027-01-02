@@ -15,7 +15,7 @@ function game() {
     document: { createElement: () => ({ getContext: () => ctx }) } };
   const context = vm.createContext(Object.assign(window, { window }));
   for (const name of ['vendor/three.min', 'assets/models', 'models/panel-deformation',
-    'models/starter-body', 'models/sedan', 'models/sedan-parts']) {
+    'models/starter-body', 'models/starter-detail', 'models/sedan', 'models/sedan-parts']) {
     vm.runInContext((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }
