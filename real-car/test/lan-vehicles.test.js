@@ -300,3 +300,19 @@ test("a friend's car on the move rides the ground their wheels do", () => {
   g.RC.lanVehicles.update(0.05);
   assert.deepStrictEqual(posed, [[10, g.RC.car.groundHeight]]);
 });
+
+test('the engine iterator offers only driven, living cars and their pure state', () => {
+  const g = game();
+  g.drive(2, 10);
+  g.drive(3, 20, 0);                                  /* parked: engine off */
+  g.RC.lanTuning = { read: car => ({ rpm: 1500 + car.row[2] }) };
+  const seen = [];
+  g.RC.lanVehicles.engines((mesh, state, car) => seen.push({ mesh, state, car }));
+  assert.strictEqual(seen.length, 1);
+  assert.strictEqual(seen[0].state.rpm, 2500);
+  assert.strictEqual(seen[0].car.row[6], 1);
+  seen[0].car.burnt = true;
+  const living = [];
+  g.RC.lanVehicles.engines((mesh, state, car) => living.push(car));
+  assert.strictEqual(living.length, 0, 'a wreck has no engine voice');
+});

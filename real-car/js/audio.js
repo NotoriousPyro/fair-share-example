@@ -344,7 +344,7 @@ RC.audio = (function () {
     var ridden = RC.lanVehicles && RC.lanVehicles.ridden() || null;
     var rode = ridden && RC.lanTuning ? RC.lanTuning.heard(ridden) : null;
     if (ridden !== heardCar) changeCar(ridden);
-    if (ridden && !rode) { stopVoice(); return; }
+    if (ridden && (!rode || !(rode.rpm > 0))) { stopVoice(); return; }
     var v = ensureVoice();
     if (!v) return;
     var ac = voiceCtx, t = ac.currentTime;
@@ -441,7 +441,10 @@ RC.audio = (function () {
       var st = appState();
       if (st === lastAppState) return;
       lastAppState = st;
-      if (st !== 'play') stopPlayerSounds();
+      if (st !== 'play') {
+        stopPlayerSounds();
+        if (RC.passingEngines) RC.passingEngines.stop();
+      }
       if (st === 'pause') stopArrestSounds();
       if (st === 'pause' && voice) {
         lastRpm = 0;
@@ -706,6 +709,7 @@ RC.audio = (function () {
     watchAppState();
     startAmbientWatch();
     startSirenWatch();
+    if (RC.passingEngines) RC.passingEngines.start();
     if (!bound) {
       bound = true;
       /* One-time gesture unlock, owned here instead of synth's
@@ -731,6 +735,7 @@ RC.audio = (function () {
         p.then(function () {
           ensureEngine(s);
           sirenPass();
+          if (RC.passingEngines) RC.passingEngines.update();
           /* An activation that was pended before the context existed
              (the first tap's click sounds after resume). */
           if (pendingClick) {
@@ -829,6 +834,7 @@ RC.audio = (function () {
     if (!s) return;
     watchAppState();
     startAmbientWatch();
+    if (RC.passingEngines) RC.passingEngines.update();
     skidPass();          /* the skid loop rides this per-frame call */
     lastRpm = rpm || 0;
     if (lastRpm > 0) playerSounds(s);
@@ -1031,7 +1037,11 @@ RC.audio = (function () {
 
   function setMuted(m) {
     muted = !!m;
-    if (muted) { stopPlayerSounds(); stopArrestSounds(); }
+    if (muted) {
+      stopPlayerSounds();
+      stopArrestSounds();
+      if (RC.passingEngines) RC.passingEngines.stop();
+    }
     var s = synth();
     if (s) s.setMuted(muted);
   }

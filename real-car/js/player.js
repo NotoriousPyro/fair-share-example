@@ -1621,6 +1621,8 @@ RC.player = (function () {
     /* traffic: carjack — the driver flees on foot, the theft is reported,
        and the taken car keeps its own mesh and colour */
     var v = c.vehicle;
+    /* The LAN row reads the mesh, so a former traffic car keeps its net ID. */
+    if (v.mesh && v.net) v.mesh.userData.net = v.net;
     var fx = v.fx || 0, fz = v.fz || 0;
     var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
     /* a block car stands across the road */
