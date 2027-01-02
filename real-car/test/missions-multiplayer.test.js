@@ -61,15 +61,25 @@ test('leaving the shared game brings the solo text back', () => {
   assert.notStrictEqual(m.getObjective(), '', 'the solo objective returns on leaving');
 });
 
-test('free roam: no automatic target, dot, arrow or route, even with a job waiting', () => {
+test('free roam: an offer waiting points nowhere, and no giver is nearest', () => {
   const ctx = load(null);   /* intro seen: free roam */
   const m = ctx.RC.missions;
-  /* a job offers a target and a pickup: neither may point anywhere */
-  ctx.RC.jobs.target = () => ({ x: 5, z: 5 });
+  /* an unaccepted offer waits at a pickup: it must not point anywhere */
   ctx.RC.jobs.pickup = () => ({ x: 6, z: 6, name: 'Fare' });
   assert.strictEqual(m.getMarker(), null, 'no minimap dot and no nearest-giver fallback');
   assert.strictEqual(m.isActive(), false, 'no HUD arrow');
   assert.strictEqual(m.objectiveTarget(), null, 'no automatic satnav route');
+});
+
+test('an accepted job is guided: dot, arrow and route follow its target', () => {
+  const ctx = load(null);
+  const m = ctx.RC.missions;
+  ctx.RC.jobs.target = () => ({ x: 5, z: 5, name: 'Patient' });
+  const marker = m.getMarker();
+  assert.ok(marker && marker.x === 5 && marker.z === 5, 'the dot follows the accepted job');
+  assert.strictEqual(m.isActive(), true, 'the HUD arrow shows');
+  const target = m.objectiveTarget();
+  assert.ok(target && target.x === 5 && target.z === 5, 'the satnav route follows it');
 });
 
 test('the intro story still guides to the hospital', () => {
@@ -82,8 +92,9 @@ test('the intro story still guides to the hospital', () => {
   assert.ok(target && target.key === 'hospital' && target.name === 'Hospital',
     'the satnav route leads to the hospital');
 });
-test('joining takes a job line and its button off the screen', () => {
+test('joining takes a job line, its button and its marker off the screen', () => {
   const els = [];
+  const marker = { visible: false, position: { set() {} } };
   const ctx = {
     window: null, addEventListener() {},
     document: { body: { classList: { contains: () => false }, appendChild: (e) => els.push(e) },
@@ -91,7 +102,7 @@ test('joining takes a job line and its button off the screen', () => {
     RC: {
       lan: { role: null }, app: { getState: () => 'play' }, arrest: { active: false },
       core: { input: { keys: {} }, scene: { add() {} } },
-      missions: { busy: () => false, active: () => false },
+      missions: { busy: () => false, active: () => false, makeMarker: () => marker },
       player: { down: false, state: { mode: 'driving', pos: { x: 0, z: 0 } }, touch: () => false },
       car: { state: { pos: { x: 0, z: 0 } } }, police: { state: { wanted: 0 } },
       data: { pois: { shop: { x: 100, z: 100 } } }
@@ -106,13 +117,16 @@ test('joining takes a job line and its button off the screen', () => {
   jobs.start(kind, { objective: () => 'Fare', target: () => ({ x: 5, z: 5 }) });
   jobs.update(0.1);
   assert.strictEqual(els[0].style.display, '');
+  assert.strictEqual(marker.visible, true);
   ctx.RC.lan.role = 'guest';
   jobs.update(0.1);
   assert.strictEqual(els[0].style.display, 'none');
   assert.strictEqual(jobs.prompt(), null, 'no phone button');
+  assert.strictEqual(marker.visible, false);
   ctx.RC.lan.role = null;
   jobs.update(0.1);
   assert.strictEqual(els[0].style.display, '', 'the job is back after leaving');
+  assert.strictEqual(marker.visible, true);
 });
 
 test('joining closes an open offer and parks the escort ambulance', () => {
@@ -132,6 +146,7 @@ test('joining closes an open offer and parks the escort ambulance', () => {
       save: { load: () => ({ introSeen: true, questsCompleted: [] }) },
       player: { state: { mode: 'driving', pos: car.pos } },
       car: { state: car, addDynamicStatic: (m) => solid.add(m), removeDynamicStatic: (m) => solid.delete(m) },
+      core: { input: { keys: {} } },
       world: { graph: { edges: [], nodes: new Proxy({}, { get: (o, id) => ({ x: String(id).length * 40, z: 5 }) }) } }
     }
   };
@@ -151,7 +166,11 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   Object.assign(car.pos, ctx.RC.data.pois.hospital);
   m.startRound();
   m.update(0.1, car);
-  assert.strictEqual(m.busy(), true, 'an offer card is open');
+  assert.strictEqual(m.busy(), false, 'stopping at a giver opens no card');
+  ctx.RC.core.input.keys.KeyE = true;
+  m.update(0.1, car);
+  ctx.RC.core.input.keys.KeyE = false;
+  assert.strictEqual(m.busy(), true, 'the interact key opens the card');
   ctx.RC.lan.role = 'guest';
   m.update(0.1, car);
   assert.strictEqual(m.busy(), false, 'the offer is closed in the shared game');
@@ -160,6 +179,10 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   m.update(0.1, car);
   Object.assign(car.pos, ctx.RC.data.pois.hospital);
   m.update(0.1, car);
+  assert.strictEqual(m.busy(), false, 'driving back opens nothing by itself');
+  ctx.RC.core.input.keys.KeyE = true;
+  m.update(0.1, car);
+  ctx.RC.core.input.keys.KeyE = false;
   byId['quest-start'].on.click();
   const amb = added.find((o) => o.name === 'quest-ambulance');
   assert.ok(amb.visible && solid.has(amb), 'the escort is on the road');
@@ -184,7 +207,8 @@ test('a dedicated city holds the job: the browser says what happens and is paid 
         claim: word => claims.push(Array.from(word)) },
       missionRules: { AWAY: 90, WAITS: 25 }, save: { addWallet: n => paid.push(n) },
       core: { input: { keys: {} }, scene: { add() {} } },
-      missions: { busy: () => false, active: () => false },
+      missions: { busy: () => false, active: () => false,
+        makeMarker: () => ({ position: { set() {} } }) },
       player: { down: false, state: { mode: 'foot', pos: { x: 0, z: 0 } }, touch: () => false },
       car: { state: { pos: { x: 0, z: 0 } } }, police: { state: { wanted: 0 } },
       data: { pois: { shop: { x: 100, z: 100 } } }

@@ -17,21 +17,19 @@
  *       press(),            the interact key, while a prompt with a button shows
  *       end(why) }          the job is over: 'mission', 'arrest' or 'reset'
  *   start(kind, job)   a job begins: { objective(), target() } give the
- *                  mission text and { x, z } where it happens, for the
- *                  notices to order by distance; either may answer null
+ *                  mission text and { x, z } for the arrow, the map and the
+ *                  green marker; either may answer null
  *   finish(kind)   it is over, however it ended
  *   active         the kind whose job is on, or null
  *   prompt()       the prompt that shows, for the HUD's action button
- *   objective()    text for the missions module's objective line, when no
- *                  story mission has something to show
- *   target(), pickup()   where a job happens or waits, for the notices
+ *   objective(), target()   for the missions module, which shows them when
+ *                  no story mission has something to show
  *   say(text)      a line in the middle of the screen for a few seconds
  *   update(dt), end(why)    for the shell
  * }
  *
  * One job at a time, and a story mission always goes first: starting one
- * ends the job. Jobs show no marker, arrow or route of their own: what
- * they want said is words, on the prompt line and the objective line.
+ * ends the job.
  *
  * In a dedicated city the job is the city's (js/lan/mission-state.js): it
  * hears what happens, and only it pays. */
@@ -44,6 +42,7 @@ RC.jobs = (function () {
 
   var kinds = [], job = null, shown = null;
   var line = null, said = '', saidFor = 0;
+  var marker = null;
   var held = false, pressed = false;
   var apart = 0, mine = false;   /* s the city and he have differed; its job */
   var api = { active: null };
@@ -141,6 +140,18 @@ RC.jobs = (function () {
     line.style.display = text ? '' : 'none';
   }
 
+  function showMarker() {
+    var at = api.target();
+    if (!at && !marker) return;
+    if (!marker) {
+      marker = RC.missions.makeMarker(0x7ddf7d);
+      marker.name = 'job-marker';
+      RC.core.scene.add(marker);
+    }
+    marker.visible = !!at;
+    if (at) marker.position.set(at.x, 0, at.z);
+  }
+
   api.add = function (kind) { kinds.push(kind); };
   api.start = function (kind, what) { api.active = kind; job = what; apart = 0; };
   api.finish = function (kind) {
@@ -176,14 +187,16 @@ RC.jobs = (function () {
     kinds.forEach(function (k) { k.end(why); });
     api.active = job = shown = null;
     if (why === 'reset') { saidFor = apart = 0; mine = false; }
+    showMarker();
     showLine();
   };
 
   api.update = function (dt) {
     if (frozen()) {
-      /* solo jobs freeze in a shared game, with no line or button */
+      /* solo jobs freeze in a shared game, with no line, button or marker */
       shown = null;
       if (line) line.style.display = 'none';
+      if (marker) marker.visible = false;
       return;
     }
     var down = !!RC.core.input.keys[interactCode()];
@@ -200,6 +213,7 @@ RC.jobs = (function () {
     agree(dt);
     kinds.forEach(function (k) { k.update(dt, free && !api.active && !cityJob()); });
     shown = currentPrompt();
+    showMarker();
     showLine();
   };
 

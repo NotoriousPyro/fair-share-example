@@ -276,7 +276,7 @@ function browser(c, a, errand) {
     lan: { role: 'guest' }, app: { getState: () => 'play' }, arrest: { active: false },
     lanMissions: { shared: () => true, state: () => a.now(), claim: word => a.say(...Array.from(word)) },
     missionRules: R, save: { addWallet() {} }, core: { input: { keys: {} }, scene: { add() {} } },
-    missions: { busy: () => false, active: () => false },
+    missions: { busy: () => false, active: () => false, makeMarker: () => ({ position: { set() {} } }) },
     player: { down: false, state: { mode: 'driving' }, touch: () => false },
     car: { state: { pos: { x: 0, z: 0 } } }, police: { state: { wanted: 0 } }
   } };

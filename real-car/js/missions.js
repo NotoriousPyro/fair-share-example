@@ -28,13 +28,13 @@
  * for cards 1-4 is js/intro.js.
  *
  * Quest cards: Next job switches between offers at the same stop.
- * Stopping below 5 km/h with the car center inside a giver radius
- * opens its card (title, giver, objective); Start begins the quest,
- * Not now closes the card and keeps it closed until the car has left
- * the marker. One quest active at a time, replayable, no fail state.
- * Quests give their directions in words, on the card and the
- * objective line: no marker, arrow or route points at them. Passing
- * shows RC.app.showPassed with the
+ * The interact key inside a giver radius, stopped below 5 km/h,
+ * opens its card (title, giver, objective); stopping alone opens
+ * nothing, and a job prompt owns the key. Start begins the quest and
+ * shows the destination marker, Not now closes the card and keeps it
+ * closed until the car has left the marker. One quest active at a
+ * time, replayable, no fail state. Passing shows RC.app.showPassed
+ * with the
  * success text and saves completion (RC.save.markQuestCompleted);
  * Continue returns to free roam. restartActive() re-arms the active
  * quest for the pause menu Restart wiring. Card keys are ignored while
@@ -48,12 +48,15 @@
  * reach: the player and the ambulance both inside the clinic radius,
  * at any speed.
  *
- * Markers: a ground ring plus a tall light column at the hospital
- * during the intro run, amber, readable from a block away. The
- * minimap dot and the HUD arrow (RC.hud.setTarget) point at the
- * hospital during the intro run only; free roam and quests show no
- * automatic target, and the satnav mission route (js/mission-guide.js)
- * leads to the hospital during the intro run only.
+ * Markers: a ground ring plus a tall light column at the POI, amber
+ * for the intro target, green for an accepted quest's destination,
+ * readable from a block away. The minimap dot and the HUD arrow
+ * (RC.hud.setTarget) point at the current target: the hospital during
+ * the intro run, an accepted quest's destination or an accepted
+ * job's target — and during the escort, the ambulance itself until it
+ * reaches the clinic, where the marker sits while it drives. Unaccepted
+ * work points nowhere: no nearest giver, no browsed card, no offer
+ * waiting to be taken.
  * The racing finish gate of the old skeleton is gone: no laps, no
  * rounds counter, no RC.app.onRoundComplete call.
  *
@@ -65,13 +68,18 @@ window.RC = window.RC || {};
 RC.missions = (function () {
   'use strict';
 
-  var STOP_KMH = 5;        /* quest markers trigger on stop */
+  var STOP_KMH = 5;        /* a giver card wants him stopped */
   var MARKER_Y = 0.06;    /* above road paint (0.03) and ribbons (0.02) */
   var COLOR_GIVER = 0xffb84d;
+  var COLOR_DEST = 0x7ddf7d;
+
+  var PLACE_NAMES = { hospital: 'Hospital', clinic: 'Clinic', blueHouse: 'Blue house',
+    airport: 'Airport', station: 'Station', shop: 'Corner shop' };
 
   var scene = null;
   var wasHeld = false;
   var markers = {};        /* poiId -> THREE.Group, built lazily */
+  var escortMarker = null; /* moving marker that rides the ambulance */
   var cardEl = null;       /* quest card overlay */
   var cardTitle = null;
   var cardGiver = null;
@@ -87,8 +95,10 @@ RC.missions = (function () {
   var wasSolo = true;      /* alone at the last update, for marker refreshes */
   var ambulance = null;    /* { mesh, pts, idx, x, z, heading, arrived } */
   var ambFlashT = 0;       /* lightbar flash clock for the escort */
+  var escortArrived = false; /* ambulance reached the clinic endpoint */
   var dismissedPoi = null; /* re-arm after leaving the marker */
   var lastArrowKey = null; /* last HUD arrow target, to avoid reset spam */
+  var interactHeld = false, interactPressed = false; /* the interact key edge */
 
   function data() {
     return (RC.data && RC.data.missions) || null;
@@ -160,7 +170,27 @@ RC.missions = (function () {
     return Math.abs(carState.speed || 0) * 3.6;
   }
 
+  function interactCode() {
+    var keys = RC.data && RC.data.inputMap && RC.data.inputMap.keys;
+    return (keys && keys.interact && keys.interact[0]) || 'KeyE';
+  }
+
+  /* the interact key pressed since the last frame */
+  function interactEdge() {
+    var keys = RC.core && RC.core.input && RC.core.input.keys;
+    var down = !!(keys && keys[interactCode()]);
+    var edge = interactPressed || (down && !interactHeld);
+    interactHeld = down;
+    interactPressed = false;
+    return edge;
+  }
+
   /* ---------- markers ---------- */
+
+  function markerColor(poiId) {
+    return (poiId === 'blueHouse' || poiId === 'airport' || poiId === 'clinic') ?
+      COLOR_DEST : COLOR_GIVER;
+  }
 
   /* Ring plus light column in the given color. The column is tall and
      wide enough to read from a block away (about 100 m), where the old
@@ -191,17 +221,44 @@ RC.missions = (function () {
   function buildMarker(poiId) {
     var p = pois() && pois()[poiId];
     if (!p || !scene) return null;
-    var g = makeMarkerGroup(COLOR_GIVER);
+    var g = makeMarkerGroup(markerColor(poiId));
     g.position.set(p.x, 0, p.z);
     g.visible = false;
     scene.add(g);
     return g;
   }
 
+  /* The escort target marker rides the ambulance while it drives, so
+     the player always has something to steer by. */
+  function buildEscortMarker() {
+    if (escortMarker || !scene) return;
+    escortMarker = makeMarkerGroup(COLOR_DEST);
+    escortMarker.name = 'escort-marker';
+    escortMarker.visible = false;
+    scene.add(escortMarker);
+  }
+
+  function syncEscortMarker() {
+    var on = !!(solo() && activeQuest && activeQuest.id === 'ambulanceEscort' &&
+      ambulance && !ambulance.arrived && appState() === 'play');
+    if (on) {
+      buildEscortMarker();
+      if (escortMarker) {
+        escortMarker.position.set(ambulance.x, 0, ambulance.z);
+        escortMarker.visible = true;
+      }
+    } else if (escortMarker) {
+      escortMarker.visible = false;
+    }
+  }
+
   function showMarker(poiId) {
     if (!markers[poiId]) markers[poiId] = buildMarker(poiId);
     var marker = markers[poiId];
-    if (marker) marker.visible = true;
+    if (!marker) return;
+    var color = activeQuest ? COLOR_DEST : markerColor(poiId);
+    marker.children.forEach(function (part) { part.material.color.setHex(color); });
+    marker.visible = true;
   }
 
   function hideAllMarkers() {
@@ -210,9 +267,9 @@ RC.missions = (function () {
     }
   }
 
-  /* Which static markers show right now, as poi ids: only the intro
-     hospital run has one. Free roam and quests show none; their
-     directions are words on the card and the objective line. */
+  /* Which static markers show right now, as poi ids. During the escort
+     follow phase the moving marker rides the ambulance instead, so no
+     static column shows until it reaches the clinic. */
   function visiblePois() {
     if (!solo()) return [];
     var st = appState();
@@ -220,6 +277,14 @@ RC.missions = (function () {
     if (storyDue()) {
       return st === 'play' ? ['hospital'] : [];
     }
+    if (activeQuest) {
+      if (activeQuest.id === 'ambulanceEscort' && ambulance &&
+          !ambulance.arrived) {
+        return [];
+      }
+      return [currentStep().poi];
+    }
+    /* a browsed card and free roam are not acceptance: no marker */
     return [];
   }
 
@@ -227,6 +292,7 @@ RC.missions = (function () {
     hideAllMarkers();
     var list = visiblePois();
     for (var i = 0; i < list.length; i++) showMarker(list[i]);
+    syncEscortMarker();
     syncHudArrow();
   }
 
@@ -242,8 +308,8 @@ RC.missions = (function () {
     return RC.jobs ? RC.jobs.objective() : '';
   }
 
-  /* The one target everything points at: the minimap dot and the HUD
-     arrow. Only the intro hospital run has one. */
+  /* The one target everything points at: the minimap dot, the HUD
+     arrow and, during the escort, the moving marker. */
   function currentTarget() {
     if (!solo()) return null;
     var p = pois();
@@ -252,6 +318,18 @@ RC.missions = (function () {
     if (storyDue()) {
       return st === 'play' ? { x: p.hospital.x, z: p.hospital.z } : null;
     }
+    if (activeQuest) {
+      if (activeQuest.id === 'ambulanceEscort' && ambulance &&
+          !ambulance.arrived) {
+        return { x: ambulance.x, z: ambulance.z };
+      }
+      var d = p[currentStep().poi];
+      return d ? { x: d.x, z: d.z } : null;
+    }
+    /* an accepted job points at its own target; a browsed card, an
+       offer and free roam point nowhere */
+    var job = RC.jobs && RC.jobs.target();
+    if (job) return { x: job.x, z: job.z };
     return null;
   }
 
@@ -259,10 +337,9 @@ RC.missions = (function () {
     return currentTarget();
   }
 
-  /* Where the intro story wants him, for the satnav to lead there
-     (js/mission-guide.js): { key, x, z, name, radius }, or null while
-     he is free to choose. Quests and jobs never feed this: their
-     directions are words, not an automatic route. */
+  /* Where a running mission or job wants him, for the satnav to lead there
+     (js/mission-guide.js): { key, x, z, name, radius }, or null while he is
+     free to choose. */
   function objectiveTarget() {
     if (!solo()) return null;
     var p = pois();
@@ -272,7 +349,18 @@ RC.missions = (function () {
       return q ? { key: id, x: q.x, z: q.z, name: name, radius: q.radius } : null;
     }
     if (storyDue()) return appState() === 'intro' ? null : at('hospital', 'Hospital');
-    return null;
+    if (activeQuest) {
+      if (activeQuest.id === 'ambulanceEscort' && ambulance && !ambulance.arrived) {
+        return { key: 'escort', x: ambulance.x, z: ambulance.z, name: 'Ambulance', radius: 12 };
+      }
+      var id = currentStep().poi;
+      return at(id, PLACE_NAMES[id] || activeQuest.title);
+    }
+    /* an accepted job leads; an offer waiting to be taken (pickup)
+       never feeds the route */
+    var job = RC.jobs && RC.jobs.target();
+    return job ? { key: job.x + ',' + job.z, x: job.x, z: job.z, name: job.name || 'Objective',
+      radius: 6 } : null;
   }
 
   function isActive() {
@@ -580,6 +668,7 @@ RC.missions = (function () {
 
   function spawnAmbulance() {
     despawnAmbulance();
+    escortArrived = false;
     var pts = escortWaypoints();
     if (!pts || !scene || !RC.models || !RC.models.vehicles ||
         typeof RC.models.vehicles.ambulance !== 'function') return;
@@ -759,6 +848,12 @@ RC.missions = (function () {
   function init(sc) {
     scene = sc || null;
     buildCard();
+    window.addEventListener('keydown', function (e) {
+      /* a tap between two frames counts; a key held in a menu does not */
+      if (e.repeat || e.code !== interactCode()) return;
+      if (appState() === 'play') interactPressed = true;
+      else interactHeld = true;
+    });
   }
 
   function startRound() {
@@ -766,6 +861,7 @@ RC.missions = (function () {
     cardQuest = null;
     cleanupCard5();
     lastState = null;
+    escortArrived = false;
     dismissedPoi = null;
     despawnAmbulance();
     closeCard();
@@ -777,10 +873,12 @@ RC.missions = (function () {
     cardQuest = null;
     cleanupCard5();
     lastState = null;
+    escortArrived = false;
     dismissedPoi = null;
     despawnAmbulance();
     closeCard();
     hideAllMarkers();
+    syncEscortMarker();
     syncHudArrow();
   }
 
@@ -788,6 +886,7 @@ RC.missions = (function () {
     if (!scene || !carState) return;
     var st = appState();
     if (st !== 'play') return;
+    var interact = interactEdge();
     var isSolo = solo();
     if (isSolo !== wasSolo) {
       /* joining or leaving a shared game: the markers and the arrow change */
@@ -847,6 +946,13 @@ RC.missions = (function () {
       if (activeQuest.id === 'ambulanceEscort') {
         if (held()) followAmbulance(dt, RC.lanMissions.state().quest[2]);
         else updateAmbulance(dt, car);
+        syncEscortMarker();
+        if (ambulance && ambulance.arrived !== escortArrived) {
+          /* it reached the clinic endpoint: swap the moving marker
+             for the static clinic column and retarget map and arrow */
+          escortArrived = ambulance.arrived;
+          refreshMarkers();
+        }
       }
       var who = { pos: pos, foot: foot, kmh: speed };
       if (!RC.missionRules.reached(p, activeQuest, pickedUp, who, ambulance)) return;
@@ -858,13 +964,17 @@ RC.missions = (function () {
       return;
     }
 
-    /* givers: stop inside one to open its card; a card closed with
-       Not now stays closed until the car leaves that marker */
+    /* givers: the interact key inside one opens its card; stopping
+       alone opens nothing, and a job prompt owns the key. A card
+       closed with Not now stays closed until the car leaves that
+       marker. */
+    var jobPrompt = RC.jobs && typeof RC.jobs.prompt === 'function' ? RC.jobs.prompt() : null;
     var list = quests();
     for (var i = 0; i < list.length; i++) {
       var q = list[i];
       if (q.giver === dismissedPoi || !inside(pos, p[q.giver])) continue;
-      if (available(q) && (foot || speed < STOP_KMH)) {
+      if (available(q) && (foot || speed < STOP_KMH) && interact &&
+          !(jobPrompt && jobPrompt.button)) {
         openCard(q);
         return;
       }
@@ -886,6 +996,7 @@ RC.missions = (function () {
     active: function () { return !!activeQuest; },
     busy: function () { return !!(activeQuest || cardQuest || card5) || storyDue(); },
     paid: paid,
+    makeMarker: makeMarkerGroup,
     restartActive: restartActive
   };
 })();
