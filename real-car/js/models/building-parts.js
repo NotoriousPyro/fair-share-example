@@ -8,6 +8,8 @@
  * (windows and doors default to the walls') next to the userData.plan it
  * already has (outline, windows [x, z, w, h, sill], front door, further doors
  * [x, z, w, h, material?], openings [x, z, w, h] bays that stay open).
+ * userData.partsPlan, where set, is read in plan's stead: a business's
+ * premises (js/shop-access.js) replace plan with one for its rooms.
  * Materials: timber, shopfront, masonry, steel. userData.wallHeight is floor
  * to ceiling. A collision child tied to its shell with userData.shell is
  * registered, hit and mended as the shell itself.
@@ -144,7 +146,7 @@ RC.buildingParts = (function () {
     shell = rootOf(shell);
     var known = made.get(shell);
     if (known) return known;
-    var data = shell.userData, how = data.construction, plan = data.plan;
+    var data = shell.userData, how = data.construction, plan = data.partsPlan || data.plan;
     if (!how || !plan) return null;
     var floor = data.floorY || plan.floorY || 0, door = data.doorSize || DOOR;
     var openings = (plan.windows || []).map(function (w) {

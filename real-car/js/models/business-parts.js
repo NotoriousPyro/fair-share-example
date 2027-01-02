@@ -103,6 +103,8 @@ RC.businessParts = (function () {
     if (spec) {
       if (!root.userData.construction) root.userData.construction = spec.construction;
       if (!root.userData.plan) root.userData.plan = spec.plan;
+      /* the premises put their own plan on the shell when it is set down */
+      root.userData.partsPlan = spec.plan;
       if (spec.wallHeight && !root.userData.wallHeight) root.userData.wallHeight = spec.wallHeight;
       if (spec.doorSize && !root.userData.doorSize) root.userData.doorSize = spec.doorSize;
     } else if (name === 'frontage') {

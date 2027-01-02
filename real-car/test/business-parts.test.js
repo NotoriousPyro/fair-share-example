@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const path = require('node:path');
 
 function loaded() {
   const RC = {}, window = { RC };
@@ -132,4 +133,24 @@ test('attaching twice changes nothing: no duplicate shells or parts', () => {
   RC.businessParts.attach(root, 'bank');
   assert.equal(root.userData.plan, plan);
   assert.equal(RC.buildingParts.register(root), RC.buildingParts.register(root));
+});
+
+test('a plan on the bank does not let him walk through its walls', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../js/player.js'), 'utf8');
+  const wallsNear = source.match(/function wallsNear\(x, z\) \{[\s\S]*?\n  \}\n/)[0];
+  const at = name => ({ mesh: { name, position: { x: 0, z: 0 }, userData: { plan: {} } }, reach: 20 });
+  const bank = at('bank'), shop = at('shop');
+  bank.mesh.userData.blocks = [];
+  const near = vm.runInNewContext('(' + wallsNear + ')(0, 0)', {
+    RC: {}, WALLED: {}, scene: null, buildings: [bank, shop], ruins: () => [],
+    boxWalls: () => [{ ax: 0, az: 0, bx: 1, bz: 0, of: 'walls' }], cutWalls: () => []
+  });
+  assert.equal(near.length, 1, 'the bank stops him; the shop is RC.homes\' to stop him at');
+});
+
+test('the premises plan put on later does not wall up the workshop bays', () => {
+  const RC = loaded(), root = shell(RC, 'town-garage');
+  root.userData.plan = { outline: root.userData.plan.outline, windows: [], front: { x: -6.38, z: 4.96 } };
+  const face = frontFace(RC.buildingParts.register(root));
+  assert.equal(kindAt(face, -2.9).length, 0, 'the drive-in bay stays open');
 });
