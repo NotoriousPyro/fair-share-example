@@ -21,7 +21,7 @@ function rig() {
   ['js/data/transmissions.js', 'js/tuning-chassis.js', 'js/tuning-parts.js',
     'js/models/workshop-engine.js', 'js/models/workshop-running-gear.js',
     'js/models/workshop-gearbox-details.js', 'js/models/workshop-differential.js',
-    'js/models/workshop-drivetrain.js'].forEach(f => {
+    'js/vehicle-handling.js', 'js/models/workshop-drivetrain.js'].forEach(f => {
     loadScript.run(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), context,
       { filename: f });
   });

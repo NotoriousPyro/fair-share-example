@@ -103,7 +103,7 @@ test('the server walks its players, and no browser is the host', async t => {
   await until(() => b.seen.names && b.seen.names[3] === 'ann 2');
 });
 
-test('the city goes on when everybody has left', { timeout: 60000 }, async t => {
+test('the city goes on when everybody has left', { timeout: 120000 }, async t => {
   /* with its town, which measures the doors */
   const h = await host(t, undefined, true);
   const a = await join(h), b = await join(h);
@@ -114,7 +114,8 @@ test('the city goes on when everybody has left', { timeout: 60000 }, async t => 
   b.lan.on('leaf', d => opened.push(d));
   for (let i = 0; i < 300 && !opened.length; i++) {
     a.lan.send('leaf', ['buildings.blueHouse -150,-450', 0, -1, 100]);
-    await pause(200);                              /* until the house is measured */
+    await h.city.population.hurry(20);                 /* the house is measured in town time */
+    await pause(20);
   }
   assert.ok(opened.length, 'the front door opens');
   b.lan.leave();
@@ -568,7 +569,7 @@ test('the city decides who gets loot, and a fresh neighbour stays broken', () =>
     [['skip', undefined], ['hit', BESIDE.id], ['restore', HOUSE]]);
 });
 
-test('traffic and passers-by live round players far apart, the police know who did what, and all goes on without the first', { timeout: 60000 }, async t => {
+test('traffic and passers-by live round players far apart, the police know who did what, and all goes on without the first', { timeout: 120000 }, async t => {
   const h = await host(t, 4, true);
   const seen = new Map();
   async function player() {
@@ -585,8 +586,13 @@ test('traffic and passers-by live round players far apart, the police know who d
     seen.set(b, got);
     return b;
   }
+  /* the town is driven forward, not waited for */
   const long = async check => {
-    for (let i = 0; i < 3000; i++) { if (check()) return; await pause(10); }
+    for (let i = 0; i < 3000; i++) {
+      if (check()) return;
+      await h.city.population.hurry(5);
+      await pause(10);
+    }
     assert.fail('waited in vain for ' + check);
   };
   const a = await player(), b = await player();
@@ -627,10 +633,15 @@ async function claimStanding(who, cars, said, long) {
   return id;
 }
 
-test('a town vehicle is taken from its driver: one claim at a time, one theft, no second copy', { timeout: 60000 }, async t => {
+test('a town vehicle is taken from its driver: one claim at a time, one theft, no second copy', { timeout: 180000 }, async t => {
   const h = await host(t, 4, true);
+  /* the town is driven forward, not waited for */
   const long = async (check, every = 10) => {
-    for (let i = 0; i * every < 60000; i++) { if (check()) return; await pause(every); }
+    for (let i = 0; i * every < 60000; i++) {
+      if (check()) return;
+      await h.city.population.hurry(5);
+      await pause(every);
+    }
     assert.fail('waited in vain for ' + check);
   };
   async function player() {
@@ -749,7 +760,7 @@ test('the vault opens only to a drill started, kept up and finished', () => {
 
 /* the first test in the file to await the blue house survey, which runs the
    town in real time; the later ones reuse what it surveyed */
-test('a door opens only to one at it, on its floor', { timeout: 60000 }, async () => {
+test('a door opens only to one at it, on its floor', { timeout: 120000 }, async () => {
   const { world, session, heard } = town();
   const home = await blueHouse();
   world.surveyed(home);

@@ -705,11 +705,11 @@ RC.garage = (function () {
     el.repair.addEventListener('click', doRepair);
     el.services.appendChild(el.repair);
 
-    el.engine = makeButton('garage-engine', 'Engine', false, 'engine');
+    el.engine = makeButton('garage-engine', 'Engine', true, 'engine');
     el.engine.addEventListener('click', function () { doUpgrade('engine'); });
     el.services.appendChild(el.engine);
 
-    el.handling = makeButton('garage-handling', 'Handling', false, 'chassis');
+    el.handling = makeButton('garage-handling', 'Handling', true, 'chassis');
     el.handling.addEventListener('click', function () { doUpgrade('handling'); });
     el.services.appendChild(el.handling);
 

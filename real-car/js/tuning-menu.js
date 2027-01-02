@@ -104,11 +104,12 @@ RC.tuningMenu = (function () {
     }
     var top = Math.min(v, cap);
     return {
-      box: box, radius: radius, mass: weight.kg, frontKg: weight.frontKg, rearKg: weight.rearKg,
+      box: box, radius: radius, mass: weight.kg,
+      diff: RC.differential ? RC.differential.of(parts, settings) : null, frontKg: weight.frontKg, rearKg: weight.rearKg,
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
       grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / (chassis.turnIn * weight.turnIn),
-      front: chassis.front, rear: chassis.rear, roll: chassis.roll,
+      front: chassis.front, rear: chassis.rear, roll: chassis.roll, setup: chassis.setup,
       brake: perf.brake, fade: chassis.fade, bias: m.kind.bias + chassis.biasShift
     };
   }
@@ -230,7 +231,9 @@ RC.tuningMenu = (function () {
       act.disabled = off;
     }
     if (system === 'Chassis') split(setup(car) && 'ws-split');
-    else if (system === 'Transmission') {
+    else if (system === 'Transmission' && picked.slot === 'differential') {
+      split(setup(car) && 'ws-split');
+    } else if (system === 'Transmission') {
       /* with another box picked, its comparison matters more than this one's gears */
       var own = picked.id === (parts.transmission || null);
       var geared = RC.workshopTransmission.render(el.detail, car, parts.transmission,
@@ -248,11 +251,15 @@ RC.tuningMenu = (function () {
   }
 
   function setup(car) {
-    var list = RC.tuningParts.settings(car.id);
-    var open = list.filter(function (s) { return s.unlocked; });
+    var slots = RC.tuningParts.CATEGORIES.filter(function (c) { return c.system === system; })
+      .map(function (c) { return c.id; });
+    var open = RC.tuningParts.settings(car.id).filter(function (s) {
+      return s.unlocked && slots.indexOf(s.needs) >= 0;
+    });
     add(el.detail, 'b', 'ws-sub', 'Set-up');
     if (!open.length) {
-      add(el.detail, 'div', 'ws-caption',
+      add(el.detail, 'div', 'ws-caption', system === 'Transmission' ?
+        'Fit the competition plate differential to set its preload and locking' :
         'Fit a suspension kit to adjust ride height, springs and bars, or a race brake kit to adjust brake balance');
       return false;
     }
