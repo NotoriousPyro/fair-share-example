@@ -3,7 +3,7 @@
  * tanks of the map, and the car or tank each friend last left. It counts
  * everybody, and tells them what is gone so that all see the same. A guest
  * still times what only they can see, such as a car left before their last.
- * (A dedicated city shares no vehicles: everybody is on their own there.)
+ * A dedicated city is its own host (lan-host/dedicated/vehicles.js).
  *
  * What is gone is named by whose it was and where it stood, so that word of
  * an old one never takes a newer one.
@@ -18,7 +18,7 @@ RC.lanRespawn = (function () {
   var CAR = 0, TANK = 1;
   var AHEAD = 0.5;              /* the cosine of a friend's view */
 
-  function lan() { return RC.lan && RC.lan.id && !RC.lan.dedicated ? RC.lan : null; }
+  function lan() { return RC.lan && RC.lan.id ? RC.lan : null; }
   function host() { return !!lan() && lan().role === 'host'; }
 
   /* is it for this machine to leave that mesh alone? the host times it */
@@ -83,7 +83,7 @@ RC.lanRespawn = (function () {
     var net = RC.lan;
     net.define('gone', { valid: function (d) {
       return Array.isArray(d) && d.length === 4 && d.every(Number.isInteger) &&
-        (d[0] === CAR || d[0] === TANK) && d[1] >= 1 && d[1] <= 4 &&
+        (d[0] === CAR || d[0] === TANK) && d[1] >= 1 && (net.dedicated ? d[1] <= 1e9 : d[1] <= 4) &&
         Math.abs(d[2]) <= 200000 && Math.abs(d[3]) <= 200000 ? d : null;
     } });
     net.on('gone', function (d, from) { if (lan() && !host() && from === 1) gone(d); });

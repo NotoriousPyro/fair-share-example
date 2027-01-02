@@ -577,3 +577,30 @@ test('an alarm heard of while it rings is heard ringing', () => {
   window.RC.burglary.update(1);
   assert.deepStrictEqual(calls, [5]);
 });
+
+test('a barn door one opens is open for the others, and for who comes later', async t => {
+  const h = await host(t);
+  async function friend() {
+    const b = browser(h.port), doors = [];
+    b.lan.define('farmdoor', { valid: d => d });
+    b.lan.on('farmdoor', d => doors.push(Array.from(d)));
+    b.lan.define('again', { valid: d => d });
+    b.lan.enter(h.url);
+    await until(() => b.lan.id && b.seen.here);
+    return { lan: b.lan, doors };
+  }
+  const a = await friend(), b = await friend();
+  a.lan.send('farmdoor', [2, 1, 1]);
+  await until(() => b.doors.length === 1);
+  const c = await friend();
+  await until(() => c.doors.length === 1);
+  assert.deepStrictEqual([b.doors[0], c.doors[0]], [[2, 1, 1], [2, 1, 1]]);
+  c.lan.send('again', 1);
+  await until(() => c.doors.length === 2);
+
+  a.lan.send('farmdoor', [2, 1, 0]);
+  await until(() => b.doors.length === 2);
+  const d = await friend();
+  await pause(100);
+  assert.deepStrictEqual(d.doors, []);
+});
