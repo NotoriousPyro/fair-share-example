@@ -438,6 +438,13 @@ RC.world = (function () {
     );
     sun.target.position.set(p.x, 0, p.z);
     sun.target.updateMatrixWorld();
+    /* On low the map is redrawn only every third draw (core.js frame),
+       so an unsnapped light re-quantizes every shadow edge at each
+       redraw and they swim; hold the light on the texel grid
+       (shadow-stability.js). High redraws every frame and Ultra snaps
+       in ultra-lighting.js, so neither needs it here. */
+    if (RC.shadowStability && RC.graphicsQuality && RC.graphicsQuality.effective &&
+        RC.graphicsQuality.effective.shadows === 'low') RC.shadowStability.snap(sun);
   }
 
   function followSky() {
