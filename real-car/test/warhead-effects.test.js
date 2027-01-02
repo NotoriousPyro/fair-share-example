@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — the warhead's wave keeps the time its damage
  * keeps, and a new game leaves no flash or cloud behind. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load(daylight) {
   const window = { RC: {
@@ -19,12 +20,12 @@ function load(daylight) {
   if (daylight) {
     window.RC.core.sun = { color: { setStyle() {} }, position: { set() {} },
       target: { position: { set() {} }, updateMatrixWorld() {} } };
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/data/atmosphere.js', 'utf8'), context);
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/daycycle.js', 'utf8'), context);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/data/atmosphere.js', 'utf8'), context);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/daycycle.js', 'utf8'), context);
     window.RC.daycycle.update(0.01);
   }
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/smoke-lighting.js', 'utf8'), context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/warhead-effects.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/smoke-lighting.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/warhead-effects.js', 'utf8'), context);
   return window.RC;
 }
 

@@ -1,4 +1,5 @@
 'use strict';
+require('./helpers/script-limit.js');
 var assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm');
 var root = path.join(__dirname, '..');
 var context = { console: console };

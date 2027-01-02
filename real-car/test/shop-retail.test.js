@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the shops that sell goods: their stock leaves
  * the way behind the counter, the door and the stairs clear. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const load = require('./helpers/load-shops.js');
 

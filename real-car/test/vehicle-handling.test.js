@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the player's car, told to drive as one kind of vehicle */
 function town(kind) {
@@ -12,7 +13,7 @@ function town(kind) {
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'vehicle-handling', 'data/transmissions', 'transmission',
     'tyre-forces', 'models/wheel-damage', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car']
-    .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+    .forEach(name => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const own = game.RC.vehicleHandling.PROFILES[kind];
   game.RC.vehicleHandling.of = () => own;
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
@@ -52,7 +53,7 @@ test('the models say what they are', () => {
   const game = { window: {} };
   game.window = game;
   vm.createContext(game);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/vehicle-handling.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/vehicle-handling.js'), 'utf8'), game);
   const { of, PROFILES } = game.RC.vehicleHandling;
   assert.strictEqual(of({ name: 'van', userData: {} }), PROFILES.van);
   assert.strictEqual(of({ name: 'traffic-sedan', userData: { handling: 'sports' } }), PROFILES.sports);

@@ -1,8 +1,9 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* One machine: the real melee.js rules and lan/foot-combat.js, with both
    players standing where the host has them. */
@@ -28,7 +29,7 @@ function machine(role, id, wire, town) {
   };
   vm.createContext(game);
   for (const name of ['melee', 'lan/foot-combat']) {
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
   }
   const rules = game.RC.melee;
   game.RC.melee = { rules: rules.rules, inReach: rules.inReach, sound: () => {},

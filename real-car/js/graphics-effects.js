@@ -7,7 +7,7 @@ RC.graphicsQuality.onChange(function (detail) {
      faces on the first update: schedule it like the other expensive changes
      so it does not stack onto the switch frame */
   if (RC.ultraReflections) {
-    if (RC.qualitySchedule) RC.qualitySchedule.push('reflections', detail);
+    if (RC.qualitySchedule) RC.qualitySchedule.push('reflections', detail, detail.reflections === 'off');
     else RC.ultraReflections.setQuality(detail);
   }
 });

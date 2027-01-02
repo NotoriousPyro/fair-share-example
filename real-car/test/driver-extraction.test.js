@@ -1,15 +1,16 @@
 /* The people in a taken vehicle get out before the player gets in. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function setup() {
   const context = vm.createContext({});
   context.window = context;
-  const run = (f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), context);
+  const run = (f) => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), context);
   run('vendor/three.min.js');
   const T = context.THREE;
   const joint = (parent, x, y) => {

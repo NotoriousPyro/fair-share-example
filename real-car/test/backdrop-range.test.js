@@ -2,18 +2,19 @@
  * stands on the same slope as its rendered mesh, so a foot or a low
  * flight meets the hill that is drawn instead of passing through it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function backdrop() {
   const context = { console, THREE };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'backdrop.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'backdrop.js'), 'utf8'), context);
   return context.RC.models.backdrop;
 }
 

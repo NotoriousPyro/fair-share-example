@@ -78,7 +78,9 @@
   /* With draw(x, y, z, w, h, d, css, round) nothing is made: draw gets every
      fixed part, standing on y, and the group holds an empty object with
      userData.item in the place of each piece of furniture. */
-  function build(plan, k, draw) {
+  /* build(), in steps for who must not be held up: yields between the rooms
+     and the baking, and returns the same floor. */
+  function* stages(plan, k, draw) {
     var stairs = plan.stairs;
     if (!stairs || k < 1 || k >= stairs.levels.length) return null;
     var UF = models.upperFurnishings;
@@ -462,10 +464,10 @@
         corner: corner,
         put: function (item, x, z, dx, dz, bottom) { return put(item, x, z, dx, dz, bottom, r); } };
     }
-    rects.forEach(function (r) {
-      var set = UF.sets[r['function']] || UF.sets.bedroom;
-      set(context(r));
-    });
+    for (var room of rects) {
+      yield;
+      (UF.sets[room['function']] || UF.sets.bedroom)(context(room));
+    }
 
     /* the curtains collected on the walls, now that the rooms are lit */
     curtains.forEach(function (c) {
@@ -478,15 +480,24 @@
 
     /* Bake the light of every piece now that all lamps are known, then the
        fixed parts, the floors and the door leaves, merged per surface. */
+    yield;
     UF.bakeJobs(jobs, data.rooms, H);
+    yield;
     leaves.forEach(function (l) {
       l.door.add(UF.bakeGroup(l.parts, data.rooms, H, l.M, true));
     });
     g.add(UF.bakeGroup(fixed.parts, data.rooms, H, null, true));
     g.add(UF.bakeGroup(floors.planks.parts.concat(floors.tiles.parts), data.rooms, H, null, true));
-    if (window.RC.upperLoot) window.RC.upperLoot.place(g);
+    yield;
+    if (window.RC.upperLoot) yield* window.RC.upperLoot.placing(g);
     return g;
   }
 
-  models.upperRooms = { build: build, items: models.upperFurnishings.items };
+  function build(plan, k, draw) {
+    var job = stages(plan, k, draw), step;
+    do step = job.next(); while (!step.done);
+    return step.value;
+  }
+
+  models.upperRooms = { build: build, stages: stages, items: models.upperFurnishings.items };
 })();

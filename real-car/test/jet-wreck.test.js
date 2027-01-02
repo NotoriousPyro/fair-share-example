@@ -1,11 +1,12 @@
 /* node --test — a jet wreck keeps its impact motion and settles on what stands. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load(groundHeight) {
   const context = { window: null, console };
@@ -20,7 +21,7 @@ function load(groundHeight) {
     buildingDamage: { breaches: () => [] }
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/jet-wreck.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jet-wreck.js'), 'utf8'), context);
   return context.RC.jetWreck;
 }
 
@@ -80,7 +81,7 @@ test('a wreck falls through a holed floor but lands on a standing one', () => {
     }
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/jet-wreck.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jet-wreck.js'), 'utf8'), context);
   const jw2 = context.RC.jetWreck;
 
   /* dropped from y=6 directly over the hole at floor 1 (y=4): falls through to ground */
@@ -113,7 +114,7 @@ test('a wreck goes in through the hole the strike tears, and stops at the walls 
   };
   vm.createContext(context);
   for (const name of ['jet-breach', 'jet-wreck']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/' + name + '.js'), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js/' + name + '.js'), 'utf8'), context);
   }
   const c = craft(0, 9, 32, 0, 0);
   context.RC.jetWreck.launch(c, 60);
@@ -129,7 +130,7 @@ test('the wings come off a wreck and are back on the restored jet', () => {
   context.window = context;
   context.RC = { core: { scene: new THREE.Group() }, car: { groundHeight: () => 0 } };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/jet-wreck.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models/jet-wreck.js'), 'utf8'), context);
   const jet = new THREE.Group();
   const body = new THREE.BoxGeometry(1, 1, 8).toNonIndexed();
   const left = new THREE.BoxGeometry(3, 0.1, 1).translate(-3, 0, 0).toNonIndexed();

@@ -1,5 +1,5 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -355,4 +355,34 @@ test('the camera key pressed on the way out through the door does not keep the p
   g.RC.lanVehicles.toggleView();
   g.RC.lanVehicles.update(1);
   assert.strictEqual(g.player.state.mode, 'foot');
+});
+
+test('a rear passenger leaves by the emergency cabin’s own exit anchors', () => {
+  const g = game();
+  g.feet[3] = { x: 1, z: 0 };
+  g.drive(2, 0);
+  g.on.ride([2, 100, 0], 3);                       /* seat 1 is already taken */
+  g.player.state.pos.x = 1;
+  g.RC.lanVehicles.reach(g.player.state.pos).run(); /* the host takes seat 2 */
+  g.RC.camera.getMode = () => 'cockpit';
+  g.RC.lanPassengerCamera.eye = () => ({ x: 0, y: 1.2, z: 0, yaw: -Math.PI / 2 });
+  assert.strictEqual(g.RC.lanVehicles.dials({}).eyeYaw, -Math.PI / 2,
+    'the seat turns the view, not the eye position');
+  const point = (x, y, z) => ({ x, y, z, clone() { return point(x, y, z); } });
+  g.RC.models = {
+    cabinOccupants: { side: () => 1, access: () => ({ missing: false,
+      sill: point(0, 0.5, 2.5), approach: point(3, 0, 4) }) },
+    vehicleAccess: { get: () => { throw new Error('the generic front door was used'); } }
+  };
+  g.RC.car.groundHeight = () => 0;
+  g.RC.traffic.vehicles = [];
+  let mesh;
+  g.RC.lanVehicles.meshes(m => { mesh = m; });
+  mesh.localToWorld = mesh.worldToLocal = v => v;
+  g.RC.lanVehicles.leave();
+  assert.strictEqual(g.player.state.mode, 'passenger', 'still on the way out');
+  g.RC.lanVehicles.update(1);
+  assert.strictEqual(g.player.state.mode, 'foot');
+  assert.strictEqual(g.player.state.pos.x, 3);
+  assert.strictEqual(g.player.state.pos.z, 4);
 });

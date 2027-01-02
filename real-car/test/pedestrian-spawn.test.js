@@ -1,14 +1,15 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = {};
 const context = vm.createContext({ window, get RC() { return window.RC; } });
 for (const file of ['data/atmosphere.js', 'pedestrians.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
 }
 const { pedestrians, data } = window.RC;
 

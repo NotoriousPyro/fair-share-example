@@ -1,14 +1,15 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
 
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 const window = {};
 const context = vm.createContext({ window, THREE, console });
 vm.runInContext('var RC = window.RC = {};', context);
 for (const name of ['traffic-ground', 'world/parked-ground']) {
-  vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+  loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
 }
 const RC = window.RC;
 

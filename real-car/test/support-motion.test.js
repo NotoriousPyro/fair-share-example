@@ -1,16 +1,17 @@
 /* node --test real-car/test/ — a bending support keeps its movement: through
  * another blow, and into the fall. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = {};
 game.window = game;
 vm.createContext(game);
 for (const name of ['vendor/three.min', 'models/support-motion', 'models/roof-debris']) {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
 }
 const { THREE, RC } = game;
 const motion = RC.models.supportMotion;

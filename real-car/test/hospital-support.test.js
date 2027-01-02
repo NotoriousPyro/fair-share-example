@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — part of the hospital comes down: who stands on
  * what is left stays, who loses the floor falls to the next one. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -11,7 +11,7 @@ const THREE = require('../js/vendor/three.min.js');
  * left standing, in the hospital's own frame. */
 function hospital(floor, x, z, already) {
   const RC = {};
-  const game = { window: { RC }, RC, THREE };
+  const game = { window: { RC }, RC, THREE, performance };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'), game);
   const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group(), scene = new THREE.Scene();
   world.name = 'world';

@@ -1,19 +1,20 @@
 /* node --test real-car/test/*.test.js — some large gardens get a pool that
  * fits behind the house, and a swimmer leaves it by the steps or ladder. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const context = { THREE };
   context.window = context;
   vm.createContext(context);
   ['data/pois.js', 'data/placements.js', 'world/city-lots.js', 'models/garden-pools.js']
-    .forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    .forEach(f => loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, lots = RC.cityLots.parcels;
   RC.gardenPools.build(lots, []);
   return { RC, lots, pools: RC.gardenPools };

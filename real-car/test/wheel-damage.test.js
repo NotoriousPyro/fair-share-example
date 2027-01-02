@@ -1,6 +1,6 @@
 /* What contact does to a wheel. Run: node --test (from real-car/). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 global.window = global;
 global.THREE = require('../js/vendor/three.min.js');

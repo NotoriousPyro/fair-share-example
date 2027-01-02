@@ -1,18 +1,19 @@
 /* node --test — broken-off slabs fall, rest on what is under them, and block
  * only where they stand too high to climb. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = { console };
   context.window = context.self = context;
   vm.createContext(context);
   for (const file of ['js/vendor/three.min.js', 'js/structural-debris.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   return context;
 }
@@ -96,7 +97,7 @@ test('a long fall is not cut short in the air', () => {
 function detail(choice) {
   const game = load(), saved = { physicsDetail: choice };
   game.RC.save = { load: () => saved, save() {} };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/physics-detail.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/physics-detail.js'), 'utf8'), game);
   return game;
 }
 
@@ -143,4 +144,30 @@ test('reduced, a grouped fragment neither starts far above the ground it lands o
     debris.step(1 / 60);
     assert.ok(lowest(THREE, low) > -0.08, 'under the ground: ' + lowest(THREE, low));
   }
+});
+
+test('a crowd falls in longer steps and still all comes down', () => {
+  const steps = count => {
+    const { THREE, RC } = load(), debris = RC.structuralDebris;
+    let read = 0;
+    const slabs = [], bodies = [];
+    for (let i = 0; i < count; i++) {
+      slabs.push(slab(THREE, 1, 0.2, 1, i * 4, 3, 0));
+      bodies.push(debris.body(slabs[i], { floor: () => { if (i === 0) read++; return 0; } }));
+    }
+    fall(debris, bodies, 1 / 60);
+    assert.ok(bodies.every(b => b.asleep));
+    assert.ok(slabs.every(m => Math.abs(lowest(THREE, m)) < 0.06), 'all on the ground');
+    return read;
+  };
+  assert.ok(steps(200) < steps(1) / 2, 'the first of many is worked out less often');
+});
+
+test('a lying slab asks for the ground under a point once a frame, not every step', () => {
+  const { THREE, RC } = load(), debris = RC.structuralDebris;
+  let asked = 0;
+  debris.body(slab(THREE, 2, 0.15, 1.6, 0, 0.08, 0), { floor: () => (asked++, 0) });
+  debris.step(0.2);
+  /* 18 points, up to 24 steps in such a frame */
+  assert.ok(asked < 18 * 3, 'asked ' + asked + ' times');
 });

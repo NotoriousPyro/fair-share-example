@@ -104,7 +104,22 @@ RC.app = (function () {
     if (!carPaintDecoded()) return false;
     if (!playParts) {
       var view = function (draw) { return function () { warmUpPlayView(draw); }; };
+      /* for a warm-up that says whether more of it is left */
+      var slices = function (warm) {
+        return function () {
+          var more = false;
+          warmUpPlayView(function (cam) { more = warm(cam); });
+          return more;
+        };
+      };
       playParts = [
+        /* the forecourt joins the world here, behind the loading screen,
+           not on the first play frame, where building it stopped the car;
+           first, so the warm views below draw it and the lawn survey sees
+           its paving */
+        function () {
+          if (RC.dealership && typeof RC.dealership.build === 'function') RC.dealership.build();
+        },
         /* a few things a call until the view has been sent */
         function () {
           var sent = false;
@@ -112,19 +127,26 @@ RC.app = (function () {
           return !sent;
         },
         view(function (cam) { RC.core.renderer.render(RC.core.scene, cam); }),
+        /* the map's first render compiles its shaders here too */
         function () {
-          var more = false;
-          warmUpPlayView(function (cam) { more = RC.arrest.warmUp(cam); });
-          return more;
+          if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(RC.car.state, true);
         },
+        slices(RC.arrest.warmUp),
         view(function (cam) { RC.models.patientStretcher.warmUp(cam); }),
         view(function (cam) { RC.armyResponse.warmUp(cam); }),
         function () { RC.models.interiors.warmPlayer(RC.core.renderer); },
-        view(RC.core.warmShadows),
+        slices(RC.core.warmShadows),
         RC.core.sharpen
       ];
     }
     if (playParts.length && !playParts[0]()) playParts.shift();
+    /* all that startRound would warm again is done; while the car still
+       stands at the start pose the round must not do it a second time */
+    if (!playParts.length && !arrestWarmed && RC.car && RC.car.state && RC.car.state.pos &&
+        RC.world && typeof RC.world.startPose === 'function') {
+      var spot = RC.world.startPose().pos, at = RC.car.state.pos;
+      if (Math.abs(at.x - spot.x) < 0.5 && Math.abs(at.z - spot.z) < 0.5) arrestWarmed = true;
+    }
     return !playParts.length;
   }
 
@@ -138,6 +160,11 @@ RC.app = (function () {
     if (RC.world.grassSample) chaseParts.add(RC.world.grassSample());
     var walker = RC.pedestrians && RC.pedestrians.sample && RC.pedestrians.sample();
     if (walker) chaseParts.add(walker);
+    /* the first frame of a drive also brings cabin crew (drawn in batches),
+       the mirror and the weapons' name tags */
+    if (RC.models.vehicleCrew) chaseParts.add(RC.models.vehicleCrew.sample());
+    chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), RC.models.cockpit.mirrorMaterial(null)));
+    RC.launcherGuide.tag(chaseParts);
     [RC.policeGlowRed, RC.policeGlowBlue].forEach(function (asset) {
       if (!asset) return;
       chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
@@ -170,9 +197,7 @@ RC.app = (function () {
     makeChaseParts();
     var part = Object.create(RC.core.scene);
     part.traverse = function (visit) { chaseParts.traverse(visit); };
-    var compile = function () { RC.core.renderer.compile(part, RC.camera.camera); };
-    compile();
-    RC.emergencyLighting.eachCount(compile);
+    RC.core.renderer.compile(part, RC.camera.camera);
   }
 
   /* one mesh for each material and way of drawing it */
@@ -448,6 +473,7 @@ RC.app = (function () {
     continueBtn.addEventListener('click', function () {
       RC.audio.init();
       RC.audio.click();
+      if (RC.intro) RC.intro.stop();     /* drops a first card made ready */
       whenBuilt(continueBtn, startRound);
     });
     box.appendChild(continueBtn);
@@ -605,6 +631,7 @@ RC.app = (function () {
     RC.car.reset(pose.pos, pose.heading);
     if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
     if (RC.player && typeof RC.player.init === 'function') RC.player.init();
+    if (RC.lanWorld && RC.lanWorld.roundStarted) RC.lanWorld.roundStarted();
     /* arm the pistol each round (equip is idempotent; ammo
        persists across rounds per weapons.js) */
     if (RC.weapons && typeof RC.weapons.equip === 'function') RC.weapons.equip();
@@ -628,7 +655,7 @@ RC.app = (function () {
       RC.models.patientStretcher.warmUp(RC.camera.camera);
       RC.armyResponse.warmUp(RC.camera.camera);
       RC.models.interiors.warmPlayer(RC.core.renderer);
-      RC.core.warmShadows(RC.camera.camera);
+      while (RC.core.warmShadows(RC.camera.camera));
       RC.core.sharpen();
     }
     buildChaseShaders();
@@ -850,7 +877,8 @@ RC.app = (function () {
         start();
         return true;
       } else if (!holdScene) {
-        warmPlayViews();     /* the art that had to load last */
+        /* the art that had to load last, then what New game shows first */
+        if (warmPlayViews() && !RC.save.load().introSeen && RC.intro) RC.intro.prepare();
       }
       var cam = RC.camera.camera;
       if (cam) {
@@ -891,7 +919,7 @@ RC.app = (function () {
         } else if (!townDrawn && !(townDrawn = drawTown(cam))) {
           loaded('draw', firstDraw.drawn(), firstDraw.drawn() + firstDraw.left(), STREETS);
         } else if (!waiting && (drawSlice(cam), !warmPlayViews())) {   /* and what joins meanwhile */
-          loaded('views', playParts ? 7 - playParts.length : 0, 7, 'Preparing your view from the road');
+          loaded('views', playParts ? 7 - playParts.length + RC.core.shadowsDone() % 1 : 0, 7, 'Preparing your view from the road');
         } else {
           if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
           menuEl.classList.remove('preparing');
@@ -938,6 +966,8 @@ RC.app = (function () {
     toggleCamera: toggleCamera,
     toggleMute: toggleMute,
     warmNewcomers: warmNewcomers,
+    /* what is not yet seen gets its shaders from the same frames' spare time */
+    warm: function (root) { queueUnseen(root, lateQueue); },
     getState: function () {
       return state;
     }

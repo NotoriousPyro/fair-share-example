@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
@@ -13,9 +14,9 @@ test('with particles off a house fire still has tall flames and smoke above it',
   const game = vm.createContext({ document: { createElement: () => ({ getContext: () => pen }) },
     console: { log() {}, warn() {} }, requestAnimationFrame() {} });
   game.window = game;
-  vm.runInContext(read('js/vendor/three.min.js'), game);
+  loadScript.run(read('js/vendor/three.min.js'), game);
   game.RC = { effectsQuality: { particles: 0, count: () => 0 } };
-  vm.runInContext(read('js/models/fire.js'), game);
+  loadScript.run(read('js/models/fire.js'), game);
   const scene = new game.THREE.Scene();
   game.RC.fire.init({ scene, camera: new game.THREE.PerspectiveCamera() });
   game.RC.fire.ignite(0, 0, 6);

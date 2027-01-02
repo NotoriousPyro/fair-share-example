@@ -1,4 +1,4 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const vm = require('node:vm');
 const loadScript = require('./helpers/load-script.js');

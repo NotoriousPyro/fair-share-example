@@ -1,20 +1,21 @@
 /* An aeroplane flying into a building breaks it where it hit, and no more. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-  'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+  'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
   'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage', 'impact-distribution'].forEach(name => {
   const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
     .replace('return { carve: carve,', 'return { frameOf: frameOf, give: give, carve: carve,');
-  vm.runInContext(source, game);
+  loadScript.run(source, game);
 });
 const { THREE, RC } = game;
 RC.models.brokenPane = { create: () => new THREE.Group() };

@@ -28,7 +28,7 @@ const WAR = [70, 2200000];
 /* the blows on one building, which name it first */
 const ON_ONE = /^(hit|porch|post|column|rotor|breach)$/;
 /* the blows a browser may ask for; the rest are the city's to say */
-const ASKED = ['blast', 'hit', 'porch', 'post', 'column', 'rotor', 'furniture', 'bunker', 'breach'];
+const ASKED = ['blast', 'hit', 'porch', 'post', 'column', 'rotor', 'furniture', 'bunker', 'bunkerHit', 'breach'];
 
 /* sight(point, radius, done): done(ids) the buildings a blast there gets at,
    or done() where there is no saying. detonated(point, seat): the warhead
@@ -68,6 +68,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done(), det
     if (ON_ONE.test(kind)) return [d[0]];
     if (kind === 'wave') return [d[3]];
     if (kind === 'bunker') return Math.hypot(SITE.x - d[0], SITE.z - d[2]) <= d[3] + INSIDE ? [BUNKER] : [];
+    if (kind === 'bunkerHit') return Math.hypot(SITE.x - d[0], SITE.z - d[2]) <= INSIDE ? [BUNKER] : [];
     if (kind !== 'blast' && kind !== 'furniture') return [];
     const [x, , z, radius] = d;
     return [...catalogue].filter(([, b]) => Math.hypot(b.x - x, b.z - z) <= radius + b.half)

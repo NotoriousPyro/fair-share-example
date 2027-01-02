@@ -1,13 +1,14 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = vm.createContext({ console: { warn() {} } });
   context.window = context;
   for (const name of ['vendor/three.min', 'wounds', 'models/wound-poses']) {
-    vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+    loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
   }
   return context;
 }

@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the lawn reads the paving round the view only,
  * and grows none on it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

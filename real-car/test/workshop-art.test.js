@@ -2,18 +2,19 @@
  * category and every catalogue slot has an original drawing, in currentColor,
  * with no emoji and nothing borrowed. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load(files) {
   const context = {};
   context.window = context;
   vm.createContext(context);
   files.forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   return context.RC;
 }
 
@@ -70,6 +71,17 @@ test('every stock slot and catalogue part has a shaded render of its own', () =>
       assert.ok(!EMOJI.test(svg), 'no emoji in ' + p.id);
       assert.ok(strip(svg) !== strip(stock), p.id + ' looks unlike the stock part');
     });
+  });
+});
+
+test('the clutch and brake parts have a line drawing and three tiers that look different', () => {
+  const art = load(['workshop-art.js']).workshopArt;
+  const strip = (s) => s.replace(/wr\d+-/g, '');
+  ['flywheel', 'clutch', 'pads', 'brakes'].forEach(slot => {
+    assert.ok(art.partNames().indexOf(slot) >= 0, 'part art for ' + slot);
+    const tiers = [0, 1, 2].map(level => strip(art.render(slot, level)));
+    assert.strictEqual(new Set(tiers).size, 3, 'stock, sports and race differ: ' + slot);
+    tiers.forEach(svg => assert.ok(!/NaN|undefined/.test(svg), 'sound numbers: ' + slot));
   });
 });
 

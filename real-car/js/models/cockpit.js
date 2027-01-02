@@ -51,34 +51,6 @@ RC.models.cockpit = (function () {
   var FOOTWELL = 0.12;
   var SLEEVE = 0xe8e2d6;   /* his jacket's cream sleeves, as seen from outside */
   var DIAL_R = 0.065;
-  var panel, steering, coveredUntil = 0;
-
-  /* Keep the HUD fallback for short displays, looking away and a spoke
-     passing between the driver's eye and the centre of the cluster. */
-  function readable() {
-    if (!panel || !panel.parent || !panel.visible || !panel.parent.visible || !RC.camera || RC.camera.getMode() !== 'cockpit') return false;
-    var camera = RC.camera.camera;
-    if (!camera) return false;
-    var look = RC.camera.look();
-    if (look.aiming || Math.abs(look.yaw) > 0.25 || Math.abs(look.pitch) > 0.08) return false;
-    camera.updateWorldMatrix(true, false);
-    var at = panel.getWorldPosition(new THREE.Vector3());
-    var view = at.clone().applyMatrix4(camera.matrixWorldInverse);
-    if (view.z >= 0) return false;
-    var projected = at.clone().project(camera);
-    if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) return false;
-    var pixels = window.innerHeight * camera.projectionMatrix.elements[5] / 2;
-    if (pixels * 0.104 / -view.z < 60) return false;
-    if (steering) {
-      var angle = steering.rotation.z;
-      /* Keep the fallback steady as successive spokes go by. */
-      var now = performance.now();
-      if (Math.abs(Math.sin(angle)) > 0.72 || Math.cos(angle) < -0.72) coveredUntil = now + 400;
-      if (now < coveredUntil) return false;
-    }
-    return true;
-  }
-
   function lambert(color, emissive, emissiveIntensity) {
     var m = new THREE.MeshLambertMaterial({ color: color });
     if (emissive) {
@@ -310,6 +282,7 @@ RC.models.cockpit = (function () {
     g.add(ring);
     g.userData.ring = ring.material;
     g.userData.face = face;
+    g.userData.radius = radius;
     var pivot = new THREE.Group();
     pivot.add(
       box(radius * 0.065, radius * 0.9, 0.004, new THREE.MeshBasicMaterial({ color: 0xff682f }), 0, radius * 0.42, 0.004)
@@ -380,6 +353,8 @@ RC.models.cockpit = (function () {
     });
   }
 
+  var CLUSTER_UP = 0.025;   /* m the dials sit above the dash face, over the rim */
+
   function dashboard() {
     var g = new THREE.Group();
     g.name = 'cockpit-dashboard';
@@ -415,7 +390,7 @@ RC.models.cockpit = (function () {
     /* instrument binnacle hood over the cluster, in front of the driver */
     var cluster = new THREE.Group();
     cluster.name = 'cockpit-cluster';
-    cluster.position.x = DRIVER_X;
+    cluster.position.set(DRIVER_X, CLUSTER_UP, 0);
     g.add(cluster);
     var hood = new THREE.Shape();
     hood.moveTo(-0.21, 0.975);
@@ -451,6 +426,18 @@ RC.models.cockpit = (function () {
       dialFace(DIAL_R, 7, 1, 2, 'x1000', 6));
     tach.position.set(0.116, 0.946, -0.674);
     cluster.add(tach);
+    /* a turbo's gauge, right of the hood where the rim does not hide it,
+       set back from the dash face: between the rim and the glass there is
+       room for the whole dial only there (js/fitted-cabin.js seats it
+       under the pane of each car) */
+    var boost = null, boostGauge = null;
+    if (RC.models.boostDial) {
+      boostGauge = gauge(DIAL_R * 0.7, 2.3, 0x3fa9ff,
+        dialFace(DIAL_R * 0.7, RC.models.boostDial.MAX, 0.5, 5, 'bar'));
+      boost = RC.models.boostDial.create(boostGauge, lambert(0x14171c, 0x0a0d12));
+      boost.position.set(0.39, 1.045, -0.68);
+      cluster.add(boost);
+    }
 
     /* Instrument light that falls on the panel and the dash around the
        dials. It fades out below the top of the hood. */
@@ -484,7 +471,6 @@ RC.models.cockpit = (function () {
       readout.name = 'cockpit-speed-panel';
       readout.position.set(0, 0.965, -0.672);
       cluster.add(readout);
-      panel = readout;
     }
     function digits(speed, gear) {
       if (!display || (lastSpeed === speed && lastGear === gear)) return;
@@ -520,7 +506,7 @@ RC.models.cockpit = (function () {
       if (dark === lit) return;
       lit = dark;
       if (display) display.color.setScalar(1 - 0.24 * dark);
-      [speedo, tach].forEach(function (dial) {
+      [speedo, tach, boostGauge].filter(Boolean).forEach(function (dial) {
         dial.userData.face.color.setScalar(1 - 0.2 * dark);
         dial.userData.ring.emissiveIntensity = 0.65 - 0.17 * dark;
       });
@@ -599,7 +585,8 @@ RC.models.cockpit = (function () {
        RPM bounds mirror car.js IDLE_RPM/REDLINE_RPM (not exported). */
     var speedoNeedle = speedo.userData.needle;
     var tachNeedle = tach.userData.needle;
-    g.userData.updateGauges = function (speedMps, rpm, odometerM) {
+    g.userData.updateGauges = function (speedMps, rpm, odometerM, boostBar) {
+      if (boost) boost.userData.show(boostBar);
       if (brakeLamp) {
         var engaged = RC.car && RC.car.state && RC.car.state.handbrake;
         brakeLamp.color.setHex(engaged ? 0xff392e : 0x34383c);
@@ -678,7 +665,7 @@ RC.models.cockpit = (function () {
       hands.add(pivot);
 
       /* Local +X points out from the wheel; the rim passes through
-         x = 0.19, z = 0. The back of the hand lies towards the driver. */
+         x = 0.19, z = 0, the fingers closing round the leather. The back of the hand lies towards the driver. */
       var rings = [
         [0.176, -0.135, 0.086, 0.026, 0.022],
         [0.196, -0.07, 0.05, 0.03, 0.018],
@@ -708,7 +695,7 @@ RC.models.cockpit = (function () {
       /* four fingers, each from its knuckle over the rim and behind it */
       for (var f = 0; f < 4; f++) {
         var y = 0.033 - f * 0.0205, thin = f === 3 ? 0.85 : 1;
-        var out = 0.22 - 0.0015 * Math.abs(f - 1);
+        var out = 0.223 - 0.0015 * Math.abs(f - 1);
         grip.add(limb([
           [0.2, y - 0.004, 0.033], [out, y, 0.022], [out + 0.002, y + 0.001, -0.009],
           [0.202, y + 0.001, -0.029], [0.178, y, -0.025]
@@ -759,9 +746,14 @@ RC.models.cockpit = (function () {
      userData.wheel (rotate .rotation.z to steer), on a tilted column with
      a stalk towards the dash. Pre-offset to the driver side (DRIVER_X) so
      it sits in front of the driver seat, not the cabin center. Center at
-     (DRIVER_X, 0.905, -0.52), low enough that the driver looks through the
+     (DRIVER_X, RIM.y, RIM.z), low enough that the driver looks through the
      upper half of the rim at the whole cluster; spokes at 9, 3 and 6
      o'clock, below the dials. */
+  /* The rim the hands hold, in interior coordinates: its centre, the radius
+     and thickness of the leather, and the rake of the column (rad). High and
+     near enough that a driver sees his hands on it. */
+  var RIM = { y: 0.945, z: -0.5, r: 0.204, tube: 0.023, tilt: -0.35 };
+
   function wheel() {
     var g = new THREE.Group();
     g.name = 'cockpit-wheel';
@@ -771,26 +763,32 @@ RC.models.cockpit = (function () {
     g.add(side);
 
     var column = new THREE.Group();
-    column.position.set(0, 0.905, -0.52);
-    column.rotation.x = -0.35;
+    column.position.set(0, RIM.y, RIM.z);
+    column.rotation.x = RIM.tilt;
     side.add(column);
 
     var spin = new THREE.Group();
     column.add(spin);
 
     var leather = upholstery(0x2b2f36, 8, true);
-    var rim = new THREE.Mesh(new THREE.TorusGeometry(0.204, 0.02, 16, 72), leather);
+    var rim = new THREE.Mesh(new THREE.TorusGeometry(RIM.r, RIM.tube, 18, 72), leather);
     spin.add(rim);
+    /* the seam the leather is laced with, round the inside */
+    var seam = new THREE.Mesh(new THREE.TorusGeometry(RIM.r - RIM.tube, 0.0022, 6, 96),
+      lambert(0x8f949c));
+    seam.position.z = 0.006;
+    spin.add(seam);
     /* thicker where the thumbs rest */
     [0.5, Math.PI - 0.5].forEach(function (a) {
-      var rest = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.0225, 14, 12, 0.34), leather);
+      var rest = new THREE.Mesh(new THREE.TorusGeometry(RIM.r - 0.004, RIM.tube + 0.002, 14, 12, 0.34), leather);
       rest.rotation.z = a - 0.17;
       spin.add(rest);
     });
 
     /* the padded hub over the airbag, with its badge */
     var pad = upholstery(0x2a2d33, 1, false);
-    spin.add(rounded(0.125, 0.084, 0.04, 0.022, pad, 0, -0.004, 0.004));
+    /* low in the wheel, clear of the dials seen over it */
+    spin.add(rounded(0.135, 0.09, 0.046, 0.026, pad, 0, -0.022, 0.004));
 
     var spokeMat = alloy();
     var grips = upholstery(0x23262c, 1, false);
@@ -798,6 +796,8 @@ RC.models.cockpit = (function () {
       var spoke = rounded(0.15, 0.036, 0.018, 0.008, grips, s * 0.125, 0.012, 0);
       spoke.rotation.z = s * 0.12;
       spoke.add(rounded(0.09, 0.009, 0.006, 0.003, spokeMat, -s * 0.01, -0.01, 0.009));
+      /* it swells into the rim */
+      spoke.add(rounded(0.045, 0.062, 0.026, 0.012, grips, s * 0.062, 0, 0));
       /* thumb switches */
       [-0.014, 0.014].forEach(function (x) {
         spoke.add(rounded(0.02, 0.013, 0.008, 0.004, pad, s * -0.028 + x, 0.008, 0.01));
@@ -810,23 +810,22 @@ RC.models.cockpit = (function () {
     spin.add(rounded(0.04, 0.16, 0.01, 0.004, grips, 0, -0.118, -0.004));
 
     var badge = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0025, 8, 28), spokeMat);
-    badge.position.z = 0.026;
+    badge.position.set(0, -0.018, 0.029);
     spin.add(badge);
     spin.add(disc(0.012, new THREE.MeshStandardMaterial({
       color: 0x1d4f8f, roughness: 0.25, metalness: 0.4, envMap: reflections()
-    }), 0, 0, 0.0255));
+    }), 0, -0.018, 0.0285));
 
     /* column stalk from the dash to the wheel */
     var stalkGeo = new THREE.CylinderGeometry(0.024, 0.03, 0.17, 12);
     var stalk = new THREE.Mesh(stalkGeo, lambert(0x1d1f24));
-    stalk.position.set(0, 0.87, -0.6);
+    stalk.position.set(0, RIM.y - 0.035, RIM.z - 0.08);
     stalk.rotation.x = 1.05;
     side.add(stalk);
 
     /* The exposed steering column of a wreck uses this factory too. */
     g.addEventListener('added', function addDriver() {
       if (g.parent.name === 'car-interior') {
-        steering = spin;
         column.add(driverHands(spin));
       }
       g.removeEventListener('added', addDriver);
@@ -904,6 +903,21 @@ RC.models.cockpit = (function () {
     return glass;
   }
 
+  function mirrorMaterial(tex) {
+    return new THREE.ShaderMaterial({
+      uniforms: { view: { value: tex } },
+      vertexShader: 'varying vec2 vUv; void main() {' +
+        ' vUv = vec2(1.0 - uv.x, uv.y);' +
+        ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D view; varying vec2 vUv; void main() {' +
+        /* the dark edge of the rear window, wider at the top */
+        ' vec2 p = abs(vec2((vUv.x - 0.5) * (2.0 + 0.18 * vUv.y), (vUv.y - 0.47) * 2.0));' +
+        ' vec2 q = max(p - vec2(0.84, 0.56), 0.0) * vec2(3.5, 1.0);' +
+        ' float edge = smoothstep(0.27, 0.31, length(q));' +
+        ' gl_FragColor = vec4(mix(texture2D(view, vUv).rgb * 0.88, vec3(0.03), edge), 1.0); }'
+      });
+  }
+
   /* Draws into a corner of the canvas and copies it from there, just
      before the frame itself is drawn over it: a render target would need
      a second build of every shader in view. */
@@ -924,18 +938,7 @@ RC.models.cockpit = (function () {
       mirrorTex.minFilter = mirrorTex.magFilter = THREE.LinearFilter;
       /* the copy holds finished screen colors: show them as they are,
          left and right swapped */
-      mirrorMat = new THREE.ShaderMaterial({
-        uniforms: { view: { value: mirrorTex } },
-        vertexShader: 'varying vec2 vUv; void main() {' +
-          ' vUv = vec2(1.0 - uv.x, uv.y);' +
-          ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform sampler2D view; varying vec2 vUv; void main() {' +
-          /* the dark edge of the rear window, wider at the top */
-          ' vec2 p = abs(vec2((vUv.x - 0.5) * (2.0 + 0.18 * vUv.y), (vUv.y - 0.47) * 2.0));' +
-          ' vec2 q = max(p - vec2(0.84, 0.56), 0.0) * vec2(3.5, 1.0);' +
-          ' float edge = smoothstep(0.27, 0.31, length(q));' +
-          ' gl_FragColor = vec4(mix(texture2D(view, vUv).rgb * 0.88, vec3(0.03), edge), 1.0); }'
-      });
+      mirrorMat = mirrorMaterial(mirrorTex);
     }
     /* from the rear window, looking back */
     mirrorCam.position.set(0, 1.35, 1.05);
@@ -1118,12 +1121,13 @@ RC.models.cockpit = (function () {
   }
 
   return {
-    get digitalSpeedVisible() { return readable(); },
     setMirrorQuality: setMirrorQuality,
     dashboard: dashboard,
     wheel: wheel,
+    rim: RIM,
     seat: seat,
     frame: frame,
+    mirrorMaterial: mirrorMaterial,
     footwell: FOOTWELL,
     /* for other cabins (plane-cabin.js) */
     rounded: rounded,

@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — what a bullet does to a body. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const THREE = require('../js/vendor/three.min.js');
 global.window = global;

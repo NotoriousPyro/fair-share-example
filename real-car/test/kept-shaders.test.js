@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — a shader once built stays built when
  * the materials that used it are thrown away. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

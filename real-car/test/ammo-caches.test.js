@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
@@ -16,7 +17,7 @@ function machine(id, role, wire, save = {}) {
     document: { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }) }
   });
   context.window = context;
-  vm.runInContext(read('js/vendor/three.min.js'), context);
+  loadScript.run(read('js/vendor/three.min.js'), context);
   context.RC = {
     save: { load: () => save, save() {} },
     car: { groundHeight: () => 0 },
@@ -30,7 +31,7 @@ function machine(id, role, wire, save = {}) {
     },
     weapons: { addAmmo: (kind, n) => { got.push([kind, n]); return n; }, ammoRoom: () => 99 }
   };
-  vm.runInContext(read('js/ammo-caches.js'), context);
+  loadScript.run(read('js/ammo-caches.js'), context);
   const caches = context.RC.ammoCaches;
   if (id) caches.init();
   return { RC: context.RC, caches, on, got, at, save,

@@ -1,17 +1,18 @@
 /* node --test real-car/test/ — covers and drains lie on the drawn road
  * and face the people who look at them. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const window = { RC: {} };
 window.window = window;
 const context = vm.createContext(Object.assign(window, { THREE }));
 for (const name of ['data/map-graph', 'world/road-profile', 'world/road-mesh', 'models/street-ironwork', 'world/road-details']) {
-  vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+  loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
 }
 const RC = window.RC;
 RC.roadProfile.init(RC.data.graph);

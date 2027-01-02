@@ -2,11 +2,12 @@
  * set, that the car changes gear where it was set to, and what a shorter
  * final drive does. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function garage() {
   const context = {};
@@ -14,10 +15,10 @@ function garage() {
   vm.createContext(context);
   ['data/tuning', 'data/transmissions', 'vehicle-handling', 'transmission', 'transmission-setup',
     'tuning-parts', 'workshop-gearing-chart']
-    .forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', f + '.js'), 'utf8'), context));
+    .forEach(f => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f + '.js'), 'utf8'), context));
   const RC = context.RC, data = { carParts: {}, ownedCars: [] };
   RC.vehicleHandling.of = () => RC.vehicleHandling.PROFILES.sedan;
-  RC.save = { load: () => data, save() {}, wallet: () => 2000, spendWallet: () => true };
+  RC.save = { load: () => data, save() {}, wallet: () => 20000, spendWallet: () => true };
   return RC;
 }
 

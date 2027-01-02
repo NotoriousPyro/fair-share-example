@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — each vehicle's own gearbox: it climbs to its
  * top gear and stays there, and does not hunt. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

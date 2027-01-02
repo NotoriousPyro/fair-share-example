@@ -2,10 +2,11 @@
  * the AI keeps the old 0.7 rad/s, the player's hand is brisker, and the
  * elevation limits still hold. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function boot() {
   const context = { RC: {}, console };
@@ -18,9 +19,9 @@ function boot() {
   context.document = { createElement: () => (
     { width: 0, height: 0, getContext: () => ctx2d }) };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
   context.RC.car = { groundHeight: () => 0 };
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/models/army-tank.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/models/army-tank.js', 'utf8'), context);
   return context;
 }
 

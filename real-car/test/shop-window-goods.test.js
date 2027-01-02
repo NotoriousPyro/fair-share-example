@@ -2,17 +2,18 @@
  * goods there, on the ledge and within the glass; a trade without goods still
  * says so, so the frontage knows to fall back. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = { RC: { shopInteriors: { dress() {} } } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'shop-retail.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'shop-retail.js'), 'utf8'), context);
   return context.RC.shopRetail;
 }
 

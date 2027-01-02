@@ -1,7 +1,7 @@
 /* node --test — a guest's traffic shows the indicator, brake lamps and wheel
  * angle that the host's cars show. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

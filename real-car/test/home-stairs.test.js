@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — up a home's stairs, down again, and out on
  * to the floor without ending up in, or through, a wall. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 /* a 10 by 8 m house of two storeys, the stairs on one outer wall */
 function house(m) {
@@ -13,7 +14,7 @@ function house(m) {
   window.window = window;
   const context = vm.createContext(Object.assign(window, { THREE }));
   for (const file of ['models/house-stairs', 'homes']) {
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), context);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), context);
   }
   const RC = window.RC;
   const plan = { outline: [[-5, 4], [5, 4], [5, -4], [-5, -4]], floorY: 0, front: { x: 0, z: 4 } };

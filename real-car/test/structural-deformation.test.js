@@ -1,6 +1,6 @@
 /* Connection-driven movement before and during structural failure. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -186,7 +186,7 @@ test('exposed rooms stop at the storeys and upper walls that still stand', () =>
 
 function integration() {
   const game = context(['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces',
-    'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/rubble-support', 'models/fractured-wall',
+    'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall',
     'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']);
   const { RC, THREE } = game;
   RC.models.brokenPane = { create: () => {
@@ -204,6 +204,9 @@ test('the game loads the field before its users and a jet strike deforms only it
   const moduleAt = html.indexOf('js/models/structural-deformation.js');
   assert.ok(moduleAt >= 0 && moduleAt < html.indexOf('js/models/fractured-wall.js') &&
     moduleAt < html.indexOf('js/building-damage.js'));
+  const coursesAt = html.indexOf('js/models/wall-courses.js');
+  assert.ok(coursesAt >= 0 && coursesAt < html.indexOf('js/models/fractured-wall.js') &&
+    coursesAt < html.indexOf('js/building-damage.js'));
   const game = integration(), { RC, THREE } = game;
   const body = new THREE.Group();
   body.name = 'hospital';
@@ -369,6 +372,37 @@ test('hits that keep coming do not hold a break off', () => {
   assert.ok(tore, 'the second blow tore the wall');
 }));
 
+test('a wall already bent keeps its bend when its mesh is struck meanwhile', () => {
+  const game = integration(), { RC, THREE } = game;
+  let clock = 0;
+  game.performance = { now: () => (clock += 0.5) };
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial());
+  body.add(mesh);
+  RC.core.scene.add(body);
+  RC.homes = { list: [] };
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  const f = RC.buildingDamage.frameOf(body);
+  let rec = null;
+  for (let i = 0; i < 900 && !rec; i++) {
+    RC.buildingDamage.update(1 / 30);
+    const r = f.kept.get(mesh);
+    if (r && mesh.geometry === r.geo) rec = r;
+  }
+  assert.strictEqual(!!rec, true, 'the wall bent and shows its bent copy');
+  const bent = mesh.geometry.uuid;
+  /* struck meanwhile, as a fractured wall prepares: the mesh shows a new shape */
+  const struck = rec.base.clone();
+  RC.buildingDamage.straight(body, function () { mesh.geometry = struck; });
+  assert.strictEqual(mesh.geometry.uuid, bent, 'the bent copy stays up until a fresh one is ready');
+  const after = f.kept.get(mesh);
+  assert.strictEqual(!!after, true, 'the bend record is kept');
+  assert.strictEqual(after && after.base.uuid, struck.uuid, 'the fresh copy is made from what it shows now');
+});
+
 test('what has bent stays bent when loads move away or another support goes', () => {
   const f = frame(1), wall = f.bays[0].walls.x0, out = new THREE.Vector3();
   const points = [];
@@ -425,4 +459,49 @@ test('one wall alone holds no bay up, unless a frame carries it', () => {
   assert.strictEqual(held('shop', ['x1', 'z1'], []), true, 'two walls of a corner');
   assert.strictEqual(held('shop', ['x0'], ['x1', 'z1']), true, 'a corner bay its neighbours hold');
   assert.strictEqual(held('hospital', ['x1', 'z0', 'z1'], []), true, 'a column frame');
+});
+
+test('rooms put on after a building has bent are bent with it', () => {
+  const game = integration(), { RC, THREE } = game;
+  const box = () => new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial());
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(box());
+  RC.core.scene.add(body);
+  RC.homes = { list: [] };
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  for (let i = 0; i < 300; i++) RC.buildingDamage.update(1 / 30);
+  const rooms = box(), whole = rooms.geometry;
+  rooms.name = 'distant-rooms';
+  body.add(rooms);
+  for (let i = 0; i < 300; i++) RC.buildingDamage.update(1 / 30);
+  assert.notStrictEqual(rooms.geometry, whole);
+});
+
+test('a section held along one side swings about it under its weight until the joint gives', () => {
+  const { RC, THREE } = integration();
+  const deformation = RC.models.structuralDeformation;
+  const lone = frame(1), at = { x: 3, y: 3, z: 2 };
+  for (const name of ['x1', 'z0', 'z1']) lone.bays[0].walls[name].broken = true;
+  const hinge = deformation.connection(lone, lone.bays[0], 0, at);
+  assert.strictEqual(hinge.point.x, lone.bays[0].x0);
+  assert.ok(hinge.pull > 0);
+  const delay = deformation.swing(hinge, 0, at.y);
+  assert.ok(delay > 0.2 && delay < 1, 'delay ' + delay);
+  assert.ok(deformation.swing(hinge, 2, at.y) < delay, 'one already moving breaks sooner');
+  const held = deformation.connection(frame(1), frame(1).bays[0], 0, at);
+  assert.strictEqual(held.pull, 0, 'held on both sides it does not swing');
+
+  const g = new THREE.Group();
+  g.position.set(at.x, at.y, at.z);
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(2, 0.2, 2)));
+  const s = RC.roofDebris.piece(g, 0, delay);
+  Object.assign(s, { hinge: hinge.point, hingeAxis: hinge.axis, pull: hinge.pull, spin0: 0, drift: { x: 0, z: 0 } });
+  const drop = t => { RC.roofDebris.step(s, t); return at.y - g.position.y; };
+  const half = drop(delay / 2), end = drop(delay - 0.001);
+  assert.ok(half > 0 && end > 3 * half, 'it gathers speed: ' + half + ' then ' + end);
+  assert.ok(Math.abs(g.position.distanceTo(hinge.point) - Math.hypot(at.x - hinge.point.x, at.y - hinge.point.y)) < 1e-6,
+    'about the joint');
 });

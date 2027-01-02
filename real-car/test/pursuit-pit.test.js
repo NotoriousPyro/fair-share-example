@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the PIT: a cruiser draws up to a rear quarter,
  * turns in, and after a miss comes again; it takes a flank that is clear. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

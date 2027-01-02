@@ -24,11 +24,10 @@ RC.sceneryQuality = (function () {
      is about two pixels across at 720 lines */
   var SPECK = 0.0028;
   var ball;               /* made at the first look: this file loads without THREE */
-  /* Going through the whole town for them takes longer than the camera needs
-     to come noticeably nearer, so what was found stands for some frames, or
-     until the view jumps somewhere else. */
-  var SPECK_FRAMES = 6, SPECK_JUMP = 10;      /* m */
-  var lastSpecks = { found: [], age: 0, scale: 0, from: null };
+  /* looking for the specks walks the whole scene, so what was found holds
+     for some frames of a camera that has not gone far */
+  var SPECK_FRAMES = 6, SPECK_MOVE = 3;   /* frames, m */
+  var looks = new WeakMap();
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
   /* Where trees gain and lose their detail (js/world/streaming.js): on full
@@ -120,14 +119,21 @@ RC.sceneryQuality = (function () {
      town, still cost a draw each. A lit lamp shows however small it is. */
   function specks(camera) {
     if (reach > 1 || !camera.isPerspectiveCamera || !RC.core || !RC.core.scene) return;
-    /* a mirror and a scope see another size */
-    var scale = camera.projectionMatrix.elements[5];
-    var own = !RC.camera || camera === RC.camera.camera;
-    if (own && lastSpecks.from && scale === lastSpecks.scale && ++lastSpecks.age < SPECK_FRAMES &&
-        camera.position.distanceTo(lastSpecks.from) < SPECK_JUMP) {
-      lastSpecks.found.forEach(hide);
-      return;
+    var scale = camera.projectionMatrix.elements[5], look = looks.get(camera);
+    if (!look || !--look.left || look.scale !== scale ||
+        look.at.distanceToSquared(camera.position) > SPECK_MOVE * SPECK_MOVE) {
+      look = { left: SPECK_FRAMES, scale: scale, at: camera.position.clone(), found: find(camera, scale) };
+      looks.set(camera, look);
     }
+    /* what the game has hidden since stays its own affair */
+    look.found.forEach(function (o) {
+      if (!o.visible) return;
+      o.visible = false;
+      hidden.push(o);
+    });
+  }
+
+  function find(camera, scale) {
     var found = [];
     ball = ball || new THREE.Sphere();
     RC.core.scene.traverseVisible(function (o) {
@@ -136,14 +142,7 @@ RC.sceneryQuality = (function () {
       ball.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
       if (ball.radius * scale < SPECK * ball.center.distanceTo(camera.position)) found.push(o);
     });
-    found.forEach(hide);
-    if (own) lastSpecks = { found: found, age: 0, scale: scale, from: camera.position.clone() };
-  }
-
-  function hide(o) {
-    if (!o.visible) return;       /* whoever hid it shows it again */
-    o.visible = false;
-    hidden.push(o);
+    return found;
   }
 
   function lit(material) {

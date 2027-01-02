@@ -1,9 +1,10 @@
 /* node --test real-car/test/hud-notices.test.js — one quiet, current prompt. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   let now = 0, state = 'play';
@@ -66,7 +67,7 @@ function game() {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(`${__dirname}/../js/hud-notices.js`, 'utf8'), context);
+  loadScript.run(fs.readFileSync(`${__dirname}/../js/hud-notices.js`, 'utf8'), context);
   function add(className, id, text) {
     const e = node('div');
     e.className = className || '';

@@ -1,5 +1,5 @@
-/* Ground courses of the actual facade. Split its triangles along the bed
- * and head joints, interpolating UVs, colours and normals. While bonded,
+/* Courses of the actual facade. Split its triangles along the bed and head
+ * joints, interpolating UVs, colours and normals. While bonded,
  * solids share the building's draw calls and internal faces are culled.
  * Only pieces that move or expose a return need a separate instance. */
 window.RC = window.RC || {};
@@ -7,8 +7,8 @@ RC.models = RC.models || {};
 RC.models.fracturedWall = (function () {
   'use strict';
 
-  var layouts = new Map(), walls = new WeakMap(), nearby = [], active = [];
-  var cube, material, depth = 0.14;
+  var walls = new WeakMap(), nearby = [], active = [];
+  var cube, material, depth = RC.models.wallCourses.depth;
   var pose = new THREE.Object3D(), tint = new THREE.Color();
   var EPS = 0.0001;
 
@@ -16,42 +16,19 @@ RC.models.fracturedWall = (function () {
     /* the building's named parts, for what breaks it part by part */
     if (RC.buildingParts) RC.buildingParts.register(body);
     if (walls.has(body)) return;
-    var finish = body.userData.wallFinish;
-    if (finish) timber = finish === 'lap' || finish === 'batten';
+    timber = RC.models.wallCourses.timber(body, timber);
     var wall = { body: body, timber: timber, pieces: new Map(), meshes: [],
       moving: [], settled: new Map() };
     walls.set(body, wall);
     nearby.push(wall);
   }
 
-  /* Use the same bond pattern for equal spans. Alternating courses run
-     right through the corner in one direction and butt up in the other. */
   function courses(length, wall, alongX) {
-    var timber = wall.timber, data = wall.body.userData;
-    var batten = data.wallFinish === 'batten';
-    var pitch = batten ? 1 / 3 : timber ? 1.12 : 0.25;
-    var h = batten ? 0.82 : timber ? 1 / 7 : 1 / 12;
-    var base = 0;
-    if (wall.body.name === 'house') {
-      base = 0.28;
-      var height = data.size.height;
-      h = (height - base) / Math.max(1, Math.round(height / 3)) / (timber ? 16 : 32);
-    }
-    var key = [length, pitch, h, base, alongX].join('/');
-    if (layouts.has(key)) return layouts.get(key);
-    var rows = [];
-    for (var i = 0; base + i * h < 1.65; i++) {
-      var thru = (i % 2 === 0) === alongX;
-      var end = thru ? length : length - depth;
-      var edges = [0];
-      if (!thru) edges.push(depth);
-      for (var u = thru ? pitch : depth + pitch / 2; u < end - pitch / 3; u += pitch) edges.push(u);
-      edges.push(end);
-      if (!thru) edges.push(length);
-      rows.push({ y: base + i * h, top: base + (i + 1) * h, edges: edges, thru: thru });
-    }
-    layouts.set(key, rows);
-    return rows;
+    return RC.models.wallCourses.courses(length, wall, alongX);
+  }
+
+  function height(body) {
+    return RC.models.wallCourses.height(body);
   }
 
   function outline(body) {
@@ -93,7 +70,8 @@ RC.models.fracturedWall = (function () {
     var key = face.i + '/' + row + '/' + col;
     var p = wall.pieces.get(key);
     if (!p) {
-      p = { id: key, face: face, row: row, col: col, spans: [], links: [], damage: 0,
+      p = { id: key, face: face, row: row, col: col, storey: band.storey, course: band.course,
+        spans: [], links: [], damage: 0,
         lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], colour: colour };
       wall.pieces.set(key, p);
     }
@@ -112,8 +90,8 @@ RC.models.fracturedWall = (function () {
     var mat = new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld);
     var bounds = src.boundingBox;
     if (!bounds) { src.computeBoundingBox(); bounds = src.boundingBox; }
-    var box = bounds.clone().applyMatrix4(mat);
-    if (box.min.y > 1.8 || box.max.y < 0.12 || box.max.y - box.min.y < 0.35) return;
+    var box = bounds.clone().applyMatrix4(mat), limit = wall.height || height(wall.body);
+    if (box.min.y > limit || box.max.y < 0.12 || box.max.y - box.min.y < 0.35) return;
     var names = Object.keys(attrs), arrays = {}, groups = [], spans = [];
     names.forEach(function (name) { arrays[name] = []; });
     var v = new THREE.Vector3(), vertices = [];
@@ -143,7 +121,7 @@ RC.models.fracturedWall = (function () {
     }
     function* split(a, b, c, colour) {
       var tri = [a, b, c], bottom = Math.min(a[1], b[1], c[1]), top = Math.max(a[1], b[1], c[1]);
-      if (bottom >= 1.8 || top <= 0 || top - bottom < 0.18) return emit(tri);
+      if (bottom >= limit || top <= 0 || top - bottom < 0.18) return emit(tri);
       var face = wall.faces.find(function (f) {
         var k = 2 - f.axis;
         return Math.abs(a[k] - f.plane) < 0.025 && Math.abs(a[k] - b[k]) < EPS &&
@@ -154,6 +132,7 @@ RC.models.fracturedWall = (function () {
       });
       if (!face) return emit(tri);
       var axis = face.axis, s = face.sign, rows = face.rows;
+      if (!rows.length) return emit(tri);
       emit(clip(tri, 1, rows[rows.length - 1].top, 1));
       if (bottom < rows[0].y) emit(clip(tri, 1, rows[0].y, -1));
       for (var r = 0; r < rows.length; r++) {
@@ -216,14 +195,16 @@ RC.models.fracturedWall = (function () {
 
   function* prepare(wall) {
     var body = wall.body;
+    wall.height = height(body);
     wall.faces = outline(body);
     wall.faces.forEach(function (f) { f.rows = courses(f.length, wall, !f.axis); });
     body.updateWorldMatrix(true, true);
     var inverse = body.matrixWorld.clone().invert();
-    var level = body.levels ? body.levels[0].object : body;
-    var meshes = [];
-    level.traverse(function (mesh) {
-      if (mesh.isMesh && !mesh.userData.ruin) meshes.push(mesh);
+    var levels = body.levels || [{ object: body }], meshes = [];
+    levels.forEach(function (level) {
+      level.object.traverse(function (mesh) {
+        if (mesh.isMesh && !mesh.userData.ruin) meshes.push(mesh);
+      });
     });
     for (var mesh of meshes) yield* partition(wall, mesh, inverse);
     var corners = [];
@@ -250,8 +231,9 @@ RC.models.fracturedWall = (function () {
     if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
   }
 
-  // Only nearby buildings need individual joints in their close LOD.
-  // Spread layout work across the approach, never defer an actual hit.
+  // Nearby buildings share each piece's spans through every LOD, so one
+  // detached board leaves the same hole at every distance. Spread layout
+  // work across the approach, never defer an actual hit.
   function advance(wall, until) {
     if (!wall.job) wall.job = prepare(wall);
     do {
@@ -431,13 +413,21 @@ RC.models.fracturedWall = (function () {
     wall.moving.push(p);
   }
 
-  function strike(body, contact, speed, timber) {
+  /* ready to be broken: whole in the shape it will keep, and jointed */
+  function jointed(body, timber) {
     register(body, timber);
+    if (RC.buildingStream) RC.buildingStream.finish(body);
     var wall = walls.get(body);
     if (!wall.ready) advance(wall, Infinity);
+    return wall;
+  }
+
+  function strike(body, contact, speed, timber) {
+    var wall = jointed(body, timber);
     timber = wall.timber;
     var inv = body.matrixWorld.clone().invert();
-    var at = new THREE.Vector3(contact.x, RC.car.groundHeight(contact.x, contact.z) + 0.55, contact.z).applyMatrix4(inv);
+    var y = typeof contact.y === 'number' ? contact.y : RC.car.groundHeight(contact.x, contact.z) + 0.55;
+    var at = new THREE.Vector3(contact.x, y, contact.z).applyMatrix4(inv);
     var dir = new THREE.Vector3(-contact.nx, 0, -contact.nz).transformDirection(inv);
     var hit = contact.bumper, tests = [at];
     if (hit) {
@@ -450,10 +440,14 @@ RC.models.fracturedWall = (function () {
       }
     }
     RC.models.rubbleSupport.wake(wall, at, dir, speed);
-    var radius = Math.min(0.86, 0.22 + speed * 0.024), touched = [];
+    var radius = Math.min(0.86, 0.22 + speed * 0.024), reach = radius, touched = [];
+    tests.forEach(function (q) { reach = Math.max(reach, radius + Math.hypot(q.x - at.x, q.z - at.z)); });
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed || Math.abs(p.center.y - at.y) > radius + 0.12 ||
           Math.abs(p.center.x - at.x) + Math.abs(p.center.z - at.z) > 4.5) return;
+      var px = Math.max(0, p.lo[0] - at.x, at.x - p.hi[0]),
+        pz = Math.max(0, p.lo[2] - at.z, at.z - p.hi[2]);
+      if (px > reach || pz > reach) return;
       var d = Infinity;
       tests.forEach(function (q) {
         var dx = Math.max(0, p.lo[0] - q.x, q.x - p.hi[0]);
@@ -503,16 +497,20 @@ RC.models.fracturedWall = (function () {
   /* All of the wall within rect (the house's frame) goes, up to the header,
      thrown the way velocity (world) points. */
   function punch(body, rect, velocity, speed) {
-    register(body, true);
-    var wall = walls.get(body), count = 0;
-    if (!wall.ready) advance(wall, Infinity);
+    var wall = jointed(body, true), count = 0;
     var dir = new THREE.Vector3(velocity.x, 0, velocity.z).normalize()
       .transformDirection(body.matrixWorld.clone().invert());
     var data = body.userData, floor = data.floorY || data.plan && data.plan.floorY || 0;
-    RC.models.rubbleSupport.wake(wall, new THREE.Vector3((rect.x0 + rect.x1) / 2, floor + 0.55,
+    var bounded = typeof rect.y0 === 'number' && typeof rect.y1 === 'number',
+      low = bounded ? rect.y0 : 0, high = bounded ? rect.y1 : 0,
+      mid = bounded ? (low + high) / 2 : floor + 0.55;
+    RC.models.rubbleSupport.wake(wall, new THREE.Vector3((rect.x0 + rect.x1) / 2, mid,
       (rect.z0 + rect.z1) / 2), dir, speed);
     wall.pieces.forEach(function (p) {
-      if (p.detached || p.removed || p.center.x < rect.x0 || p.center.x > rect.x1 ||
+      var outside = bounded ? p.center.y < low || p.center.y > high :
+        p.face.rows[p.row].y >= RC.models.wallCourses.groundCourses;
+      if (p.detached || p.removed || outside ||
+          p.center.x < rect.x0 || p.center.x > rect.x1 ||
           p.center.z < rect.z0 || p.center.z > rect.z1) return;
       p.damage = 1;
       disturb(wall, p, dir, speed);
@@ -675,7 +673,10 @@ RC.models.fracturedWall = (function () {
     return means.get(map);
   }
 
-  function shatter(body, group, low, timber) {
+  /* Cuts the flat outer wall out of the group's geometry, which need not be
+     in the scene. The returned release() then lets the pieces go and answers
+     how many there are. */
+  function cut(body, group, low, timber) {
     register(body, timber);
     var wall = walls.get(body), faces = outline(body);
     timber = wall.timber;         /* what the house says it is clad in */
@@ -722,8 +723,8 @@ RC.models.fracturedWall = (function () {
       var last = Math.floor(Math.max.apply(null, ys) / high);
       for (var row = Math.floor(Math.min.apply(null, ys) / high); row <= last; row++) {
         var y = (row + 0.5) * high, shift = row % 2 ? wide / 2 : 0;
-        /* the loose ground courses are pieces already */
-        if (y < low || (wall.pieces.size && y < 1.65)) continue;
+        /* courses already partitioned are released by collapse, not copied */
+        if (y < low || (wall.pieces.size && y < (wall.height || height(body)))) continue;
         var end = Math.floor((Math.max.apply(null, us) + shift) / wide);
         for (var col = Math.floor((Math.min.apply(null, us) + shift) / wide); col <= end; col++) {
           var u = (col + 0.5) * wide - shift, key = t.face.i + '/' + row + '/' + col;
@@ -732,27 +733,29 @@ RC.models.fracturedWall = (function () {
         }
       }
     });
-    var made = 0;
-    cells.forEach(function (c) {
-      if (made >= MOST) return;
-      var f = c.face, out = f.nx || f.nz, along = f.start + c.u * f.sign;
-      var across = f.plane - out * depth / 2;
-      var p = { id: 'fall/' + c.row + '/' + c.col, face: f, row: c.row, col: c.col, links: [], spans: [],
-        damage: 1, center: new THREE.Vector3(f.axis ? across : along, c.y, f.axis ? along : across),
-        size: new THREE.Vector3(f.axis ? depth : wide, high, f.axis ? wide : depth), colour: c.colour };
-      if (!expose(wall, p)) return;
-      tint.copy(c.colour).multiplyScalar(0.7 + 0.04 * (Math.abs(c.col * 3 + c.row) % 5));
-      var turn = Math.abs(c.col * 5 + c.row * 3) % 7;
-      /* a third of the chunks show the brick under the paint or render */
-      if (!timber && turn < 2) tint.lerp(new THREE.Color(0x8c402a), 0.75);
-      wall.batch.setColorAt(p.slot, tint);
-      release(wall, p, low);
-      /* and they break unevenly */
-      p.size.y *= 0.8 + turn * 0.03;
-      p.size[f.axis ? 'z' : 'x'] *= 0.62 + turn * 0.063;
-      made++;
-    });
-    return made;
+    return function () {
+      var made = 0;
+      cells.forEach(function (c) {
+        if (made >= MOST) return;
+        var f = c.face, out = f.nx || f.nz, along = f.start + c.u * f.sign;
+        var across = f.plane - out * depth / 2;
+        var p = { id: 'fall/' + c.row + '/' + c.col, face: f, row: c.row, col: c.col, links: [], spans: [],
+          damage: 1, center: new THREE.Vector3(f.axis ? across : along, c.y, f.axis ? along : across),
+          size: new THREE.Vector3(f.axis ? depth : wide, high, f.axis ? wide : depth), colour: c.colour };
+        if (!expose(wall, p)) return;
+        tint.copy(c.colour).multiplyScalar(0.7 + 0.04 * (Math.abs(c.col * 3 + c.row) % 5));
+        var turn = Math.abs(c.col * 5 + c.row * 3) % 7;
+        /* a third of the chunks show the brick under the paint or render */
+        if (!timber && turn < 2) tint.lerp(new THREE.Color(0x8c402a), 0.75);
+        wall.batch.setColorAt(p.slot, tint);
+        release(wall, p, low);
+        /* and they break unevenly */
+        p.size.y *= 0.8 + turn * 0.03;
+        p.size[f.axis ? 'z' : 'x'] *= 0.62 + turn * 0.063;
+        made++;
+      });
+      return made;
+    };
   }
 
   function restoreBody(body) {
@@ -766,6 +769,6 @@ RC.models.fracturedWall = (function () {
   }
 
   return { restore: restoreBody, register: register, strike: strike, punch: punch, update: update, clear: clear, collapse: collapse,
-    shatter: shatter,
+    cut: cut,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();

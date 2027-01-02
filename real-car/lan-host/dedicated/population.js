@@ -11,6 +11,7 @@ const combat = require('./combat.js');
 
 const STEP = 50;              /* ms between steps */
 const SURVEY = 30;            /* m: a home this near a player is measured */
+const MEASURE = 15;           /* ms of a step, at most, spent measuring homes */
 /* the shell, and what only a person at a screen needs */
 const NOT = /^js\/(loading|first-draw|app|intro|credits|lan\/qr)\.js$/;
 
@@ -20,7 +21,7 @@ function town(fighting) {
   const { parentPort, workerData } = require('node:worker_threads');
   const vm = require('node:vm');
   const { performance } = require('node:perf_hooks');
-  const { files, step, survey } = workerData;
+  const { files, step, survey, budget } = workerData;
   const every = setInterval, real = console;
 
   /* anything asked of it is there, does nothing and counts as nought */
@@ -71,6 +72,7 @@ function town(fighting) {
   const handlers = new Map(), kinds = new Map(), peers = [], walkers = new Map();
   let out = [];
   RC.app = { getState: () => 'play', setState() {} };
+  RC.headless = true;
   RC.lan = {
     id: 1, role: 'host', peers,
     define: (type, kind) => kinds.set(type, kind),
@@ -144,14 +146,38 @@ function town(fighting) {
   }
 
   const surveyed = new Set();
-  /* one home a step: its rooms are made to be measured, which takes a while */
+  let measuring = null;        /* { id, job }: the home being measured */
+
+  /* the home not yet measured that a player is nearest to */
+  function wanted() {
+    let best = null, near = Infinity;
+    for (const h of RC.homes.list) {
+      if (surveyed.has(h.id)) continue;
+      for (const w of walkers.values()) {
+        const d = Math.hypot(w.x - h.shell.position.x, w.z - h.shell.position.z) - h.over;
+        if (d < survey && d < near) [best, near] = [h, d];
+      }
+    }
+    return best;
+  }
+
+  /* its rooms are made to be measured, which takes a while: over several
+     steps, so that the town goes on meanwhile */
   function measure() {
-    const home = RC.homes.list.find(h => !surveyed.has(h.id) && [...walkers.values()].some(w =>
-      Math.hypot(w.x - h.shell.position.x, w.z - h.shell.position.z) < survey + h.over));
-    if (!home) return;
-    surveyed.add(home.id);
-    try { out.push(['home', RC.homes.survey(home)]); }
-    catch (e) { real.error('No survey of ' + home.id, e); }
+    if (!measuring) {
+      const home = wanted();
+      if (!home) return;
+      surveyed.add(home.id);
+      measuring = { id: home.id, job: RC.homes.survey(home) };
+    }
+    const end = performance.now() + budget;
+    try {
+      let next;
+      do next = measuring.job.next(); while (!next.done && performance.now() < end);
+      if (!next.done) return;
+      out.push(['home', next.value]);
+    } catch (e) { real.error('No survey of ' + measuring.id, e); }
+    measuring = null;
   }
 
   function advance(dt) {
@@ -179,6 +205,17 @@ function town(fighting) {
   }
 
   parentPort.on('message', ([type, data, from]) => {
+    /* a test drives the town forward itself, n steps of one step each,
+       instead of waiting for them in real time; the host never asks.
+       It answers 'stepped' with the ask's number when the steps are done,
+       so a test never stands more than one ask behind */
+    if (type === 'step') {
+      for (let i = 0; i < data; i++) advance(step / 1000);
+      if (out.length) parentPort.postMessage(out);
+      out = [];
+      parentPort.postMessage([['stepped', from]]);
+      return;
+    }
     if (type === 'players') {
       cars = data.cars;
       return players(data.walkers);
@@ -187,6 +224,7 @@ function town(fighting) {
     if (type === 'warhead') return peers.length && fights.warhead(data);
     /* a player has got into that car: it is the town's no longer */
     if (type === 'taken') {
+      RC.lanTrafficEntry.driven(data);
       const list = RC.traffic.vehicles;
       for (let i = list.length - 1; i >= 0; i--) {
         if (list[i].net !== data) continue;
@@ -235,14 +273,17 @@ function gameFiles(read) {
    or done() with no thread to ask.
    The thread starts with the first player. */
 function create({ read, walkers, send, cars = () => [], surveyed = () => {}, built = () => {}, log = () => {} }) {
-  let thread = null, over = false, empty = true, asked = 0;
+  let thread = null, over = false, empty = true, asked = 0, askedStep = 0;
   const asking = new Map();      /* number -> done, not yet answered */
+  const stepped = new Map();     /* hurry ask number -> done */
 
   function stopped(e) {
     if (over) return;
     over = true;
     asking.forEach(done => done());
     asking.clear();
+    stepped.forEach(done => done());
+    stepped.clear();
     /* the players keep their city; it only stops being lived in */
     log('The town\'s traffic and police have stopped: ' + (e && e.message || e));
   }
@@ -250,11 +291,17 @@ function create({ read, walkers, send, cars = () => [], surveyed = () => {}, bui
   function start() {
     try {
       thread = new Worker('(' + town + ')(' + combat.inTown + ')', { eval: true, stderr: false,
-        workerData: { files: gameFiles(read), step: STEP, survey: SURVEY } });
+        workerData: { files: gameFiles(read), step: STEP, survey: SURVEY, budget: MEASURE } });
     } catch (e) { return stopped(e); }
     thread.on('message', batch => {
       if (over) return;
       batch.forEach(([type, data, to]) => {
+        if (type === 'stepped') {
+          const done = stepped.get(data);
+          stepped.delete(data);
+          if (done) done();
+          return;
+        }
         if (type === 'home') return surveyed(data);
         if (type === 'outbuildings') return built(data);
         if (type !== 'sight') return send(type, data, to);
@@ -281,6 +328,17 @@ function create({ read, walkers, send, cars = () => [], surveyed = () => {}, bui
     if (thread && !over) thread.postMessage([type, data, id]);
   }
 
+  /* tests fast-forward the town: n steps at once, not in real time.
+   * The promise ends when the thread has done them, so a test never
+   * stands more than one ask behind the town */
+  function hurry(steps) {
+    if (!thread || over) return Promise.resolve();
+    return new Promise(done => {
+      stepped.set(++askedStep, done);
+      thread.postMessage(['step', steps, askedStep]);
+    });
+  }
+
   function sight(at, radius, done) {
     if (!thread || over) return done();
     asking.set(++asked, done);
@@ -301,7 +359,7 @@ function create({ read, walkers, send, cars = () => [], surveyed = () => {}, bui
     if (thread) thread.terminate();
   }
 
-  return { tick, message, sight, warhead, taken, stop, STEP };
+  return { tick, message, hurry, sight, warhead, taken, stop, STEP };
 }
 
 module.exports = { create, gameFiles };

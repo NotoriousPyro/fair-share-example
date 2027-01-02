@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — the guide arrow keeps off the
  * on-foot weapon buttons. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* a 320x568 phone with the Crouch and weapon buttons at the right edge */
 const BUTTONS = { left: 196, right: 317, top: 385, bottom: 430, width: 121, height: 45 };
@@ -29,7 +30,7 @@ test('the guide arrow does not lie over Crouch and the weapon button', () => {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/hud-arrow.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/hud-arrow.js'), 'utf8'), context);
   context.RC.car = { state: { pos: { x: 0, z: 0 }, heading: 0 } };
 
   /* targets all round, so the arrow tries every side */

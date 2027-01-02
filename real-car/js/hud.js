@@ -59,6 +59,7 @@ RC.hud = (function () {
   var lastMoney = '';
   var reloadBtn = null;
   var buyBtn = null;
+  var interactOwner = null;   /* what owns the interact key this frame */
   var buyAmmoPrice = 50;   /* ammo price, kept so the label can be restored */
   var actionKeys = {};
   var actionFrame = 0;
@@ -1188,7 +1189,7 @@ RC.hud = (function () {
     });
     if (showMarker) {
       var target = project(marker);
-      mapContext.fillStyle = '#ffd54a';
+      mapContext.fillStyle = '#b388ff';
       mapContext.strokeStyle = '#17202a';
       mapContext.lineWidth = Math.max(1, markerR * 0.3);
       mapContext.beginPath();
@@ -1456,8 +1457,12 @@ RC.hud = (function () {
       speedGauge.classList.toggle('compact', compact);
       speedGauge.setAttribute('viewBox', compact ? '27 37 106 106' : '-18 -8 196 196');
     }
-    var cluster = RC.models && RC.models.cockpit;
-    speedGauge.classList.toggle('in-cluster', !!(inCockpit && cluster && cluster.digitalSpeedVisible));
+    /* The whole HUD speedometer - digital speed and gear - stays off for
+       the entire cockpit view. The road-car camera mode alone decides, not
+       the cluster's frame-by-frame readability: no frame shows both
+       readouts, whatever the shake, angle, phone layout or viewport, and
+       chase restores the gauge at once. */
+    speedGauge.classList.toggle('in-cockpit', inCockpit);
     var cockpit = inCockpit && isPhone();
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       var footChanged = onFoot !== lastOnFoot;
@@ -1885,14 +1890,22 @@ RC.hud = (function () {
     /* ...and picks up a passenger or ends the ride (jobs.js) */
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;
+    /* ...and hears a giver's offer (js/missions.js) */
+    var giver = RC.missions && typeof RC.missions.prompt === 'function' ?
+      RC.missions.prompt() : null;
+    if (!giver || typeof giver.text !== 'string' || typeof giver.button !== 'string') giver = null;
+    /* one press does one thing: the owner is what the label below names */
+    interactOwner = inRange ? 'ammo' : dealer ? 'dealer' : fence ? 'fence' :
+      take ? 'take' : job ? 'job' : giver ? 'giver' : null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer || !!fence || !!take || !!job);
+      var showBuy = phone && (inRange || !!dealer || !!fence || !!take || !!job || !!giver);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button));
+            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (fence ? 'Sell all' :
+              take ? take.label || 'Take' : job ? job.button : giver.button));
         }
         if (!inRange) {
           var extra = dealer || fence;
@@ -1990,6 +2003,8 @@ RC.hud = (function () {
     clearInput: clearInput,
     init: init,
     update: update,
+    /* what owns the interact key this frame, for modules that share it */
+    ownsInteract: function () { return interactOwner; },
     setStars: setStars,
     setObjective: setObjective,
     flash: flashShopMsg,   /* a short notice in the shared edge area */

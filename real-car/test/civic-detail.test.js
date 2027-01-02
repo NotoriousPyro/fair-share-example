@@ -4,11 +4,12 @@
  * breakable 'window-glass' contract, and the hospital's windows sit on
  * its 4 m storey grid. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town(withDocument) {
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
@@ -19,7 +20,7 @@ function town(withDocument) {
   }
   context.window = context.self = context;
   vm.createContext(context);
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/airport.js'].forEach(load);
   /* the bunker model is heavy; a stub stands in for its build() */
   context.RC.models.armyBunker = { build: () => new context.THREE.Group() };

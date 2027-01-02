@@ -1,15 +1,16 @@
 /* The torn lining round a hole in an outer wall. Run: node --test (from real-car/). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = { console };
 context.window = context.self = context;
 vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/breach-lining.js'), 'utf8'), context);
+loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models/breach-lining.js'), 'utf8'), context);
 const lining = context.RC.models.breachLining;
 
 /* A wall along x at z = 4, 10 pieces of 0.25 m by 8 courses; behind it a room. */

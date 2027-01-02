@@ -1,19 +1,20 @@
 /* node --test real-car/test/*.test.js — only a car the police saw go into
  * the garage stays known to them after a new colour. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const context = { THREE };
   context.window = context;
   vm.createContext(context);
   ['data/pois.js', 'garage-sighting.js'].forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, mesh = {}, bay = RC.data.pois.garage.building;
   const t = { RC, stars: 3, inView: () => false, pardoned: 0 };
   RC.car = { mesh, state: { pos: new THREE.Vector3() } };

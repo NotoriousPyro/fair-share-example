@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — taking off from the pad: lift held since before
  * boarding still counts, and the instruments say how ready the rotor is. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 
 const made = [];

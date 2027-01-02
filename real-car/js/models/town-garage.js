@@ -481,12 +481,12 @@
       glass: new THREE.MeshPhongMaterial({ color: 0x9db4bb, specular: 0x99aabb, shininess: 90,
         transparent: true, opacity: 0.22, depthWrite: false }),
       inWall: inside(blockMap()), inFloor: inside(concrete), inMetal: inside(wear), inArt: inside(art),
-      inBay: inside(bayFloorMap())
+      inBay: inside(bayFloorMap()), inBack: inside(brickMap())
     };
     return materials;
   }
   /* metres that one tile covers */
-  var TILE = { brick: 1.8, sheet: 1.2, metal: 1.5, yard: 3, inWall: 1.6, inFloor: 3, inMetal: 1.5 };
+  var TILE = { brick: 1.8, sheet: 1.2, metal: 1.5, yard: 3, inWall: 1.6, inFloor: 3, inMetal: 1.5, inBack: 1.8 };
 
   /* ---- light of the inside at one point ---- */
 
@@ -531,10 +531,20 @@
       box: function (mat, tint, w, h, d, x, y, z, rx, ry, rz) {
         add(mat, place(new THREE.BoxGeometry(w, h, d), x, y, z, rx, ry, rz), tint);
       },
-      /* x0..x1, y0..y1, z0..z1 */
-      block: function (mat, tint, x0, x1, y0, y1, z0, z1) {
-        add(mat, place(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0),
-          (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), tint);
+      /* x0..x1, y0..y1, z0..z1; omit drops one box face (0 +x, 1 -x, 2 +y,
+         3 -y, 4 +z, 5 -z): the room side of a wall the fracture reads is
+         left to the leaf behind it, so a breach cuts through */
+      block: function (mat, tint, x0, x1, y0, y1, z0, z1, omit) {
+        var geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+        if (omit !== undefined && geo.groups[omit]) {
+          var g = geo.groups[omit], idx = geo.index.array, keep = [];
+          for (var i = 0; i < idx.length; i++) {
+            if (i < g.start || i >= g.start + g.count) keep.push(idx[i]);
+          }
+          geo.setIndex(keep);
+          geo.clearGroups();
+        }
+        add(mat, place(geo, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), tint);
       },
       rod: function (mat, tint, r, l, x, y, z, rx, ry, rz, r2, n) {
         add(mat, place(new THREE.CylinderGeometry(r2 === undefined ? r : r2, r, l, n || 12), x, y, z, rx, ry, rz), tint);
@@ -611,7 +621,11 @@
     /* brick up to the band of steel sheet, which hides a flat roof */
     c.block('brick', WHITE, L, L + T, 0, 4, BACK, f);
     c.block('brick', WHITE, R - T, R, 0, 4, BACK, f);
-    c.block('brick', WHITE, L + T, R - T, 0, 4, BACK, BACK + T);
+    /* the back wall: a skin one fracture deep, its room-side face left to the
+       leaf behind, which is its own mesh so a breach cuts through to the room */
+    var SKIN = 0.14;
+    c.block('brick', WHITE, L + T, R - T, 0, 4, BACK, BACK + SKIN, 4);
+    c.block('inBack', WHITE, L + T, R - T, 0, 4, BACK + SKIN, BACK + T);
     c.block('brick', WHITE, L + T, R - T, DOOR, 4, f - T, f);
     [[L + T, -9.55], [SPLIT - 0.1, -5], [-0.8, 0], [4.2, 5], [9.2, R - T]].forEach(function (p) {
       c.block('brick', WHITE, p[0], p[1], 0, DOOR, f - T, f);
@@ -1228,6 +1242,9 @@
     root.userData.doorSide = '+z';
     root.userData.floorY = FLOOR;
     root.userData.yard = YARD;
+    /* the room side of the shell's own levels: the rectangle the rooms fill
+       and the name its cuttable layers share, read by interior-damage.js */
+    root.userData.roomSide = { x0: -W / 2 + T, x1: W / 2 - T, z0: -D / 2 + T, z1: D / 2 - T, inner: 'garage-in' };
     if (RC.businessParts) RC.businessParts.attach(root, 'town-garage');
     return root;
   };

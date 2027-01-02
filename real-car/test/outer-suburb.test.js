@@ -1,12 +1,13 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = vm.createContext({});
   context.window = context;
-  const run = name => vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+  const run = name => loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
   ['data/map-graph', 'data/missions', 'data/parkedCars', 'data/placements', 'data/pois',
     'data/ambulance-calls', 'data/gang-territories', 'data/crew-encounters',
     'world/city-lots', 'world/outer-suburb'].forEach(run);

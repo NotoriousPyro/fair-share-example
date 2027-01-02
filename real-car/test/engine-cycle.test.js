@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — the live engine fires in time with the crank,
  * answers load and fuel cut, and is heard with or without a worklet. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const RATE = 48000;
@@ -15,7 +16,7 @@ function load(extra) {
   game.window = game;
   vm.createContext(game);
   ['engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-gears', 'engine-cycle', 'engine-families', 'engine-buffer', 'engine-acoustics']
-    .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), game));
+    .forEach(n => loadScript.run(read('js/sounds/' + n + '.js'), game));
   return game;
 }
 const { RC } = load();

@@ -1,5 +1,6 @@
 /* A flown helicopter and a moving car push on each other. */
 'use strict';
+require('./helpers/script-limit.js');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');

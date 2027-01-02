@@ -253,9 +253,9 @@ RC.ultraLighting = (function () {
   /* called from core.js frame before the render, after the world has moved
      the sun: keep Ultra's bias against atmosphere re-applies, ease the
      contact darkening with the light, and snap sun and target together onto
-     the shadow texel grid in the light's own plane, so the map stops
-     swimming as the player moves. Both move by the same offset, so the
-     light's direction is unchanged. */
+     the shadow texel grid in the light's own plane (shadow-stability.js),
+     so the map stops swimming as the player moves. Both move by the same
+     offset, so the light's direction is unchanged. */
   function update() {
     if (!on) return;
     var core = RC.core, sun = core && core.sun;
@@ -269,25 +269,7 @@ RC.ultraLighting = (function () {
     /* homes can stream in, be broken open or be repaired: look twice a
        second and rebuild when that has changed */
     if ((++frame % REBUILD_FRAMES) === 0 && state() !== built) rebuild(core.scene);
-    var cam = sun.shadow.camera, t = sun.target.position, p = sun.position;
-    var span = (cam.right - cam.left) || 260;
-    var s = span / (sun.shadow.mapSize.x || 4096);
-    if (!(s > 0)) return;
-    var dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z;
-    var len = Math.hypot(dx, dy, dz) || 1;
-    dx /= len; dy /= len; dz /= len;             /* dir: sun -> target */
-    var rx = -dz, rz = dx;                       /* right = dir x up, y up */
-    var rl = Math.hypot(rx, rz);
-    if (rl < 1e-6) { rx = 1; rz = 0; } else { rx /= rl; rz /= rl; }
-    var ux = dy * rz, uy = dz * rx - dx * rz, uz = -dy * rx;  /* up = dir x right */
-    var du = t.x * rx + t.z * rz;
-    var dv = t.x * ux + t.y * uy + t.z * uz;
-    var mu = Math.round(du / s) * s - du, mv = Math.round(dv / s) * s - dv;
-    if (!mu && !mv) return;
-    var mx = mu * rx + mv * ux, my = mv * uy, mz = mu * rz + mv * uz;
-    t.x += mx; t.y += my; t.z += mz;
-    p.x += mx; p.y += my; p.z += mz;
-    sun.target.updateMatrixWorld();
+    if (RC.shadowStability) RC.shadowStability.snap(sun);
   }
 
   return { apply: apply, update: update, get on() { return on; } };

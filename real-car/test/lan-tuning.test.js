@@ -1,4 +1,5 @@
 // Fitted parts on a LAN: the numbers a driver sends and what a friend makes of them.
+require('./helpers/script-limit.js');
 const assert = require('assert');
 global.window = global;
 window.RC = {
@@ -15,7 +16,7 @@ const sent = tuning.fields(RC.car.mesh, true);
 assert(tuning.valid(sent));
 assert.deepStrictEqual(sent.slice(0, 2), [-50, -40]);
 assert(!tuning.valid([-500].concat(sent.slice(1))), 'no car sits that low');
-assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0, 0], 'parked: looks only');
+assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0, 0, 0, 0], 'parked: looks and weight only');
 
 const verge = { position: { x: 10, z: 0 }, rotation: { y: 0 }, userData: {
   wheels: [-1, 1].map(x => ({ position: { x, z: 1 } })) } };
@@ -89,3 +90,38 @@ pool = tuning.read({ row: car.row.slice(0, 13).concat(tuning.fields(RC.car.mesh,
 assert.deepStrictEqual([pool.gear, pool.driveline.cvt, pool.driveline.ratio], [0, true, 4.5]);
 assert(tuning.valid(tuning.fields(RC.car.mesh, true)));
 console.log('lan tuning ok');
+
+/* weight: 150 kg of ballast reaches a friend's copy, and a refit or an older
+   friend's row takes it off again */
+const own = { userData: {} };
+let fitted = 150;
+RC.vehicleImpact = { massOf: () => 1500 };
+RC.tuningMass = { forCar: id => ({ added: id ? fitted : 0, front: id && fitted ? 0.52 : 0.55 }) };
+const heavy = tuning.parked(own, '7');
+assert.deepStrictEqual(heavy.slice(2), [150, -30]);
+assert.strictEqual(own.userData.addedKg, 150, 'his own parked car weighs it too');
+const copy = { userData: {} };
+tuning.weigh(copy, heavy.slice(2));
+assert.deepStrictEqual([copy.userData.addedKg, copy.userData.frontShift], [150, -0.03]);
+tuning.weigh(copy, []);
+assert.strictEqual(copy.userData.addedKg, 0, 'an older row says nothing: stock');
+fitted = 0;
+assert.deepStrictEqual(tuning.parked(own, '7').slice(2), [0, 0]);
+assert.strictEqual(own.userData.addedKg, 0);
+const row = tuning.fields(RC.car.mesh, false);
+assert(!tuning.valid(row.slice(0, 9).concat(501, 0)), 'no part weighs that');
+assert(tuning.valid(row.slice(0, 9).concat(-40, -12)), 'a lighter part');
+
+/* the gentle collision itself: the copy that carries the ballast gives way
+   less, and once it is taken out, as much as a stock car */
+delete RC.vehicleImpact;
+require('../js/vehicle-impact.js');
+function shoved(sentKg) {
+  const friend = { name: 'sedan', userData: {} };
+  tuning.weigh(friend, [sentKg, 0]);
+  const mine = RC.vehicleImpact.body({ name: 'sedan', userData: {} }, 0, 4.3, 0, 0, -2);
+  const theirs = RC.vehicleImpact.body(friend, 0, 0, 0, 0, 0);
+  RC.vehicleImpact.collide(mine, theirs, RC.vehicleImpact.contact(mine, theirs));
+  return -theirs.vz;
+}
+assert(shoved(150) > 0 && shoved(150) < shoved(0), `${shoved(150)} ${shoved(0)}`);

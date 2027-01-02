@@ -13,6 +13,9 @@ RC.hospitalFloors = (function () {
   var TOP = 16.4, BACK = 12.9, END = 11;   /* the flights, the landing's end */
   var TREADS = 12, FLIGHT = 2.85, FLIGHT_X = 1.575, NOSING = 0.6;   /* a flight's treads */
   var DOOR = 1.4, LAMP = '#fffef5';
+  /* m from its middle along x or z: seen from SEEN, made ready from PREPARE,
+     so that its floors are there before he is, SLICE ms a frame */
+  var SEEN = 45, PREPARE = 100, SLICE = 4;
 
   var rooms = [], walls = [], windows = [];
   (function plan() {
@@ -89,9 +92,12 @@ RC.hospitalFloors = (function () {
   /* every floor or tread at a point, lowest first */
   function surfaces(x, z) {
     var holes = breaches();
+    var fittings = RC.models && RC.models.civicFittings;
     return allSurfaces(x, z).filter(function (s) {
       return up(x, z, Math.floor(s / HIGH + 1e-6)) &&
-        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z));
+        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z)) &&
+        /* a flight or landing that came down is not walked on */
+        !(fittings && fittings.surfaceGone && fittings.surfaceGone(building, x, z, s));
     });
   }
 
@@ -273,6 +279,7 @@ RC.hospitalFloors = (function () {
   /* ---- what is seen ---- */
 
   var group = null, floors = [], doors = [], materials = {};
+  var making = null;           /* the floor being built */
 
   /* The lamps burn at any hour, so the shade is painted on by the way a
      face looks: the world's sun and green ground never get in here. */
@@ -397,7 +404,8 @@ RC.hospitalFloors = (function () {
     });
   }
 
-  function build(level) {
+  /* a floor, in steps so that no frame has to make all of it */
+  function* stages(level) {
     var f = new THREE.Group(), b = footed(batch()), base = level * HIGH;
     f.name = 'hospital-floor-' + level;
     /* what only somebody on this storey, or on the stairs, can see */
@@ -471,22 +479,27 @@ RC.hospitalFloors = (function () {
       /* the top landing ends here */
       b.box(RAIL, 2.85, 0.07, 0.07, -1.575, base + 1, TOP - 0.05);
     }
+    yield;
     var floorSign = sign(level ? 'FLOOR ' + level : 'STAIRS', 1.6);
     /* downstairs it is beside the doorway, in reception */
     floorSign.position.set(level ? 0 : 2.35, base + (level ? 2.9 : 2.25), level ? END + 0.02 : FRONT + 0.13);
     if (!level) floorSign.scale.setScalar(0.6);
     f.add(floorSign);
     b.into(f);
+    yield;
     var furnish = RC.models && RC.models.hospitalRooms;
     if (furnish) {
-      var made = furnish.build(level, rooms.filter(function (r) { return r.floor === level; }));
+      var made = yield* furnish.stages(level, rooms.filter(function (r) { return r.floor === level; }));
       if (made) {
         fittings.add(made);
         if (!solidFurniture[level]) Array.prototype.push.apply(walls[level], made.userData.colliders || []);
         solidFurniture[level] = true;
       }
     }
+    yield;
     if (ruined) prune(f, level);
+    /* a flight or landing that came down is not drawn either */
+    cutFallen(f, fallenBoxes());
     var holes = breaches();
     if (holes.length) {
       RC.jetBreach.carve(f, level, holes);
@@ -536,9 +549,58 @@ RC.hospitalFloors = (function () {
     });
   }
 
+  /* the flights and landings that have come down, as js/models/civic-fittings.js
+     records them: boxes in the building's frame over what is drawn of each */
+  function fallenBoxes() {
+    var fittings = RC.models && RC.models.civicFittings;
+    return fittings && fittings.fallen && building ? fittings.fallen(building) : [];
+  }
+
+  /* the same as one string, for spotting a change between two looks */
+  function fallenShape() {
+    return fallenBoxes().map(function (b) { return b.join(','); }).join(';');
+  }
+
+  /* takes out of a floor every triangle inside a box that has come down.
+     Called while the floor is built, not yet in the scene, so its matrices
+     are the building's own frame, as the boxes are. */
+  function cutFallen(f, boxes) {
+    if (!boxes.length) return;
+    f.updateMatrixWorld(true);
+    var p = new THREE.Vector3(), meshes = [];
+    f.traverse(function (o) { if (o.isMesh) meshes.push(o); });
+    meshes.forEach(function (mesh) {
+      var g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+      var at = g.attributes.position, keep = [];
+      for (var i = 0; i + 2 < at.count; i += 3) {
+        var x = 0, y = 0, z = 0;
+        for (var j = 0; j < 3; j++) {
+          p.fromBufferAttribute(at, i + j).applyMatrix4(mesh.matrixWorld);
+          x += p.x / 3; y += p.y / 3; z += p.z / 3;
+        }
+        var gone = boxes.some(function (b) {
+          return x > b[0] && x < b[1] && y > b[2] && y < b[3] && z > b[4] && z < b[5];
+        });
+        if (!gone) keep.push(i, i + 1, i + 2);
+      }
+      if (keep.length === at.count) return;
+      var out = new THREE.BufferGeometry();
+      Object.keys(g.attributes).forEach(function (name) {
+        var from = g.attributes[name], n = from.itemSize;
+        var array = new from.array.constructor(keep.length * n);
+        keep.forEach(function (v, k) {
+          for (var c = 0; c < n; c++) array[k * n + c] = from.array[v * n + c];
+        });
+        out.setAttribute(name, new THREE.BufferAttribute(array, n, from.normalized));
+      });
+      mesh.geometry = out;
+      mesh.visible = keep.length > 0;
+    });
+  }
+
   /* ---- when it comes down ---- */
 
-  var seen = null, shape = '', ruined = false, broken = 0;
+  var seen = null, shape = '', down = '', ruined = false, broken = 0;
 
   /* the storeys standing over the plan, as one string; '' while whole */
   function standingShape() {
@@ -643,9 +705,11 @@ RC.hospitalFloors = (function () {
     seen = version;
     var now = standingShape();
     var holes = breaches().length;
-    if (now === shape && holes === broken) return;
+    var fell = fallenShape();
+    if (now === shape && holes === broken && fell === down) return;
     broken = holes;
     shape = now;
+    down = fell;
     ruined = !!now;
     floors.forEach(function (f) {
       group.remove(f);
@@ -653,6 +717,7 @@ RC.hospitalFloors = (function () {
     });
     floors = [];
     doors = [];
+    making = null;
     if (!on) return;
     var x = player.pos.x - building.position.x, z = player.pos.z - building.position.z;
     var level = Math.max(0, Math.min(FLOORS - 1, Math.floor((y + 0.6) / HIGH)));
@@ -676,7 +741,24 @@ RC.hospitalFloors = (function () {
     });
   }
 
-  /* built a floor at a time once he is at the hospital, doors follow him */
+  /* Takes the floors still missing further: by a slice, by a whole floor
+     where damage shows, all of them once he is on the stairs. */
+  function advance() {
+    var end = performance.now() + SLICE, damaged = ruined || broken || down;
+    while (floors.length < FLOORS) {
+      if (!making) making = stages(floors.length);
+      var step = making.next();
+      if (step.done) {
+        making = null;
+        floors.push(step.value);
+        group.add(step.value);
+        if (RC.app && RC.app.warm) RC.app.warm(step.value);
+        if (damaged && !on) return;
+      } else if (!on && !damaged && performance.now() >= end) return;
+    }
+  }
+
+  /* built as he comes to the hospital, doors follow him */
   function update(scene, player, dt) {
     RC.hospitalFloors.scene = scene;
     if (!find()) return;
@@ -688,8 +770,8 @@ RC.hospitalFloors = (function () {
     var dx = player.pos.x - building.position.x, dz = player.pos.z - building.position.z;
     /* a hole is seen from any distance: without the floors behind it the
        sky would show through the building */
-    var reach = breaches().length ? Infinity : 45;
-    if (Math.abs(dx) > reach || Math.abs(dz) > reach) {
+    var away = Math.max(Math.abs(dx), Math.abs(dz)), reach = breaches().length ? Infinity : SEEN;
+    if (away > Math.max(reach, PREPARE)) {
       if (group) group.visible = false;
       return;
     }
@@ -701,21 +783,17 @@ RC.hospitalFloors = (function () {
       group.scale.copy(building.scale);
       floors = [];
       doors = [];
+      making = null;
       building.parent.add(group);
       seen = null;
       shape = '';
+      down = '';
       ruined = false;
       broken = 0;
       settle(player);
     }
-    group.visible = true;
-    if (floors.length < FLOORS) {
-      do {
-        var made = build(floors.length);
-        floors.push(made);
-        group.add(made);
-      } while (on && floors.length < FLOORS);
-    }
+    group.visible = away <= reach;
+    advance();
     var level = Math.floor((y + 0.6) / HIGH);
     doors.forEach(function (d) {
       var near = on && d.level === level && Math.hypot(dx - d.x, dz - d.z) < 2.2;

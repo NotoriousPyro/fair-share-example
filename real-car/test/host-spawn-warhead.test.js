@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — the warhead case in the host's Spawn menu. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(path.join(__dirname, '../js', file), 'utf8');
 
@@ -58,10 +59,10 @@ function seat(id, seats) {
     traffic: { vehicles: [], wrecks: [] },
     flight: { active: () => false }
   };
-  vm.runInContext(read('warhead.js'), context);
-  vm.runInContext(read('host-spawn.js'), context);
-  vm.runInContext(read('host-spawn-warhead.js'), context);
-  vm.runInContext(read('lan/bunker.js'), context);
+  loadScript.run(read('warhead.js'), context);
+  loadScript.run(read('host-spawn.js'), context);
+  loadScript.run(read('host-spawn-warhead.js'), context);
+  loadScript.run(read('lan/bunker.js'), context);
   window.RC.lanBunker.init();
   window.RC.hostSpawn.init();
   const s = seats[id] = {

@@ -7,24 +7,25 @@
  * theirs like any other (vehicles.js).
  *
  * On the wire 'hijack' is [traffic id, n]: a guest says 0 to ask, and -1 or 1
- * for the side they pulled the driver out on; the town answers NO, YES or
- * EMPTY (yes, and the theft of it has been told already).
+ * for the side they pulled the driver out on; the town answers NO, YES,
+ * EMPTY (yes, and the theft of it has been told already) or GUARDED (no,
+ * its officer keeps it).
  *
  * RC.lanTrafficEntry = {
  *   init()
  *   update()          where the town runs: gives up what was never taken
- *   offers(v)         a guest may ask for this one
  *   needed(v)         true while a guest still has to ask for it
  *   ask(v)            ask; the answer starts the entry
  *   grabbed(v, side)  the guest has hold of its driver
  *   held(v)           somebody has been told it is theirs
  *   mine(id)          the town's vehicle this player is now driving
+ *   driven(id)        where the town runs: a friend drives it from now on
  * } */
 window.RC = window.RC || {};
 RC.lanTrafficEntry = (function () {
   'use strict';
 
-  var NO = 0, YES = 1, EMPTY = 2;
+  var NO = 0, YES = 1, EMPTY = 2, GUARDED = 3;
   var HOLD = 10000;       /* ms to get to the wheel in, or it is given up */
   var REACH = 6;          /* m from the vehicle's middle to one at its door */
   var SLOW = 2;           /* m/s: as good as stopped, as player.js has it */
@@ -34,10 +35,11 @@ RC.lanTrafficEntry = (function () {
 
   function guest() { return !!(RC.lan && RC.lan.role === 'guest' && RC.lan.id); }
 
-  function find(id) { return RC.traffic.vehicles.find(function (v) { return v.net === id; }); }
-
-  /* police cars have their own officer to answer to */
-  function offers(v) { return v.type !== 'cruiser'; }
+  /* road block cars stand outside the traffic */
+  function find(id) {
+    function it(v) { return v.net === id; }
+    return RC.traffic.vehicles.find(it) || RC.police && RC.police.roadblocks.find(it);
+  }
 
   function needed(v) { return guest() && !!v.net && answered !== v; }
 
@@ -54,7 +56,7 @@ RC.lanTrafficEntry = (function () {
 
   function free(v, seat) {
     var w = RC.lanMotion.player(seat), taken = held.get(v.net);
-    return !!w && !!w.m && offers(v) && !v.dead && v.speed <= SLOW &&
+    return !!w && !!w.m && !v.dead && !(v.speed > SLOW) &&
       (!taken || taken.seat === seat) && v !== RC.vehicleEntry.vehicle &&
       RC.car.health.state(v.mesh) !== 'burnt' &&
       Math.hypot(w.x - v.mesh.position.x, w.z - v.mesh.position.z) <= REACH;
@@ -63,6 +65,9 @@ RC.lanTrafficEntry = (function () {
   function reserve(id, seat) {
     var v = find(id);
     if (!v || !free(v, seat)) return RC.lan.send('hijack', [id, NO], seat);
+    if (RC.police && RC.police.guarded(v, RC.lanMotion.player(seat))) {
+      return RC.lan.send('hijack', [id, GUARDED], seat);
+    }
     var before = held.get(id);
     held.set(id, { seat: seat, v: v, at: performance.now(), grabbed: !!(before && before.grabbed) });
     v.pulled = true;
@@ -87,6 +92,13 @@ RC.lanTrafficEntry = (function () {
     if (!taken.grabbed && !taken.v.reported) taken.v.pulled = false;
   }
 
+  /* only now does a police car stop being one */
+  function driven(id) {
+    var v = find(id);
+    held.delete(id);
+    if (v && RC.police) RC.police.driveOff(v);
+  }
+
   function update() {
     var now = performance.now();
     held.forEach(function (taken, id) {
@@ -100,6 +112,7 @@ RC.lanTrafficEntry = (function () {
     var v = find(id);
     if (!v) return;
     if (said === NO) return RC.hud.flash('You cannot take it just now');
+    if (said === GUARDED) return RC.hud.flash('The officer will not let you take this car');
     if (said === EMPTY) v.reported = true;
     answered = v;
     RC.player.take(v);
@@ -110,7 +123,7 @@ RC.lanTrafficEntry = (function () {
     var lan = RC.lan;
     lan.define('hijack', { valid: function (d) {
       return Array.isArray(d) && d.length === 2 && Number.isSafeInteger(d[0]) && d[0] > 0 &&
-        [-1, 0, 1, 2].indexOf(d[1]) >= 0 ? d : null;
+        [-1, 0, 1, 2, 3].indexOf(d[1]) >= 0 ? d : null;
     } });
     lan.on('hijack', function (d, from) {
       if (lan.role === 'host') {
@@ -124,6 +137,6 @@ RC.lanTrafficEntry = (function () {
     lan.on('welcome', function () { held.clear(); });
   }
 
-  return { init: init, update: update, offers: offers, needed: needed, ask: ask,
+  return { init: init, update: update, driven: driven, needed: needed, ask: ask,
     grabbed: grabbed, held: function (v) { return held.has(v.net); }, mine: mine };
 })();

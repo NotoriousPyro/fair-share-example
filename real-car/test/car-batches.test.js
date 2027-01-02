@@ -1,7 +1,7 @@
 /* node --test — on a graphics card too, the parts a street of cars repeats
  * are drawn once for all of them, and every car keeps its own meshes. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

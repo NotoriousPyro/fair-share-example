@@ -1,15 +1,16 @@
 /* node --test real-car/test/ — a falling wall comes down in pieces. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('the cut wall breaks into pieces from where it was, windows stay holes, a restart clears them', () => {
   const RC = { core: { scene: new THREE.Scene() }, car: { state: { pos: new THREE.Vector3() } } };
   const window = { RC };
-  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInNewContext(
     fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
     { window, RC, THREE, performance }));
   const wall = RC.models.fracturedWall;
@@ -23,7 +24,11 @@ test('the cut wall breaks into pieces from where it was, windows stay holes, a r
     group.add(mesh);
     return mesh;
   });
-  const made = wall.shatter(body, group, 2, false);
+  const release = wall.cut(body, group, 2, false);
+  /* what falls is made ready while the building still stands */
+  assert.strictEqual(RC.core.scene.children.reduce((sum, o) => sum + (o.count || 0), 0), 0,
+    'no piece shows before it is let go');
+  const made = release();
   assert.ok(made > 50 && made <= 700);
   assert.ok(piers.every(m => m.geometry.index.count === 0), 'the sheet is gone');
   const batch = RC.core.scene.children[0], m = new THREE.Matrix4(), at = new THREE.Vector3();
@@ -45,7 +50,7 @@ test('pieces of a boarded house are long boards in the colour its picture shows'
   const green = new Uint8ClampedArray(16 * 16 * 4).map((v, i) => [120, 160, 110, 255][i % 4]);
   const document = { createElement: () => ({ getContext: () => ({
     drawImage() {}, getImageData: () => ({ data: green }) }) }) };
-  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInNewContext(
     fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
     { window: { RC }, RC, THREE, performance, document }));
   const body = new THREE.Group();
@@ -53,7 +58,7 @@ test('pieces of a boarded house are long boards in the colour its picture shows'
   const group = new THREE.Group();
   group.add(new THREE.Mesh(new THREE.PlaneGeometry(8, 3).translate(0, 3.5, 3),
     new THREE.MeshStandardMaterial({ map: new THREE.Texture({}) })));
-  RC.models.fracturedWall.shatter(body, group, 2, false);
+  RC.models.fracturedWall.cut(body, group, 2, false)();
   const batch = RC.core.scene.children[0], colour = new THREE.Color(), m = new THREE.Matrix4();
   for (let i = 0; i < batch.count; i++) {
     batch.getColorAt(i, colour);
@@ -68,7 +73,7 @@ test('loose wall pieces use oriented support, discard cut slivers and wake on a 
     buildingDamage: { wallChanged() {} } };
   const context = { window: { RC }, RC, THREE, performance };
   vm.createContext(context);
-  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInContext(
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => loadScript.run(
     fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context));
   const wall = RC.models.fracturedWall, body = new THREE.Group();
   body.name = 'home';

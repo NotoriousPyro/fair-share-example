@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — from reception up the hospital's stairs to the
  * top floor and back. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -10,7 +10,7 @@ const THREE = require('../js/vendor/three.min.js');
 test('he walks to the top floor and back, and not through walls', () => {
   const RC = {};
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
-    { window: { RC }, RC, THREE });
+    { window: { RC }, RC, THREE, performance });
   const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';
@@ -57,7 +57,7 @@ test('he walks to the top floor and back, and not through walls', () => {
 test('wherever he crosses the stair door, he can walk on and back out', () => {
   const RC = {};
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
-    { window: { RC }, RC, THREE });
+    { window: { RC }, RC, THREE, performance });
   const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';
@@ -110,7 +110,7 @@ function broken(origin) {
     footprint: () => null
   };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
-    { window: { RC }, RC, THREE });
+    { window: { RC }, RC, THREE, performance });
   const scene = new THREE.Scene(), world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';
@@ -190,7 +190,7 @@ test('upstairs where it falls, he ends up hurt on the ground outside', () => {
 test('each flight gives the feet its treads, up to the landing', () => {
   const RC = {};
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
-    { window: { RC }, RC, THREE });
+    { window: { RC }, RC, THREE, performance });
   const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';
@@ -214,10 +214,66 @@ test('each flight gives the feet its treads, up to the landing', () => {
   assert.strictEqual(h.stairAt(0, 11.5, 2), null, 'the half landing is flat');
 });
 
+test('a flight that has come down is not drawn, and comes back with the rebuild', () => {
+  const RC = { car: { groundHeight: () => 0 } };
+  const state = { version: 0, boxes: [] };
+  RC.buildingDamage = {
+    version: () => state.version,
+    storeysAt: () => null,          /* every storey stands */
+    footprint: () => null
+  };
+  /* what js/models/civic-fittings.js says has come down */
+  RC.models = { civicFittings: { fallen: () => state.boxes, surfaceGone: () => false } };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
+    { window: { RC }, RC, THREE, performance });
+  const scene = new THREE.Scene(), world = new THREE.Group(), building = new THREE.Group();
+  world.name = 'world';
+  building.name = 'hospital';
+  world.add(building);
+  scene.add(world);
+  const h = RC.hospitalFloors, pos = new THREE.Vector3(0, 0, 20), player = { pos, mode: 'foot' };
+  h.scene = scene;
+  const go = (x, z) => {
+    const tx = x, tz = z;
+    for (let n = 0; n < 2000 && Math.hypot(tx - pos.x, tz - pos.z) >= 0.05; n++) {
+      const from = { x: pos.x, z: pos.z }, k = Math.min(0.1 / Math.hypot(tx - pos.x, tz - pos.z), 1);
+      pos.x += (tx - pos.x) * k;
+      pos.z += (tz - pos.z) * k;
+      h.move(from, pos);
+    }
+    h.update(scene, player, 0.05);
+  };
+  const drawn = k => {
+    let n = 0;
+    world.getObjectByName('hospital-floor-' + k).traverse(o => {
+      if (o.isMesh && o.geometry.attributes.position) n += o.geometry.attributes.position.count;
+    });
+    return n;
+  };
+  const settle = () => { for (let i = 0; i < 6; i++) h.update(scene, player, 0.05); };
+  go(0, 17.5); go(-1.5, 17);       /* in through reception, onto the stairs */
+  settle();
+  assert.ok(h.active, 'he is inside');
+  const whole = drawn(0);
+  assert.ok(whole > 0, 'the ground floor is drawn: ' + whole);
+  /* the left flight of the ground storey comes down */
+  state.boxes = [[-3, -0.15, 0.02, 3.1, 12.9, 16.4]];
+  state.version++;
+  settle();
+  const gone = drawn(0);
+  assert.ok(gone < whole, 'the fallen flight is not drawn: ' + gone + ' of ' + whole);
+  assert.ok(drawn(1) > 0, 'the floors above still stand');
+  /* rebuilt, it is all back */
+  state.boxes = [];
+  state.version++;
+  settle();
+  assert.strictEqual(drawn(0), whole, 'the flight is drawn again');
+});
+
 test('only what can be seen is drawn: other floors from the stairs, the town from a way out', () => {
   const RC = {};
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
-    { window: { RC }, RC, THREE });
+    { window: { RC }, RC, THREE, performance });
   const h = RC.hospitalFloors, scene = new THREE.Scene(), world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';
@@ -254,4 +310,26 @@ test('only what can be seen is drawn: other floors from the stairs, the town fro
   assert.strictEqual(h.height, 4);
   assert.deepStrictEqual(fitted(), [false, true, false], 'in the first floor corridor');
   assert.ok(scene.getObjectByName('hospital-floor-2').visible, 'its walls still stand there');
+});
+
+test('its floors are made a slice a frame on the way there, before they are seen', () => {
+  const RC = {};
+  let now = 0;
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
+    /* each look at the clock costs a slice: one step a frame */
+    { window: { RC }, RC, THREE, performance: { now: () => now += 10 } });
+  const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
+  world.name = 'world';
+  building.name = 'hospital';
+  world.add(building);
+  const scene = { getObjectByName: () => world }, player = { mode: 'drive', pos: { x: 0, z: 80 } };
+  const made = () => world.getObjectByName('hospital-floors');
+  let frames = 0;
+  do { h.update(scene, player, 0.016); frames++; } while (made().children.length < 6 && frames < 200);
+  assert.strictEqual(made().children.length, 6);
+  assert.ok(frames > 12, 'not all at once: ' + frames);
+  assert.strictEqual(made().visible, false, 'not drawn from that far');
+  player.pos.z = 40;
+  h.update(scene, player, 0.016);
+  assert.strictEqual(made().visible, true);
 });

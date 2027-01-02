@@ -20,7 +20,8 @@
  *                    an open doorway lets the view through
  *   update()         once a frame, for nearby rooms and the hint line
  *   clear()          back to nobody indoors, at every round start
- *   survey(home)     where its doors and valuables are, for a server
+ *   survey(home)     a job that finds where its doors and valuables are, for
+ *                    a server: yields between steps, returns the answer
  * }
  *
  * The house stays standing while he is inside: its walls and panes face
@@ -45,6 +46,11 @@ RC.homes = (function () {
   var active = null;
   var STREET = 2;          /* nearest detailed views, the rest use the batched plans */
   var preparing = null, waiting = null;   /* a door asked for before its room is ready */
+  var opened = new Set();   /* shells with a wall broken through: their rooms are wanted now */
+  /* of those, the nearest whose rooms are built and held: what the street
+     views and the house he is in leave of KEPT. A blast opens a whole street,
+     and more than are held would be built and dropped over and over. */
+  var HOLED = KEPT - STREET - 1;
   var hintEl = null;
   var swing = null;        /* the door on the move */
   var ray = null;
@@ -289,11 +295,18 @@ RC.homes = (function () {
      dedicated server, which shows no rooms: its floors are made, measured
      and dropped. All but `at`, the home's place, is in the home's own x, z
      and heights over it. */
-  function survey(home) {
-    var job = groundJob(home), step;
-    do step = job.next(); while (!step.done && !(step.value && step.value !== true));
+  function* survey(home) {
+    var job = groundJob(home), step = job.next();
+    while (!step.done && !(step.value && step.value !== true)) {
+      yield;
+      step = job.next();
+    }
     var floors = [step.value], st = stairsOf(home);
-    for (var k = 1; st && k < st.levels.length; k++) floors.push(upperFloor(home, k));
+    for (var k = 1; st && k < st.levels.length; k++) {
+      yield;
+      floors.push(home.commercial && home.shell.userData.premises ? upperFloor(home, k) :
+        yield* RC.models.upperRooms.stages(home.shell.userData.plan, k));
+    }
     var at = home.shell.getWorldPosition(new THREE.Vector3());
     return { id: home.id, at: { x: at.x, y: at.y, z: at.z, rotationY: home.shell.rotation.y },
       front: { x: home.front.x, z: home.front.z },
@@ -319,30 +332,34 @@ RC.homes = (function () {
     preparing = home;
     if (!home.inside && !home.job) release(home);
     if (!home.job) home.job = groundJob(home);
-    var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
-    do {
-      var step = home.job.next();
-      if (step.done) {
-        preparing = home.job = null;
-        return;
-      }
-      if (step.value === true) {  /* warm furniture, waiting on the lighting worker */
-        storeys(home);
-        return;
-      }
-      if (step.value) {
-        var inside = home.inside = step.value;
-        inside.visible = false;
-        inside.traverse(behindWalls);
-        showValuables(home, 0);
-        inside.position.copy(home.shell.position);
-        inside.rotation.copy(home.shell.rotation);
-        home.shell.parent.add(inside);
-        inside.updateMatrixWorld(true);
-        if (RC.lanMotion) RC.lanMotion.restore(home, 0, inside);
-        return;   /* open with basic lighting before starting the bake */
-      }
-    } while (performance.now() < end);
+    var most = home === waiting || home === active || opened.has(home.shell) ? 3 : 1.5;
+    function work(end) {
+      do {
+        var step = home.job.next();
+        if (step.done) {
+          preparing = home.job = null;
+          return;
+        }
+        if (step.value === true) {  /* warm furniture, waiting on the lighting worker */
+          storeys(home);
+          return;
+        }
+        if (step.value) {
+          var inside = home.inside = step.value;
+          inside.visible = false;
+          inside.traverse(behindWalls);
+          showValuables(home, 0);
+          inside.position.copy(home.shell.position);
+          inside.rotation.copy(home.shell.rotation);
+          home.shell.parent.add(inside);
+          inside.updateMatrixWorld(true);
+          if (RC.lanMotion) RC.lanMotion.restore(home, 0, inside);
+          return;   /* open with basic lighting before starting the bake */
+        }
+      } while (performance.now() < end);
+    }
+    if (RC.frameBudget) RC.frameBudget.run(most, work);
+    else work(performance.now() + most);
   }
 
   /* A shop's rooms are small enough to make at once: when it is broken open. */
@@ -355,6 +372,7 @@ RC.homes = (function () {
   /* A building made good stands with its door shut. */
   function restored(event) {
     var body = event.detail && event.detail.body;
+    if (body) opened.delete(body);
     /* in a friend's town it is the host who says so (js/lan/motion.js) */
     if (RC.lan && RC.lan.id && RC.lan.role === 'guest' && !RC.lan.dedicated) return;
     list.forEach(function (h) {
@@ -382,7 +400,7 @@ RC.homes = (function () {
     var held = list.filter(function (h) { return h.inside; });
     if (held.length < KEPT) return;
     held.filter(function (h) {
-      return !h.near && h !== active && h !== waiting && !(RC.lanMotion && RC.lanMotion.occupied(h));
+      return !h.near && !h.holed && h !== active && h !== waiting && !(RC.lanMotion && RC.lanMotion.occupied(h));
     }).sort(function (a, b) {
       return b.shell.position.distanceToSquared(at) - a.shell.position.distanceToSquared(at);
     }).slice(0, held.length - KEPT + 1).forEach(function (h) {
@@ -523,6 +541,7 @@ RC.homes = (function () {
       home.stuck = null;
       if (home.inside) home.inside.visible = false;
     });
+    opened.clear();
     swing = active = waiting = null;
     reset();
     if (RC.interiorDoors) RC.interiorDoors.reset();
@@ -1085,6 +1104,24 @@ RC.homes = (function () {
     return !h.inside || h.job || (st && (!h.upper || h.upper.length < st.levels.length));
   }
 
+  /* a house with a wall broken through, near enough that the hole shows:
+     from the player, or from the camera where a scene holds it apart */
+  function openedNear(h, eye) {
+    return opened.has(h.shell) && !!eye &&
+      Math.min(h.distance, h.shell.position.distanceTo(eye)) < 60;
+  }
+
+  /* whether the loaded rooms still hold anything visible to show */
+  function standing(inside) {
+    var found = false;
+    inside.traverse(function (o) {
+      if (found || !o.isMesh) return;
+      for (var p = o; p && p !== inside; p = p.parent) if (!p.visible) return;
+      found = true;
+    });
+    return found;
+  }
+
   function update() {
     var ps = RC.player && RC.player.state;
     var playing = !RC.app || RC.app.getState() === 'play';
@@ -1096,6 +1133,14 @@ RC.homes = (function () {
     if (RC.interiorDoors) RC.interiorDoors.update(active);
     var pos = ps && (ps.mode === 'foot' ? ps.pos : RC.car.state.pos);
     var nearby = streetRooms(pos);
+    var eye = RC.camera && RC.camera.camera ? RC.camera.camera.position : pos;
+    function gap(h) { return Math.min(h.distance, h.shell.position.distanceTo(eye)); }
+    var holed = list.filter(function (h) {
+      h.holed = false;
+      return !h.near && openedNear(h, eye) &&
+        !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
+    }).sort(function (a, b) { return gap(a) - gap(b); }).slice(0, HOLED);
+    holed.forEach(function (h) { h.holed = true; });
     if (ps && !RC.player.down && playing) {
       /* Do not build the neighbours while exploring a house. */
       /* Keep the basic rooms behind the glass during a road pursuit.
@@ -1106,8 +1151,12 @@ RC.homes = (function () {
       var entered = RC.vehicleBreach && nearby.find(function (h) {
         return !h.inside && RC.vehicleBreach.breached(h.shell);
       });
+      /* a wall broken through: its rooms are wanted now, not only in the two
+         nearest street views, so the hole shows rooms, not the plain rooms
+         kept for houses seen from afar */
+      var broken = holed.find(unfinished);
       var home = waiting || entered || (active ? (unfinished(active) && active) :
-        !pursuing && nearby.find(unfinished));
+        broken || (!pursuing && nearby.find(unfinished)));
       if (home && !(waiting && home.inside)) {
         if (!home.inside || home.job) prepare(home);
         else storeys(home);
@@ -1120,16 +1169,21 @@ RC.homes = (function () {
     }
     list.forEach(function (h) {
       var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
-      var furnished = !down && !!h.inside &&
-        (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
+      /* the ruin's own copy of the rooms is up and shows instead */
+      var ready = down && RC.buildingDamage.furnished(h.shell);
+      /* From the first bay that falls until that copy is published the rooms
+         still standing stay in view just as they were; a house with nothing
+         left in its rooms, or none loaded, shows what it showed before. */
+      var furnished = !!h.inside && (down
+        ? !ready && h.inside.visible && standing(h.inside)
+        : (h === active || h.near || openedNear(h, eye) || (door(h).angle > 0.001 && h.distance < 60)));
       if (h.inside) h.inside.visible = furnished;
       if (furnished) sightlines(h);
       if (down && h === active) data(h).doors.forEach(function (d) {
         RC.buildingDamage.follow(h.shell, d.object);
       });
-      if (h.shell.userData.rooms) h.shell.userData.rooms(
-        down ? !RC.buildingDamage.furnished(h.shell) : !furnished,
-        !(furnished && h.upper && h.upper[1] && h.upper[1].visible));
+      if (h.shell.userData.rooms) h.shell.userData.rooms(!furnished && !ready,
+        !((furnished || ready) && h.upper && h.upper[1] && h.upper[1].visible));
       /* the plaque marks a shut door from the street */
       if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 && !down;
     });
@@ -1148,6 +1202,16 @@ RC.homes = (function () {
   }
 
   if (window.addEventListener) window.addEventListener('rc:structure-restored', restored);
+  /* a wall broken through or its skin gone: the rooms behind the hole are
+     wanted while the hole can be seen */
+  function wantRooms(event) {
+    var body = event.detail && event.detail.body;
+    if (body) opened.add(body);
+  }
+  if (window.addEventListener) {
+    window.addEventListener('rc:structure-damaged', wantRooms);
+    window.addEventListener('rc:wall-holed', wantRooms);
+  }
 
   return {
     furnish: furnish,

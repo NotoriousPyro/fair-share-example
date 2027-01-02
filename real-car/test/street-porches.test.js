@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the porch of a street house breaks support by
  * support, and its canopy comes down with the last. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,7 +16,7 @@ function street(number) {
   const game = { console, performance: { now: () => 0 }, document: { createElement: () => ({ getContext: () => ink }) } };
   game.window = game.self = game;
   vm.createContext(game);
-  ['vendor/three.min', 'models/buildings', 'models/house-stairs', 'models/shop-upper-floors', 'models/interiors', 'models/upper-furnishings', 'models/upper-rooms', 'models/structural-parts', 'models/fractured-wall',
+  ['vendor/three.min', 'models/buildings', 'models/house-stairs', 'models/shop-upper-floors', 'models/interiors', 'models/upper-furnishings', 'models/upper-rooms', 'models/structural-parts', 'models/wall-courses', 'models/fractured-wall',
     'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry',
     'building-damage'].forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
   const { RC, THREE } = game;

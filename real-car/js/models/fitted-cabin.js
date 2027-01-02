@@ -2,12 +2,16 @@
  * fitted into the starter car's own body, so that it is the same car from
  * outside, through an open door and from the seat behind its wheel.
  *
- * RC.fittedCabin = { fit(model), of(model), view(cabin, on), anchors }
+ * RC.fittedCabin = { fit(model), of(model), view(cabin, on), anchors,
+ *                    underGlass(x, z, screen) }
  * fit      build the set into a packed player sedan (models/sedan-parts.js):
  *          -> { group, wheel, gauges(speed, rpm, odometer), driver, pose }
  * view     on: the driver's own eyes are in it (hands and legs, no head)
  * anchors  points in the car model's metres (-Z ahead): seat, eye, rim,
- *          pedals, doorLeft, doorRight */
+ *          pedals, doorLeft, doorRight
+ * underGlass  the highest anything may stand at x, z and still be under
+ *          that car's windscreen (the pane table of the model, or the
+ *          starter's own); the turbo pod is seated by it (seatPod) */
 window.RC = window.RC || {};
 RC.fittedCabin = (function () {
   'use strict';
@@ -91,7 +95,9 @@ RC.fittedCabin = (function () {
   }
 
   /* Press the dash down where it would come out through the glass: the pad
-     follows the glass down to the cowl, and the corners wrap under it. */
+     follows the glass down to the cowl, and the corners wrap under it.
+     The turbo's pod is not pressed: it is seated whole first (seatPod), so
+     nothing of it stands above the pane for tuck to flatten. */
   function tuck(dash, model, screen) {
     model.updateMatrixWorld(true);
     var toModel = new THREE.Matrix4(), back = new THREE.Matrix4(), point = new THREE.Vector3();
@@ -121,6 +127,32 @@ RC.fittedCabin = (function () {
     });
   }
 
+  /* The turbo's pod is a rigid instrument, not a moulding: seat it whole
+     under the glass instead of letting tuck() press its top flat, which
+     cut the dial in half through the needle pivot. Lowering it by what
+     stands out keeps the gauge round and its whole needle sweep inside
+     the pane; the y of the cabin chain is never scaled, so the pod's own
+     position answers in the model's metres. */
+  var POD_GAP = 0.005;   /* m below the pane's own margin */
+  function seatPod(dash, model, screen) {
+    var pod = dash.getObjectByName('cockpit-boost');
+    if (!pod) return;
+    model.updateMatrixWorld(true);
+    var home = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    var toModel = new THREE.Matrix4(), point = new THREE.Vector3(), worst = -Infinity;
+    pod.traverse(function (o) {
+      if (!o.isMesh) return;
+      toModel.multiplyMatrices(home, o.matrixWorld);
+      var at = o.geometry.attributes.position;
+      for (var i = 0; i < at.count; i++) {
+        point.fromBufferAttribute(at, i).applyMatrix4(toModel);
+        var over = point.y - underGlass(point.x, point.z, screen);
+        if (over > worst) worst = over;
+      }
+    });
+    if (worst > -POD_GAP) pod.position.y -= worst + POD_GAP;
+  }
+
   function place(x, y, z, scale, at) {
     scale = scale === undefined ? SCALE : scale;
     at = at || AT;
@@ -130,12 +162,10 @@ RC.fittedCabin = (function () {
   function defaultAnchors(scale, at) {
     return {
       seat: place(-0.28, 0.5, 0.18, scale, at), eye: place(-0.28, 1.2, 0, scale, at),
-      rim: place(-0.28, 0.905, -0.52, scale, at), pedals: place(-0.28, 0.12, -0.9, scale, at),
+      rim: place(-0.28, RC.models.cockpit.rim.y, RC.models.cockpit.rim.z, scale, at), pedals: place(-0.28, 0.12, -0.9, scale, at),
       doorLeft: { x: -0.78, y: -0.1, z: -0.2 }, doorRight: { x: 0.78, y: -0.1, z: -0.2 }
     };
   }
-
-  var anchors = defaultAnchors(SCALE, AT);
 
   /* Trim on the inside of every painted panel: the back of the car's own
      skin, so pillars, roof and door frames meet the glass exactly. It goes
@@ -179,14 +209,128 @@ RC.fittedCabin = (function () {
     });
   }
 
+  /* The closed door's own extent in the model's metres, measured on the
+     pivot's local geometry: a world-axis box would swell with the swing the
+     door hangs at when the cabin is fitted (entering a car fits it with the
+     door open) and with the heading the car is parked at, and a swollen box
+     stretches the card out of its door — into the skin, or into the seat. */
   function doorBounds(model, door, side) {
     model.updateMatrixWorld(true);
-    var box = new THREE.Box3().setFromObject(door);
-    box.applyMatrix4(new THREE.Matrix4().copy(model.matrixWorld).invert());
-    var hinge = model.worldToLocal(door.getWorldPosition(new THREE.Vector3()));
+    var toDoor = new THREE.Matrix4().copy(door.matrixWorld).invert();
+    var box = new THREE.Box3(), part = new THREE.Box3(), m = new THREE.Matrix4();
+    door.traverse(function (o) {
+      if (!o.isMesh || !o.geometry) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      m.multiplyMatrices(toDoor, o.matrixWorld);
+      part.copy(o.geometry.boundingBox).applyMatrix4(m);
+      box.union(part);
+    });
+    /* pivot-local back to model metres: the pivot's parent is the model, so
+       this is the hinge, and the swing never enters the measure */
+    box.translate(door.position);
+    var hinge = door.position;
     return { x: side < 0 ? box.max.x + 0.025 : box.min.x - 0.025,
       bottom: box.min.y + 0.04, top: hinge.y - 0.04,
       front: box.min.z + 0.03, back: box.max.z - 0.03 };
+  }
+
+  /* Thin edge panels joining the door's skin to its inner card at the
+     front, rear and bottom, on the swinging pivot. The skin is a sheet
+     and the card hangs inboard of it, so with the door open they read as
+     two separate sheets with the cavity between them open at the edges.
+     Each panel's outer edge follows the skin's own cut boundary (the
+     panels are tagged in js/models/sedan-parts.js), sampled in buckets
+     and tucked a few millimetres behind the skin; the inner edge tucks
+     into the card's face. The top stays open, so the window opening and
+     the seat are left alone, and closed the panels hide inside the door. */
+  function edges(model, door, side, card) {
+    var skins = [];
+    door.traverse(function (o) { if (o.isMesh && o.userData.skin) skins.push(o); });
+    if (!skins.length || !card) return null;
+    model.updateMatrixWorld(true);
+    var toDoor = new THREE.Matrix4().copy(door.matrixWorld).invert();
+    var m = new THREE.Matrix4(), part = new THREE.Box3(), v = new THREE.Vector3();
+    function boxOf(list) {
+      var box = new THREE.Box3();
+      list.forEach(function (o) {
+        o.traverse(function (c) {
+          if (!c.isMesh || !c.geometry) return;
+          if (!c.geometry.boundingBox) c.geometry.computeBoundingBox();
+          m.multiplyMatrices(toDoor, c.matrixWorld);
+          part.copy(c.geometry.boundingBox).applyMatrix4(m);
+          box.union(part);
+        });
+      });
+      return box;
+    }
+    var skinBox = boxOf(skins), cardBox = boxOf([card]);
+    var faceX = side < 0 ? cardBox.min.x : cardBox.max.x;
+    var EPS = 0.004, BUCKET = 0.03;
+    function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
+    /* the skin's cut boundary along one edge: the outboard-most vertex in
+       each bucket along the edge, as { along, across, x } in pivot metres */
+    function boundary(kind) {
+      var buckets = {};
+      skins.forEach(function (o) {
+        o.traverse(function (c) {
+          if (!c.isMesh || !c.geometry) return;
+          var pos = c.geometry.attributes.position;
+          m.multiplyMatrices(toDoor, c.matrixWorld);
+          for (var i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(m);
+            var along, across;
+            if (kind === 'bottom') {
+              if (v.y > skinBox.min.y + EPS) continue;
+              along = v.z; across = v.y;
+            } else {
+              if (kind === 'front' ? v.z > skinBox.min.z + EPS : v.z < skinBox.max.z - EPS) continue;
+              if (v.y > cardBox.max.y + EPS) continue;   /* never into the window */
+              along = v.y; across = v.z;
+            }
+            var key = Math.round(along / BUCKET), old = buckets[key];
+            if (!old || side * v.x > side * old.x) {
+              buckets[key] = { along: along, across: across, x: v.x };
+            }
+          }
+        });
+      });
+      return Object.keys(buckets).map(function (k) { return buckets[k]; })
+        .sort(function (a, b) { return a.along - b.along; });
+    }
+    var positions = [];
+    function wall(samples, outer, inner) {
+      for (var i = 0; i + 1 < samples.length; i++) {
+        var p = outer(samples[i]), q = outer(samples[i + 1]);
+        var r = inner(samples[i]), s = inner(samples[i + 1]);
+        positions.push(p[0], p[1], p[2], q[0], q[1], q[2], s[0], s[1], s[2]);
+        positions.push(p[0], p[1], p[2], s[0], s[1], s[2], r[0], r[1], r[2]);
+      }
+    }
+    function outerSide(s) { return [s.x - side * EPS, s.along, s.across]; }
+    function outerBottom(s) { return [s.x - side * EPS, s.across, s.along]; }
+    wall(boundary('front'), outerSide, function (s) {
+      return [faceX - side * EPS, clamp(s.along, cardBox.min.y, cardBox.max.y), cardBox.min.z + EPS];
+    });
+    wall(boundary('rear'), outerSide, function (s) {
+      return [faceX - side * EPS, clamp(s.along, cardBox.min.y, cardBox.max.y), cardBox.max.z - EPS];
+    });
+    wall(boundary('bottom'), outerBottom, function (s) {
+      return [faceX - side * EPS, cardBox.min.y + EPS, clamp(s.along, cardBox.min.z, cardBox.max.z)];
+    });
+    if (!positions.length) return null;
+    var geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    /* a plain dark trim, like the cabin's own fallback: no maps, so the
+     * panel costs no new shader program */
+    var material = new THREE.MeshLambertMaterial({ color: 0x4a515c, emissive: 0x2a2d33,
+      side: THREE.DoubleSide });
+    var mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'door-edge';
+    mesh.raycast = function () {};
+    mesh.userData.noDent = true;   /* nothing here stops a bullet: the skin does */
+    door.add(mesh);
+    return mesh;
   }
 
   /* each door's inner trim is part of the door: it opens and is lost with it */
@@ -206,7 +350,7 @@ RC.fittedCabin = (function () {
       var card = RC.cabinTrim.doorCard(side[1], bounds);
       card.position.sub(door.position);
       door.add(card);
-      made.push({ door: door, card: card });
+      made.push({ door: door, card: card, edge: edges(model, door, side[1], card) });
     });
     return made;
   }
@@ -246,6 +390,7 @@ RC.fittedCabin = (function () {
     /* nothing here stops a bullet or takes a dent: the skin round it does */
     group.traverse(function (o) { if (o.isMesh) o.raycast = function () {}; });
     model.add(group);
+    seatPod(dash, model, profile.screen);
     tuck(dash, model, profile.screen);
     /* the plain seats and dash it takes the place of; an opened bonnet
        keeps its engine when the whole road-car interior is replaced */
@@ -303,6 +448,10 @@ RC.fittedCabin = (function () {
       entry.door.traverse(function (o) { if (/door-plain-card$/.test(o.name)) o.visible = true; });
       if (entry.card.parent) entry.card.parent.remove(entry.card);
       own(entry.card, true);
+      if (entry.edge) {
+        if (entry.edge.parent) entry.edge.parent.remove(entry.edge);
+        own(entry.edge, true);
+      }
     });
     cabin.pillars.forEach(function (pillar) {
       if (pillar.parent) pillar.parent.remove(pillar);
@@ -318,6 +467,8 @@ RC.fittedCabin = (function () {
     cabins.delete(model);
   }
 
-  return { fit: fit, view: view, dispose: dispose, anchors: anchors,
+  return { fit: fit, view: view, dispose: dispose, underGlass: underGlass,
+    /* read when asked: the rim is the cockpit's, which may load later */
+    get anchors() { return defaultAnchors(SCALE, AT); },
     of: function (model) { return cabins.get(model) || null; } };
 })();

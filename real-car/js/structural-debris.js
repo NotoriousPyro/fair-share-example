@@ -4,7 +4,10 @@
  * On the way it strikes the vehicles and the other falling sections
  * (js/models/structural-contact.js).
  * What lies too high to climb stops cars and feet just there. One at rest is
- * woken again when what held it goes, or a car drives into it.
+ * woken again when what held it goes, or a car drives into it. In a crowd
+ * each takes longer steps and tries only what it can reach this frame.
+ * One that comes down too hard breaks (js/models/impact-fracture.js): its
+ * halves fall on, and the body that was handed out answers for both.
  *
  * RC.structuralDebris = {
  *   body(object, o) -> body   object falls from where it is. o: { v, w } its
@@ -35,9 +38,12 @@ RC.structuralDebris = (function () {
   var MOST_TICKS = 24;          /* a frame: a slow machine falls no slower */
   var LONGEST = 5;              /* s, then it lies where it has got to */
   var BOUNCE = 0.18, GRIP = 0.7;
+  var CROWD = 60;               /* more in the air than this are stepped less finely */
+  var COARSEST = 4;             /* times TICK, at most */
   var TIP = 14;                 /* rad/s2 that lays a standing sheet down */
   var CLIMB = 0.65;             /* m: as building-damage.js */
   var CELL = 0.4;               /* m, fineness of the piles and what they block */
+  var SAME = 0.1;               /* m a point may move and stand over the same ground */
   var SMALL = 0.45;             /* m, half the length of a fragment */
   var BESIDE = 1.5;             /* m: this near, fragments fly as one */
   var GROUP = 6;                /* followers of one fragment */
@@ -46,12 +52,15 @@ RC.structuralDebris = (function () {
   var STILL_ON = 0.3;           /* s since a car was last felt: it lies on it */
   var SPAN = 0.5;               /* m each way, over which a floor's slope is read */
   var MOST_NEAR = 8;            /* other sections one is tried against a step */
+  var BREAKS = 2;               /* times over one section parts; once where reduced */
+  var SAME_BLOW = 0.3;          /* s a new half is spared: it is still landing */
 
   var awake = [];
   var piles = new Map();        /* cell -> top of what lies there */
   var blocked = new Map();      /* building -> rectangles */
   var owners = new Map();       /* building -> its cells of piles */
   var version = 0;
+  var frame = 0;                /* steps taken */
   var leader = null;            /* the latest small fragment to fly on its own */
 
   function ground(x, z) {
@@ -126,10 +135,13 @@ RC.structuralDebris = (function () {
       /* per unit of mass, about its own axes */
       inertia: new THREE.Vector3((half.y * half.y + half.z * half.z) / 3,
         (half.x * half.x + half.z * half.z) / 3, (half.x * half.x + half.y * half.y) / 3),
-      floor: o.floor || ground, points: [], age: 0, still: 0, asleep: false, hit: 0, owed: 0,
+      floor: o.floor || ground, points: [], under: [], age: 0, still: 0, asleep: false, hit: 0, owed: 0,
       /* for js/models/structural-contact.js: what each vehicle was pushed and
          harmed by this one, and the sections it has been clear of */
-      pushed: new Map(), harmed: new Set(), apart: new Set()
+      pushed: new Map(), harmed: new Set(), apart: new Set(),
+      /* for breaking it: which way was up, how often it has parted; of a
+         half, the body it is part of, and of that one its halves */
+      up0: o.up, breaks: o.breaks || 0, born: 0, whole: o.whole || null, halves: null
     };
     /* a sheet does not stand on its edge: it tips over, outer side up */
     var size = [half.x, half.y, half.z], thin = size.indexOf(Math.min.apply(null, size));
@@ -159,14 +171,29 @@ RC.structuralDebris = (function () {
     return b;
   }
 
-  function support(b, p) {
-    var under = b.floor(p.x, p.z, b.at.y);
+  /* The ground under p. Asking is most of what a fall costs, and it does not
+     change within a frame: what point i of b was told serves while it stays
+     about there. */
+  function groundUnder(b, p, i) {
+    var last = b.under[i];
+    if (last && last.frame === frame && Math.abs(p.x - last.x) < SAME && Math.abs(p.z - last.z) < SAME) return last.y;
+    if (!last) last = b.under[i] = {};
+    last.frame = frame;
+    last.x = p.x;
+    last.z = p.z;
+    return (last.y = b.floor(p.x, p.z, b.at.y));
+  }
+
+  /* i: which of b's points p is, when it is one that will be asked again */
+  function support(b, p, i) {
+    var under = i === undefined ? b.floor(p.x, p.z, b.at.y) : groundUnder(b, p, i);
     var pile = piles.get(cellKey(p.x, p.z));
     /* only what is under its middle: nothing is thrown up onto a pile */
     return pile !== undefined && pile > under && pile < b.at.y + 0.1 ? pile : under;
   }
 
   var r = null, vel = null, arm = null, tmp = null, inverse = null, spin = null, turning = null;
+  var came = null;              /* how the one being stepped moved on arriving */
   var UP = null;
 
   /* which way what is under b faces. A step, as a kerb or the edge of a
@@ -211,10 +238,10 @@ RC.structuralDebris = (function () {
   };
 
   /* what moves about it: { touching, held: by what has not come to rest } */
-  function contacts(b, cars, lag) {
+  function contacts(b, lag) {
     var touching = false, held = false;
     if (!RC.structuralContact) return { touching: touching, held: held };
-    cars.forEach(function (car) {
+    b.cars.forEach(function (car) {
       var speed = RC.structuralContact.vehicle(b, car, lag, solver);
       if (speed === null) return;
       touching = true;
@@ -224,29 +251,63 @@ RC.structuralDebris = (function () {
       if (RC.structuralContact.moving(speed)) held = true;
     });
     if (b.light) return { touching: touching, held: held };
-    for (var i = 0, tried = 0; i < awake.length && tried < MOST_NEAR; i++) {
-      var o = awake[i];
-      if (o === b || o.light || o.asleep || b.at.distanceTo(o.at) > b.half.length() + o.half.length() + 1) continue;
+    for (var i = 0, tried = 0; i < b.near.length && tried < MOST_NEAR; i++) {
+      var o = b.near[i];
+      if (o.asleep || b.at.distanceTo(o.at) > b.half.length() + o.half.length() + 1) continue;
       tried++;
       if (RC.structuralContact.piece(b, o, solver)) touching = held = true;
     }
     return { touching: touching, held: held };
   }
 
+  /* b hit something at `speed`: where that is more than it bears, its halves
+     take over, each moving as its part of b did */
+  function broke(b, speed) {
+    var fracture = RC.models && RC.models.impactFracture;
+    if (!fracture || b.light || awake.length >= CROWD || b.breaks >= (saving() ? 1 : BREAKS) ||
+        b.breaks && b.age - b.born < SAME_BLOW) return false;
+    var whole = b.whole || b;
+    place(b);
+    var parts = fracture.split(whole.object, b.object, speed);
+    if (!parts) return false;
+    /* who let it go hears it strike by what it hit */
+    whole.hit = Math.max(whole.hit, speed);
+    b.v.copy(came.v);
+    b.w.copy(came.w);
+    awake.splice(awake.indexOf(b), 1);
+    if (!whole.halves) whole.halves = [];
+    else whole.halves.splice(whole.halves.indexOf(b), 1);
+    parts.forEach(function (part) {
+      var half = body(part, { v: b.v, w: b.w, up: b.up0, floor: b.floor, breaks: b.breaks + 1, whole: whole });
+      half.v.add(vel.crossVectors(b.w, tmp.copy(half.at).sub(b.at)));
+      half.age = half.born = b.age;
+      half.owed = b.owed;
+      half.cars = b.cars;
+      half.near = b.near;
+      whole.halves.push(half);
+    });
+    return true;
+  }
+
   /* lag: s before the end of the frame that this step is at */
-  function tick(b, dt, cars, lag) {
+  function tick(b, dt, lag) {
     b.v.y -= G * dt;
     b.at.addScaledVector(b.v, dt);
     var rate = b.w.length();
     if (rate > 1e-6) b.q.premultiply(spin.setFromAxisAngle(tmp.copy(b.w).divideScalar(rate), rate * dt)).normalize();
     var deepest = 0, touching = 0;
+    /* as it arrived: what stopping one corner does to the others is no blow */
+    came.v.copy(b.v);
+    came.w.copy(b.w);
     for (var i = 0; i < b.points.length; i++) {
       r.copy(b.points[i]).applyQuaternion(b.q);
-      var p = vel.copy(b.at).add(r), depth = support(b, p) - p.y;
+      var p = vel.copy(b.at).add(r), depth = support(b, p, i) - p.y;
       if (depth <= 0) continue;
       var n = facing(b);
       touching++;
       deepest = Math.max(deepest, depth);
+      var blow = -vel.crossVectors(came.w, r).add(came.v).dot(n);
+      if (blow > 0 && broke(b, blow)) return;
       vel.crossVectors(b.w, r).add(b.v);
       var into = vel.dot(n);
       if (into >= 0) continue;
@@ -258,7 +319,7 @@ RC.structuralDebris = (function () {
       if (slide > 1e-4) push(b, r, vel.divideScalar(-slide).clone(), Math.min(slide, GRIP * Math.abs(j)));
     }
     b.at.y += Math.min(deepest, 0.12) * 0.6;
-    var met = contacts(b, cars, lag);
+    var met = contacts(b, lag);
     if (met.touching) touching++;
     var tipped = false;
     if (b.up && touching) {
@@ -314,8 +375,12 @@ RC.structuralDebris = (function () {
   }
 
   function place(b) {
+    /* what has broken is where its halves are */
+    if (b.halves) return;
     b.object.quaternion.copy(b.q).multiply(b.turn);
     b.object.position.copy(b.middle).applyQuaternion(b.q).negate().add(b.at);
+    /* a half is not in the scene itself: its meshes go with it */
+    if (b.object.follow) b.object.follow();
   }
 
   /* how far below its middle it reaches, turned as it is */
@@ -338,7 +403,12 @@ RC.structuralDebris = (function () {
     });
   }
 
-  function stride(b) { return b.light && saving() ? 2 * TICK : TICK; }
+  /* s, one step of b. In a crowd each is stepped less often, so that a town
+     falling at once does not hold up the frame; not one a car may meet. */
+  function stride(b) {
+    var coarse = b.cars.length ? 1 : Math.min(COARSEST, Math.ceil(awake.length / CROWD));
+    return TICK * Math.max(coarse, b.light && saving() ? 2 : 1);
+  }
 
   function step(dt) {
     if (RC.physicsDetail) RC.physicsDetail.sample(dt);
@@ -346,11 +416,17 @@ RC.structuralDebris = (function () {
     if (!awake.length && !(contact && contact.watching())) return;
     if (!r) {
       r = new THREE.Vector3(); vel = new THREE.Vector3(); arm = new THREE.Vector3(); tmp = new THREE.Vector3();
-      inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); turning = new THREE.Matrix4(); UP = new THREE.Vector3(0, 1, 0);
+      inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); turning = new THREE.Matrix4(); came = { v: new THREE.Vector3(), w: new THREE.Vector3() }; UP = new THREE.Vector3(0, 1, 0);
     }
+    frame++;
     var cars = contact ? contact.vehicles() : [];
     if (contact) contact.stirred(cars).forEach(wake);
-    awake.forEach(function (b) { b.owed = Math.min(b.owed + dt, MOST_TICKS * TICK); });
+    var heavy = awake.filter(function (b) { return !b.light; });
+    awake.forEach(function (b) {
+      b.owed = Math.min(b.owed + dt, MOST_TICKS * TICK);
+      b.cars = contact ? contact.carsNear(b, cars, b.owed) : [];
+      b.near = !contact || b.light ? [] : contact.piecesNear(b, heavy, b.owed);
+    });
     /* all a step at a time, so that they meet where and when they are */
     for (var moved = true; moved;) {
       moved = false;
@@ -358,7 +434,7 @@ RC.structuralDebris = (function () {
         var b = awake[i], long = stride(b);
         if (b.asleep || b.owed < long) continue;
         b.owed -= long;
-        tick(b, long, cars, b.owed);
+        tick(b, long, b.owed);
         moved = true;
       }
     }
@@ -368,7 +444,17 @@ RC.structuralDebris = (function () {
       else place(done);
       if (done.group) lead(done);
       if (done.asleep) slept(done);
+      if (done.asleep && done.whole) gather(done.whole);
     }
+  }
+
+  /* a broken one is at rest once all its halves are; on a car if one is */
+  function gather(whole) {
+    if (whole.asleep || !whole.halves.every(function (h) { return h.asleep; })) return;
+    var held = whole.halves.find(function (h) { return h.on; });
+    whole.asleep = true;
+    whole.on = held ? held.on : null;
+    slept(whole);
   }
 
   /* points all over what is drawn, in the world, near enough for a cell */
@@ -437,18 +523,15 @@ RC.structuralDebris = (function () {
   function slept(b) {
     if (!RC.structuralContact) return;
     /* a fragment is only watched while a car holds it; off the car it lies
-       like any other */
-    if (!b.light || b.on) RC.structuralContact.sleep(b);
+       like any other. Of a broken one its halves are watched. */
+    if (!b.halves && (!b.light || b.on)) RC.structuralContact.sleep(b);
     if (b.key === undefined) return;
     if (b.on) b.object.userData.held = true;
     else if (!b.cells) lie(b);
   }
 
-  /* it falls on: what it added to the heap goes, and what lay on it follows */
-  function wake(b) {
-    if (!b.asleep) return;
-    var above = RC.structuralContact.over(b);
-    RC.structuralContact.forget(b);
+  /* what it added to the heap and to what is in the way goes */
+  function lift(b) {
     (b.cells || []).forEach(function (top, at) { if (piles.get(at) === top) piles.delete(at); });
     if (b.rects) {
       blocked.set(b.key, blockers(b.key).filter(function (q) { return b.rects.indexOf(q) < 0; }));
@@ -456,6 +539,15 @@ RC.structuralDebris = (function () {
     }
     b.cells = b.rects = b.on = b.read = null;
     b.asleep = false;
+  }
+
+  /* it falls on, and what lay on it follows */
+  function wake(b) {
+    if (!b.asleep) return;
+    var above = RC.structuralContact.over(b);
+    RC.structuralContact.forget(b);
+    if (b.whole && b.whole.asleep) lift(b.whole);
+    lift(b);
     b.age = b.still = b.owed = 0;
     awake.push(b);
     above.forEach(wake);

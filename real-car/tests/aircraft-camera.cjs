@@ -1,5 +1,6 @@
 /* A walker keeps his camera behind him: it goes round an aircraft that
    stands in the way and does not press down onto his head. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 global.window = global;
 global.innerWidth = 1280;

@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — the fighter jet's stand is signed from
  * the airport road, and neither sign stands in the way there. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

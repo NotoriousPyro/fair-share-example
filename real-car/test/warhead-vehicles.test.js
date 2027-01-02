@@ -1,7 +1,8 @@
 /* node --test real-car/test/ — the warhead's flash wrecks cars at once. */
-const test = require('node:test'), assert = require('node:assert/strict');
+const test = require('./helpers/test.js'), assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function town(mode) {
   const scene = new THREE.Scene(), game = { Math };
@@ -22,7 +23,7 @@ function town(mode) {
     player: { state: { mode, car: null }, props: [{ mesh: parked }] },
   };
   for (const name of ['warhead-impact', 'warhead-vehicles']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
   }
   return { RC: game.RC, scene, car, own, parked, moving, wrecked, dressed };
 }

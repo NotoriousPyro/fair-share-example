@@ -1,6 +1,6 @@
 'use strict';
 /* A helicopter's body against what is left of an upper hospital floor. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');

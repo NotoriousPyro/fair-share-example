@@ -1,5 +1,5 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const http = require('node:http');
 const vm = require('node:vm');
@@ -8,6 +8,7 @@ const web = require('../lan-host/server.js');
 const mdns = require('../lan-host/mdns.js');
 const host = require('../lan-host/host.js');
 const pack = require('../lan-host/package.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('a friend gets an invite only after the host lets them in', () => {
   let time = 0;
@@ -88,7 +89,7 @@ test('a redraw of the list leaves the typing where it was', () => {
   const context = { document };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(require.resolve('../js/lan/local-lobby.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(require.resolve('../js/lan/local-lobby.js'), 'utf8'), context);
   Object.assign(shown, { value: 'Be', selectionStart: 2, selectionEnd: 2 });
   let drawn = false;
   context.RC.lanLocal.held(() => { drawn = true; shown = field(); document.activeElement = null; });

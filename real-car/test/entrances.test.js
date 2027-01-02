@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — every building the town places has a way in:
  * a new kind of building that nothing opens fails here. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* these have doors and floors of their own, and their own tests */
 const OWN_WAY_IN = ['buildings.hospital', 'bank.create'];
@@ -16,7 +17,7 @@ function town() {
   context.RC = { models: { buildings: {} },
     /* what the room modules say they can open */
     buildingAccess: { provide: model => provided.add(model), provided } };
-  const run = name => vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+  const run = name => loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
   ['world/building-placements', 'models/legacy-shop-rooms', 'models/clinic-rooms', 'models/station-rooms',
     'models/airport-rooms', 'models/motor-trade-rooms', 'models/blue-house-interior'].forEach(run);
   ['data/map-graph', 'data/missions', 'data/parkedCars', 'data/placements', 'data/pois',

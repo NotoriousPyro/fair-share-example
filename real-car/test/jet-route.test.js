@@ -1,9 +1,10 @@
 /* node --test real-car/test/ — the satnav takes him off the road to the jet:
  * along the painted line to the ladder, and no less far. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const pos = { x: 0, z: 100 };
 const car = { pos, heading: Math.PI, speed: 0 };
@@ -78,7 +79,7 @@ test('the stand is still listed when the jet is not on it, and says so', () => {
     core: { scene: { getObjectByName: () => ({ traverse() {} }) } },
     armyBunker: { place: () => null }, weapons: null, flight: { crafts: () => [jet] },
     roads: { widths: {} }, world: { roadSegments: [], graph: { nodes: {}, edges: [] } } };
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/minimap3d.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/minimap3d.js', 'utf8'), context);
   const name = () => context.RC.minimap3d.destinations().find(p => p.id === 'jet').name;
   assert.strictEqual(name(), 'Fighter jet');
   position.x = 60;

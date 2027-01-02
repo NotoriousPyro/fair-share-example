@@ -3,9 +3,13 @@
  * only source: where one is struck the plaster cracks and spalls, where one
  * is gone the wall, skirting, trim and floor edge behind it are cut away.
  * Furnished rooms, the simple ones behind the windows and the copy left
- * after a storey fell are all cut, whenever they appear.
+ * after a storey fell are all cut, whenever they appear. A shell that
+ * carries its room side in its own levels (userData.roomSide, as the town
+ * workshop sets) is cut the same way, into the layers its marker names.
  *
- * RC.models.interiorDamage.update() once a frame, clear() after a rebuild */
+ * RC.models.interiorDamage.update() once a frame, clear() after a rebuild
+ * .newlyHoled() the bodies whose wall skin went since last asked, and drains
+ * the list */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.interiorDamage = (function () {
@@ -17,7 +21,11 @@ RC.models.interiorDamage = (function () {
   var HUNG = 1.2;               /* m over the floor, where a fitting has only the wall */
   var GRAIN = 0.12;             /* m, how closely a wall is asked about openings */
   var SLICE = 4;                /* ms a frame for cutting a room */
-  var houses = new Map(), material = null;
+  var STEPS = 8;                /* carve steps a call takes when the shared budget
+                                   has nothing left: a starved queue still opens
+                                   the hole this round, and 8 steps are about a
+                                   millisecond */
+  var houses = new Map(), newHoles = [], material = null;
 
   function house(body) {
     var h = houses.get(body);
@@ -199,10 +207,7 @@ RC.models.interiorDamage = (function () {
   }
 
   function timber(body) {
-    var data = body.userData, finish = data.wallFinish;
-    if (finish) return finish === 'lap' || finish === 'batten';
-    if (data.construction) return data.construction.walls === 'timber';
-    return RC.buildingDamage && RC.buildingDamage.timber && RC.buildingDamage.timber(body);
+    return RC.models.wallCourses.timber(body);
   }
 
   /* Cracks and fallen plaster on the wall that is left; round the holes the
@@ -298,11 +303,14 @@ RC.models.interiorDamage = (function () {
       if (p.detached || p.removed) gone.push(p);
       else if (p.damage > 0.22) { hurt.push(p); total += p.damage; }
     });
-    var home = homeOf(body), rooms = home && home.inside && home.inside.userData.rooms;
+    var home = homeOf(body), side = roomSideOf(body);
+    var rooms = home ? home.inside && home.inside.userData.rooms : side ? [side] : undefined;
     var stamp = gone.length + '/' + hurt.length + '/' + total.toFixed(2) + (rooms ? '' : ' empty');
     if (stamp === h.stamp || (!gone.length && !hurt.length)) return;
     h.stamp = stamp;
     if (gone.length) {
+      /* skin newly gone: the rooms behind the hole are wanted now */
+      if (gone.some(function (p) { return !h.cut.has(p); })) newHoles.push(body);
       gone.forEach(function (p) { h.cut.add(p); });
       h.boxes = holes(body, Array.from(h.cut), rooms);
       h.key = JSON.stringify(h.boxes);
@@ -314,13 +322,13 @@ RC.models.interiorDamage = (function () {
   /* The wall's face drawn anew, a few ms a frame. The old one hangs until the
      new is ready; a blow meanwhile is drawn next, so a long push into a wall
      never starts it over and over. True while it has work. */
-  function line(body, h) {
+  function line(body, h, until) {
     if (!h.lining) {
       if (!h.found) return false;
       h.lining = marks(body, h.found.pieces, h.found.hurt, Array.from(h.cut), h.found.rooms);
       h.found = null;
     }
-    var until = performance.now() + SLICE, step;
+    var step;
     do { step = h.lining.next(); } while (!step.done && performance.now() < until);
     if (!step.done) return true;
     h.lining = null;
@@ -338,16 +346,30 @@ RC.models.interiorDamage = (function () {
     return RC.homes.list.filter(function (h) { return h.shell === body; })[0];
   }
 
-  function targets(body) {
+  /* a shell whose own levels carry its room side (the town workshop): the
+     marker gives the room rectangle and the name its cuttable meshes share,
+     so the blow is read off the same pieces and cut into its own layers */
+  function roomSideOf(body) {
+    return body.userData && body.userData.roomSide ? body.userData.roomSide : null;
+  }
+
+  function targets(body, cuttable) {
     var list = [];
     function take(o) { if (o.isMesh && !o.isInstancedMesh && !o.userData.edges) list.push(o); }
-    var home = homeOf(body);
+    var home = homeOf(body), side = roomSideOf(body);
     if (home && home.inside) home.inside.children[0].children.forEach(take);
     if (home && home.upper) home.upper.forEach(function (room) { if (room) room.traverse(take); });
     var real = RC.buildingDamage.indoors(body);
     if (real) real.children.forEach(take);
-    if (RC.buildingStream) RC.buildingStream.ensure(body);
     body.children.forEach(function (o) { if (o.name === 'distant-rooms') take(o); });
+    if (side) {
+      var near = body.levels && body.levels[0] ? body.levels[0].object : body;
+      near.traverse(function (o) {
+        if (o.userData.ruin) return;
+        if (cuttable && o.name.indexOf(side.inner) !== 0) return;
+        take(o);
+      });
+    }
     return list;
   }
 
@@ -378,13 +400,44 @@ RC.models.interiorDamage = (function () {
     return true;
   }
 
+  /* What shows through the hole is what the hole boxes meet, so those
+     meshes are cut first: even a queue the frame budget starves opens the
+     hole this round. The plain rooms kept for houses far off come last. */
+  function order(list, boxes, body) {
+    var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert(),
+      first = [], rest = [], last = [];
+    list.forEach(function (mesh) {
+      if (mesh.name === 'distant-rooms') { last.push(mesh); return; }
+      mesh.updateWorldMatrix(true, false);
+      var geo = bareOf(body, mesh);
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      var bb = geo.boundingBox.clone()
+        .applyMatrix4(new THREE.Matrix4().copy(toBody).multiply(mesh.matrixWorld));
+      var hit = boxes.some(function (b) {
+        return bb.min.x <= b[1] && bb.max.x >= b[0] && bb.min.y <= b[3] && bb.max.y >= b[2] &&
+          bb.min.z <= b[5] && bb.max.z >= b[4];
+      });
+      (hit ? first : rest).push(mesh);
+    });
+    return first.concat(rest, last);
+  }
+
   /* A little a frame, so a blow never stalls the drive. */
-  function cut(body, h) {
+  function cut(body, h, until) {
     var boxes = h.boxes.concat(h.gaps);
     if (!boxes.length) return false;
-    var list = targets(body), home = homeOf(body);
+    var side = roomSideOf(body);
+    var list = targets(body, !!side), home = homeOf(body);
     /* the light of a room is baked after it appears: cut again then */
     var key = h.key + '/' + h.gaps.length + (home && home.job ? 'unlit' : '');
+    if (h.orderKey !== key || !h.order || h.order.length !== list.length) {
+      h.orderKey = key;
+      h.order = order(list, boxes, body);
+    }
+    list = h.order;
+    /* the caller's time budget covers the whole list: a room of many
+       thousand faces takes it all, but small ones are cut as many as it
+       allows, so a furnishing of a hundred pieces is not a hundred frames */
     for (var i = 0; i < list.length; i++) {
       var mesh = list[i], done = mesh.userData.holed;
       /* furniture moves inside the whole geometry: cut that again */
@@ -407,11 +460,15 @@ RC.models.interiorDamage = (function () {
           at: bare.attributes.position.array.slice(),
           cut: RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), boxes, true) };
       }
-      /* a room of many thousand faces: a few ms of it a frame */
-      var until = performance.now() + SLICE, step;
-      do { step = job.cut.next(); } while (!step.done && performance.now() < until);
-      if (step.done) put(body, job, step.value);
-      return true;
+      /* one step at least however late the frame is, and when the shared
+         budget has nothing left for this queue, a few steps more, so a
+         starved queue still opens the hole this round instead of next */
+      var step, n = 0, starved = until - performance.now() < 1;
+      do { step = job.cut.next(); n++; } while (!step.done &&
+        (performance.now() < until || starved && n < STEPS));
+      if (!step.done) return true;        /* out of time: the same mesh next frame */
+      put(body, job, step.value);
+      if (performance.now() >= until) return true;
     }
     return false;
   }
@@ -463,20 +520,26 @@ RC.models.interiorDamage = (function () {
 
   function update() {
     /* one house's wall and one house's rooms a frame, however many were hit */
-    var busy = false, lining = false;
-    houses.forEach(function (h, body) {
-      read(body, h);
-      lining = lining || line(body, h);
-      busy = busy || cut(body, h);
-    });
+    if (!houses.size) return;
+    function work(until) {
+      var busy = false, lining = false;
+      houses.forEach(function (h, body) {
+        read(body, h);
+        lining = lining || line(body, h, until);
+        busy = busy || cut(body, h, until);
+      });
+    }
+    if (RC.frameBudget) RC.frameBudget.run(SLICE, work);
+    else work(performance.now() + SLICE);
   }
 
   function floorOf(body) {
     return body.userData.floorY || body.userData.plan && body.userData.plan.floorY || 0.3;
   }
 
-  /* A blow to this house; only those one can walk into have rooms. */
-  function struck(body) { if (homeOf(body)) house(body); }
+  /* A blow to this house; only those one can walk into have rooms, and the
+     shells that carry their room side in their own levels. */
+  function struck(body) { if (homeOf(body) || roomSideOf(body)) house(body); }
 
   /* What is left round a hole through a wall between rooms: torn plasterboard
      on both faces, snapped studs, and the pieces on the floor. */
@@ -597,7 +660,12 @@ RC.models.interiorDamage = (function () {
       });
       houses.delete(body);
     });
+    newHoles = only ? newHoles.filter(function (b) { return b !== only; }) : [];
   }
 
-  return { struck: struck, gap: gap, cleared: cleared, bareOf: bareOf, update: update, clear: clear };
+  /* bodies whose wall skin newly went since last asked; asking drains the list */
+  function newlyHoled() { var out = newHoles; newHoles = []; return out; }
+
+  return { struck: struck, gap: gap, cleared: cleared, bareOf: bareOf, update: update, clear: clear,
+    newlyHoled: newlyHoled };
 })();

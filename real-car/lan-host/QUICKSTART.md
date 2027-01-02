@@ -105,12 +105,13 @@ games, and **Try again** looks for the host program once more.
    let them in.
 2. **Everybody:** press **Close**, then **Resume** if the pause menu shows.
 
-You can walk, drive, fly and ride along together; combat is not shared yet.
+You can walk, drive, fly, ride along, fight and do jobs together.
 The town needs about 1.5 GB of free memory on the host program's computer,
 and its traffic and people appear some seconds after the first player joins.
 In the program's window you can type `players` (who is in), `kick NAME`,
 `password WORD` or `password off`, `owner NAME` (lets that player use cheats
-and spawning until they leave) and `owner off`.
+and spawning until they leave, and turn vehicle damage off for everybody) and
+`owner off`.
 
 ## Leaving and stopping
 

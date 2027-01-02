@@ -1,5 +1,6 @@
 /* An arrest in a house: the officer comes in by the front door, and the
    house itself is no wall between two people inside it. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 global.window = global;
 global.THREE = require('../js/vendor/three.min.js');

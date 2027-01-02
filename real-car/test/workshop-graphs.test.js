@@ -1,18 +1,19 @@
 /* node --test real-car/test/*.test.js — the workshop's comparison shows what a
  * part gains and loses, and only what its system can change. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = {};
 context.window = context;
 vm.createContext(context);
 ['data/tuning.js', 'data/physicsTuning.js', 'vehicle-handling.js', 'data/transmissions.js', 'transmission.js', 'tuning-parts.js',
   'tuning-engine.js', 'tuning-chassis.js', 'workshop-graphs.js', 'tuning-menu.js'].forEach(f =>
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
 const RC = context.RC;
 const base = { maxSpeed: RC.data.tuning.car.maxSpeed, knots: RC.data.tuning.car.accelCurve };
 const car = parts => RC.tuningMenu.figures({ id: 'own' }, base, parts, {});
@@ -55,7 +56,7 @@ test('tyres are compared by grip, not by engine figures; less roll is better', (
 
 test('a flat or lost wheel slows the figures as it slows the driven car', () => {
   context.THREE = context.THREE || {};
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'wheel-damage.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'wheel-damage.js'), 'utf8'), context);
   const damage = RC.models.wheelDamage;
   const loads = RC.data.physicsTuning.weightTransfer;
   const at = w => damage.resistance(w, 10, loads.staticFrontLoadN, loads.staticRearLoadN);

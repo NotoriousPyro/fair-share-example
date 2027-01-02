@@ -4,10 +4,11 @@
  *   draw(ctx, map, options)   draws once, onto any 2D canvas. Call it after
  *                   the roads and before the player's marker. Returns true
  *                   when there was a route to draw
- *   drawAll(ctx, map, own)   both routes being driven: the mission's in gold
- *                   and his own in blue over it. Where they share a street the
- *                   gold shows as dashes on the blue. own: options for a
- *                   preview in place of his own route, false for none of it
+ *   drawAll(ctx, map, own)   both routes being driven: the mission's in
+ *                   violet and his own in blue over it. Where they share
+ *                   a street the violet shows as dashes on the blue. own:
+ *                   options for a preview in place of his own route, false
+ *                   for none of it
  * }
  *
  * map = { project({ x, z }) -> { x, y }, width, height }, in CSS pixels, as
@@ -40,7 +41,7 @@ RC.satnavRoute = (function () {
   'use strict';
 
   var RIM = 'rgba(8, 18, 32, 0.85)', EDGE = '#ffffff', WAY = '#1769ff';
-  var GOLD = '#ffd21f';       /* as the objective's diamond */
+  var TRACKED = '#b388ff';   /* the tracked mission: as its diamond, unlike the yellow shop rings */
   var DRIVEN = '#8d99a6', PIN = '#d3202e', DARK = '#16202c';
   var ARROW_GAP = 64;         /* px between two arrows on the line */
   var MARKER = 16;            /* px round the player's marker without signs */
@@ -294,12 +295,12 @@ RC.satnavRoute = (function () {
     function look(state, more) {
       return Object.assign({ state: state, signs: state === guided }, more);
     }
-    var gold = mission.status === 'driving' && look(mission, { color: GOLD, pin: false });
-    if (gold) draw(ctx, map, gold);
+    var tracked = mission.status === 'driving' && look(mission, { color: TRACKED, pin: false });
+    if (tracked) draw(ctx, map, tracked);
     if (own) draw(ctx, map, own);
     else if (own !== false && RC.satnav.state.status === 'driving') draw(ctx, map, look(RC.satnav.state));
     else return;
-    if (gold) draw(ctx, map, Object.assign(gold, { dashes: true }));
+    if (tracked) draw(ctx, map, Object.assign(tracked, { dashes: true }));
   }
 
   return { draw: draw, drawAll: drawAll };

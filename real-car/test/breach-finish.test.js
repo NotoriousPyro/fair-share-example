@@ -1,14 +1,15 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = { console };
 game.window = game.self = game;
 vm.createContext(game);
 for (const name of ['vendor/three.min', 'models/exposed-room']) {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
 }
 
 /* The bay at x > 0 is down, so the one beside it shows its torn jambs. */

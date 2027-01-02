@@ -1,18 +1,19 @@
 /* node --test real-car/test/*.test.js — a blast looks at the buildings about
  * it and no others, and every part of a building is the building. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const context = { console, performance };
   context.window = context.self = context;
   vm.createContext(context);
-  ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(file =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
+  ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/models/support-motion.js', 'js/models/wall-courses.js', 'js/building-damage.js'].forEach(file =>
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
   RC.core = { scene };
@@ -25,7 +26,7 @@ function town() {
     parent.add(o);
     return o;
   }
-  return { RC, THREE, scene, solid };
+  return { context, RC, THREE, scene, solid };
 }
 
 const HOUSE = { x: 8, z: 8, height: 6 };
@@ -86,4 +87,170 @@ test('a burst upstairs opens a hole in that floor\'s wall', () => {
   for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
   assert.strictEqual(ray(7.5), 0, 'through');
   assert.ok(ray(1.5), 'the ground floor stands');
+});
+
+test('a burst upstairs gives the facing courses that height', () => {
+  const { RC, THREE, solid } = town();
+  const house = solid('house', 0, { x: 10, z: 8, height: 9 });
+  house.userData.storeys = 3;
+  house.userData.wallHeight = 9;
+  house.userData.floorY = 0;
+  house.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 9).translate(0, 4.5, 4),
+    new THREE.MeshBasicMaterial()));
+  RC.car = { groundHeight: () => 0 };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  const calls = [];
+  RC.models.fracturedWall = { pieces: () => null, register() {}, clear() {},
+    strike: (body, contact) => { calls.push(contact); return 1; } };
+  RC.buildingDamage.blast(new THREE.Vector3(0, 7.5, 5), 4, 500000);
+  assert.ok(calls.length > 0, 'the upper facing courses are struck');
+  assert.ok(calls.every(contact => contact.y > 6), 'the blast height reaches the fracture caller');
+});
+
+test('a hit house cuts the copy of its rooms that is shown, not the rooms out of sight', () => {
+  const { context, RC, THREE, scene, solid } = town();
+  ['collapse-interiors', 'roof-debris'].forEach(name =>
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/models', name + '.js'), 'utf8'), context));
+  const house = solid('house', 0, { x: 10, z: 8, height: 6 });
+  house.userData.floorY = 0;
+  const wall = () => new THREE.Mesh(new THREE.PlaneGeometry(10, 6).translate(0, 3, 3.9), new THREE.MeshBasicMaterial());
+  house.add(wall().translateZ(0.1));
+  /* the furnished rooms: a lining just inside the front wall */
+  const inside = new THREE.Group(), floor = new THREE.Group(), lining = wall(), whole = lining.geometry;
+  floor.add(lining);
+  inside.add(floor);
+  scene.add(inside);
+  RC.homes = { list: [{ shell: house, inside, upper: [] }] };
+  RC.car = { groundHeight: () => 0 };
+  RC.models.exposedRoom = { create: () => null };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {} };
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.5, 5), 12, 3000000);
+  for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
+  assert.ok(RC.buildingDamage.fallen(house));
+  assert.strictEqual(lining.geometry, whole, 'nobody sees these');
+  const copy = RC.buildingDamage.indoors(house);
+  assert.ok(copy, 'the copy is shown');
+  copy.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(0.1, 1.5, 20), new THREE.Vector3(0, 0, -1));
+  assert.strictEqual(ray.intersectObject(copy, true).length, 0, 'open where the wall is');
+  /* a car takes more of the front wall away: the ruin's queue of cuts */
+  RC.models.fracturedWall.punch = () => {};
+  RC.buildingParts = { hit: () => ({ boxes: [[-2, 2, 0, 3, 3, 5]], debris: [] }) };
+  RC.buildingDamage.breach(house, { x0: -2, x1: 2, z0: 3.5, z1: 4.5 }, { x: 0, z: 4, nx: 0, nz: 1 }, { x: 0, z: -9 });
+  for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
+  assert.strictEqual(lining.geometry, whole, 'nobody sees these still');
+});
+
+test('a mesh changed while a cut is under way is cut again, and the rest is kept', () => {
+  const { RC, THREE, scene, solid } = town();
+  const house = solid('house', 0, { x: 10, z: 8, height: 6 });
+  house.userData.floorY = 0;
+  const wall = (width, z) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, 6).translate(0, 3, z), new THREE.MeshBasicMaterial());
+    house.add(mesh);
+    return mesh;
+  };
+  const first = wall(10, 3.9), second = wall(10, 4);
+  RC.car = { groundHeight: () => 0 };
+  RC.models.exposedRoom = { create: () => null };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {}, punch() {} };
+  RC.buildingParts = { hit: () => ({ boxes: [[-2, 2, 0, 3, 3, 5]], debris: [] }) };
+  RC.buildingParts.loads = () => [];
+  /* someone else makes the first wall anew once it is cut and the cut is at the second */
+  let reached = false, changed = false;
+  const watch = (mesh, then) => {
+    const update = mesh.updateWorldMatrix;
+    mesh.updateWorldMatrix = function (up, down) { then(); return update.call(this, up, down); };
+  };
+  watch(first, () => { reached = true; });
+  watch(second, () => {
+    if (!reached || changed) return;
+    changed = true;
+    first.geometry = new THREE.PlaneGeometry(12, 6).translate(0, 3, 3.9);
+  });
+  RC.buildingDamage.breach(house, { x0: -2, x1: 2, z0: 3.5, z1: 4.5 }, { x: 0, z: 4, nx: 0, nz: 1 }, { x: 0, z: -9 });
+  for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
+  assert.ok(changed, 'the wall was made anew during the cut');
+  house.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(0.1, 1.5, 20), new THREE.Vector3(0, 0, -1));
+  assert.strictEqual(ray.intersectObjects([first, second]).length, 0, 'both walls are open');
+  first.geometry.computeBoundingBox();
+  assert.ok(Math.abs(first.geometry.boundingBox.max.x - 6) < 0.01, 'the new wall was the one cut');
+});
+
+function blownHouse(meanwhile) {
+  const { context, RC, THREE, scene, solid } = town();
+  ['collapse-interiors', 'roof-debris'].forEach(name =>
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/models', name + '.js'), 'utf8'), context));
+  /* a frame is over after one step of the work */
+  let now = 0;
+  context.performance = { now: () => now += 100 };
+  const house = solid('house', 0, { x: 10, z: 8, height: 6 });
+  house.userData.floorY = 0;
+  house.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 6).translate(0, 3, 4), new THREE.MeshBasicMaterial()));
+  const inside = new THREE.Group(), floor = new THREE.Group();
+  for (let i = 0; i < 20; i++) {
+    floor.add(new THREE.Mesh(new THREE.BoxGeometry().translate(0, 1, 0), new THREE.MeshBasicMaterial()));
+  }
+  inside.add(floor);
+  scene.add(inside);
+  RC.homes = { list: [{ shell: house, inside, upper: [] }] };
+  RC.car = { groundHeight: () => 0 };
+  RC.models.exposedRoom = { create: () => null };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {} };
+  if (meanwhile) meanwhile(RC.homes.list[0], floor);
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.5, 5), 12, 3000000);
+  for (let i = 0; i < 20000 && !RC.buildingDamage.fallen(house); i++) RC.buildingDamage.update(0.05);
+  assert.ok(RC.buildingDamage.fallen(house));
+  return { RC, scene, house };
+}
+
+test('the rooms a house breaks open on are there with the break, not frames later', () => {
+  const { RC, house } = blownHouse();
+  assert.ok(RC.buildingDamage.indoors(house), 'shown in the step that brings the house down');
+});
+
+test('rooms made anew while the break is being cut are the ones shown', () => {
+  let made;
+  const { RC, scene } = blownHouse((home, floor) => {
+    const mesh = floor.children[5], geometry = mesh.geometry;
+    Object.defineProperty(mesh, 'geometry', { configurable: true, get() {
+      if (!made) {
+        made = home.inside;                      /* cloning reads this too */
+        made = home.inside.clone();
+        home.inside.parent.add(made);
+        home.inside = made;
+      }
+      return geometry;
+    } });
+  });
+  for (let i = 0; i < 200; i++) RC.buildingDamage.update(0.05);
+  const shown = scene.getObjectByName('exposed-inside');
+  assert.ok(made && shown);
+  assert.ok(shown.children.every(m => m.userData.source.parent.parent === made));
+});
+
+test('a blast as wide as the warhead leaves nothing standing of the nearest building only', () => {
+  const { context, RC, THREE, solid } = town();
+  ['collapse-interiors', 'roof-debris'].forEach(name =>
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/models', name + '.js'), 'utf8'), context));
+  RC.car = { groundHeight: () => 0 };
+  RC.models.exposedRoom = { create: () => null };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {} };
+  const near = solid('house', 0, { x: 30, z: 30, height: 12 });
+  const far = solid('house', 100, { x: 30, z: 30, height: 12 });
+  /* too weak to bring a wall down by its load: only the reach counts */
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.5, 25), 520, 40000);
+  for (let i = 0; i < 20000 && !RC.buildingDamage.fallen(near); i++) RC.buildingDamage.update(0.05);
+  assert.ok(RC.buildingDamage.fallen(near), '10 m from its wall');
+  assert.ok(!RC.buildingDamage.fallen(far), 'beyond the inner ring');
 });

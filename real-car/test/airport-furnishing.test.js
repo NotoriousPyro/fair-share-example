@@ -4,11 +4,12 @@
  * gate stays clear of furniture, and the cabin keeps its middle clear
  * for the opening up the shaft. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the airport modules, as the page loads them (no civic-detail here:
  * the see-through wrapper must no-op without it) */
@@ -16,7 +17,7 @@ const window = { RC: {} };
 vm.createContext(Object.assign(window, { window, console }));
 for (const name of ['vendor/three.min', 'models/airport',
   'models/terminal-fittings', 'models/tower-cabin']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
 }
 const RC = window.RC;
 const THREE = window.THREE;

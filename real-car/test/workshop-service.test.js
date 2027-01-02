@@ -4,12 +4,13 @@
  * swatches are painted panels tagged current and trying, and refresh writes
  * only when the state changed. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const ids = {}, keys = [];
@@ -85,7 +86,7 @@ function town() {
     'tuning-parts.js', 'workshop-art.js', 'workshop-service.js', 'garage-paint.js',
     'workshop-session.js', 'garage.js'
   ].forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, save = { carParts: {}, ownedCars: [],
     garage: { damage: 40, engine: 0, handling: 0, plate: 'RC 01' } };
   let wallet = 500;

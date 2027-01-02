@@ -2,17 +2,18 @@
  * independent railing runs share their standing draws without sharing their
  * collision indices or what a car and a friend lay over. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load(extra) {
   const context = { THREE, console, RC: {} };
   context.window = context;
   vm.createContext(context);
-  const run = name => vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context,
+  const run = name => loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context,
     { filename: name });
   ['data/map-graph', 'data/missions', 'data/parkedCars', 'data/placements', 'data/pois',
     'data/ambulance-calls', 'data/gang-territories', 'data/crew-encounters',
@@ -101,7 +102,7 @@ test('flatten keeps the run collision index and tells friends the same gap', () 
 
 test('terrain draping leaves shared geometry whole and the fallen copy aligned', () => {
   const RC = load(context => {
-    vm.runInContext(fs.readFileSync(`${__dirname}/../js/world/road-mesh.js`, 'utf8'), context,
+    loadScript.run(fs.readFileSync(`${__dirname}/../js/world/road-mesh.js`, 'utf8'), context,
       { filename: 'world/road-mesh.js' });
   });
   RC.roadProfile = { ready: true, groundAt: () => 0.5,

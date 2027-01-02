@@ -1,10 +1,11 @@
 /* The hangar's trusses: what a broken joint takes with it, and what stays. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const context = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
@@ -12,12 +13,12 @@ function game() {
   vm.createContext(context);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/house-structure', 'models/airfield-structure', 'models/hangar-parts', 'models/structural-parts',
-    'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion',
     'structural-debris', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
-    vm.runInContext(source, context);
+    loadScript.run(source, context);
   });
   return context;
 }
@@ -109,7 +110,7 @@ function standingLive() {
     apply: () => ink, set: () => true });
   g.document = { createElement: () => ({ getContext: () => ink }) };
   ['shop-access', 'building-access', 'models/airport-rooms'].forEach(name => {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), g, { filename: name });
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), g, { filename: name });
   });
   RC.models.brokenPane = { create: () => Object.assign(new THREE.Group(), { userData: { hit: () => 0, dispose() {} } }) };
   RC.car = { state: { pos: new THREE.Vector3(999, 0, 999) }, groundHeight: () => 0 };

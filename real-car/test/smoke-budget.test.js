@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — the warhead's smoke keeps to what one view may
  * cost, and a lower setting thins a cloud already there. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000);
@@ -20,7 +21,7 @@ function town() {
   const context = { window: { RC }, RC, THREE, document };
   vm.createContext(context);
   ['smoke-budget.js', 'effects-quality.js', 'smoke-lighting.js', 'warhead-effects.js'].forEach(f =>
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context));
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context));
   const smoke = () => RC.core.scene.children.find(o => o.name === 'warhead-cloud').geometry.instanceCount;
   camera.position.set(60, 2, 0);
   camera.lookAt(0, 30, 0);

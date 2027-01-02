@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — a car driven into a standing inner column
  * stops at it; one that breaks it pays once and drives on. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the car, and one column 12 m up the road that takes `holds` joules */
 function town(holds) {
@@ -14,7 +15,7 @@ function town(holds) {
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'tyre-forces',
     'models/wheel-damage', 'vehicle-handling', 'data/transmissions', 'transmission', 'body-attitude',
-    'vehicle-impact', 'vehicle-roll', 'models/interior-columns', 'car'].forEach(name => vm.runInContext(
+    'vehicle-impact', 'vehicle-roll', 'models/interior-columns', 'car'].forEach(name => loadScript.run(
     fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const { RC, THREE } = game;
   RC.core = { scene: new THREE.Scene(), input: { keys: {} } };

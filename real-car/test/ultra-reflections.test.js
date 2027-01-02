@@ -2,11 +2,12 @@
  * only on Ultra, never reflecting the car itself, and materials dressed
  * with a live cube chunk rather than a cached envMap conversion. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const clock = { now: 0 };
@@ -66,7 +67,7 @@ function load() {
     car: { mesh: carMesh, state: { pos: { x: 0, y: 0, z: 0 }, heading: 0 } }
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/ultra-reflections.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/ultra-reflections.js'), 'utf8'), context);
   const api = context.RC.ultraReflections;
   return { api, context, calls, clock, renderer, paint, glass, wheel, meshes, carMesh, prior };
 }
@@ -89,6 +90,22 @@ test('ultra-reflections: no pass at all unless Ultra with reflections on', () =>
   api.setQuality(ULTRA);
   assert.strictEqual(api.active, true);
   assert.ok(api.texture(), 'Ultra has a cube texture');
+});
+
+test('ultra-reflections: shaders are made into the probe a step a frame before its first face', () => {
+  const { api, calls, context, renderer } = load();
+  let left = 2;
+  context.RC.firstDraw = { create: () => () => --left === 0 };
+  api.setQuality(ULTRA);
+  api.update();
+  assert.strictEqual(left, 1, 'one step a frame');
+  assert.ok(calls.targets[0][0], 'drawn into the probe, not the canvas');
+  assert.strictEqual(calls.targets[1][0], null);
+  assert.strictEqual(renderer.shadowMap.autoUpdate, true);
+  api.update();
+  assert.strictEqual(calls.renders.length, 0, 'no face until all are made');
+  api.update();
+  assert.strictEqual(calls.renders.length, 1);
 });
 
 test('ultra-reflections: one face per due update, round robin', () => {

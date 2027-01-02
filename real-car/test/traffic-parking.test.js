@@ -1,16 +1,17 @@
 /* node --test real-car/test/ — a driver parks where no car stands, no drive
  * opens and nobody else is heading, and says so with his lamps. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const window = { RC: {} };
   const context = vm.createContext({ window, RC: window.RC });
   for (const name of ['data/map-graph', 'data/pois', 'traffic-parking', 'traffic-trips']) {
-    vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+    loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
   }
   const RC = window.RC, { nodes, edges } = RC.data.graph;
   const net = { nodes, edges, rand: () => 0.3, exits: () => [], blocked: () => false };

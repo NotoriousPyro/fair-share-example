@@ -2,10 +2,11 @@
  * the lock is offered, locked movement turns the view, and the view goes
  * all the way round without an edge stop. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function boot(mode) {
   const listeners = {}, canvasListeners = {};
@@ -22,7 +23,7 @@ function boot(mode) {
       body: { matches: () => false, appendChild() {}, classList: { toggle() {} } } } };
   context.window = context.self = context;
   vm.createContext(context);
-  const run = f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
+  const run = f => loadScript.run(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
   run('vendor/three.min.js');
   run('data/tuning.js');
   run('data/inputMap.js');

@@ -2,11 +2,12 @@
  * drops the GL context and may never restore it: it says what happened,
  * reloads on the button, stands once, and goes away on a restore. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function harness() {
   const queue = [];
@@ -38,7 +39,7 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'graphics-lost.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'graphics-lost.js'), 'utf8'), context);
   function flush() {
     const due = queue.splice(0, queue.length);
     due.forEach(t => { if (!t.cleared) t.fn(); });

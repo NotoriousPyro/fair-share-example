@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — flying is explained once, with the keys that
  * are bound, and stays listed on the Controls screen. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load(fine) {
   const said = [], window = { RC: {}, matchMedia: () => ({ matches: fine }) };
@@ -12,7 +13,7 @@ function load(fine) {
   Object.assign(window, { window, document });
   vm.createContext(window);
   for (const name of ['data/inputMap', 'flight-guide']) {
-    vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), window);
+    loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), window);
   }
   const hud = window.RC.hudNotices = { flash: (text) => said.push(text) };
   return { guide: window.RC.flightGuide, keys: window.RC.data.inputMap.keys, said, hud };

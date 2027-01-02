@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — fitted engine parts and turbo
  * stages change how the car pulls. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town(parts) {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
@@ -14,7 +15,7 @@ function town(parts) {
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'vehicle-handling', 'data/transmissions', 'transmission',
     'tyre-forces', 'models/wheel-damage', 'body-attitude', 'vehicle-impact', 'vehicle-roll',
     'tuning-engine', 'car']
-    .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+    .forEach(name => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
   game.RC.car.init(game.RC.core.scene);
   game.RC.tuningEngine.use(parts);

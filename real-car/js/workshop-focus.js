@@ -7,7 +7,9 @@
  *   az, el     degrees: 0 looks at the nose, 90 from the side, 180 at the tail
  *   fov }      degrees
  *   inside     true when the local cutaway lets the camera between the panels
- * frame(node, worldPoint) gives a node centre or world point in the same metres. */
+ * frame(node, worldPoint) gives a node centre or world point in the same metres.
+ * RC.workshopFocus.part(points, face) -> the same view, of one part: points
+ *   round it and the way its visible side looks, [forward, side, up]. */
 window.RC = window.RC || {};
 RC.workshopFocus = (function () {
   'use strict';
@@ -18,7 +20,9 @@ RC.workshopFocus = (function () {
     cams: 'engine', pistons: 'engine', balancing: 'engine', Engine: 'engine',
     exhaust: 'exhaust', turbo: 'turbo', stage: 'turbo', intercooler: 'turbo', Turbo: 'turbo',
     tyres: 'tyres', wheels: 'tyres', Chassis: 'tyres', suspension: 'suspension',
-    transmission: 'transmission', gearbox: 'transmission', paint: 'body', body: 'body' };
+    pads: 'brakes', brakes: 'brakes',
+    transmission: 'transmission', flywheel: 'bellhousing',
+    clutch: 'bellhousing', differential: 'differential', gearbox: 'transmission', paint: 'body', body: 'body' };
 
   function find(mesh, test) {
     var out = [];
@@ -57,6 +61,18 @@ RC.workshopFocus = (function () {
     return points.length ? around(points, pad) : null;
   }
 
+  /* a part's visible side, seen three-quarters: one that looks up from over
+     the wing, one that looks ahead from low in front of the nose. From above
+     it stays under the slope of the raised bonnet */
+  var ABOVE = { az: 30, el: 40 }, AHEAD = { az: 25, el: 8 };
+  var BESIDE = 0.04;       /* m round the part, for what it is mounted among */
+
+  function part(points, face) {
+    var from = face[2] > Math.abs(face[0]) ? ABOVE : AHEAD;
+    /* from in front it is looked at past where the nose skin was */
+    return view(around(points, BESIDE), from.az, from.el, 40, from === AHEAD);
+  }
+
   function of(mesh, state, frame) {
     var size = mesh.userData && mesh.userData.size || STOCK;
     var W = size.x, L = size.z, H = size.height || STOCK.height;
@@ -64,6 +80,12 @@ RC.workshopFocus = (function () {
     function box(f0, f1, s0, s1, u0, u1) {
       return { min: [f0 * L, s0 * W, u0 * H], max: [f1 * L, s1 * W, u1 * H] };
     }
+    /* a part family says for itself where to look */
+    var family = state && RC.tuningParts && RC.tuningParts.family(state.slot);
+    var f = family && family.focus;
+    /* or by what is picked, for a family whose parts sit in different places */
+    if (typeof f === 'function') f = f(state.proposed || {});
+    if (f) return view(box.apply(null, f.box), f.az, f.el, f.fov, true);
     if (what === 'engine') return view(box(0.18, 0.5, -0.5, 0.5, 0.4, 0.72), 28, 34, 40);
     if (what === 'turbo') return view(box(0.22, 0.48, -0.15, 0.5, 0.38, 0.68), 55, 38, 38);
     if (what === 'transmission') {
@@ -72,6 +94,18 @@ RC.workshopFocus = (function () {
       return gearBox ? view(gearBox, 88, 8, 38, true) :
         view(box(-0.08, 0.24, -0.3, 0.5, 0, 0.35), 88, 5, 40, true);
     }
+    if (what === 'bellhousing') {
+      var bells = measure(find(mesh, function (n) { return n.name === 'workshop-bellhousing'; }),
+        frame, 0.1);
+      /* a little ahead of the side, to see the faces of the discs */
+      return view(bells || box(-0.02, 0.18, -0.2, 0.3, 0, 0.35), 70, 8, 34, true);
+    }
+    if (what === 'differential') {
+      var units = measure(find(mesh, function (n) { return n.name === 'workshop-differential'; }),
+        frame, 0);
+      /* from behind the axle's near end: into the carrier, past the plates */
+      return view(units || box(-0.36, -0.24, -0.15, 0.15, 0.1, 0.25), 148, 12, 32, true);
+    }
     if (what === 'body') return view(box(-0.5, 0.5, -0.5, 0.5, 0, 1), 64, 12, 42);
     if (what === 'exhaust') {
       var pipes = find(mesh, function (n) { return n.name === 'exhaust-outlet'; })
@@ -79,7 +113,7 @@ RC.workshopFocus = (function () {
       return view(pipes.length ? around(pipes, 0.4) : box(-0.52, -0.4, -0.4, 0.4, 0.05, 0.4),
         156, 7, 40);
     }
-    if (what === 'tyres' || what === 'suspension') {
+    if (what === 'tyres' || what === 'suspension' || what === 'brakes') {
       if (what === 'suspension') {
         /* the front spring on the camera's side, with its hub and arch */
         var chosen = null, springAt = null;
@@ -100,12 +134,14 @@ RC.workshopFocus = (function () {
         });
       var r = wheel ? wheel.userData.radius : 0.33;
       if (!at) at = [0.31 * L, 0.45 * W, r];
+      if (what === 'brakes') return view(around([at], r * 1.0), 82, 5, 34);
       return what === 'tyres' ? view(around([at], r * 1.15), 74, 6, 38) :
         view(around([at], r * 1.9), 52, 3, 38, true);
     }
-    /* driving in: the near corner, both lamps, the roofline and a whole wheel */
-    return view(box(-0.42, 0.5, -0.5, 0.5, 0, 1), 38, 9, 42);
+    /* driving in: mostly the nose, from just off it, with the near wheel and a
+       little of the side; the tail may pass behind a panel */
+    return view(box(-0.05, 0.5, -0.5, 0.5, 0, 1), 27, 13, 40);
   }
 
-  return { of: of };
+  return { of: of, part: part };
 })();

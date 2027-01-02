@@ -5,11 +5,12 @@
  * preview, the rotation crossfades through the decoded stills and skips a
  * failed one, everything stops when the loader leaves, and reduced motion
  * fetches and shows only the first view. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
 const inline = html.match(/<script>([\s\S]*?)<\/script>/);
@@ -61,7 +62,7 @@ function page(opts) {
   }
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(source, context);
+  loadScript.run(source, context);
   const fire = ms => {
     const due = timers.filter(t => !t.cleared && !t.fired && t.ms === ms);
     due.forEach(t => { t.fired = true; t.fn(); });

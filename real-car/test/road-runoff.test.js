@@ -1,9 +1,10 @@
 /* node --test real-car/test/road-runoff.test.js — water stays at real inlets and moves downhill. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function loadRunoff(inlets, weather) {
   let randomValue = 0.5;
@@ -57,7 +58,7 @@ function loadRunoff(inlets, weather) {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(`${__dirname}/../js/world/road-runoff.js`, 'utf8'), context);
+  loadScript.run(fs.readFileSync(`${__dirname}/../js/world/road-runoff.js`, 'utf8'), context);
   return {
     api: context.RC.roadRunoff, context, scene,
     group() { return scene.children.find(child => child.name === 'road-runoff'); },

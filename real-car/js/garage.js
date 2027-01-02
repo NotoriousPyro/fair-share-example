@@ -705,11 +705,11 @@ RC.garage = (function () {
     el.repair.addEventListener('click', doRepair);
     el.services.appendChild(el.repair);
 
-    el.engine = makeButton('garage-engine', 'Engine', false, 'engine');
+    el.engine = makeButton('garage-engine', 'Engine', true, 'engine');
     el.engine.addEventListener('click', function () { doUpgrade('engine'); });
     el.services.appendChild(el.engine);
 
-    el.handling = makeButton('garage-handling', 'Handling', false, 'chassis');
+    el.handling = makeButton('garage-handling', 'Handling', true, 'chassis');
     el.handling.addEventListener('click', function () { doUpgrade('handling'); });
     el.services.appendChild(el.handling);
 
@@ -734,6 +734,7 @@ RC.garage = (function () {
     el.setup = box(tray, 'workshop-setup');
     el.graphs = box(pane, 'workshop-graphs');
     if (RC.workshopGraphs) RC.workshopGraphs.mount(el.graphs);
+    el.live = box(pane, 'tuning-live');
     el.detail = box(pane, 'tuning-detail');
     el.extraPane = box(pane, 'workshop-compare-pane');
 
@@ -854,7 +855,7 @@ RC.garage = (function () {
             mesh: d && RC.tuningParts.current() === id ? d.mesh : null };
         },
         base: base,
-        list: el.list, actions: el.actions, detail: el.detail,
+        list: el.list, actions: el.actions, detail: el.detail, live: el.live,
         onChange: function () { applyUpgrades(); },
         condition: function () { return 100 - Math.round(carDamage()); },
         wear: function () {
@@ -870,8 +871,9 @@ RC.garage = (function () {
   function refreshView(id) {
     var session = RC.workshop, system = session.state().system;
     var wanted = wantedStars() > 0, painting = !!(RC.garagePaint && RC.garagePaint.trying());
+    /* a tuning tab stands open only while there is a car of his to tune */
     if (system === 'paint' && !painting || wanted && system !== 'paint' && system !== 'service' ||
-        tuned(system) && RC.tuningParts.current() !== (RC.tuningMenu.isOpen ? id : null)) {
+        tuned(system) && !!id !== RC.tuningMenu.isOpen) {
       show('service');
       return;
     }
@@ -907,6 +909,7 @@ RC.garage = (function () {
     el.list.style.display = tuned(system) ? '' : 'none';
     el.actions.style.display = tuned(system) ? '' : 'none';
     el.graphs.style.display = el.detail.style.display = tuned(system) ? '' : 'none';
+    el.live.style.display = tuned(system) ? '' : 'none';
     el.setup.style.display = el.extraPane.style.display = extra ? '' : 'none';
     var compare = tuned(system) || !!(extra && extra.pane) || (system === 'service' && !wanted);
     el.compare.style.display = compare ? '' : 'none';
@@ -949,23 +952,6 @@ RC.garage = (function () {
       extra && extra.camera ? extra.camera(state) : engineView(state), state);
   }
 
-  var SHOWS = { turbo: 'turbo', stage: 'turbo', intercooler: 'intercooler', intake: 'intake',
-    cooling: 'cooling' };
-  /* Camera offsets are relative to the real anchor, in the camera's own
-     forward/side/up frame. Each service looks at its own component. */
-  var VIEW = {
-    intake: { forward: 1.55, side: 0.9, up: 1.35 },
-    filter: { forward: 1.3, side: 1.15, up: 1.2 },
-    manifold: { forward: 1.45, side: 0.85, up: 1.25 },
-    ecu: { forward: 1.0, side: 1.25, up: 1.3 },
-    turbo: { forward: 1.35, side: 1.15, up: 1.1 },
-    stage: { forward: 1.2, side: 1.25, up: 1.15 },
-    intercooler: { forward: 0.9, side: 0.9, up: 1.8 },
-    cams: { forward: 1.1, side: 1.0, up: 1.5 },
-    pistons: { forward: 1.15, side: 1.0, up: 1.25 },
-    balancing: { forward: 1.0, side: 1.2, up: 1.0 }
-  };
-
   function underBonnet(state) { return state.system === 'Engine' || state.system === 'Turbo'; }
 
   /* the running gear and the transmission the chosen work shows on the
@@ -991,14 +977,15 @@ RC.garage = (function () {
     RC.workshopHood.update(dt, d && d.mesh, on && !!RC.tuningParts.current(), fitted, state.slot);
   }
 
-  /* from over the nose, down into the bay at the part in question */
+  /* at the selected part; with none, from over the nose down into the bay */
   function engineView(state) {
     var hood = RC.workshopHood, d = drivenCar();
     /* the exhaust is an engine part, but its tip is round the back */
     if (!hood || !d || !underBonnet(state) || state.slot === 'exhaust') return null;
-    var at = hood.anchor(state.slot) || hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
+    var part = hood.selection(state.slot);
+    if (part) return part;
+    var at = hood.anchor('engine');
     if (!at) return null;
-    if (VIEW[state.slot]) return { atWorld: at, offset: VIEW[state.slot] };
     return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
   }
 

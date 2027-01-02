@@ -1,7 +1,9 @@
 /* Backing: how quickly the car gets out, how fast it goes, and how holding
    the brake turns into reverse. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 function town() {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
@@ -9,9 +11,11 @@ function town() {
   vm.createContext(game);
   const file = process.env.CAR || path.join(__dirname, '../js/car.js');
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'tyre-forces',
-    'models/wheel-damage', 'vehicle-handling', 'data/transmissions', 'transmission', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => vm.runInContext(
+    'models/wheel-damage', 'vehicle-handling', 'data/transmissions', 'transmission', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => loadScript.run(
     fs.readFileSync(name === 'car' ? file : path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
+  /* the brake lamps latch only through traffic; a stub makes them readable */
+  game.RC.traffic = { lightBrakes() {}, vehicles: [], wrecks: [] };
   game.RC.car.init(game.RC.core.scene);
   return game.RC.car;
 }
@@ -73,4 +77,56 @@ assert.equal(knock.state.speed, 0, 'stays stopped');
 run(knock, OFF, 0.2);
 run(knock, PEDAL, 1);
 assert.ok(knock.state.speed < -1, 'a new press backs at once');
+
+/* let go while still rolling backwards and press again: reverse powers at
+   once, with no service brake, no brake lamps and no pause in between */
+const resume = town();
+run(resume, PEDAL, 3);
+assert.ok(resume.state.speed < -3, 'rolling backwards: ' + resume.state.speed);
+run(resume, OFF, 0.3);
+const coast = resume.state.speed;
+assert.ok(coast < -2 && !resume.braking(), 'coasts on release: ' + coast);
+run(resume, PEDAL, 1 / 60);
+assert.equal(resume.braking(), false, 'a fresh press rolling back does not brake');
+run(resume, PEDAL, 0.5);
+assert.ok(resume.state.speed < coast - 0.5, 'powers reverse at once: ' + resume.state.speed);
+
+/* the same the other way: gas let go and pressed again while rolling forward */
+const ahead = town();
+run(ahead, GAS, 3);
+run(ahead, OFF, 0.3);
+const coasting = ahead.state.speed;
+assert.ok(coasting > 2 && !ahead.braking(), 'rolling forwards: ' + coasting);
+run(ahead, GAS, 1 / 60);
+assert.equal(ahead.braking(), false, 'a fresh gas press rolling forward does not brake');
+run(ahead, GAS, 0.5);
+assert.ok(ahead.state.speed > coasting + 0.5, 'powers forward at once: ' + ahead.state.speed);
+
+/* gas while backing is opposing input: it brakes explicitly before power */
+const oppose = town();
+run(oppose, PEDAL, 3);
+assert.ok(oppose.state.speed < -3, 'backing: ' + oppose.state.speed);
+run(oppose, GAS, 1 / 60);
+assert.equal(oppose.braking(), true, 'gas while backing brakes at once');
+const was = oppose.state.speed;
+run(oppose, GAS, 0.5);
+assert.ok(oppose.state.speed > was, 'the brake slows the backing: ' + oppose.state.speed);
+run(oppose, GAS, 4, () => oppose.state.speed > 1);
+assert.ok(oppose.state.speed > 1, 'then powers forward: ' + oppose.state.speed);
+
+/* both pedals at once never select a direction */
+const both = town();
+run(both, { steer: 0, throttle: 1, brake: 1 }, 1);
+assert.ok(Math.abs(both.state.speed) < 0.5, 'both pedals stay put: ' + both.state.speed);
+/* a crash that throws him back with the pedal down does not power reverse */
+const rebound = town();
+run(rebound, GAS, 2);
+run(rebound, PEDAL, 0.2);
+rebound.state.contact = true;
+rebound.state.speed = -2;
+run(rebound, PEDAL, 1 / 60);
+assert.equal(rebound.braking(), true, 'the rebound is braked');
+run(rebound, PEDAL, 3);
+assert.equal(rebound.state.speed, 0, 'and stays stopped');
+
 process.stdout.write('Reverse: quick out of a tight space, and follows the brake after a pause.\n');

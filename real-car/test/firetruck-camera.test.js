@@ -1,8 +1,9 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function boot(fleet) {
   const listeners = {};
@@ -13,7 +14,7 @@ function boot(fleet) {
     document: { addEventListener() {}, pointerLockElement: null, body: { matches: () => false } } };
   context.window = context.self = context;
   vm.createContext(context);
-  const run = file => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
+  const run = file => loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
   run('vendor/three.min.js');
   run('data/tuning.js');
   run('data/inputMap.js');

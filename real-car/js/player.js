@@ -1217,8 +1217,8 @@ RC.player = (function () {
       var v = vehicles[vi];
       if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
       /* a friend asks for one of the town's; what is asked for is spoken for */
-      if (v.net && RC.lanTrafficEntry &&
-          (RC.lanPopulation.guest() ? !RC.lanTrafficEntry.offers(v) : RC.lanTrafficEntry.held(v))) continue;
+      if (v.net && RC.lanTrafficEntry && !RC.lanPopulation.guest() &&
+          RC.lanTrafficEntry.held(v)) continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
     }

@@ -2,7 +2,7 @@
  * LAN game: the host sends them in the town rows with a stable id, and
  * their falls travel as blow and pose, keyed above the guard range. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

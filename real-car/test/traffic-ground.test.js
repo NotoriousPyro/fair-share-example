@@ -1,14 +1,15 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load(withTraffic) {
   const context = vm.createContext({ console });
   context.window = context;
   context.THREE = THREE;
-  const run = name => vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+  const run = name => loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
   run('data/map-graph');
   run('world/road-profile');
   const RC = vm.runInContext('RC', context);

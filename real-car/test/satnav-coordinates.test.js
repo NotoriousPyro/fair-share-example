@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — typed coordinates, and the way to a spot that
  * has a fence between it and the road. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
@@ -102,12 +102,12 @@ test('a street both routes share shows both colours', () => {
     stroke() { strokes.push([this.strokeStyle, dash.length > 0]); } },
   { get: (t, k) => k in t ? t[k] : () => {} });
   const map = { width: 200, height: 200, project: p => ({ x: p.x, y: p.z }) };
-  const colours = () => strokes.filter(s => s[0] === '#ffd21f' || s[0] === '#1769ff');
+  const colours = () => strokes.filter(s => s[0] === '#b388ff' || s[0] === '#1769ff');
   RC.satnavRoute.drawAll(ctx, map);
-  assert.deepStrictEqual(colours(), [['#ffd21f', false], ['#1769ff', false], ['#ffd21f', true]],
-    'gold, his blue over it, gold dashes over the blue');
+  assert.deepStrictEqual(colours(), [['#b388ff', false], ['#1769ff', false], ['#b388ff', true]],
+    'violet, his blue over it, violet dashes over the blue');
   strokes.length = 0;
   own.status = 'idle';
   RC.satnavRoute.drawAll(ctx, map);
-  assert.deepStrictEqual(colours(), [['#ffd21f', false]], 'the mission alone is solid');
+  assert.deepStrictEqual(colours(), [['#b388ff', false]], 'the mission alone is solid');
 });

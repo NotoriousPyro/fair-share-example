@@ -1,12 +1,13 @@
 /* node --test real-car/test/*.test.js — the army bunker breaks: its steel
- * door and its concrete, each by itself, a roof once its walls are gone, and
- * nothing through the earth. */
+ * door and its concrete, each by itself, a roof once its walls are gone,
+ * nothing through the earth, and a car's blow wears only what it strikes. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
   apply: () => ink, set: () => true });
@@ -14,7 +15,7 @@ const game = { console, document: { createElement: () => ({ getContext: () => in
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'models/army-bunker', 'models/bunker-structure'].forEach(n =>
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', n + '.js'), 'utf8'), game));
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js', n + '.js'), 'utf8'), game));
 game.RC.textures = { grass: () => null };
 const model = game.RC.models.armyBunker;
 const site = model.build().userData;
@@ -90,15 +91,16 @@ function bunker() {
     gangs: { makeMember: figure, removeMember() {} },
     player: { state: { pos: { x: 0, y: 0, z: 0 } }, lightFigure() {} },
     buildingRestoration: { touch: body => touched.push(body) },
+    wallImpact: { plaster: { texture: () => null } },
     lan: { id: 1, peers: [2] }, lanMotion: { player: () => friends[0] }
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/army-bunker.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/army-bunker.js'), 'utf8'), game);
   const army = game.RC.armyBunker;
   army.init(scene);
   army.onDoor = (name, open) => doors.push(name + ' ' + open);
   /* a blow from in the hall, which drops roof slabs */
   const hall = open => army.blast({ x: army.vault.x + HALL.x, y: HALL.y, z: army.vault.z + 8.9 + HALL.z }, ...TNT, open);
-  return { army, hall, touched, doors, friends };
+  return { army, hall, touched, doors, friends, RC: game.RC };
 }
 const rubble = army => army.site.userData.blocks.length;
 
@@ -130,4 +132,76 @@ test('a bunker left alone is whole again with its doors shut', () => {
   assert.ok(g.doors.includes('vault false'), 'the friends are told');
   assert.deepStrictEqual([...g.army.openDoors()], []);
   assert.strictEqual(g.army.site.userData.mend(), false);
+});
+
+/* a car's blow: the contact in the site's frame, the way it pushed (towards
+   the car), the joules the crash absorbed */
+function hit(g, at, normal, joules) {
+  g.army.site.updateMatrixWorld(true);
+  return g.army.carHit({ x: g.army.vault.x + at.x, y: at.y || 0.6, z: g.army.vault.z + 8.9 + at.z },
+    normal, joules);
+}
+const marks = g => g.army.site.getObjectsByProperty('name', 'bunker-mark').length;
+const torn = g => g.army.site.children.some(o => !o.name);
+const TRENCH_WALL = { x: 2.3, z: 20 };      /* in the south trench, at its east wall */
+
+test('a car touching the bunker slowly leaves nothing', () => {
+  const g = bunker();
+  assert.strictEqual(hit(g, TRENCH_WALL, { x: -1, z: 0 }, 5000), false);
+  assert.strictEqual(marks(g), 0);
+  assert.strictEqual(g.touched.length, 0, 'restoration is not told');
+  assert.strictEqual(g.army.site.userData.mend(), false, 'nothing worn');
+});
+
+test('a hard hit wears what it struck and leaves its mark on the face', () => {
+  const g = bunker();
+  assert.strictEqual(hit(g, TRENCH_WALL, { x: -1, z: 0 }, 50000), true);
+  assert.strictEqual(marks(g), 1, 'the mark of it');
+  const m = g.army.site.children.find(o => o.name === 'bunker-mark');
+  assert.ok(Math.abs(m.position.x - 2.58) < 0.3 && Math.abs(m.position.z - 20) < 0.6 &&
+    Math.abs(m.position.y - 0.6) < 0.3, 'on the wall at the contact: ' + m.position.toArray());
+  assert.strictEqual(g.touched[0], g.army.site, 'restoration is told');
+  assert.strictEqual(g.army.site.userData.mend(), true, 'something to mend');
+});
+
+test('one blow, however hard, breaks nothing: the wear is bounded', () => {
+  const g = bunker();
+  const blocks = g.army.site.userData.blocks.length;
+  hit(g, TRENCH_WALL, { x: -1, z: 0 }, 1e9);
+  assert.strictEqual(torn(g), false, 'nothing tore open');
+  assert.strictEqual(g.army.site.userData.blocks.length, blocks, 'nothing came down');
+  let n = 1;
+  while (!torn(g) && n < 40) { hit(g, TRENCH_WALL, { x: -1, z: 0 }, 1e9); n++; }
+  assert.ok(n > 1 && torn(g), 'worn away by degrees, after ' + n + ' blows');
+});
+
+test('a hard hit on the steel door marks it, and the gate keeps working', () => {
+  const g = bunker();
+  const offer = () => g.army.action({ x: g.army.vault.x, y: 0, z: g.army.vault.z + 8.9 + 13.5 });
+  assert.ok(/Open/.test(offer().text), 'the gate works before');
+  for (let i = 0; i < 20; i++) hit(g, { x: 0, z: 14.1 }, { x: 0, z: 1 }, 1e9);
+  assert.ok(marks(g) > 0, 'the steel is marked');
+  assert.ok(/Open/.test(offer().text), 'the gate still works after twenty hard hits');
+});
+
+test('the marks are bounded, and mending clears them and the wear', () => {
+  const g = bunker();
+  for (let i = 0; i < 14; i++) hit(g, { x: 2.3, z: 18 + i * 0.5 }, { x: -1, z: 0 }, 20000);
+  assert.strictEqual(marks(g), 10, 'the oldest goes');
+  assert.strictEqual(g.army.site.userData.mend(), true, 'the marks are harm to mend');
+  assert.strictEqual(marks(g), 0, 'mended clean');
+  assert.strictEqual(g.army.site.userData.mend(), false, 'nothing left to mend');
+});
+
+test('the mark on a sliding door goes with the door, and no stone falls off steel', () => {
+  const g = bunker(), site = g.army.site, door = site.userData.doors.front, thrown = [];
+  g.RC.impactDebris = { emit: kind => thrown.push(kind) };
+  site.updateMatrixWorld(true);
+  assert.strictEqual(g.army.carHit({ x: site.position.x + door.box.x, y: 0.6,
+    z: site.position.z + door.box.z + door.box.hz + 0.06 }, { x: 0, z: 1 }, 50000), true);
+  const mark = door.leaf.getObjectByName('bunker-mark');
+  assert.ok(mark, 'the mark is on the door');
+  assert.deepStrictEqual(thrown, ['metal']);
+  g.army.mend();
+  assert.strictEqual(mark.parent, null, 'mended');
 });

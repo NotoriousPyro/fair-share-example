@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — shotgun, SMG and rifle: found, taken
  * in hand, fired, reloaded and run dry. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 
 const start = require('./round.js');

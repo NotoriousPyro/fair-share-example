@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — flat out he leans into it and drives his arms. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

@@ -1,9 +1,10 @@
 /* node --test real-car/test/ — the frame loop keeps running when one update throws */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const rafCalls = [];
@@ -18,7 +19,7 @@ function load() {
   context.window.location = { search: '', hash: '' };
   context.window.innerWidth = 1280;
   context.window.innerHeight = 720;
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/core.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/core.js', 'utf8'), context);
   const RC = vm.runInContext('RC', context);
   /* mock the modules frame() touches */
   RC.graphicsQuality = { sample() {}, effective: { shadows: 'off' } };

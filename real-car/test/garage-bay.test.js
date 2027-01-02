@@ -1,12 +1,13 @@
 /* node --test real-car/test/*.test.js — driving into the garage's open bay
  * stops the car and opens the workshop once; closing it lets him leave. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const ids = {}, keys = [];
@@ -28,7 +29,7 @@ function town() {
   vm.createContext(context);
   ['data/pois.js', 'data/inputMap.js', 'data/tuning.js', 'tuning-parts.js', 'garage-paint.js',
     'workshop-session.js', 'garage.js'].forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, save = { carParts: {}, ownedCars: [] };
   RC.save = { load: () => save, save() {}, wallet: () => 500 };
   RC.core = { input: { keys: {}, touch: {} }, scene: new THREE.Scene() };
@@ -338,7 +339,7 @@ test('the running gear is shown by where the workshop camera is, not the chase c
 /* the workshop building itself, standing where the town has it */
 function withShell() {
   const t = town();
-  ['building-parts', 'business-parts', 'town-garage'].forEach(name => vm.runInContext(
+  ['building-parts', 'business-parts', 'town-garage'].forEach(name => loadScript.run(
     fs.readFileSync(path.join(__dirname, '..', 'js', 'models', name + '.js'), 'utf8'), t.context));
   const shell = t.RC.models.buildings.townGarage(), at = t.RC.data.pois.garage.building;
   shell.position.set(at.x, 0, at.z);

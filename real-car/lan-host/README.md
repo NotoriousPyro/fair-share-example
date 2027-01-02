@@ -68,12 +68,17 @@ to let a player (yourself, say) use cheats and spawning until they leave,
 joining first or by their name. The password crosses your network unencrypted,
 so do not reuse one that matters.
 
-So far the city is for walking, driving and flying together, with doors, the
-time of day, and the same traffic, passers-by and police for everybody. A friend
-can ride along, and a vehicle left behind stays where it is. The program needs
-about 1.5 GB of free memory for the town's life, which appears some seconds
-after the first player joins and waits while nobody is there. Combat is not
-shared yet, and traffic does not see a car a player drives.
+In the city you walk, drive, fly, fight and do jobs together, with the same
+doors, time of day, weather, damage, traffic, passers-by and police for
+everybody, also for one who joins later. A friend can ride along, and a vehicle
+left behind stays where it is. The one you let be owner can turn the cheats on
+for all in Settings, vehicle damage off among them, and choose the sky. The
+program needs about 1.5 GB of free memory for the town's life, which appears
+some seconds after the first player joins and waits while nobody is there.
+Traffic does not see a car a player drives.
+
+How many it holds: 32 unless you say otherwise, 64 at most. Four players is the
+limit of **play together** only, where one browser runs the game.
 
 ## The game from GitHub Pages
 

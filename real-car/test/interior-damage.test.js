@@ -1,16 +1,17 @@
 /* Ram damage seen from the rooms. Run: node --test (from real-car/). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = { console, performance };
 context.window = context.self = context;
 vm.createContext(context);
-['js/vendor/three.min.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 });
 const { RC, THREE } = context;
 
@@ -99,7 +100,7 @@ test('a piece with a hole in it, shoved slowly, is cut anew', function () {
 });
 
 test('a bed can still be trodden on in a room that was cut open or bent', function () {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/bed-support.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models/bed-support.js'), 'utf8'), context);
   const body = new THREE.Group(), bare = new THREE.BoxGeometry(1, 0.2, 2);
   const cut = bare.toNonIndexed(), bent = bare.toNonIndexed();
   const fabric = new THREE.Mesh(cut);
@@ -165,7 +166,7 @@ test('a room that takes long to cut is cut over several frames', function () {
 
 test('a cut room keeps its lists on the graphics card and remakes only the broken part', function () {
   for (const file of ['js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   const carve = context.RC.buildingDamage.carve;
   const done = (job) => { let step; do { step = job.next(); } while (!step.done); return step.value; };
@@ -236,7 +237,7 @@ function joined(parts) {
 function rammed(x0, x1, sheets, extra) {
   const carve = context.RC.buildingDamage && context.RC.buildingDamage.carve || (function () {
     for (const file of ['js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
     return context.RC.buildingDamage.carve;
   })();
@@ -397,4 +398,38 @@ test('timber cut edges keep paint and wood colours while masonry keeps its broke
   assert.strictEqual(usesBrickRed(timber), false, 'no generic brick-red slivers on a painted timber wall');
   assert.ok(hasColour(timber, '#e9e1cd'), 'the damaged boards keep their paint');
   assert.ok(usesBrickRed(rammed(1.5, 2.6, [0.2], { hurt: true })), 'the masonry control keeps its broken tint');
+});
+
+test('a body whose wall skin newly went is reported once, and asking drains the list', function () {
+  const body = new THREE.Group(), inside = new THREE.Group();
+  body.name = 'home';
+  body.userData = { floorY: 0.3 };
+  new THREE.Scene().add(body, inside);
+  inside.add(new THREE.Group());
+  const face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
+  const piece = (col) => ({ detached: true, face, row: 2, col, damage: 1, lo: [1, 0.5, 3.86], hi: [1.25, 0.58, 4],
+    center: new THREE.Vector3(1.12, 0.54, 3.93), size: new THREE.Vector3(0.25, 0.08, 0.14) });
+  const pieces = new Map([['a', piece(3)]]);
+  RC.models.interiorDamage.clear();
+  RC.homes = { list: [{ shell: body, inside, upper: [] }] };
+  RC.buildingDamage = {
+    straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, mesh) => mesh.geometry,
+    carve: function* () { return null; }
+  };
+  RC.models.fracturedWall = { pieces: () => pieces };
+  RC.models.interiorDamage.struck(body);
+  RC.models.interiorDamage.update();
+  /* the list is made inside the page's context: compare its parts, not it */
+  let holed = RC.models.interiorDamage.newlyHoled();
+  assert.strictEqual(holed.length, 1, 'reported when the skin goes');
+  assert.strictEqual(holed[0], body);
+  assert.strictEqual(RC.models.interiorDamage.newlyHoled().length, 0, 'asking drains the list');
+  RC.models.interiorDamage.update();
+  assert.strictEqual(RC.models.interiorDamage.newlyHoled().length, 0,
+    'not reported again while nothing new goes');
+  pieces.set('b', piece(4));
+  RC.models.interiorDamage.update();
+  holed = RC.models.interiorDamage.newlyHoled();
+  assert.strictEqual(holed.length, 1, 'reported again when more skin goes');
+  assert.strictEqual(holed[0], body);
 });

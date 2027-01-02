@@ -1,15 +1,16 @@
 /* node --test real-car/test/*.test.js — how far a blast reaches furniture. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* one coffee table in the middle of a room, floor 0.3 m up, 2.6 m high */
 function room(down) {
   const window = {};
   const context = vm.createContext({ window, console });
-  const run = file => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
+  const run = file => loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
   run('vendor/three.min.js');
   context.THREE = context.THREE || window.THREE;
   context.RC = window.RC = {};

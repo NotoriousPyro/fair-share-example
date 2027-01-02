@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — a street car says which body and paint it is,
    so that a friend draws the same one. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const THREE = require('../js/vendor/three.min.js');
 

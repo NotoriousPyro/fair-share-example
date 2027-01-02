@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — car glass is see-through whether the car is
  * occupied or parked; lanGlass.update no longer swaps anything. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

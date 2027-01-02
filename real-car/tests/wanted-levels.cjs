@@ -1,3 +1,4 @@
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 global.window = global;
 require('../js/data/police.js');

@@ -1,18 +1,19 @@
 'use strict';
 /* the barn: its sliding doors, and the stair to the loft */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function farm() {
   const context = { THREE, performance: { now: () => context.time }, time: 0 };
   context.window = context;
   vm.createContext(context);
   for (const file of ['models/farm-interiors.js', 'world/building-registry.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8'), context);
   }
   /* as building-damage.js, for the barn */
   context.RC.buildingDamage = { covers: o => o === barn, bodyOf: o => o, fallen: () => false };
@@ -82,7 +83,7 @@ test('the real barn and silo: fittings, doors and hatch, the barn\'s gaps to see
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js',
     'js/models/barn-fittings.js', 'js/models/nature.js', 'js/models/farm-interiors.js',
     'js/world/building-registry.js'].forEach(file =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   const { RC, THREE: three } = context;
   const barn = RC.models.nature.barn(), silo = RC.models.nature.silo();
   silo.position.x = 22;

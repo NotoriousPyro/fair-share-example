@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — at the wheel a tap on F jumps out, a hold
  * stops the car first and then gets out. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

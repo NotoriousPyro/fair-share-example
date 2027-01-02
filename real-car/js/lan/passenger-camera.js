@@ -6,8 +6,8 @@
  * RC.lanPassengerCamera = { eye(mesh, seat), cabin(mesh, speed), head(rig, off) }
  *   eye    seat 1 front right, 2 rear left, 3 rear right -> where his eyes
  *          are, in the car's own coordinates, from the cabin's real seat
- *          anchors; a car that draws no cushion for the seat keeps the old
- *          guessed offset from the driver's seat
+ *          anchors; only a seat without a drawn cushion keeps the old guessed
+ *          offset from the driver's seat
  *   cabin  fits the car's own cabin (once) and keeps its dials at the car's
  *          speed (m/s); nothing of the car's outside is hidden or replaced
  *   head   takes the head off a figure, or puts it back */

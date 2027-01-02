@@ -1,6 +1,7 @@
 /* A rotor strike that hurts a building without bringing a bay down must
    leave it solid. It used to throw from every look at the solids, which
    stopped the flight update and hung the helicopter in the air. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const loadScript = require('../test/helpers/load-script.js');
@@ -9,7 +10,7 @@ const game = { console: { log: console.log, warn() {}, error() {} }, performance
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-  'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage', 'data/transmissions', 'transmission', 'car']
+  'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage', 'data/transmissions', 'transmission', 'car']
   .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
 const { THREE, RC } = game;
 

@@ -138,7 +138,8 @@ RC.models.driveByArm = (function () {
       /* heels on the footwell floor behind the pedals, knees bent to them:
        * the right foot at the pedals, the left resting beside them */
       frame.updateWorldMatrix(true, false);
-      [['L', -0.17, 0.22], ['R', 0.02, 0.12]].forEach(function (heel) {
+      [['L', -0.17, pedals.aheadL === undefined ? 0.22 : pedals.aheadL],
+        ['R', 0.02, pedals.aheadR === undefined ? 0.12 : pedals.aheadR]].forEach(function (heel) {
         var target = frame.localToWorld(new THREE.Vector3(
           pedals.x + heel[1], pedals.y - 0.08, pedals.z + heel[2]));
         plant(rig['leg' + heel[0]], rig['knee' + heel[0]],

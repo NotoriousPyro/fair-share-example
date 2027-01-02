@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the clinic and the station: in at the door,
  * up every flight, and down again. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const load = require('./helpers/load-shops.js');
 

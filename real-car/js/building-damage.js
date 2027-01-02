@@ -62,13 +62,13 @@ RC.buildingDamage = (function () {
   var LARGE = { hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   /* one room to the roof: no floors to lay bare */
   var HOLLOW = { airportHangar: 1, barn: 1, silo: 1, outbuilding: 1 };
-  var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
   /* brick and stone between the windows, not a glass front */
   var SOLID = { bank: 1, home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1, hospital: 1,
     'airport-terminal': 1, airportHangar: 1, 'control-tower': 1, barn: 1, silo: 1, outbuilding: 1 };
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
   var panes = [], rails = [];
+  var panesOfBody = new Map();   /* body -> its broken panes, for paneAt */
   var RAIL_SPEED = 5;           /* m/s: below, a porch railing holds */
 
   /* The porch railings of js/models/buildings.js, a section from post to
@@ -153,6 +153,8 @@ RC.buildingDamage = (function () {
       geo.setAttribute(name, new THREE.BufferAttribute(out, size, from.normalized));
     });
     geo.applyMatrix4(matrix);
+    /* cut from a tinted mesh, it lies or turns in the open: the colours as painted */
+    if (o.userData.undersideTint) RC.models.buildings.paintedColours(geo);
     geo.computeBoundingBox();
     return { geometry: geo, material: material,
       bottom: geo.boundingBox.min.y, top: geo.boundingBox.max.y };
@@ -195,7 +197,6 @@ RC.buildingDamage = (function () {
   /* A blow on the porch, short of the wall: the railing, or the brick of
      the pier it stands between. */
   function hurt(body) {
-    if (RC.buildingStream) RC.buildingStream.ensure(body);   /* whole, before it breaks */
     if (!RC.buildingRestoration) return;
     damaged.add(body);
     RC.buildingRestoration.touch(body);
@@ -351,31 +352,43 @@ RC.buildingDamage = (function () {
 
   /* The broken pane over the window at center, made at its first blow. */
   function paneAt(body, center, normal, w, h, clear) {
-    var pane = panes.filter(function (p) {
-      return p.body === body && Math.hypot(p.at.x - center.x, p.at.z - center.z) < w / 2 &&
-        Math.abs(p.at.y - center.y) < h / 2;
-    })[0];
+    /* only this body's panes are in the running: a blast that breaks a
+       hundred windows must not scan every pane in the town for each */
+    var list = panesOfBody.get(body);
+    if (!list) { list = []; panesOfBody.set(body, list); }
+    var pane = null;
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (Math.hypot(p.at.x - center.x, p.at.z - center.z) < w / 2 &&
+          Math.abs(p.at.y - center.y) < h / 2) { pane = p; break; }
+    }
     if (!pane) {
-      var mesh = RC.models.brokenPane.create({ center: center, normal: normal,
+      /* create() keeps the center vector for its hit closure, so it gets
+         its own copy, not a caller's reusable temp */
+      var mesh = RC.models.brokenPane.create({ center: center.clone(), normal: normal,
         width: w, height: h, clear: clear });
       mesh.visible = !tornOut(body, center);   /* its glass left with the wall */
       RC.core.scene.add(mesh);
-      pane = { body: body, at: center, w: w, mesh: mesh, gone: 0,
+      pane = { body: body, at: center.clone(), w: w, mesh: mesh, gone: 0,
         along: new THREE.Vector3(normal.z, 0, -normal.x) };
       panes.push(pane);
+      list.push(pane);
     }
     return pane;
   }
 
-  /* The airfield glass loses the very section that was struck, once the pane
-     has lost any: a crack leaves it in its frame. */
-  function openAirfield(body, win, pane) {
-    if (pane.gone && RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
+  /* The fittings' glass loses the very section that was struck, once the
+     pane has lost any: a crack leaves it in its frame. */
+  function openFittings(body, win, pane) {
+    var fit = fittingsOf(body);
+    if (fit && fit.struck) fit.struck(body, win, pane.gone);
   }
 
-  /* What is left of that section hangs in an opening that is seen through. */
+  /* What is left of that section hangs in an opening that is seen through:
+     a window marked clear, or glass a fittings module owns. */
   function seenThrough(body, win) {
-    return !!(win.clear || RC.models.airfieldFittings && RC.models.airfieldFittings.panes(body).length);
+    var fit = fittingsOf(body);
+    return !!(win.clear || fit && fit.panes(body).length);
   }
 
   /* An explosion takes the glass of every window that faces it within reach,
@@ -396,8 +409,10 @@ RC.buildingDamage = (function () {
       /* near, only teeth stay in the frame; far off, a hole */
       pane.gone = pane.mesh.userData.hit(center, 20,
         Math.min(win.w, win.h) * (d < radius * 0.6 ? 0.55 : 1 - d / radius));
-      openAirfield(body, win, pane);
+      openFittings(body, win, pane);
     });
+    /* the fittings' glass is cut once per mesh, not once per pane */
+    if (RC.models.paneFittings && RC.models.paneFittings.flush) RC.models.paneFittings.flush();
   }
 
   /* Crack or break the windows the blow lands on. */
@@ -421,7 +436,7 @@ RC.buildingDamage = (function () {
       var point = body.localToWorld(new THREE.Vector3(win.x + win.nz * u,
         Math.max(low + 0.2, 0.85), win.z - win.nx * u));
       pane.gone = pane.mesh.userData.hit(point, speed);
-      openAirfield(body, win, pane);
+      openFittings(body, win, pane);
       struck = { point: point, normal: new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn),
         gone: pane.gone, below: null };
       if (body.name === 'home' && low > 0.8) {
@@ -433,6 +448,7 @@ RC.buildingDamage = (function () {
           z: face.z + struck.normal.z * 0.03, nx: struck.normal.x, nz: struck.normal.z, w: w, h: w / 2 };
       }
     });
+    if (RC.models.paneFittings && RC.models.paneFittings.flush) RC.models.paneFittings.flush();
     return struck;
   }
 
@@ -485,8 +501,7 @@ RC.buildingDamage = (function () {
   /* concrete frame and floors: the large buildings with storeys in them */
   function framed(body) { return !!LARGE[body.name] && !HOLLOW[body.name]; }
   function isTimber(body) {
-    return body.name === 'barn' || body.name === 'outbuilding' ||
-      body.name === 'home' && !!TIMBER[body.userData.kind];
+    return RC.models.wallCourses.timber(body);
   }
 
   /* for whoever owns what stands inside or against a building */
@@ -642,7 +657,7 @@ RC.buildingDamage = (function () {
     var loads = RC.buildingParts && RC.buildingParts.loads(body);
     f = { body: body, loads: loads || { floor: FLOOR_LOAD, wall: WALL_LOAD * tall / storeys },
       bays: [], walls: [], columns: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
-      storeys: storeys, storey: tall / storeys, rise: rise, kept: new Map(), todo: [] };
+      storeys: storeys, storey: tall / storeys, rise: rise, kept: new Map(), todo: [], served: 0 };
     for (var i = 0; i + 1 < xLines.length; i++) {
       for (var j = 0; j + 1 < zLines.length; j++) {
         var bay = { i: i, j: j, x0: xLines[i], x1: xLines[i + 1],
@@ -760,6 +775,7 @@ RC.buildingDamage = (function () {
 
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
+    if (f.razed) return false;
     if (f.span) return !!bearers(f, bay, level);
     var walls = wallsAt(bay, level), own = Object.keys(walls);
     /* A floor rests on two columns, whatever the cladding does. Without them
@@ -827,6 +843,7 @@ RC.buildingDamage = (function () {
         }
         var at = p.center;
         ground.forEach(function (w) {
+          if (at.y >= RC.models.wallCourses.groundCourses) return;   /* upper courses bear through their joints */
           if (Math.abs(at.x - (w.ax + w.bx) / 2) > Math.abs(w.ax - w.bx) / 2 + 0.16 ||
               Math.abs(at.z - (w.az + w.bz) / 2) > Math.abs(w.az - w.bz) / 2 + 0.16) return;
           var course = w.courses[p.row] || (w.courses[p.row] = { total: 0, held: 0 });
@@ -1231,6 +1248,7 @@ RC.buildingDamage = (function () {
 
   var fines = new WeakMap();    /* a shape -> it in small triangles */
   var SLICE = 4;                /* ms a frame for bending and cutting rooms */
+  var turns = 0;                /* how often a building has had its share */
 
   /* Put the building's own shape back, before anything cuts it. The bent
      copies are kept: most are shown again as they were. */
@@ -1385,19 +1403,54 @@ RC.buildingDamage = (function () {
   }
 
 
-  function take(f, until) {
-    while (f.todo.length && performance.now() < until) {
-      var mesh = f.todo[f.todo.length - 1];
-      var rec = f.kept.get(mesh);
-      if (!f.bending) f.bending = rec && rec.stale ? remake(f, mesh, rec) : bend(f, mesh);
-      var step = f.bending.next();
-      if (!step.done) continue;
-      f.todo.pop();
-      f.bending = null;
-      mesh.geometry = step.value.geo;
-      if (f.bent.indexOf(step.value) < 0) f.bent.push(step.value);
-      if (rec && rec.stale && !restruck(f)) return straight(f.body, function () {});
+  function take(f) {
+    var mesh = f.todo[f.todo.length - 1];
+    var rec = f.kept.get(mesh);
+    if (!f.bending) f.bending = rec && rec.stale ? remake(f, mesh, rec) : bend(f, mesh);
+    var step = f.bending.next();
+    if (!step.done) return;
+    f.todo.pop();
+    f.bending = null;
+    mesh.geometry = step.value.geo;
+    if (f.bent.indexOf(step.value) < 0) f.bent.push(step.value);
+    if (rec && rec.stale && !restruck(f)) straight(f.body, function () {});
+  }
+
+  /* The slow work on one building, one step at least: its openings first,
+     then the ruin, its rooms and what still has to be bent. */
+  function labour(f, until) {
+    do {
+      if (f.notching) {
+        if (f.notching.next().done) {
+          f.notching = null;
+          straight(f.body, function () {});          /* what waited for it */
+        }
+      } else if (f.wave) {
+        if (f.wave.next().done) {
+          f.wave = null;
+          f.wait = 0.35;
+          warp(f);
+        }
+      } else if (f.cutting) roomCopies().step(f, until);
+      else if (f.todo.length) take(f);
+      else return;
+    } while (performance.now() < until);
+  }
+
+  /* One slice of the frame for all of them: a fall with nothing left to hold
+     it first, then whoever has waited longest. */
+  function share(busy) {
+    function waits(f) { return f.razed && f.wave ? 0 : 1; }
+    function work(until) {
+      busy.sort(function (a, b) { return waits(a) - waits(b) || a.served - b.served; });
+      for (var i = 0; i < busy.length; i++) {
+        busy[i].served = ++turns;
+        labour(busy[i], until);
+        if (performance.now() >= until) return;
+      }
     }
+    if (RC.frameBudget) RC.frameBudget.run(SLICE, work);
+    else work(performance.now() + SLICE);
   }
 
   function paneSpring(item, k) {
@@ -1468,12 +1521,15 @@ RC.buildingDamage = (function () {
     function visit(o) {
       if (!o.isMesh || o.isInstancedMesh || o === f.ruin) return;
       var rec = f.kept.get(o);
-      if (rec && rec.base !== o.geometry) { drop(f, o); rec = null; }
+      /* cut or struck since its copy was made: the copy stays up, bent as it
+         was, until a fresh one from what the mesh shows now is ready */
+      if (rec && rec.base !== o.geometry) { rec.base = o.geometry; rec.stale = true; }
       if (rec) { o.geometry = rec.geo; f.bent.push(rec); }
       if (!rec || rec.sag !== f.sag || rec.stale) later.push(o);
     }
     body.traverse(visit);
     f.rooted = insideOf(body);
+    f.distant = distantOf(body);
     if (f.rooted && !f.hurt) f.rooted.traverse(visit);
     if (f.real) f.real.traverse(visit);
     f.todo = later.reverse();
@@ -1519,6 +1575,9 @@ RC.buildingDamage = (function () {
   function homeOf(body) {
     return RC.homes && RC.homes.list.filter(function (h) { return h.shell === body; })[0];
   }
+
+  /* the simple rooms behind the windows, once js/world/building-stream.js has them on */
+  function distantOf(body) { return body.children.find(function (o) { return o.name === 'distant-rooms'; }); }
 
   /* the furnished rooms there are, on the ground and over it */
   function furnishedRooms(body) {
@@ -1652,7 +1711,7 @@ RC.buildingDamage = (function () {
       f.notches.push(hole);
       wreck(f, hole, energy, normal.clone().multiplyScalar(-Math.min(6, Math.sqrt(energy / 8000))));
     }
-    if (RC.impactDebris) RC.impactDebris.emit(boarded(body) ? 'timber' : 'masonry',
+    if (RC.impactDebris) RC.impactDebris.emit(isTimber(body) ? 'timber' : 'masonry',
       point, normal, Math.min(28, 6 + Math.sqrt(energy / 1000)));
     straight(body, function () { blastFrame(body, point, radius + 1.6, energy, true); });
     changes++;
@@ -1660,17 +1719,21 @@ RC.buildingDamage = (function () {
 
   /* All is cut first, over as many frames as it takes, and put up at once:
      until then the building shows as it did, bend and all. */
-  /* of boards on studs, whatever it is held up by */
-  function boarded(body) { return isTimber(body) || /^(lap|batten)$/.test(body.userData.wallFinish); }
-
   /* ---- the members of a house wall (models/residential-parts.js) ---- */
 
   var DOOR = { w: 0.96, h: 2.16 };
   var LOOSE = 48;               /* members one blow sends flying, at most */
   var STEEL_REACH = 2.5;        /* m each way that a blast gets at steel */
-  /* m: a wider blast (the warhead's wave, house after house) brings walls
-     down whole: single members from each would be thousands of pieces */
+  /* m: a wider blast (the warhead's wave, house after house) draws what it
+     breaks grouped: single members from each would be thousands of pieces */
   var CLOSE = 25;
+  /* m from its footprint: nearer than this to a wider blast, a building is
+     left no support at all, however heavy it is built */
+  var TOTAL = 22;
+  /* what the wide blast's member response (models/blast-members.js) reads
+     from here: the sections that lose their support, and how debris falls */
+  var memberHooks = { wall: WALL, floors: floorsGiveWay, roofs: roofsGiveWay,
+    standing: standing, floor: memberFloor };
 
   /* the walls of a house or the steel of the hangar, member by member, made
      when it is first struck */
@@ -1688,7 +1751,7 @@ RC.buildingDamage = (function () {
     return (f.structure = parts.register({ outline: plan.outline, windows: plan.windows,
       levels: data.windowLevels, floor: floor,
       storey: storey, top: street ? data.size.height : f.eaves || f.storeys * f.storey,
-      timber: boarded(body) || !!data.construction && data.construction.walls === 'timber',
+      timber: isTimber(body),
       door: plan.front && { x: plan.front.x, z: plan.front.z, w: door.w, h: door.h } }));
   }
 
@@ -1707,17 +1770,30 @@ RC.buildingDamage = (function () {
     return a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2] && a[4] < b[5] && a[5] > b[4];
   }
 
+  /* the fittings module that owns a body's glass and upper floors, if any:
+     js/models/airfield-fittings.js, js/models/civic-fittings.js */
+  function fittingsOf(body) {
+    var list = [RC.models.airfieldFittings, RC.models.civicFittings], found = null;
+    for (var i = 0; i < list.length && !found; i++) {
+      var m = list[i];
+      if (m && typeof m.owns === 'function' && m.owns(body)) found = m;
+    }
+    return found;
+  }
+
   /* A blow of `joules` on the wall within `box`, sending what it breaks at
      `push` (world, m/s). */
   function wreck(f, box, joules, push) {
     var s = structureOf(f);
     if (!s) {
-      /* the control tower has no members of its own: its landings and
-         flights hang on the shaft wall and come down with it */
-      if (RC.models.airfieldFittings && RC.models.airfieldFittings.owns(f.body)) {
+      /* a fitted building with no members of its own (the control tower,
+         the civic stairs): its floors and flights hang on its walls */
+      var fit = fittingsOf(f.body);
+      if (fit) {
         f.notches = f.notches || [];
         f.exposed = f.exposed || [];
         floorsGiveWay(f);
+        if (fit.giveWay) fit.giveWay(f);
       }
       return;
     }
@@ -1769,14 +1845,13 @@ RC.buildingDamage = (function () {
   }
 
   /* The upper floors and flights of a house that have lost their wall. */
-  function floorsGiveWay(f) {
+  function floorsGiveWay(f, gather) {
     var body = f.body, data = body.userData, plan = data.plan;
     var spans = RC.models.residentialSpans, stairs = RC.models.residentialStairs;
-    var fittings = RC.models.airfieldFittings;
-    /* a house's upper floors, or the control tower's, whose flights hang on
-       the shaft wall the airfield fittings read */
-    var tower = !!(fittings && fittings.owns(body));
-    if (!spans || !stairs || !plan || (!tower && body.name !== 'house') ||
+    var fit = fittingsOf(body);
+    /* a house's upper floors, or a fitted building's (the control tower,
+       the clinic, the station), whose flights hang on walls the module reads */
+    if (!spans || !stairs || !plan || (!fit && body.name !== 'house') ||
         !plan.stairs || !plan.stairs.flights.length) return;
     var floor = data.floorY || plan.floorY || STREET_FLOOR;
     if (!f.spans) {
@@ -1786,7 +1861,8 @@ RC.buildingDamage = (function () {
       f.flights = stairs.register({ outline: plan.outline, floor: floor, stairs: plan.stairs });
     }
     var lost = stairs.fallen(f.flights, f.spans, function (wall, z0, z1, y) {
-      return tower ? fittings.bears(f, wall, z0, z1, y) : spans.bears(f.structure, wall, z0, z1, y);
+      return fit && fit.bears ? fit.bears(f, wall, z0, z1, y) :
+        spans.bears(f.structure, wall, z0, z1, y);
     });
     /* one cut to strips that lie together, not one to each; what stands
        between two that do not is left whole */
@@ -1803,7 +1879,9 @@ RC.buildingDamage = (function () {
       });
       if (!cut) cuts.push({ key: key, box: box });
       else for (var k = 0; k < 6; k++) cut.box[k] = (k % 2 ? Math.max : Math.min)(cut.box[k], box[k]);
-      cutLoose(f, f.structure, part.parts, null, i);
+      if (gather) gather.push({ id: part.parts[0].id,
+        geo: RC.models.houseStructure.draw(f.structure, part.parts) });
+      else cutLoose(f, f.structure, part.parts, null, i);
     });
     cuts.forEach(function (cut) {
       f.notches.push(cut.box);
@@ -1818,7 +1896,9 @@ RC.buildingDamage = (function () {
   /* The roof sections of a house that have lost their eaves wall or ridge
      end: each goes as one piece, with its drawn tilt, and the drawn roof is
      cut only where they were. */
-  function roofsGiveWay(f, push) {
+  /* gather, when given, takes { id, geo } of what came down instead of a
+     piece each flying (models/blast-members.js draws them grouped) */
+  function roofsGiveWay(f, push, gather) {
     var body = f.body, data = body.userData, plan = data.plan;
     var rafters = RC.models.residentialRafters, roof = RC.models.residentialRoof;
     if (!rafters || !roof || !plan || !plan.outline) return;
@@ -1861,6 +1941,7 @@ RC.buildingDamage = (function () {
       f.notches.push(cut);
       f.exposed.push(cut);
       var geo = roof.debris(section, f.roof.slope, colour);
+      if (gather) { gather.push({ id: section.id, geo: geo }); return; }
       geo.computeBoundingBox();
       var at = geo.boundingBox.getCenter(new THREE.Vector3());
       geo.translate(-at.x, -at.y, -at.z);
@@ -2019,16 +2100,26 @@ RC.buildingDamage = (function () {
     f.opened = rooms;
     var known = f.cuts || (f.cuts = []);
     boxes.forEach(function (b) { if (known.indexOf(b) < 0) known.push(b); });
+    /* a window left without its masonry goes with this cut */
+    var fit = fittingsOf(body), loosed = fit && fit.unseated ? fit.unseated(body, known) : [];
+    boxes = boxes.concat(loosed);
+    known.push.apply(known, loosed);
+    dropPanes(body, loosed);
     var inv = body.matrixWorld.clone().invert();
     function collect(o) {
       if (o.isMesh && !o.isInstancedMesh && !o.userData.ruin && o !== f.ruin) meshes.push(o);
     }
     body.traverse(collect);
-    rooms.forEach(function (room) { room.traverse(collect); });
+    /* a fallen house's furnished rooms are out of sight, and the copy shown
+       instead is cut by these boxes too (cutInside): theirs would be wasted */
+    var down = fallen(body);
+    if (!down) rooms.forEach(function (room) { room.traverse(collect); });
     /* panels cut open while their bay stands come away as debris, once */
-    var debris = boxes.some(function (b) { return b.debris; });
-    if (debris) boxes.forEach(function (b) { b.debris = false; });
-    for (var mesh of meshes) {
+    var falling = boxes.filter(function (b) { return b.debris; });
+    var rest = boxes.filter(function (b) { return !b.debris; });
+    falling.forEach(function (b) { b.debris = false; });
+    /* one mesh with the boxes taken out of it, not yet shown; null if untouched */
+    function* tear(mesh) {
       mesh.updateWorldMatrix(true, false);
       var matrix = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
       var rec = f.kept.get(mesh);
@@ -2038,28 +2129,38 @@ RC.buildingDamage = (function () {
       if (!boxes.some(function (b) {
         return bound.min.x < b[1] && bound.max.x > b[0] && bound.min.y < b[3] &&
           bound.max.y > b[2] && bound.min.z < b[5] && bound.max.z > b[4];
-      })) continue;
-      var cut = yield* carve(base, matrix, boxes);
-      if (!cut) continue;
-      if (!debris) cut.took.dispose();
-      torn.push({ mesh: mesh, from: base, geo: cut.keep, took: debris ? cut.took : null,
-        bent: yield* bentCopy(f, cut.keep, matrix) });
+      })) return null;
+      /* only what lies in a box that comes away as debris falls as pieces */
+      var out = falling.length ? yield* carve(base, matrix, falling) : null;
+      var plain = rest.length ? yield* carve(out ? out.keep : base, matrix, rest) : null;
+      if (!out && !plain) return null;
+      if (plain) {
+        plain.took.dispose();
+        if (out) out.keep.dispose();
+      }
+      var keep = (plain || out).keep;
+      return { mesh: mesh, from: base, geo: keep, took: out && out.took,
+        bent: yield* bentCopy(f, keep, matrix) };
+    }
+    for (var mesh of meshes) {
+      var t = yield* tear(mesh);
+      if (t) torn.push(t);
     }
     var holes = boxes.filter(function (b) { return b.struck; });
     var drawn = yield* framing(f);
+    /* what someone else cut or made anew meanwhile is done over, that alone:
+       the rest is still good, and all of it is swapped in one step */
+    for (var at; (at = torn.findIndex(function (t) { return unbent(body, t.mesh) !== t.from; })) >= 0;) {
+      var old = torn.splice(at, 1)[0];
+      old.geo.dispose();
+      if (old.took) old.took.dispose();
+      if (old.bent) old.bent.geo.dispose();
+      var again = yield* tear(old.mesh);
+      if (again) torn.push(again);
+    }
     straight(body, function () {
-      var stale = false;
       torn.forEach(function (t) {
-        var mesh = t.mesh;
-        /* cut or made anew by someone else meanwhile: do it over */
-        if (unbent(body, mesh) !== t.from) {
-          stale = true;
-          t.geo.dispose();
-          if (t.took) t.took.dispose();
-          if (t.bent) t.bent.geo.dispose();
-          return;
-        }
-        var saved = f.saved.find(function (s) { return s.mesh === mesh; });
+        var mesh = t.mesh, saved = f.saved.find(function (s) { return s.mesh === mesh; });
         drop(f, mesh);
         if (!saved) f.saved.push(saved = { mesh: mesh, was: mesh.geometry });
         else {
@@ -2073,15 +2174,11 @@ RC.buildingDamage = (function () {
         if (!t.bent) tearEdge(f, { mesh: mesh, torn: edgeOf(body, saved.was, t.geo) });
         if (t.took) releaseDebris(f, mesh, t.took);
       });
-      if (stale) {
-        f.notches.push.apply(f.notches, boxes);
-        drawn.forEach(function (frame) { frame.geo.dispose(); if (frame.bent) frame.bent.geo.dispose(); });
-        return;
-      }
       unframe(f);
       drawn.forEach(function (frame) { hang(f, frame); });
       dropPanes(body, holes);
     });
+    if (down) f.cut = !!f.inside;
   }
 
   /* The sections cut out of a cladding mesh come away as local debris: they
@@ -2180,12 +2277,28 @@ RC.buildingDamage = (function () {
     return count;
   }
 
+  /* at: in the building's own frame */
+  function footprintWithin(body, at, metres) {
+    var size = body.userData.size;
+    return Math.hypot(outside(at.x, -size.x / 2, size.x / 2),
+      outside(at.z, -size.z / 2, size.z / 2)) < metres;
+  }
+
+  /* every wall and column gives: nothing is left to stand as a core */
+  function raze(f) {
+    f.razed = true;
+    /* no holes cut one by one first: the fall takes every wall whole */
+    f.walls.forEach(function (w) { w.broken = true; });
+    f.columns.forEach(function (c) { c.broken = true; });
+  }
+
   function blastFrame(body, point, radius, joules, alreadyWrecked) {
     shatter(body, point, radius);     /* before any wall gives */
     if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
     var f = frameOf(body), broke = false;
     var at = body.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
-    var facing = {};    /* each side turned to the blast: its nearest ground wall */
+    var fractureHeight = RC.models.wallCourses.height(body);
+    var facing = {};    /* each side turned to the blast: its nearest wall */
     f.walls.forEach(function (w) {
       if (!live(w)) return;
       var dx = w.bx - w.ax, dz = w.bz - w.az;
@@ -2193,7 +2306,9 @@ RC.buildingDamage = (function () {
       var x = w.ax + dx * t, z = w.az + dz * t;
       var d = Math.hypot(at.x - x, at.z - z, outside(at.y, w.level * f.storey, (w.level + 1) * f.storey));
       var side = w.nx + '/' + w.nz;
-      if (!w.level && d < Math.min(radius, BRICK_REACH) && (at.x - x) * w.nx + (at.z - z) * w.nz > 0 &&
+      if ((!w.level || fractureHeight > RC.models.wallCourses.groundCourses) &&
+          d < Math.min(radius, BRICK_REACH) &&
+          (at.x - x) * w.nx + (at.z - z) * w.nz > 0 &&
           (!facing[side] || d < facing[side].d)) facing[side] = { w: w, t: t, d: d };
       var load = joules * (1 - d / radius) - SHRUG;
       if (load <= 0) return;
@@ -2213,35 +2328,56 @@ RC.buildingDamage = (function () {
       breakColumn(f, c);
       broke = true;
     });
+    if (radius > CLOSE && !f.razed && footprintWithin(body, at, TOTAL)) {
+      raze(f);
+      broke = true;
+    }
     /* the studs and boards of a house take the blast where it lands, unless
        the strike already wrecked them (a rotor's own hole) */
-    if (!alreadyWrecked && radius <= CLOSE && structureOf(f)) {
-      if (hangarOf(f.body)) wreck(f, about(at, STEEL_REACH), joules - SHRUG);
-      else blastWreck(f, at, radius, joules);
+    if (!alreadyWrecked) {
+      if (radius <= CLOSE) {
+        if (structureOf(f)) {
+          if (hangarOf(f.body)) wreck(f, about(at, STEEL_REACH), joules - SHRUG);
+          else blastWreck(f, at, radius, joules);
+        }
+      } else if (!hangarOf(f.body) && RC.models.blastMembers) {
+        /* a wide blast breaks the same supports, but sends grouped debris */
+        var s = structureOf(f), hit = s && blastBox(f.body, at, radius, joules);
+        if (hit) RC.models.blastMembers.blast(f, s, hit, blastPush(hit), memberHooks);
+      }
     }
-    /* a wide blast brings walls down whole (CLOSE): no roof in pieces, house
-       after house */
+    /* a wide blast's roof sections have already gone, grouped, with its
+       members */
     if (radius <= CLOSE) roofsGiveWay(f, null);
-    /* the control tower's landings and flights hang on the shaft wall and
-       come down with it: it has no members of its own to wreck */
-    if (broke && RC.models.airfieldFittings && RC.models.airfieldFittings.owns(f.body)) {
-      f.notches = f.notches || [];
-      f.exposed = f.exposed || [];
-      floorsGiveWay(f);
+    /* a fitted building's floors and flights come down with the walls that
+       carried them: it has no members of its own to wreck */
+    if (broke) {
+      var fit = fittingsOf(f.body);
+      if (fit) {
+        f.notches = f.notches || [];
+        f.exposed = f.exposed || [];
+        floorsGiveWay(f);
+        if (fit.giveWay) fit.giveWay(f);
+      }
     }
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
       var hit = facing[side], w = hit.w, speed = 20 * (1 - hit.d / radius);
-      if (speed < PATCH_SPEED || !live(w)) return;
+      if (speed < PATCH_SPEED || (w.level ? w.level >= w.bay.top : !live(w))) return;
       var long = Math.hypot(w.bx - w.ax, w.bz - w.az), done = [];
       [0, -1.1, 1.1].forEach(function (along) {
         var t = Math.max(0, Math.min(1, hit.t + along / long));
         if (done.indexOf(t) >= 0) return;
         done.push(t);
-        var spot = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, 0, w.az + (w.bz - w.az) * t));
-        var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
-        breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
+        var y = 0;
+        if (w.level) y = Math.max(w.level * f.storey + 0.55,
+          Math.min((w.level + 1) * f.storey - 0.15, at.y));
+        var spot = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, y, w.az + (w.bz - w.az) * t));
+        var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld),
+          contact = { x: spot.x, z: spot.z, nx: out.x, nz: out.z };
+        if (w.level) contact.y = spot.y;
+        breakWall(body, contact, speed);
       });
     });
   }
@@ -2250,14 +2386,15 @@ RC.buildingDamage = (function () {
     return [at.x - half, at.x + half, at.y - half, at.y + half, at.z - half, at.z + half];
   }
 
-  /* The studs and boards of a house take a blast where it lands: one box on
-   * the wall that faces it, about the nearest point, through the wall's
-   * thickness, at the height the blast reached, with the joules faded by
-   * distance. A wall behind an intact one takes nothing, and what is out of
-   * reach takes nothing. A blast from inside takes the nearest wall. */
-  function blastWreck(f, at, radius, joules) {
-    var body = f.body, plan = body.userData.plan, outline = plan && plan.outline;
-    if (!outline) return;
+  /* The wall a blast reaches, as blastWreck reads it: one box on the side
+   * that faces it, about the nearest point, through the wall's thickness, at
+   * the height the blast reached, with the joules faded by distance. A wall
+   * behind an intact one takes nothing, and what is out of reach takes
+   * nothing. A blast from inside takes the nearest wall. Null when the
+   * blast reaches no wall. */
+  function blastBox(body, at, radius, joules) {
+    var plan = body.userData.plan, outline = plan && plan.outline;
+    if (!outline) return null;
     var within = inside(outline, at.x, at.z), best = null;
     for (var i = 0; i < outline.length; i++) {
       var a = outline[i], b = outline[(i + 1) % outline.length];
@@ -2274,9 +2411,9 @@ RC.buildingDamage = (function () {
           ax: alongX ? Math.sign(dx) : 0, az: alongX ? 0 : Math.sign(dz) };
       }
     }
-    if (!best) return;
+    if (!best) return null;
     var load = joules * (1 - best.d / radius) - SHRUG;
-    if (load <= 0) return;
+    if (load <= 0) return null;
     var half = Math.min(1.8, Math.max(0.6, radius * 0.45));
     var y = Math.max(0.2, at.y);
     var box = [best.x - Math.abs(best.ax) * half - Math.abs(best.nx) * WALL,
@@ -2285,8 +2422,19 @@ RC.buildingDamage = (function () {
       best.z - Math.abs(best.az) * half - Math.abs(best.nz) * WALL,
       best.z + Math.abs(best.az) * half + Math.abs(best.nz) * WALL];
     box.struck = true;
-    wreck(f, box, load,
-      new THREE.Vector3(best.nx, 0, best.nz).multiplyScalar(-Math.min(6, Math.sqrt(load / 8000))));
+    return { box: box, load: load, nx: best.nx, nz: best.nz };
+  }
+
+  /* the way the debris of the wall a blast reached leaves, world m/s */
+  function blastPush(hit) {
+    return new THREE.Vector3(hit.nx, 0, hit.nz).multiplyScalar(-Math.min(6, Math.sqrt(hit.load / 8000)));
+  }
+
+  /* The studs and boards of a house take a close blast where it lands. */
+  function blastWreck(f, at, radius, joules) {
+    var hit = blastBox(f.body, at, radius, joules);
+    if (!hit) return;
+    wreck(f, hit.box, hit.load, blastPush(hit));
   }
 
   /* ---- cutting the fallen part out of the drawn building ---- */
@@ -2314,7 +2462,7 @@ RC.buildingDamage = (function () {
      the very lists of `geo`, which the graphics card already has, and
      carries the pieces left of the others as keep.edges (or null).
      Nothing is made of what was taken. */
-  function* carve(geo, matrix, boxes, share) {
+  function* carve(geo, matrix, boxes, share, dropTaken) {
     var names = Object.keys(geo.attributes), index = geo.index, pos = geo.attributes.position;
     var count = index ? index.count : pos.count;
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: count, materialIndex: 0 }];
@@ -2325,6 +2473,12 @@ RC.buildingDamage = (function () {
       v.fromBufferAttribute(pos, p).applyMatrix4(matrix).toArray(placed, p * 3);
     }
     function corner(n) { return index ? index.getX(n) : n; }
+    /* only the boxes that reach the mesh at all are asked of its triangles */
+    var bounds = new THREE.Box3().setFromArray(placed), lo = bounds.min, hi = bounds.max;
+    boxes = boxes.filter(function (b) {
+      return lo.x < b[1] && hi.x > b[0] && lo.y < b[3] && hi.y > b[2] && lo.z < b[5] && hi.z > b[4];
+    });
+    if (!boxes.length && !share) return null;
     /* whether the triangle reaches into any of the boxes */
     function meets(i, j, k) {
       for (var b = 0; b < boxes.length; b++) {
@@ -2337,6 +2491,13 @@ RC.buildingDamage = (function () {
         if (axis === 3) return true;
       }
       return false;
+    }
+    function holds(box, n) {
+      for (var axis = 0; axis < 3; axis++) {
+        var x = placed[n * 3 + axis];
+        if (x < box[axis * 2] || x > box[axis * 2 + 1]) return false;
+      }
+      return true;
     }
     function vertex(k) {
       var p = [placed[k * 3], placed[k * 3 + 1], placed[k * 3 + 2]];
@@ -2360,6 +2521,12 @@ RC.buildingDamage = (function () {
         if (i === j || j === k || k === i) continue;
         /* untouched: by number, not copied out */
         if (!meets(i, j, k)) { keep.data.push(i, j, k); continue; }
+        /* and one wholly inside a box goes by number too, uncut */
+        if (boxes.some(function (box) { return holds(box, i) && holds(box, j) && holds(box, k); })) {
+          took.data.push(i, j, k);
+          any = true;
+          continue;
+        }
         var polys = [[vertex(i), vertex(j), vertex(k)]];
         boxes.forEach(function (box) {
           var rest = [];
@@ -2431,7 +2598,7 @@ RC.buildingDamage = (function () {
       return out;
     }
     if (share) return { keep: yield* shared(), took: null };
-    return { keep: yield* build(keep), took: yield* build(took) };
+    return { keep: yield* build(keep), took: dropTaken ? null : yield* build(took) };
   }
 
   /* A roof is drawn from outside only. Opened up, it needs its underside, lit as
@@ -2537,10 +2704,37 @@ RC.buildingDamage = (function () {
   }
 
   var WALL_SECTION = 8;       /* m: what is no longer than this is not cut */
+  var JOINT = 0.003;          /* m: a hair below a floor line, so a face lying
+                                 exactly in the joint belongs to the row above */
+
+  /* The cells a falling section is cut into. A wall never comes off whole in
+   * height: each panel keeps to the storey whose support let go, so a facade
+   * comes down in rows of floors rather than one sheet over several. Across,
+   * a long wall parts in two to a side, as roofDebris.cells cuts it; a short
+   * one, a frame or a piece of trim keeps its width. Anything that is not a
+   * wall is cut as roofDebris.cells cuts it. */
+  function sectionCells(f, bounds, wall) {
+    if (!wall) return RC.roofDebris.cells(bounds, false);
+    var across = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) / 2;
+    /* the horizontal cuts of a long wall, each still full height */
+    var cols = across > WALL_SECTION / 2 ? RC.roofDebris.cells(bounds, across) : [null];
+    var cells = [];
+    for (var y0 = Math.floor(bounds.min.y / f.storey) * f.storey; y0 < bounds.max.y - JOINT; y0 += f.storey) {
+      var y1 = Math.min(y0 + f.storey, bounds.max.y);
+      cols.forEach(function (col) {
+        var cell = col ? col.slice() : [bounds.min.x, bounds.max.x, 0, 0, bounds.min.z, bounds.max.z];
+        cell[2] = y0 - JOINT;
+        cell[3] = y1;
+        cells.push(cell);
+      });
+    }
+    /* a flat remnant no row reaches: as it was cut before */
+    return cells.length ? cells : across > WALL_SECTION / 2 ? RC.roofDebris.cells(bounds, across) : [];
+  }
 
   /* The flat outer wall among what falls comes down brick by brick or board
      by board (models/fractured-wall.js); the rest of each part stays. */
-  function shattered(body, parts, low) {
+  function* shattered(body, parts, low) {
     var group = new THREE.Group();
     parts.forEach(function (part) {
       var m = new THREE.Mesh(part.geo, part.mesh.material);
@@ -2548,21 +2742,24 @@ RC.buildingDamage = (function () {
       m.matrix.copy(part.mesh.matrixWorld);
       group.add(m);
     });
-    RC.models.fracturedWall.shatter(body, group, low, isTimber(body));
-    return parts.filter(function (part, i) {
-      var m = group.children[i];
-      part.mesh = m;
-      if (m.geometry.index) {
-        part.whole = m.geometry;          /* its points move as it did */
-        part.geo = m.geometry.toNonIndexed();
+    var release = RC.models.fracturedWall.cut(body, group, low, isTimber(body));
+    var left = [];
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i], cut = group.children[i];
+      part.mesh = cut;
+      if (cut.geometry.index) {
+        part.whole = cut.geometry;        /* its points move as it did */
+        part.geo = cut.geometry.toNonIndexed();
       }
-      return part.geo.attributes.position.count > 0;
-    });
+      if (part.geo.attributes.position.count > 0) left.push(part);
+      yield;
+    }
+    return { parts: left, release: release };
   }
 
   function edgeOf(body, was, left) {
     var edges = RC.models.fractureEdges;
-    return edges ? edges.between(was, left, boarded(body)) : null;
+    return edges ? edges.between(was, left, isTimber(body)) : null;
   }
 
   /* The thickness shown at the torn border of a wall that stays up. It hangs
@@ -2636,7 +2833,8 @@ RC.buildingDamage = (function () {
     // Prepare all replacements off scene. Commit the break together
     // so an intact floor is never left hanging over a half-cut shell.
     var meshes = [], replacements = [];
-    if (RC.buildingStream) RC.buildingStream.ensure(body);     /* its rooms are cut too */
+    /* its rooms are cut too */
+    if (RC.buildingStream) yield* RC.buildingStream.steps(body);
     body.traverse(function (o) {
       if (o.isMesh && o.name !== 'pane-stand-in' && !o.isInstancedMesh && o !== f.ruin && !o.userData.ruin && !o.userData.canopy) meshes.push(o);
     });
@@ -2672,10 +2870,7 @@ RC.buildingDamage = (function () {
       roof.geo.computeBoundingBox();
       var rest = roof.geo;
       var bounds = roof.geo.boundingBox.clone().applyMatrix4(place);
-      /* a long wall comes off in two sections to a side; a short one, a frame
-         or a piece of trim as it is */
-      var across = roof.wall && Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) / 2;
-      for (var cell of roof.wall && across <= WALL_SECTION / 2 ? [] : RC.roofDebris.cells(bounds, across)) {
+      for (var cell of sectionCells(f, bounds, roof.wall)) {
         var part = yield* carve(rest, place, [cell]);
         if (!part) continue;
         rest.dispose();
@@ -2715,10 +2910,16 @@ RC.buildingDamage = (function () {
     /* All that takes frames comes first, while the building still stands as
        it was drawn: the break below is made in one. */
     var bentSections = [], bentKept = [], bentEdges = [];
-    /* Held to this sag while it is cut, over many frames: what comes meanwhile
-       is taken up after the break, or the cutting might never catch up. */
+    /* Held to this sag while it is cut and what falls is made ready, over many
+       frames: what comes meanwhile is taken up after the break, or the cutting
+       might never catch up. */
+    var slabs = [], bricks;
     f.posing = true;
+    var inside = f.inside || insideOf(body), rooms = null;
     try {
+      /* the rooms the break will show are cut while the house still stands,
+         so that both appear together */
+      if (inside) rooms = yield* roomCopies().prepare(f, inside, goneFromRooms(f, bays, level));
       if (f.bent) {
         for (var section of sections) {
           bentSections.push(yield* posed(f, section.geo,
@@ -2737,14 +2938,68 @@ RC.buildingDamage = (function () {
           }
         }
       }
+      var eased = f.spring == null ? 1 : f.spring;     /* shape() eases it */
+      bentSections.forEach(function (t, n) {
+        RC.models.supportMotion.shape(t, eased);
+        sections[n].bent = t;        /* for how it is moving as it breaks loose */
+      });
+      /* each loose piece drops until its own lowest point lies on the heap */
+      var ground = body.localToWorld(new THREE.Vector3()).y, box = new THREE.Box3();
+      /* the side that lost its support goes first, the break running inwards */
+      var lead = bays.reduce(function (most, b) {
+        return Math.max(most, (b.x1 - mid.x) * out.x, (b.x0 - mid.x) * out.x);
+      }, 0) + bays.reduce(function (most, b) {
+        return Math.max(most, (b.z1 - mid.z) * out.z, (b.z0 - mid.z) * out.z);
+      }, 0);
+      var floor = ground + (level ? low : body.userData.floorY || 0);
+      var drift = out.clone().applyQuaternion(turn);
+      /* The building still stands, so the joints read as they were before this
+         section let go. */
+      var left = yield* shattered(body, sections, low);
+      bricks = left.release;
+      for (var parts of yield* RC.roofDebris.gather(left.parts, toBody)) {
+        box.makeEmpty();
+        parts.forEach(function (part) {
+          part.geo.computeBoundingBox();
+          box.union(part.geo.boundingBox.clone().applyMatrix4(part.mesh.matrixWorld));
+        });
+        var g = new THREE.Group();
+        box.getCenter(g.position);
+        g.quaternion.copy(turn);
+        g.updateMatrixWorld(true);
+        var inverse = new THREE.Matrix4().copy(g.matrixWorld).invert();
+        parts.forEach(function (part) { show(g, inverse, part.mesh, part.geo); });
+        g.userData.high = level > 0;    /* lying upstairs: not stepped on */
+        var at = body.worldToLocal(g.position.clone());
+        g.supportBay = bays.find(function (b) {
+          return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1;
+        }) || bays[0];
+        var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
+        var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
+        var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
+        var motion = motionOf(parts), spin = 0;
+        if (hinge) {
+          var hingeAxis = hinge.axis.clone().applyQuaternion(turn);
+          spin = Math.max(0, Math.min(SPIN_MOST, motion.w.dot(hingeAxis)));
+          delay = hinge.pull ? deformation.swing(hinge, spin, g.position.y - ground) : hinge.delay;
+        }
+        var s = RC.roofDebris.piece(g, floor, delay);
+        s.motion = motion;
+        if (hinge) {
+          s.hinge = body.localToWorld(hinge.point.clone());
+          s.hingeAxis = hingeAxis;
+          s.preTip = hinge.preTip;
+          s.preSag = hinge.preSag;
+          s.pull = hinge.pull;
+          s.spin0 = spin;
+        }
+        s.drift = drift;
+        slabs.push(s);
+        yield;
+      }
     } finally {
       f.posing = false;
     }
-    var at = f.spring == null ? 1 : f.spring;        /* shape() eases it */
-    bentSections.forEach(function (t, n) {
-      RC.models.supportMotion.shape(t, at);
-      sections[n].bent = t;        /* for how it is moving as it breaks loose */
-    });
     replacements.forEach(function (r) {
       var mesh = r.mesh, prev = r.saved;
       drop(f, mesh);
@@ -2769,7 +3024,7 @@ RC.buildingDamage = (function () {
       f.bent = Array.from(f.kept.values());
       f.bending = null;
     }
-    var standingTops = bays.map(function (b) { return b.top; });
+    bricks();
     bays.forEach(function (b) {
       b.drop = (b.top - level) * f.storey;
       b.top = level;
@@ -2780,7 +3035,7 @@ RC.buildingDamage = (function () {
         var core = Object.values(b.walls).reduce(function (best, w) {
           return Math.max(best, (w.bearing == null ? 1 : w.bearing) * Math.min(1, w.holds / Math.max(1, w.taken)));
         }, 0);
-        if (core > 0.25) b.core = {
+        if (core > 0.25 && !f.razed) b.core = {
           x: (b.x0 + b.x1) / 2 + out.x * 0.4, z: (b.z0 + b.z1) / 2 + out.z * 0.4,
           hx: 0.38 + core * 0.38, hz: 0.32 + core * 0.3, height: 1.13
         };
@@ -2795,52 +3050,6 @@ RC.buildingDamage = (function () {
     tell('rc:structure-removed', { body: body, level: level, bays: bays.map(function (b) {
       return { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 };
     }) });
-    /* each loose piece drops until its own lowest point lies on the heap */
-    var ground = body.localToWorld(new THREE.Vector3()).y, box = new THREE.Box3();
-    /* the side that lost its support goes first, the break running inwards */
-    var lead = bays.reduce(function (most, b) {
-      return Math.max(most, (b.x1 - mid.x) * out.x, (b.x0 - mid.x) * out.x);
-    }, 0) + bays.reduce(function (most, b) {
-      return Math.max(most, (b.z1 - mid.z) * out.z, (b.z0 - mid.z) * out.z);
-    }, 0);
-    var floor = ground + (level ? low : body.userData.floorY || 0);
-    var drift = out.clone().applyQuaternion(turn);
-    /* Read the joints as they were immediately before this section let go. */
-    bays.forEach(function (b, i) { b.top = standingTops[i]; });
-    var slabs = RC.roofDebris.gather(shattered(body, sections, low), toBody).map(function (parts) {
-      box.makeEmpty();
-      parts.forEach(function (part) {
-        part.geo.computeBoundingBox();
-        box.union(part.geo.boundingBox.clone().applyMatrix4(part.mesh.matrixWorld));
-      });
-      var g = new THREE.Group();
-      box.getCenter(g.position);
-      g.quaternion.copy(turn);
-      g.updateMatrixWorld(true);
-      var inverse = new THREE.Matrix4().copy(g.matrixWorld).invert();
-      parts.forEach(function (part) { show(g, inverse, part.mesh, part.geo); });
-      g.userData.high = level > 0;    /* lying upstairs: not stepped on */
-      var at = body.worldToLocal(g.position.clone());
-      g.supportBay = bays.find(function (b) {
-        return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1;
-      }) || bays[0];
-      var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
-      var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
-      var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
-      if (hinge) delay = hinge.delay;
-      var s = RC.roofDebris.piece(g, floor, delay);
-      s.motion = motionOf(parts);
-      if (hinge) {
-        s.hinge = body.localToWorld(hinge.point.clone());
-        s.hingeAxis = hinge.axis.clone().applyQuaternion(turn);
-        s.preTip = hinge.preTip;
-        s.preSag = hinge.preSag;
-        s.spin0 = Math.max(0, Math.min(SPIN_MOST, s.motion.w.dot(s.hingeAxis)));
-      }
-      s.drift = drift;
-      return s;
-    });
-    bays.forEach(function (b) { b.top = level; });
     /* what lay up there is no longer there to be landed on */
     if (RC.structuralDebris) RC.structuralDebris.unsettle(body, function (x, y, z) {
       var p = body.worldToLocal(new THREE.Vector3(x, y, z));
@@ -2869,6 +3078,11 @@ RC.buildingDamage = (function () {
     falling.push(record);
     f.eaves = eaves;
     buildRuin(f);
+    /* rooms made anew meanwhile are not these: theirs are cut after all */
+    if (rooms && insideOf(body) === inside) {
+      roomCopies().publish(f, rooms);
+      f.cut = false;                 /* openRooms() asked for what is up now */
+    }
     tidy(f);
     body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
     changes++;
@@ -3009,10 +3223,9 @@ RC.buildingDamage = (function () {
   }
 
   function buildRuin(f) {
-    var body = f.body, finish = body.userData.wallFinish;
+    var body = f.body;
     /* what the wall is clad in says what a break shows, whatever the house */
-    var timber = finish ? finish === 'lap' || finish === 'batten' :
-      isTimber(body);
+    var timber = isTimber(body);
     var colours = timber ? ['#8a6a48', '#b9ae97', '#5a4a3a', '#cfc6b0'] :
       ['#9a5a46', '#8d877c', '#b7ad9d', '#6f4a3c'];
     var roofColour = body.userData.plan ? '#4d4845' : '#5b514a';
@@ -3150,63 +3363,36 @@ RC.buildingDamage = (function () {
     return !!f && !!f.real;
   }
 
-  /* A copy of the ground floor, less the bays that are down, made a mesh at
-     a time and shown when it is whole. */
+  var roomCopy = null;
+  /* the furnished rooms of a ruin: js/models/collapse-interiors.js */
+  function roomCopies() {
+    return roomCopy || (roomCopy = RC.models.collapseInteriors.create({
+      carve: carve, bent: bentCopy, hang: hangCut, drop: drop, publish: straight }));
+  }
+
+  /* what of the rooms is gone with the bays that are down, and with those
+     `coming` down to `level` storeys */
+  function goneFromRooms(f, coming, level) {
+    var boxes = [];
+    f.bays.forEach(function (b) {
+      var top = coming.indexOf(b) < 0 ? b.top : level;
+      if (top < f.storeys) boxes.push(reachOf(b, top ? top * f.storey : SKIRT, 40));
+    });
+    return boxes.concat(f.cuts || []);
+  }
+
   function cutInside(f) {
     f.cut = false;
-    if (f.cutting) scrap(f.cutting.group);
-    var boxes = f.bays.filter(function (b) { return b.top < f.storeys; })
-      .map(function (b) { return reachOf(b, b.top ? b.top * f.storey : SKIRT, 40); });
-    var group = new THREE.Group(), list = [];
-    group.name = 'exposed-inside';
-    group.position.copy(f.body.position);
-    group.rotation.copy(f.body.rotation);
-    f.inside.updateMatrixWorld(true);
-    /* The simple upper rooms remain behind the surviving windows. */
-    f.inside.children[0].traverse(function (o) { if (o.isMesh) list.push(o); });
-    f.cutting = { group: group, list: list, at: 0, boxes: boxes, made: [],
-      back: new THREE.Matrix4().copy(f.inside.matrixWorld).invert() };
+    roomCopies().request(f, goneFromRooms(f, [], 0));
   }
 
-  /* one mesh of the rooms, as built and not as bent, cut and hung */
-  function* roomMesh(f, o, back, boxes) {
-    var rec = f.kept.get(o), geo = rec ? rec.base : o.geometry;
-    var cut = yield* carve(geo, new THREE.Matrix4().multiplyMatrices(back, o.matrixWorld), boxes);
-    if (cut) cut.took.dispose();
-    var mesh = new THREE.Mesh(cut ? cut.keep : geo.clone(), o.material);
-    mesh.userData.source = o;
-    mesh.matrixAutoUpdate = false;
-    mesh.matrix.multiplyMatrices(back, o.matrixWorld);
-    var toBody = new THREE.Matrix4().copy(f.body.matrixWorld).invert().multiply(o.matrixWorld);
-    return { mesh: mesh, bent: yield* bentCopy(f, mesh.geometry, toBody) };
-  }
-
-  function cutSome(f, until) {
-    var c = f.cutting;
-    while (c.at < c.list.length) {
-      if (!c.job) c.job = roomMesh(f, c.list[c.at], c.back, c.boxes);
-      var step = c.job.next();
-      if (!step.done) {
-        if (performance.now() >= until) return;
-        continue;
-      }
-      c.job = null;
-      c.at++;
-      c.made.push(step.value);
-      c.group.add(step.value.mesh);
-      if (performance.now() >= until) return;
-    }
-    f.cutting = null;
-    straight(f.body, function () {
-      if (f.real) {
-        f.real.traverse(function (o) { drop(f, o); });
-        scrap(f.real);
-      }
-      f.real = c.group;
-      c.made.forEach(function (m) { hangCut(f, m.mesh, m.mesh.geometry, m.bent); });
-      f.body.parent.add(f.real);
-      f.real.updateMatrixWorld(true);
-    });
+  /* rooms made anew since the ruin was opened: theirs are the ones to copy */
+  function renewRooms(f) {
+    var inside = f.inside && insideOf(f.body);
+    if (!inside || inside === f.inside) return;
+    f.inside.traverse(function (o) { drop(f, o); });
+    f.inside = inside;
+    f.cut = true;
   }
 
   /* Broken faces and windows that went down with their bay. */
@@ -3234,6 +3420,8 @@ RC.buildingDamage = (function () {
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
       return false;
     });
+    /* the body's own list follows the filter, so paneAt finds what stayed */
+    panesOfBody.set(f.body, panes.filter(function (p) { return p.body === f.body; }));
   }
 
   /* Is the bay at (x, z), or the nearest to it, down? */
@@ -3406,16 +3594,7 @@ RC.buildingDamage = (function () {
 
   function follow(obj, part) {
     var f = frames.get(obj);
-    if (!f || !f.real || !f.inside) return;
-    var back = new THREE.Matrix4().copy(f.inside.matrixWorld).invert();
-    f.real.children.forEach(function (mesh) {
-      for (var o = mesh.userData.source; o; o = o.parent) {
-        if (o !== part) continue;
-        mesh.matrix.multiplyMatrices(back, mesh.userData.source.matrixWorld);
-        mesh.matrixWorldNeedsUpdate = true;
-        return;
-      }
-    });
+    if (f && f.real) roomCopies().follow(f, part);
   }
 
   /* What is solid now: the bays that stand and the large rubble. Where a
@@ -3623,25 +3802,20 @@ RC.buildingDamage = (function () {
     if (RC.interiorColumns) RC.interiorColumns.update();
     warmUp();
     thin();
-    var until = performance.now() + SLICE;
     RC.rotorStrike.update(dt);
+    var busy = [];
     frames.forEach(function (f) {
       if (!f.wave && f.notches && f.notches.length && !f.notching) {
         f.notching = notch(f, f.notches.splice(0));
       }
-      while (f.notching && performance.now() < until) {
-        if (f.notching.next().done) {
-          f.notching = null;
-          straight(f.body, function () {});      /* what waited for it */
-        }
-      }
       if (f.notching) {
+        busy.push(f);
         flex(f, dt);                               /* the wall goes on moving */
         return;
       }
       if (f.loose) rest(f);
       /* rooms furnished since a house was opened are cut open too */
-      if (f.exposed && !f.notching && f.opened &&
+      if (f.exposed && f.opened &&
           furnishedRooms(f.body).some(function (room) { return !f.opened.includes(room); })) {
         f.notches = (f.notches || []).concat(f.exposed);
         f.opened = null;
@@ -3649,21 +3823,21 @@ RC.buildingDamage = (function () {
       if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
       if (f.creak > 0 && (f.creak -= dt) <= 0) straight(f.body, function () { give(f); });
       /* rooms finished, or made anew, since it was bent */
-      if (f.bent && insideOf(f.body) !== f.rooted) straight(f.body, function () {});
-      flex(f, dt);
-      while (f.wave && performance.now() < until) {
-        if (f.wave.next().done) {
-          f.wave = null;
-          f.wait = 0.35;
-          warp(f);
-        }
+      if (f.bent && (insideOf(f.body) !== f.rooted || distantOf(f.body) !== f.distant)) {
+        straight(f.body, function () {});
       }
+      flex(f, dt);
+      renewRooms(f);
       if (f.cut && f.inside) cutInside(f);
-      if (f.cutting && performance.now() < until) cutSome(f, until);
-      if (f.todo.length) take(f, until);
+      if (f.wave || f.cutting || f.todo.length) busy.push(f);
     });
+    if (busy.length) share(busy);
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
+    /* a wall's skin gone: the rooms behind the hole are wanted now */
+    if (RC.models.interiorDamage.newlyHoled) RC.models.interiorDamage.newlyHoled().forEach(function (body) {
+      tell('rc:wall-holed', { body: body });
+    });
     if (RC.structuralParts) RC.structuralParts.update(dt);
     if (RC.residentialExtensions) RC.residentialExtensions.update(dt);
     if (RC.models.canopyParts) RC.models.canopyParts.update(dt);
@@ -3720,8 +3894,8 @@ RC.buildingDamage = (function () {
   function unmake(f) {
     dropRooms(f);
     unwarp(f);
+    if (f.cutting || f.real) roomCopies().release(f);
     Array.from(f.kept.keys()).forEach(function (mesh) { drop(f, mesh); });
-    if (f.cutting) scrap(f.cutting.group);
     f.pieces.forEach(scrap);
     (f.edges || []).forEach(function (edge) {
       if (edge.parent) edge.parent.remove(edge);
@@ -3736,7 +3910,6 @@ RC.buildingDamage = (function () {
     if (f.ruin) remove(f.ruin);
     if (f.rafters) remove(f.rafters);
     if (f.rooms) remove(f.rooms);
-    if (f.real) scrap(f.real);
     if (f.wave) f.wave.return();
     if (hangarOf(f.body)) hangarOf(f.body).draw(f.body);
     f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
@@ -3930,6 +4103,7 @@ RC.buildingDamage = (function () {
     if (RC.residentialExtensions) RC.residentialExtensions.clear();
     if (RC.models.canopyParts) RC.models.canopyParts.clear();
     if (RC.models.airfieldFittings) RC.models.airfieldFittings.clear();
+    if (RC.models.civicFittings) RC.models.civicFittings.clear();
     RC.models.fracturedWall.clear();
     if (RC.vehicleBreach) RC.vehicleBreach.clear();
     if (RC.buildingParts) RC.buildingParts.mend();
@@ -3943,6 +4117,7 @@ RC.buildingDamage = (function () {
     }
     rails = [];
     panes = [];
+    panesOfBody = new Map();
     damaged.clear();
     if (RC.buildingRegistry) RC.buildingRegistry.clear();
     if (RC.buildingRestoration) RC.buildingRestoration.clear();
@@ -3976,6 +4151,7 @@ RC.buildingDamage = (function () {
     if (RC.residentialExtensions) RC.residentialExtensions.clear(body);
     if (RC.models.canopyParts) RC.models.canopyParts.clear(body);
     if (RC.models.airfieldFittings) RC.models.airfieldFittings.clear(body);
+    if (RC.models.civicFittings) RC.models.civicFittings.clear(body);
     RC.models.fracturedWall.restore(body);
     if (RC.vehicleBreach) RC.vehicleBreach.clear(body);
     if (RC.buildingParts) RC.buildingParts.mend(body);
@@ -3986,6 +4162,7 @@ RC.buildingDamage = (function () {
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
       return false;
     });
+    panesOfBody.delete(body);
     /* newest first, as taken */
     for (var i = rails.length - 1; i >= 0; i--) {
       if (rails[i].home !== body) continue;

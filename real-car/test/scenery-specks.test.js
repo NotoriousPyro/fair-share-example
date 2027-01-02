@@ -1,12 +1,13 @@
 'use strict';
 /* What is too small to be seen is not drawn, and is back right after
  * (js/scenery-quality.js). */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('parts under about two pixels are left out of the picture, lamps are not', () => {
   const context = { THREE, RC: { core: {} } };
@@ -14,7 +15,7 @@ test('parts under about two pixels are left out of the picture, lamps are not', 
   let quality;
   context.RC.graphicsQuality = { onChange: fn => { quality = fn; } };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/scenery-quality.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/scenery-quality.js'), 'utf8'), context);
   const RC = context.RC;
   const scene = RC.core.scene = new THREE.Scene();
   function part(size, z, material = new THREE.MeshStandardMaterial()) {
@@ -34,20 +35,32 @@ test('parts under about two pixels are left out of the picture, lamps are not', 
   RC.sceneryQuality.after();
   assert.deepStrictEqual(drawn(), [true, true, true, true]);
 
-  let looks = 0;
-  const visit = scene.traverseVisible;
-  scene.traverseVisible = function (fn) { looks++; return visit.call(this, fn); };
-  for (let i = 0; i < 4; i++) {
-    RC.sceneryQuality.before(camera);
-    assert.deepStrictEqual(drawn(), [true, false, true, true], 'still left out a frame later');
-    RC.sceneryQuality.after();
-  }
-  assert.strictEqual(looks, 0, 'without going through the town again');
+  far.visible = false;        /* the game puts it away between two looks */
+  RC.sceneryQuality.before(camera);
+  RC.sceneryQuality.after();
+  assert.strictEqual(far.visible, false, 'not brought back by what was found before');
+  far.visible = true;
   camera.position.z = -590;
   RC.sceneryQuality.before(camera);
-  assert.strictEqual(far.visible, true, 'seen at once after a jump');
+  assert.strictEqual(far.visible, true, 'looked for anew once the camera has moved');
   RC.sceneryQuality.after();
   camera.position.z = 0;
+
+  /* brought close while the camera stands still: found again within a few frames */
+  RC.sceneryQuality.before(camera);
+  RC.sceneryQuality.after();
+  far.position.z = -20;
+  far.updateMatrixWorld();
+  let frames = 0, shown = false;
+  while (!shown && frames < 10) {
+    frames++;
+    RC.sceneryQuality.before(camera);
+    shown = far.visible;
+    RC.sceneryQuality.after();
+  }
+  assert.ok(shown, 'looked for anew after some frames');
+  far.position.z = -600;
+  far.updateMatrixWorld();
 
   camera.zoom = 8;
   camera.updateProjectionMatrix();

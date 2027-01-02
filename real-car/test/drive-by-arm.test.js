@@ -1,15 +1,16 @@
 /* node --test real-car/test/ — the driver sits on the seat, both hands on the
  * wheel, which they follow. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = {};
 const context = vm.createContext(Object.assign(window, { window, console }));
 for (const name of ['vendor/three.min', 'models/drive-by-arm']) {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context);
 }
 const { THREE, RC } = window;
 RC.models.vehicleAccess = { get: () => ({ seat: new THREE.Vector3(-0.4, 0.55, -0.1) }) };
@@ -123,6 +124,25 @@ test('a pedal anchor plants both heels and skips the fixed leg bend', () => {
     /* the fixed bend is not laid over the plant */
     assert.strictEqual(f.rig.legL.rotation.x, 0, 'no fixed bend with a plant');
     assert.strictEqual(f.rig.kneeL.rotation.x, 0);
+  } finally {
+    delete RC.vehicleEntry;
+  }
+});
+
+test('a compact emergency footwell shortens the heel reach from its anchor', () => {
+  const car = new THREE.Group(), f = figure();
+  f.rig.footL = new THREE.Bone(); f.rig.legL.add(f.rig.footL);
+  f.rig.footR = new THREE.Bone(); f.rig.legR.add(f.rig.footR);
+  const planted = [];
+  RC.vehicleEntry = { plant: (leg, knee, foot, target) => planted.push(target.clone()) };
+  try {
+    const at = new THREE.Vector3(-0.55, 1.26, -1.43), pedals = new THREE.Vector3(-0.48, 0.86, -1.75);
+    pedals.aheadL = 0.02;
+    pedals.aheadR = 0.01;
+    RC.models.driveByArm.sit(f.root, f.rig, car, at, null, null, null, null, pedals);
+    assert.strictEqual(planted.length, 2);
+    assert.ok(planted[0].distanceTo(car.localToWorld(new THREE.Vector3(-0.65, 0.78, -1.73))) < 1e-9);
+    assert.ok(planted[1].distanceTo(car.localToWorld(new THREE.Vector3(-0.46, 0.78, -1.74))) < 1e-9);
   } finally {
     delete RC.vehicleEntry;
   }

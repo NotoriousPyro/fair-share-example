@@ -1,17 +1,18 @@
 /* node --test real-car/test/*.test.js — loose wall pieces rest on the
  * surfaces under their centres of mass, not on unrotated neighbours. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const context = { console, THREE };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/models/rubble-support.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/models/rubble-support.js', 'utf8'), context);
   context.RC.car = { groundHeight: () => 0 };
   return context.RC.models.rubbleSupport;
 }

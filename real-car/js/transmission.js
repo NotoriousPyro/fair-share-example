@@ -3,9 +3,11 @@
  * preview both work from these.
  *
  * RC.transmission = {
- *   of(mesh, fitted, setup)      its box: the fitted one's id, else stock
+ *   of(mesh, fitted, setup, parts) its box: the fitted one's id, else stock
  *                                (js/data/transmissions.js), a race box as set
- *                                up (js/transmission-setup.js)
+ *                                up (js/transmission-setup.js); parts: the
+ *                                fitted { flywheel, clutch } ids
+ *   engine(box)                  the engine behind it, shaped as PETROL below
  *   wheelRadius(mesh)            m, of the wheels it stands on
  *   rpm(box, gear, speed, r)     engine speed at that road speed (m/s) on
  *                                wheels of radius r (m)
@@ -45,13 +47,50 @@ RC.transmission = (function () {
     curve: [[700, 0.9], [1800, 0.96], [2800, 1.03], [5500, 1.03], [6500, 0.97]]
   };
 
+  /* How much of a flywheel's inertia a lighter one keeps. */
+  var FLYWHEELS = { 'flywheel-sports': 0.75, 'flywheel-race': 0.55 };
+  /* shift: share of the box's change time. pull: share of pull kept while it
+     changes. stall: rpm it lets the engine rise by at a start. */
+  var CLUTCHES = {
+    'clutch-sports': { shift: 0.8, pull: 0.45, stall: 1700 },
+    'clutch-race': { shift: 0.6, pull: 0.55, stall: 2100 }
+  };
+  /* The engine's turning parts weigh on the car as this share of its mass
+     in first gear, and less by the square of the ratio higher up. */
+  var ROTATING = 0.12;
+
   function engineOf(box) { return box.engine || PETROL; }
 
-  function of(mesh, fitted, setup) {
+  /* the box with the fitted flywheel and clutch behind it */
+  function clutched(box, parts) {
+    var inertia = parts && FLYWHEELS[parts.flywheel];
+    var clutch = parts && !box.cvt && CLUTCHES[parts.clutch];
+    if (!inertia && !clutch) return box;
+    var engine = Object.assign({}, engineOf(box));
+    if (inertia) {
+      engine.inertia = inertia;
+      engine.spinUp /= inertia;
+      engine.spinDown /= inertia;
+    }
+    if (clutch) {
+      engine.stall = clutch.stall;
+      engine.shiftPull = clutch.pull;
+    }
+    return Object.assign({}, box, { engine: engine, shiftTime: box.shiftTime * (clutch ? clutch.shift : 1) });
+  }
+
+  /* what less inertia leaves over to drive the car with; 1 as sold */
+  function lightness(engine, box, ratio) {
+    var weight = ROTATING * Math.pow(ratio / box.ratios[0], 2);
+    return (1 + weight) / (1 + weight * (engine.inertia || 1));
+  }
+
+  function of(mesh, fitted, setup, parts) {
     var stock = stockOf(mesh), box = fitted && RC.data.gearboxes[fitted];
     /* a box with an engine of its own (js/firetruck-drive.js) stays */
-    if (!box || stock.accel) return stock;
-    return box.race && setup ? RC.transmissionSetup.apply(box, setup) : box;
+    if (stock.accel) return stock;
+    if (!box) return clutched(stock, parts);
+    return clutched(box.race && setup ? RC.transmissionSetup.apply(box, setup) : box, parts);
   }
 
   function stockOf(mesh) {
@@ -173,9 +212,9 @@ RC.transmission = (function () {
     if (drive.reverse) return 1;
     /* the limiter, in top gear: there is nothing left to change into */
     if ((box.cvt || s.gear === top) && rpm(box, top, road, r) >= redline) return 0;
-    var pull = share(engine.curve, s.rpm);
-    if (box.cvt) return Math.min(pull, box.pullLimit);
-    return pull * (s.shift ? engine.shiftPull : 1) * (box.pull ? box.pull[s.gear - 1] : 1);
+    var pull = share(engine.curve, s.rpm), light = lightness(engine, box, ratioOf(s, box));
+    if (box.cvt) return Math.min(pull, box.pullLimit) * light;
+    return pull * light * (s.shift ? engine.shiftPull : 1) * (box.pull ? box.pull[s.gear - 1] : 1);
   }
 
   function reach(box, s, dt, radius) {
@@ -183,6 +222,6 @@ RC.transmission = (function () {
     return Math.min(engine.redline, s.rpm + engine.spinUp * dt) / geared(box, ratioOf(s, box), radius);
   }
 
-  return { of: of, wheelRadius: wheelRadius, rpm: rpm, speed: speed, reach: reach, create: create, ratio: ratioOf, step: step, IDLE: IDLE, REDLINE: REDLINE,
+  return { of: of, engine: engineOf, wheelRadius: wheelRadius, rpm: rpm, speed: speed, reach: reach, create: create, ratio: ratioOf, step: step, IDLE: IDLE, REDLINE: REDLINE,
     DOWN_RPM: PETROL.down[0] + PETROL.down[1] };
 })();

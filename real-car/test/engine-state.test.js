@@ -1,15 +1,16 @@
 /* node --test real-car/test/ — the engine's sound follows load and revs:
  * pull and overrun differ at the same revs, a change unloads and catches. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = {};
 game.window = game;
 vm.createContext(game);
-vm.runInContext(fs.readFileSync(__dirname + '/../js/sounds/engine-state.js', 'utf8'), game);
+loadScript.run(fs.readFileSync(__dirname + '/../js/sounds/engine-state.js', 'utf8'), game);
 const state = game.RC.engineState;
 
 /* a second at 20 frames a second, from t */

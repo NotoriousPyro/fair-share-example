@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the one standby ambulance between friends:
  * while one drives it ours is away, and where they get out, it stands. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

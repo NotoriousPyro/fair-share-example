@@ -1,10 +1,11 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 /* an ambulance with a lightbar, sent to somebody who was hurt */
 function dispatched() {
@@ -25,7 +26,7 @@ function dispatched() {
     aiVehicleDamage: { mobile: () => true },
     traffic: { vehicles: [{ type: 'ambulance', x: 0, z: 0, mesh, edge: { a: 'a', b: 'a' }, dir: 1, progress: 0 }] }
   };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/emergency.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/emergency.js'), 'utf8'), game);
   game.RC.emergency.update(0.1);
   game.RC.police.report('personHarm', { victim: 'pedestrian', x: 0, z: 0 });
   game.RC.emergency.update(0.1);

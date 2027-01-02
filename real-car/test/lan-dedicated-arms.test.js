@@ -1,7 +1,7 @@
 'use strict';
 /* Guns in a city the host program runs (lan-host/dedicated/arms.js): what a
  * player holds, fires and throws reaches the others over real sockets. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const path = require('node:path');
 const web = require('../lan-host/server.js');

@@ -1,11 +1,12 @@
 /* node --test real-car/test/passing-engines.test.js — nearby engines are a
  * small, smooth pool, never a second copy of the car the driver already hears. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function param(value) {
   return { value, calls: [],
@@ -65,7 +66,7 @@ function harness(kind = 'buffer') {
     clearInterval() {} };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sounds/passing-engines.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/sounds/passing-engines.js'), 'utf8'), context);
 
   function mesh(name, x, z, family) {
     return { name, position: { x, y: 0, z }, userData: { family: family || 'everyday' } };

@@ -104,6 +104,8 @@ RC.camera = (function () {
   var PERSIST_MS = 250;       /* ms between writes of a wheeled-in distance */
 
   var COCKPIT_WIDTH = 0.8;    /* rad across at least, in the driver's view */
+  var COCKPIT_RIGHT = 0.62;   /* rad right of centre the cluster reaches:
+                                 the turbo pod's bezel, with a small margin */
 
   var VIEW_FOV = 62;          /* degrees up and down */
   var tuning = DEFAULTS;
@@ -757,13 +759,15 @@ RC.camera = (function () {
     /* Taken parked cars leave a hidden static copy at the curb. */
     scene.traverseVisible(function (o) {
       if (!o.isMesh) return;
+      /* the sky dome surrounds every ray and never blocks the view */
+      if (o.name === 'sky') return;
       var e = o.matrixWorld.elements;
       var dx = e[12] - carPos.x, dz = e[14] - carPos.z;
       var reach = CANDIDATE_RADIUS;
       /* A ridge segment is much longer than the filter radius. Its origin
          can be far away while its slope reaches the car, so measure these
          terrain meshes by their world bounding sphere instead. Other large
-         meshes, such as the ground and sky, keep the ordinary origin test. */
+         meshes, such as the ground, keep the ordinary origin test. */
       if (o.geometry && o.name && o.name.indexOf('ridge-') === 0) {
         if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
         var sphere = o.geometry.boundingSphere;
@@ -1154,13 +1158,29 @@ RC.camera = (function () {
       var wide = 2 * Math.atan(0.54 / camera.aspect) * 180 / Math.PI;
       fov += (Math.min(104, Math.max(fov, wide)) - fov) * bayBlend;
     }
+    var shift = 0;                     /* horizontal lens shift, in tan space */
     if (mode === 'cockpit' && !aiming) {
       fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
+      /* A phone held upright is narrow across. Holding the left edge, the
+         frame widens to the right, far enough for the whole cluster — the
+         turbo pod at its right end included — with a small margin. Screens
+         wide enough see all of it already and keep their framing. */
+      var half = Math.atan(Math.tan(fov * Math.PI / 360) * camera.aspect);
+      if (half < COCKPIT_RIGHT) {
+        var l = -Math.tan(half), r = Math.tan(COCKPIT_RIGHT);
+        fov = 2 * Math.atan((r - l) / (2 * camera.aspect)) * 180 / Math.PI;
+        shift = (r + l) / 2;
+      }
     }
     if (aiming && scope()) fov += (scope() - fov) * clamp((aimBlend - 0.7) / 0.3, 0, 1);
-    if (Math.abs(camera.fov - fov) < 0.01) return;
+    /* the shift rides the projection: elements[8] = elements[0] * shift */
+    var m8 = shift / (Math.tan(fov * Math.PI / 360) * camera.aspect);
+    if (Math.abs(camera.fov - fov) < 0.01 &&
+        Math.abs(camera.projectionMatrix.elements[8] - m8) < 0.0001) return;
     camera.fov = fov;
     camera.updateProjectionMatrix();
+    camera.projectionMatrix.elements[8] = m8;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
 
   function cockpitTarget(carState, outPos, outLook) {
@@ -1179,8 +1199,8 @@ RC.camera = (function () {
       outPos.y = Math.max(outPos.y, RC.car.groundHeight(outPos.x, outPos.z) + 0.35);
     }
     camera.up.applyEuler(cabin);
-    var cp = Math.cos(lookPitch);
-    outLook.set(Math.sin(lookYaw) * cp, Math.sin(lookPitch), -Math.cos(lookYaw) * cp)
+    var yaw = lookYaw + (carState.eyeYaw || 0), cp = Math.cos(lookPitch);
+    outLook.set(Math.sin(yaw) * cp, Math.sin(lookPitch), -Math.cos(yaw) * cp)
       .applyEuler(cabin).multiplyScalar(10).add(outPos);
   }
 
@@ -1285,7 +1305,10 @@ RC.camera = (function () {
 
   // Interiors batch a whole floor by material, and a broken house keeps
   // thousands of triangles in one mesh. Test sight rays against local bounds
-  // for runs of nearby triangles in each.
+  // for runs of nearby triangles in each. CHUNK indices (a multiple of 3:
+  // whole triangles) per box: small enough that a short camera ray crosses
+  // few boxes, large enough that the box tests stay cheap.
+  var CHUNK = 96;
   var chunks = new WeakMap(), localRay = new THREE.Ray(), inverse = new THREE.Matrix4();
   function bounds(g) {
     var p = g.attributes.position, known = chunks.get(g);
@@ -1293,8 +1316,8 @@ RC.camera = (function () {
     var index = g.index, count = (index || p).count, edit = p.version + (index ? index.version : 0);
     if (known && known.p === p && known.index === index && known.edit === edit) return known.list;
     var v = new THREE.Vector3(), list = [];
-    for (var start = 0; start < count; start += 384) {
-      var box = new THREE.Box3(), end = Math.min(count, start + 384);
+    for (var start = 0; start < count; start += CHUNK) {
+      var box = new THREE.Box3(), end = Math.min(count, start + CHUNK);
       for (var i = start; i < end; i++) {
         box.expandByPoint(v.fromBufferAttribute(p, index ? index.getX(i) : i));
       }
@@ -1304,31 +1327,74 @@ RC.camera = (function () {
     return list;
   }
 
-  function castNear(o, hits) {
+  /* Ray.intersectsBox tests the infinite ray, but the camera rays are
+     short segments: a chunk box far past raycaster.far would pay for
+     triangles whose hits are discarded anyway. Test the box against
+     the segment [near, far] instead (slab method with a window).
+     Local distances scale by the mesh's world scale, so the window is
+     widened by the extreme column lengths: conservative, never a
+     missed hit. */
+  function segmentHitsBox(ray, box, near, far) {
+    var o = ray.origin, d = ray.direction, lo = box.min, hi = box.max;
+    var tmin = near, tmax = far, t1, t2, swap;
+    if (d.x !== 0) {
+      t1 = (lo.x - o.x) / d.x; t2 = (hi.x - o.x) / d.x;
+      if (t1 > t2) { swap = t1; t1 = t2; t2 = swap; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
+    } else if (o.x < lo.x || o.x > hi.x) return false;
+    if (d.y !== 0) {
+      t1 = (lo.y - o.y) / d.y; t2 = (hi.y - o.y) / d.y;
+      if (t1 > t2) { swap = t1; t1 = t2; t2 = swap; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
+    } else if (o.y < lo.y || o.y > hi.y) return false;
+    if (d.z !== 0) {
+      t1 = (lo.z - o.z) / d.z; t2 = (hi.z - o.z) / d.z;
+      if (t1 > t2) { swap = t1; t1 = t2; t2 = swap; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
+    } else if (o.z < lo.z || o.z > hi.z) return false;
+    return true;
+  }
+
+  function castNear(o, hits, caster) {
+    var by = caster || raycaster;
     if (!o.isMesh) return;
     var g = o.geometry, range = g.drawRange;
     if (g.attributes.position.count < 3000 || range.count !== Infinity ||
-        o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
-      raycaster.intersectObject(o, false, hits);
+        o.isSkinnedMesh || o.isInstancedMesh) {
+      by.intersectObject(o, false, hits);
       return;
     }
     var list = bounds(g);
+    var e = o.matrixWorld.elements;
+    var sx = Math.sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+    var sy = Math.sqrt(e[4] * e[4] + e[5] * e[5] + e[6] * e[6]);
+    var sz = Math.sqrt(e[8] * e[8] + e[9] * e[9] + e[10] * e[10]);
+    var sMin = Math.min(sx, sy, sz), sMax = Math.max(sx, sy, sz);
+    if (!(sMin > 0)) sMin = sMax > 0 ? sMax : 1;
+    if (!(sMax > 0)) sMax = 1;
     inverse.copy(o.matrixWorld).invert();
-    localRay.copy(raycaster.ray).applyMatrix4(inverse);
+    localRay.copy(by.ray).applyMatrix4(inverse);
+    var near = by.near / sMax, far = by.far / sMin;
     // Limit the stock triangle test without changing the rendered mesh.
     try {
       for (var i = 0; i < list.length; i++) {
-        if (!localRay.intersectsBox(list[i].box)) continue;
+        if (!segmentHitsBox(localRay, list[i].box, near, far)) continue;
         g.drawRange = list[i];
-        o.raycast(raycaster, hits);
+        o.raycast(by, hits);
       }
     } finally { g.drawRange = range; }
   }
 
   /* as raycaster.intersectObjects(list, false), nearest first */
-  function meshHits(list) {
+  function meshHits(list, caster) {
     var hits = [];
-    for (var i = 0; i < list.length; i++) castNear(list[i], hits);
+    for (var i = 0; i < list.length; i++) castNear(list[i], hits, caster);
     return hits.sort(function (a, b) { return a.distance - b.distance; });
   }
 
@@ -1862,6 +1928,7 @@ RC.camera = (function () {
   }
 
   var api = {
+    meshHits: meshHits,
     init: init,
     freeShare: freeShare,
     update: update,

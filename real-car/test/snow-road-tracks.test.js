@@ -1,18 +1,19 @@
 /* node --test real-car/test/*.test.js — cars leave tracks in lying snow; new
  * snow fills them, a thaw takes them, and their number has a limit. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('tracks are laid under the rear wheels, filled, melted and bounded', () => {
   const context = { THREE };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'snow-road-tracks.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'snow-road-tracks.js'), 'utf8'), context);
   const RC = context.RC, scene = new THREE.Scene(), car = new THREE.Group();
   RC.weather = { state: { snow: 0, to: 'snow' } };
   RC.core = { scene };

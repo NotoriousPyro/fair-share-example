@@ -2,11 +2,12 @@
  * engine itself, and a turbo sings with its shaft and lets its pressure go
  * once. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
@@ -16,7 +17,7 @@ function load() {
   vm.createContext(game);
   ['tuning-engine', 'sounds/engine-geometry', 'sounds/engine-pipes', 'sounds/engine-resonance',
     'sounds/engine-boost', 'sounds/engine-gears', 'sounds/engine-cycle', 'sounds/engine-families', 'sounds/engine-parts', 'tuning-audio']
-    .forEach(f => vm.runInContext(read('js/' + f + '.js'), game));
+    .forEach(f => loadScript.run(read('js/' + f + '.js'), game));
   return game.RC;
 }
 

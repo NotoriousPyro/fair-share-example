@@ -1,11 +1,16 @@
 /* Real Car — what a LAN game (session.js) shows: the friends walking about.
  *
- * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
+ * RC.lanWorld = { init(), update(dt), roundStarted(),
+ *                avatar(id) -> { root, mode } or null,
  *                friends() -> [{ id, letter, colour, pos }],
  *                colour(id) -> the seat's jacket colour,
  *                figure() -> { root, rig } the figure every player is drawn as }
  *
- * The host resolves on-foot movement. Motion owns the wire format and timing. */
+ * The host resolves on-foot movement. Motion owns the wire format and timing.
+ * A guest arrives on foot where the session placed him; one whose round has
+ * not started yet keeps the spot until it has, and every seat after the
+ * first starts his car in a slot of its own behind the start line, so no
+ * two cars ever start in one another. */
 window.RC = window.RC || {};
 RC.lanWorld = (function () {
   'use strict';
@@ -19,6 +24,7 @@ RC.lanWorld = (function () {
   var avatars = {};            /* id -> what is drawn of a friend */
   var FAR_OFF = 90;            /* m: beyond this a friend is not animated */
   var localJacket = null;
+  var pending = null;          /* an arrival heard before the round started */
 
   /* All seats use the same driver model. Recolour only the red
      fabric, never the shared driver material used outside this session. */
@@ -287,6 +293,7 @@ RC.lanWorld = (function () {
     if (!RC.lan.id) return;
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
+    if (pending && state === 'play') { var d = pending; pending = null; arriveNow(d); }
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
     if (state === 'play') { if (RC.lanTrafficEntry) RC.lanTrafficEntry.update(); if (RC.lanVehicleCondition) RC.lanVehicleCondition.update(dt); RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
@@ -327,15 +334,37 @@ RC.lanWorld = (function () {
     }).filter(function (f) { return f.pos; });
   }
 
-  /* A guest arrives on foot beside the host. */
+  /* A guest arrives on foot beside the host. One whose round has not started
+   * yet keeps the spot: applied over the menu it would be overwritten by the
+   * round start, which puts his car on the same fixed pose as everybody
+   * else's. */
   function arrive(d) {
+    var state = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : 'play';
+    if (state === 'menu' || state === 'intro') { pending = d; return; }
+    arriveNow(d);
+  }
+
+  function arriveNow(d) {
     var ps = RC.player.state;
     if (ps.mode === 'driving') {
       RC.car.state.speed = 0;
-      RC.lanVehicles.park();
+      if (!slotTaken) RC.lanVehicles.park();
+      slotTaken = false;
       RC.player.exit();
     }
     RC.player.place(d, d.h);
+  }
+
+  /* In a city every round would start every car on the same fixed pose, and
+   * two cars in one another are pinned or flung apart. So a round that
+   * starts in a session puts a seat after the first in the slot park() keeps
+   * for him, behind the start line; an arrival on the way parks the car
+   * itself, and then the round start leaves it alone. */
+  var slotTaken = false;       /* the round start already parked the car */
+  function roundStarted() {
+    var lan = RC.lan;
+    slotTaken = !pending && !!lan && lan.id >= 2 && RC.player.state.mode === 'driving';
+    if (slotTaken) RC.lanVehicles.park();
   }
 
   function init() {
@@ -381,6 +410,8 @@ RC.lanWorld = (function () {
     if (RC.hostSpawnVehicles) RC.hostSpawnVehicles.init();
     lan.on('leave', remove);
     lan.on('end', function () {
+      pending = null;
+      slotTaken = false;
       Object.keys(avatars).forEach(remove);
       if (me) dispose(me);
       me = null;
@@ -394,6 +425,7 @@ RC.lanWorld = (function () {
     } });
   }
 
-return { init: init, update: update, friends: friends, colour: colourOf, figure: figure,
+return { init: init, update: update, roundStarted: roundStarted, friends: friends,
+    colour: colourOf, figure: figure,
     avatar: function (id) { return avatars[id] || null; } };
 })();

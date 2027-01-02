@@ -1,16 +1,17 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 test('a fire engine\'s roof repeaters stay seated as its body pitches and rolls', () => {
   const game = vm.createContext({ console });
   game.window = game;
-  vm.runInContext(read('js/vendor/three.min.js'), game);
+  loadScript.run(read('js/vendor/three.min.js'), game);
   const THREE = game.THREE;
   game.document = { createElement: () => ({ getContext: () => ({ fillRect() {},
     createRadialGradient: () => ({ addColorStop() {} }) }) }) };
@@ -32,7 +33,7 @@ test('a fire engine\'s roof repeaters stay seated as its body pitches and rolls'
     aiVehicleDamage: { mobile: () => true },
     traffic: { vehicles: [{ type: 'ambulance', x: 0, z: 0, dir: 1, edge: { a: 'a', b: 'a' }, mesh: group }] }
   };
-  vm.runInContext(read('js/emergency.js'), game);
+  loadScript.run(read('js/emergency.js'), game);
   game.RC.emergency.update(0.1);
   game.RC.police.report('personHarm', { victim: 'pedestrian', x: 0, z: 0 });
   game.RC.emergency.update(0.1);
@@ -54,7 +55,7 @@ test('brakes light and dim the lamps of the car asked for', () => {
   const game = vm.createContext({ console });
   game.window = game;
   game.RC = {};
-  vm.runInContext(read('js/traffic.js'), game);
+  loadScript.run(read('js/traffic.js'), game);
   const lamp = { name: 'taillight', isMesh: true,
     material: { emissive: {}, emissiveIntensity: 0.5, userData: {} } };
   const car = { mesh: { traverse: visit => visit(lamp) } };

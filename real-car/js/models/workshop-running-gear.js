@@ -46,7 +46,17 @@ RC.models.workshopRunningGear = (function () {
     race: { tip: 1.5, tipLen: 0.15, pipe: 0.046, can: 0, canLen: 0 }
   };
   /* what turns to glass for each slot, to show what is behind it */
-  var CUTAWAY = { suspension: 'body+wheel', transmission: 'body+wheel', exhaust: 'body' };
+  var CUTAWAY = { suspension: 'body+wheel', transmission: 'body+wheel', exhaust: 'body',
+    flywheel: 'body+wheel', clutch: 'body+wheel', differential: 'body+wheel', pads: 'body+wheel', brakes: 'body+wheel' };
+
+  /* the disc and caliper a brake level hangs on one wheel: the disc as a
+     share of the tyre radius and its width, the caliper's material, and
+     the venting and drilling that read at part-view distance */
+  var BRAKE = {
+    stock: { disc: 0.52, wide: 0.020, caliper: 'cast', vents: false, drilled: false },
+    sports: { disc: 0.60, wide: 0.026, caliper: 'red', vents: true, drilled: false },
+    race: { disc: 0.66, wide: 0.032, caliper: 'brass', vents: true, drilled: true }
+  };
 
   /* how much of that glass is left to see: what stands in front of the
      hardware is several panels deep */
@@ -185,6 +195,50 @@ RC.models.workshopRunningGear = (function () {
 
   function tyreLevel(partId) {
     return { 'tyres-road': 'road', 'tyres-sports': 'sports', 'tyres-race': 'race' }[partId] || 'stock';
+  }
+
+  function brakeLevel(partId) {
+    return { 'brakes-sports': 'sports', 'brakes-race': 'race' }[partId] || 'stock';
+  }
+
+  function padLevel(partId) {
+    return { 'pads-sports': 'sports', 'pads-race': 'race' }[partId] || 'stock';
+  }
+
+  /* the disc on the wheel's spinning part and the caliper on its pivot, so
+     the disc turns and the caliper stays; the pads' compound colours the
+     caliper, the kit sizes the disc */
+  function brakeHardware(w, discLevel, pads) {
+    var B = BRAKE[discLevel] || BRAKE.stock, P = BRAKE[pads] || BRAKE.stock;
+    var R = w.radius, Rd = R * B.disc, wide = B.wide;
+    var b = builder(material);
+    /* two faces with the dark of the vents between them */
+    [-1, 1].forEach(function (s) {
+      b.can('steel', Rd, wide * 0.34, s * wide * 0.33, 0, 0, 0, Math.PI / 2, 24);
+    });
+    b.can(B.vents ? 'black' : 'cast', Rd * 0.86, wide * 0.4, 0, 0, 0, 0, Math.PI / 2, 20);
+    b.can('cast', Rd * 0.2, wide * 1.3, 0, 0, 0, 0, Math.PI / 2, 12);
+    if (B.drilled) {
+      for (var i = 0; i < 10; i++) {
+        var a = i / 10 * Math.PI * 2;
+        b.can('black', 0.006, wide * 1.1, 0, Math.cos(a) * Rd * 0.78, Math.sin(a) * Rd * 0.78,
+          0, Math.PI / 2, 6);
+      }
+    }
+    var disc = b.group('workshop-brake-disc');
+    w.spin.add(disc);
+    /* the caliper straddles the disc's edge at the top rear; like the
+       springs it stands in the car's own metres, so any wheel model takes
+       it, and it does not spin with the disc */
+    var c = builder(material);
+    var reach = Rd * 0.97, cw = Math.max(wide * 2.4, 0.05);
+    c.box(P.caliper, cw, Rd * 0.30, Rd * 0.20, 0, reach * 0.80, reach * 0.52, 0.55, 0, 0);
+    c.box('black', cw * 0.7, Rd * 0.16, Rd * 0.10, 0, reach * 0.86, reach * 0.40, 0.55, 0, 0);
+    c.can('steel', 0.008, cw * 1.1, 0, reach * 0.72, reach * 0.60, 0, Math.PI / 2, 6);
+    var caliper = c.group('workshop-brake-caliper');
+    caliper.position.set(w.x, w.y, w.z);
+    now.mesh.add(caliper);
+    return [disc, caliper];
   }
 
   /* tread band, blocks and a bigger rim on one wheel's spinning part */
@@ -367,6 +421,8 @@ RC.models.workshopRunningGear = (function () {
     now.groups.forEach(remove);
     now.groups = [];
     now.springs = [];
+    now.stood.forEach(function (s) { s.node.rotation.copy(s.was); });
+    now.stood = [];
     now.hidden.forEach(function (o) { o.visible = true; });
     now.hidden = [];
     clearFade();
@@ -407,8 +463,45 @@ RC.models.workshopRunningGear = (function () {
       });
       var exLevel = { 'exhaust-sports': 'sports', 'exhaust-race': 'race' }[parts.exhaust] || 'stock';
       now.groups.push(exhaust(exLevel));
+    } else if (slot === 'pads' || slot === 'brakes') {
+      var discLevel = brakeLevel(parts.brakes);
+      var pads = padLevel(parts.pads) === 'stock' ? discLevel : padLevel(parts.pads);
+      now.wheels.forEach(function (w) {
+        /* the model's own disc and caliper make way for the visit's */
+        var own = [];
+        w.node.traverse(function (o) {
+          if (o.name === 'wheel-disc' || o.name === 'wheel-caliper') own.push(o);
+        });
+        own.forEach(function (o) { if (o.visible) { o.visible = false; now.hidden.push(o); } });
+        brakeHardware(w, discLevel, pads).forEach(function (g) { now.groups.push(g); });
+      });
     }
-    cutaway(CUTAWAY[slot] || null);
+    var family = RC.tuningParts && RC.tuningParts.family(slot);
+    if (family && family.hardware && parts[slot]) {
+      /* parts: the candidate map, so a family with levels knows which
+       * one to draw (js/parts/cage.js); older families ignore it */
+      var fitted = family.hardware(state.settings || {}, builder(material), now, parts);
+      now.mesh.add(fitted);
+      now.groups.push(fitted);
+    }
+    if (family && family.stance && parts[slot]) {
+      var setup = RC.tuningChassis.of(parts, state.settings || {}).setup;
+      now.wheels.forEach(function (w) { stand(w.node, family.stance(setup, w)); });
+    }
+    cutaway(cutawayOf(slot));
+  }
+
+  /* lean and turn a wheel, whatever angle it stopped spinning at */
+  function stand(node, stance) {
+    now.stood.push({ node: node, was: node.rotation.clone() });
+    node.rotation.reorder('ZYX');
+    node.rotation.z = stance.lean;
+    node.rotation.y += stance.turn;
+  }
+
+  function cutawayOf(slot) {
+    var family = RC.tuningParts && RC.tuningParts.family(slot);
+    return CUTAWAY[slot] || family && family.cutaway || null;
   }
 
   /* per frame: the candidate's ride height on top of the fitted one, the
@@ -431,7 +524,7 @@ RC.models.workshopRunningGear = (function () {
         g.scale.y = len / L0;
       });
     }
-    cutaway(CUTAWAY[state.slot] || null);
+    cutaway(cutawayOf(state.slot));
   }
 
   function update(dt, mesh, state) {
@@ -443,11 +536,13 @@ RC.models.workshopRunningGear = (function () {
     if (now && now.mesh !== car) close();
     if (!now) {
       now = { mesh: car, wheels: wheels(car), shell: shell(car), groups: [], springs: [],
-        hidden: [], faded: [], fadedWheel: null, fadeMode: null, key: null };
+        stood: [], hidden: [], faded: [], fadedWheel: null, fadeMode: null, key: null };
     }
     var parts = shown(state);
     var key = state.slot + '|' + (parts.tyres || '') + '|' + springKey(state, parts) + '|' +
-      (parts.exhaust || '');
+      (parts.exhaust || '') + '|' + (parts.pads || '') + '|' + (parts.brakes || '');
+    var family = RC.tuningParts && RC.tuningParts.family(state.slot);
+    if (family) key += '|' + (parts[state.slot] || '') + '|' + JSON.stringify(state.settings);
     if (key !== now.key) rebuild(state, parts, key);
     pose(state);
   }

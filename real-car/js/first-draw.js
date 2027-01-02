@@ -7,13 +7,43 @@
  * a time for as long as a call stays short.
  *
  * RC.firstDraw.create() -> step(renderer, scene, sun, cam), true once all
- * that the scene showed, and what joined it meanwhile, has been drawn; step.drawn() and step.left() count. Things shown later are drawn by later
- * calls; none is drawn twice. */
+ * that the scene showed, and what joined it meanwhile, has been drawn;
+ * step.drawn() and step.left() count. Things shown later are drawn by later
+ * calls; none is drawn twice.
+ *
+ * RC.firstDraw.standIns(samples, lamps) -> the same kind of step for stand-ins
+ * that are not in the scene, drawn once as lit by each number of emergency
+ * lamps (lamps: js/emergency-lighting.js), a few a call. */
 window.RC = window.RC || {};
 RC.firstDraw = (function () {
   'use strict';
 
   var LAYER = 5, SHORT_MS = 20, MOST = 32, LOOKS = 2;
+
+  /* Draws these alone, lit by what has the layer; how long it took. */
+  function alone(renderer, scene, sun, cam, part) {
+    var culled = part.map(function (o) {
+      var was = o.frustumCulled;
+      o.frustumCulled = false;
+      o.layers.enable(LAYER);
+      return was;
+    });
+    var mask = cam.layers.mask, began = performance.now();
+    cam.layers.set(LAYER);
+    sun.shadow.needsUpdate = true;
+    renderer.render(scene, cam);
+    cam.layers.mask = mask;
+    part.forEach(function (o, i) {
+      o.frustumCulled = culled[i];
+      o.layers.disable(LAYER);
+    });
+    return performance.now() - began;
+  }
+
+  /* how many to draw next: more for as long as a call stays short */
+  function next(size, took) {
+    return took < SHORT_MS ? Math.min(MOST, size * 2) : Math.max(1, size >> 1);
+  }
 
   function create() {
     var waiting = [], drawn = new WeakSet(), size = 1, count = 0, looks = 0;
@@ -31,23 +61,8 @@ RC.firstDraw = (function () {
       }
       var part = waiting.splice(0, size);
       count += part.length;
-      var culled = part.map(function (o) {
-        var was = o.frustumCulled;
-        drawn.add(o);
-        o.frustumCulled = false;
-        o.layers.enable(LAYER);
-        return was;
-      });
-      var mask = cam.layers.mask, began = performance.now();
-      cam.layers.set(LAYER);
-      sun.shadow.needsUpdate = true;
-      renderer.render(scene, cam);
-      cam.layers.mask = mask;
-      part.forEach(function (o, i) {
-        o.frustumCulled = culled[i];
-        o.layers.disable(LAYER);
-      });
-      size = performance.now() - began < SHORT_MS ? Math.min(MOST, size * 2) : Math.max(1, size >> 1);
+      part.forEach(function (o) { drawn.add(o); });
+      size = next(size, alone(renderer, scene, sun, cam, part));
       return false;
     }
     step.drawn = function () { return count; };
@@ -55,5 +70,30 @@ RC.firstDraw = (function () {
     return step;
   }
 
-  return { create: create };
+  function standIns(samples, lamps) {
+    var lit = 0, at = 0, size = 1;
+
+    function step(renderer, scene, sun, cam) {
+      if (step.drawn() === step.total()) return true;
+      if (!lit && !at) {
+        scene.traverse(function (o) { if (o.isLight) o.layers.enable(LAYER); });
+      }
+      var part = samples.slice(at, at + size);
+      lamps.withCount(lit, function () {
+        part.forEach(function (o) { scene.add(o); });
+        size = next(size, alone(renderer, scene, sun, cam, part));
+        part.forEach(function (o) { scene.remove(o); });
+      });
+      /* the map now holds the stand-ins alone */
+      sun.shadow.needsUpdate = true;
+      at += part.length;
+      if (at === samples.length) { lit++; at = 0; size = 1; }
+      return step.drawn() === step.total();
+    }
+    step.drawn = function () { return lit * samples.length + at; };
+    step.total = function () { return samples.length * (lamps.count + 1); };
+    return step;
+  }
+
+  return { create: create, standIns: standIns };
 })();

@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function game(kind) {
   const listeners = {}, deaths = { count: 0 };
@@ -33,7 +34,7 @@ function game(kind) {
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } } };
   vm.createContext(context);
   ['flight-approach', 'flight-dynamics', 'helicopter-controls', 'flight'].forEach(name =>
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
   const mesh = new THREE.Group();
   mesh.userData.mount = kind === 'plane' ? new THREE.Vector3() : { door: new THREE.Vector3() };
   mesh.userData.update = (dt, state) => {

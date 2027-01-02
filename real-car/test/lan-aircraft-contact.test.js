@@ -1,6 +1,7 @@
 /* A friend's helicopter on a car in a LAN game: its pilot's machine decides
    each contact, the driver's machine takes it once. */
 'use strict';
+require('./helpers/script-limit.js');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');

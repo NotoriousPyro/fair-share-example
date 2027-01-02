@@ -5,7 +5,7 @@
  * inner group turned -PI/2), so its frame and drawn pieces are both read in
  * that turned frame, as the game has them; the hospital is not turned. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const path = require('path');
 const vm = require('vm');
@@ -18,7 +18,7 @@ function town() {
   context.window = context.self = context;
   vm.createContext(context);
   const load = file => loadScript(context, path.join(__dirname, '..', file));
-  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
+  ['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
     'js/models/nature.js', 'js/models/civic-detail.js', 'js/models/civic-structure.js',
     'js/models/building-parts.js', 'js/models/landmark-damage.js', 'js/models/canopy-parts.js',
     'js/models/clinic-rooms.js', 'js/models/station-rooms.js',
@@ -28,7 +28,7 @@ function town() {
   const scene = new THREE.Scene();
   RC.core = { scene };
   RC.car = { groundHeight: () => 0 };
-  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, shatter() {}, clear() {}, update() {},
+  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, cut: () => () => 0, clear() {}, update() {},
     register() {} };
   RC.models.brokenPane = { create(pane) {
     const mesh = new THREE.Group();

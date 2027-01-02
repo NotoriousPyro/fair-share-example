@@ -8,6 +8,12 @@ const vm = require('node:vm');
 const GLOBALS = 'Math,Number,Array,Object,Map,Set,Float32Array,Uint16Array,Uint32Array,Infinity';
 
 /* `source` for a test that has to change what the file says */
-module.exports = (context, file, source = fs.readFileSync(file, 'utf8')) => vm.runInContext(
+const load = (context, file, source = fs.readFileSync(file, 'utf8')) => vm.runInContext(
   `(function (${GLOBALS}) {${source}\n}).call(this, ${GLOBALS})`,
   context, { filename: file });
+
+/* for a test that has the source in hand: as vm.runInContext is called */
+load.run = (source, context, { filename = 'game-script.js' } = {}) => {
+  load(context, filename, String(source));
+};
+module.exports = load;

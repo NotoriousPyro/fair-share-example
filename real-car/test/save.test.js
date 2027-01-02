@@ -1,9 +1,10 @@
 /* node --test real-car/test/*.test.js — progress kept in the browser. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the game's save as a freshly loaded page has it */
 function page(store) {
@@ -14,7 +15,7 @@ function page(store) {
   };
   const window = vm.createContext({ localStorage });
   window.window = window;
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/save.js', 'utf8'), window);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/save.js', 'utf8'), window);
   return window.RC.save;
 }
 

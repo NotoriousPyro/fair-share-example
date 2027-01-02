@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — windows that are only painted on a
  * facade break too: every side and storey a blast reaches. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   /* a canvas that takes any drawing, so that the facades get their pictures */
@@ -14,8 +15,8 @@ function town() {
   const context = { console, document: { createElement: () => ({ getContext: () => ink }) } };
   context.window = context.self = context;
   vm.createContext(context);
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
-  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/blue-house-exterior.js', 'js/models/blue-house-interior.js',
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  ['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/blue-house-exterior.js', 'js/models/blue-house-interior.js',
     'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(load);
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
@@ -61,4 +62,20 @@ test('a pane is drawn once, not its back and then its front', () => {
     assert.ok(panes.length, body.name + ' has glass seen from both sides');
     assert.ok(panes.every(m => m.forceSinglePass), body.name);
   }
+});
+
+test('windows of a repaired building break again, with glass that is drawn', () => {
+  const { RC, scene, broken } = town();
+  RC.buildingRestoration = { touch() {}, clear() {} };   /* repairs are on */
+  RC.models.interiorDamage = { struck() {}, clear() {}, gap() {} };
+  RC.models.fracturedWall.restore = () => {};
+  const body = RC.models.buildings.house(0, 6);
+  scene.add(body);
+  const at = { x: body.userData.size.x / 2 + 3, y: 1, z: 0 };
+  RC.buildingDamage.blast(at, 10, 1000);
+  const first = broken().length;
+  assert.ok(first > 0 && RC.buildingDamage.restore(body), 'broken, then repaired');
+  assert.strictEqual(broken().length, 0, 'the broken panes are gone');
+  RC.buildingDamage.blast(at, 10, 1000);
+  assert.strictEqual(broken().length, first);
 });

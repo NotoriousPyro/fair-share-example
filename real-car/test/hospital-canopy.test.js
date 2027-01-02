@@ -1,7 +1,7 @@
 /* node --test real-car/test/hospital-canopy.test.js — the emergency canopy is
  * a structure of its own. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,7 +15,7 @@ function town() {
   context.window = context.self = context;
   vm.createContext(context);
   const load = file => loadScript(context, path.join(__dirname, '..', file));
-  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
+  ['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
     'js/models/nature.js', 'js/models/civic-detail.js', 'js/models/civic-structure.js',
     'js/models/building-parts.js', 'js/models/landmark-damage.js', 'js/models/canopy-parts.js',
     'js/models/exposed-room.js', 'js/models/roof-debris.js',
@@ -24,7 +24,7 @@ function town() {
   const scene = new THREE.Scene();
   RC.core = { scene };
   RC.car = { groundHeight: () => 0 };
-  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, shatter() {}, clear() {}, update() {},
+  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, cut: () => () => 0, clear() {}, update() {},
     register() {} };
   RC.models.brokenPane = { create(pane) {
     const mesh = new THREE.Group();

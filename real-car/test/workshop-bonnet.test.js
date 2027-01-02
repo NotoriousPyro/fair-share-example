@@ -1,15 +1,18 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const window = { RC: {} };
   const context = vm.createContext(Object.assign(window, { window, console }));
-  for (const file of ['js/vendor/three.min', 'js/models/workshop-engine', 'js/models/workshop-upgrades', 'js/models/workshop-hood']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file + '.js'), 'utf8')
+  for (const file of ['js/vendor/three.min', 'js/models/workshop-engine-detail', 'js/models/workshop-engine',
+    'js/models/workshop-cooling', 'js/models/workshop-oil-cooler',
+    'js/models/workshop-upgrades', 'js/models/workshop-hood']) {
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file + '.js'), 'utf8')
       .replace(/^/, file.includes('vendor') ? 'var module, exports, define;\n' : ''), context);
   }
   return context;
@@ -35,7 +38,7 @@ test('the bonnet lifts over its engine and shuts again, leaving the car as it wa
   assert.ok(pivot.rotation.x > 0.8, 'open');
   const bay = model.getObjectByName('engine-bay');
   assert.ok(RC.workshopHood.anchor('turbo') && RC.workshopHood.anchor('cooling'));
-  assert.ok(!RC.workshopHood.anchor('intercooler'), 'only what is fitted');
+  assert.ok(RC.workshopHood.anchor('intercooler'), 'the empty mounts have a place to look at');
   const box = new THREE.Box3().setFromObject(bay);
   assert.ok(box.max.y < 0.21 && box.min.z > -2.02 && box.max.x < 0.66, 'it fits under the shut bonnet');
   RC.workshopHood.update(2, model, false, {});
@@ -60,7 +63,7 @@ test('no crash dent goes on the cabin or engine seen through a hole', () => {
   const context = game(), { RC, THREE } = context;
   /* only its fittings are wanted, not the sedan's painted skins */
   RC.models.sedan = () => new THREE.Group();
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/sedan-parts.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models/sedan-parts.js'), 'utf8'), context);
   const cabin = RC.models.sedanParts.cabin({ name: 'van', userData: { size: new THREE.Vector3(2, 2, 4.5) } });
   for (const name of ['sedan-interior', 'engine-block']) {
     assert.ok(cabin.getObjectByName(name).userData.noDent, name);

@@ -1,18 +1,19 @@
 /* node --test real-car/test/*.test.js — leaving a moving car: he keeps the
  * car's speed, rolls further the faster it went, stops at walls, gets up. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function bail(speed, solids, traffic) {
   const context = { console };
   context.window = context.self = context;
   vm.createContext(context);
   ['js/vendor/three.min.js'].forEach(load);
-  function load(file) { vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context); }
+  function load(file) { loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context); }
   const { THREE } = context;
   context.RC = { car: { groundHeight: () => 0, solidsNear: () => solids || [] } };
   context.RC.traffic = traffic && { vehicles: traffic(context.THREE) };

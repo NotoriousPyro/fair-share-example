@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — the walk-in bank. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

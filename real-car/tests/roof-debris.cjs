@@ -1,5 +1,6 @@
 /* A real house loses a corner: the roof comes down as many pieces, one after
    another, onto the ground, and what lies is batched again. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const loadScript = require('../test/helpers/load-script.js');
@@ -10,7 +11,7 @@ const game = { console: { log: console.log, warn() {}, error() {} }, performance
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-  'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
+  'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
   'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']
   .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
 const { THREE, RC } = game;

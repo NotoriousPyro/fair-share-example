@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — a building comes back after five quiet minutes. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

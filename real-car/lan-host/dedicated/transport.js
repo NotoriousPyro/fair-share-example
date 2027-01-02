@@ -75,7 +75,7 @@ function upgrade(request, socket) {
         length = buffer.readUInt16BE(2);
         at = 4;
       }
-      if (!fin || buffer[0] & 0x70 || !masked || length === 127 || length > MOST) return close();
+      if (!fin || buffer[0] & 0x70 || !masked || (buffer[1] & 127) === 127 || length > MOST) return close();
       if (buffer.length < at + 4 + length) return;
       const mask = buffer.subarray(at, at + 4);
       const body = Buffer.from(buffer.subarray(at + 4, at + 4 + length));

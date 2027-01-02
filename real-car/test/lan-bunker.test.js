@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(path.join(__dirname, '../js', file), 'utf8');
 
@@ -40,8 +41,8 @@ function game() {
       armyBunker: { raiseAlarm() {}, vault, setDoor: (n, open) => open ? doors.add(n) : doors.delete(n),
         openDoors: () => [...doors] }
     };
-    vm.runInContext(read('warhead.js'), context);
-    vm.runInContext(read('lan/bunker.js'), context);
+    loadScript.run(read('warhead.js'), context);
+    loadScript.run(read('lan/bunker.js'), context);
     window.RC.lanBunker.init();
     const s = seats[id] = {
       doors, prop, store, warhead: window.RC.warhead,

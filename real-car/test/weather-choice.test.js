@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — a weather picked in the cheats comes on,
  * stays, reaches friends alike, and Auto goes back without a jump. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load(role) {
   const heard = {}, sent = [];
@@ -14,7 +15,7 @@ function load(role) {
   context.window = context;
   context.RC = { lan, cheats: { editable: () => lan.role !== 'guest' } };
   for (const f of ['data/atmosphere', 'weather', 'lan/weather-choice']) {
-    vm.runInContext(fs.readFileSync(`${__dirname}/../js/${f}.js`, 'utf8'), context);
+    loadScript.run(fs.readFileSync(`${__dirname}/../js/${f}.js`, 'utf8'), context);
   }
   return { RC: context.RC, heard, sent, lan };
 }

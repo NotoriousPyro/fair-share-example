@@ -3,11 +3,12 @@
  * the top down, no geometry moves, and a cracked pane stays shut
  * (js/models/vehicle-glass.js). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const ROAD = { x: 0.5, front: -0.82, frontAt: 0.95, rake: 1.4, back: 0.24, belt: 0.9, top: 1.34 };
 
@@ -15,7 +16,7 @@ function rig() {
   const context = { console, THREE, window: null, RC: { models: {} } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/models/vehicle-glass.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/models/vehicle-glass.js', 'utf8'), context);
   context.RC.models.sedan = { glassLine: { belt: 0.237, pillar: 0.13, screen: -0.9, rake: 1.7 } };
   context.RC.models.sedanParts = { window: () => ROAD };
   return context.RC.models.vehicleGlass;

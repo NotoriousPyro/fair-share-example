@@ -2,11 +2,12 @@
  * out with, and the controls guide explains aiming from the car on both
  * the computer and the phone. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* a callable any-object: unknown RC modules answer every call and read */
 function deepStub() {
@@ -35,7 +36,8 @@ function node(tag) {
       contains(n) { return classes.has(n); },
       toggle(n, f) { const on = f === undefined ? !classes.has(n) : !!f; if (on) classes.add(n); else classes.delete(n); return on; }
     },
-    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {},
+    setAttribute(k, v) { if (k === 'class') String(v).split(/\s+/).filter(Boolean).forEach(n => classes.add(n)); },
+    getAttribute() { return null; }, removeAttribute() {},
     appendChild(c) { c.parentNode = e; e.children.push(c); return c; },
     get firstChild() { return e.children[0] || null; },
     insertBefore(c, ref) { c.parentNode = e; const i = ref ? e.children.indexOf(ref) : 0; e.children.splice(i < 0 ? 0 : i, 0, c); return c; },
@@ -76,7 +78,7 @@ function game(options) {
     app: { getState: () => 'play' },
     player: { state: { mode: 'driving', pos: { x: 0, z: 0 } } },
     car: { state: { pos: { x: 0, z: 0 }, speed: 0, rpm: 800, gear: 1 } },
-    camera: { getMode: () => 'chase', cancelDrag() {}, setMode() {} },
+    camera: { getMode: () => options.mode ? options.mode() : 'chase', cancelDrag() {}, setMode() {} },
     combatInput: { unarmed: false },
     cheats: { infiniteAmmo: false },
     driveBy: options.driveBy === undefined ? null : options.driveBy,
@@ -85,7 +87,7 @@ function game(options) {
   };
   const RC = new Proxy(base, { get(t, k) { return k in t ? t[k] : deepStub(); } });
   const context = {
-    document, console, innerWidth: 1280, innerHeight: 720,
+    document, console, innerWidth: options.phone ? 400 : 1280, innerHeight: 720,
     navigator: { maxTouchPoints: 0 },
     performance: { now: () => 0 },
     requestAnimationFrame() {}, cancelAnimationFrame() {},
@@ -96,7 +98,7 @@ function game(options) {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'hud.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'hud.js'), 'utf8'), context);
   context.RC.hud.init();
   return { RC: context.RC, body };
 }
@@ -185,4 +187,59 @@ test('the guide explains aiming from the car on the computer and the phone', () 
     'the phone look row names drag and pinch');
   assert.ok(/Fire: Fire button: on foot, and from the car while aiming/.test(phone),
     'the phone Fire row names shooting from the car');
+});
+
+function findByClass(root, name) {
+  if ((root.className || '').split(/\s+/).indexOf(name) >= 0) return root;
+  for (const c of root.children || []) {
+    const f = findByClass(c, name);
+    if (f) return f;
+  }
+  return null;
+}
+
+test('the speedometer is off for the whole cockpit view and back in chase', () => {
+  let mode = 'chase';
+  const g = game({ mode: () => mode });
+  const speedo = findByClass(g.body, 'speedo');
+  const off = () => speedo.classList.contains('in-cockpit');
+  for (const [view, hidden] of [['chase', false], ['cockpit', true], ['cockpit', true], ['chase', false]]) {
+    mode = view;
+    g.RC.hud.update(g.RC.car.state);
+    assert.strictEqual(off(), hidden, view);
+  }
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'style.css'), 'utf8');
+  assert.ok(/\.speedo\.in-cockpit\s*\{[^}]*display:\s*none/.test(css), 'style.css hides it');
+});
+
+/* the action button by id, walking the built DOM */
+function findById(root, id) {
+  if (root.id === id) return root;
+  for (const c of root.children || []) {
+    const found = findById(c, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+test('a waiting giver offer shows on the phone action button', () => {
+  const g = game({ phone: true });
+  const RC = g.RC;
+  /* no other control owns the interact key here */
+  RC.jobs = null; RC.legacyShopRooms = null; RC.dealership = null;
+  RC.fenceShop = null; RC.burglary = null; RC.bankRobbery = null; RC.gardenBoundaries = null;
+  let offer = { text: 'hear the job offer', button: 'Offer' };
+  RC.missions = { prompt: () => offer };
+  RC.hud.update(RC.car.state);
+  const btn = findById(g.body, 'btn-buy');
+  assert.ok(btn, 'the action button is built');
+  assert.notStrictEqual(btn.style.display, 'none', 'the button shows for the offer');
+  /* the harness querySelector answers a cached node per selector: that is
+     where hud.js writes the label */
+  assert.strictEqual(btn._qs['.pedal-label'].textContent, 'Offer', 'the button names the offer');
+  assert.strictEqual(RC.hud.ownsInteract(), 'giver', 'the giver owns the interact key');
+  offer = null;
+  RC.hud.update(RC.car.state);
+  assert.strictEqual(btn.style.display, 'none', 'no offer, no button');
+  assert.strictEqual(RC.hud.ownsInteract(), null, 'nothing owns the key');
 });

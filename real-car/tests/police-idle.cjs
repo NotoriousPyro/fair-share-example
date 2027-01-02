@@ -1,6 +1,7 @@
 /* A cruiser that pulls up and sees nothing must not just sit there.
    Run: node tests/police-idle.cjs */
 'use strict';
+require('../test/helpers/script-limit.js');
 const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');

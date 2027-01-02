@@ -1,16 +1,17 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; } });
 for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'blue-house-exterior.js',
   'blue-house-interior.js', 'nature.js', 'residential-parts.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, nature } = window.RC.models;
 
@@ -91,7 +92,7 @@ test('the inside of the barn is drawn before the town behind its walls', () => {
   const drawn = vm.createContext({ window, THREE, get RC() { return window.RC; },
     document: { createElement: () => ({ getContext: () => pen }) } });
   for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'nature.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), drawn);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), drawn);
   }
   const full = window.RC.models.nature.barn().levels[0].object;
   const walls = full.children.filter(o => o.isMesh && o.renderOrder < 0);

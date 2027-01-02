@@ -2,22 +2,25 @@
  * visit's fitted/proposed hand-off. Geometry is checked by its actual vertices;
  * the look tool is used separately for composition and feel. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const ROOT = path.join(__dirname, '..');
 function load(context, files) {
-  files.forEach(file => vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8'), context));
+  files.forEach(file => loadScript.run(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8'), context));
 }
 function modelGame() {
   const context = { THREE, console };
   context.window = context;
   vm.createContext(context);
-  load(context, ['models/workshop-engine.js', 'models/workshop-upgrades.js', 'models/workshop-hood.js']);
+  load(context, ['models/workshop-engine-detail.js', 'models/workshop-engine.js', 'models/workshop-cooling.js',
+    'models/workshop-oil-cooler.js', 'models/workshop-upgrades.js',
+    'models/workshop-hood.js']);
   return context;
 }
 function bay() {
@@ -70,12 +73,43 @@ test('turbo stages and intercoolers change the connected hardware', () => {
     turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-race', pistons: 'pistons-sports'
   }, 'stage');
   assert.ok(conversion.userData.anchors.turbo);
-  assert.ok(!conversion.userData.anchors.intercooler);
   assert.ok(stage.userData.anchors.turbo && stage.userData.anchors.stage && stage.userData.anchors.intercooler);
   assert.notStrictEqual(signature(conversion), signature(stage));
   assert.strictEqual(stage.userData.outline.name, 'target-stage');
   const stock = RC.models.workshopEngine.build(bay(), {}, 'turbo');
-  assert.ok(!stock.userData.anchors.turbo && !stock.userData.anchors.intercooler);
+  assert.ok(!stock.userData.anchors.turbo);
+});
+
+test('the charge cooler keeps its place from empty mounts to race core, ahead of the radiator', () => {
+  const { RC } = modelGame();
+  const built = [undefined, 'intercooler-sports', 'intercooler-race'].map(id =>
+    RC.models.workshopEngine.build(bay(), id ? { intercooler: id } : {}, 'intercooler'));
+  const boxes = built.map(g => g.userData.selection.intercooler.box);
+  built.forEach((g, i) => {
+    assert.ok(g.userData.anchors.intercooler.distanceTo(built[0].userData.anchors.intercooler) < 1e-6);
+    assert.ok(boxes[i].containsPoint(g.userData.anchors.intercooler) || i === 0);
+    assert.strictEqual(g.userData.selection.intercooler.face.z, -1, 'seen from the nose');
+    assert.ok(boxes[i].max.z < g.userData.anchors.cooling.z, 'clear of the radiator');
+    /* the outline lies on the part, not on a box round its pipes */
+    const line = g.userData.outline;
+    assert.strictEqual(line.name, 'target-intercooler');
+    line.geometry.computeBoundingBox();
+    assert.ok(boxes[i].clone().expandByScalar(1e-6).containsBox(line.geometry.boundingBox));
+  });
+  const size = i => boxes[i].getSize(new THREE.Vector3());
+  assert.ok(size(1).y > size(0).y && size(2).y > size(1).y && size(2).x > size(1).x);
+});
+
+test('each part is outlined and measured where it was built', () => {
+  const { RC } = modelGame();
+  const parts = { turbo: 'turbo-conversion', stage: 'turbo-stage-2' };
+  for (const slot of ['filter', 'intake', 'manifold', 'ecu', 'turbo', 'stage', 'cams', 'pistons', 'balancing']) {
+    const g = RC.models.workshopEngine.build(bay(), parts, slot);
+    const { box } = g.userData.selection[slot];
+    assert.ok(box.clone().expandByScalar(0.03).containsPoint(g.userData.anchors[slot]), slot + ' anchor');
+    assert.ok(g.userData.outline.geometry.attributes.position.count > 0, slot + ' outline');
+    assert.ok(box.getSize(new THREE.Vector3()).length() < 1, slot + ' is not the whole bay');
+  }
 });
 
 test('internal selections build a local section with distinct cam, piston and crank targets', () => {
@@ -176,27 +210,67 @@ test('a failed buy cancels the proposed hardware instead of leaving it on trial'
   assert.strictEqual(t.RC.tuningParts.fitted('own').turbo, undefined);
 });
 
-test('buying a conversion and stage, cancelling another choice and reopening keep fitted parts', () => {
-  const t = menuGame(2000);
+test('buying a conversion, cooler and stage in order, cancelling a choice and reopening keep fitted parts', () => {
+  const t = menuGame(20000);
   t.open('Turbo');
   t.ids['tuning-part-turbo-conversion'].click();
   t.ids['tuning-act'].click();
   assert.strictEqual(t.RC.tuningParts.fitted('own').turbo, 'turbo-conversion');
+  /* the stage waits for its cooler, and the menu says so by name */
   t.ids['tuning-slot-stage'].click();
   t.ids['tuning-part-turbo-stage-1'].click();
+  assert.match(t.ids['tuning-note'].textContent, /intercooler/i);
   t.ids['tuning-act'].click();
-  assert.strictEqual(t.RC.tuningParts.fitted('own').stage, 'turbo-stage-1');
+  assert.strictEqual(t.RC.tuningParts.fitted('own').stage, undefined);
+  /* the cooler first, with a cancelled choice in between */
   t.ids['tuning-slot-intercooler'].click();
   t.ids['tuning-part-intercooler-sports'].click();
   assert.strictEqual(t.RC.workshop.state().proposed.intercooler, 'intercooler-sports');
   t.ids['tuning-part-stock-intercooler'].click();
   assert.strictEqual(t.RC.workshop.state().proposed.intercooler, undefined);
   assert.strictEqual(t.RC.tuningParts.fitted('own').intercooler, undefined);
+  t.ids['tuning-part-intercooler-sports'].click();
+  t.ids['tuning-act'].click();
+  assert.strictEqual(t.RC.tuningParts.fitted('own').intercooler, 'intercooler-sports');
+  /* then the stage */
+  t.ids['tuning-slot-stage'].click();
+  t.ids['tuning-part-turbo-stage-1'].click();
+  t.ids['tuning-act'].click();
   assert.strictEqual(t.RC.tuningParts.fitted('own').stage, 'turbo-stage-1');
   t.RC.tuningMenu.close();
   t.open('Turbo');
   assert.strictEqual(t.RC.workshop.state().fitted.turbo, 'turbo-conversion');
+  assert.strictEqual(t.RC.workshop.state().fitted.intercooler, 'intercooler-sports');
   assert.strictEqual(t.RC.workshop.state().fitted.stage, 'turbo-stage-1');
   assert.strictEqual(t.RC.workshop.state().proposed.turbo, 'turbo-conversion');
   assert.strictEqual(t.RC.workshop.state().proposed.stage, 'turbo-stage-1');
+});
+
+test('a part keeps one view while its versions are compared, through a window in the nose', () => {
+  const context = modelGame(), { RC } = context;
+  for (const file of ['js/models/cutaway.js', 'js/workshop-focus.js']) {
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  }
+  const { model, pivot } = car(THREE);
+  const skin = model.children.length;
+  const renderer = { localClippingEnabled: false };
+  RC.core = { renderer };
+  RC.car = { panels: () => ({ hood: { pivot } }) };
+  const lid = pivot.children[0], paint = lid.material;
+  const conversion = { turbo: 'turbo-conversion' };
+  RC.workshopHood.update(2, model, true, conversion, 'intercooler');
+  const empty = RC.workshopHood.selection('intercooler');
+  assert.ok(renderer.localClippingEnabled && lid.material !== paint, 'the skin is cut');
+  assert.ok(model.getObjectByName('engine-bay').getObjectByProperty('isMesh', true).material.clippingPlanes === null,
+    'the parts themselves are whole');
+  RC.workshopHood.update(2, model, true, { ...conversion, intercooler: 'intercooler-race' }, 'intercooler');
+  assert.deepStrictEqual(RC.workshopHood.selection('intercooler'), empty);
+  assert.strictEqual(RC.workshopFocus.part([[0, 0, 0], [1, 1, 1]], [1, 0, 0]).inside, true, 'seen from ahead');
+  assert.strictEqual(RC.workshopFocus.part([[0, 0, 0], [1, 1, 1]], [0, 0, 1]).inside, false, 'seen from above');
+  RC.workshopHood.update(2, model, true, conversion, 'ecu');
+  assert.ok(!renderer.localClippingEnabled && lid.material === paint, 'and mended on switching');
+  RC.workshopHood.update(2, model, true, conversion, 'intercooler');
+  RC.workshopHood.close();
+  assert.ok(!renderer.localClippingEnabled && lid.material === paint, 'and on leaving');
+  assert.strictEqual(model.children.length, skin);
 });

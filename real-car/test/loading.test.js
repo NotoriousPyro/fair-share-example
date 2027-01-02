@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const source = fs.readFileSync(path.join(__dirname, '../js/loading.js'), 'utf8');
 
@@ -19,7 +20,7 @@ function page(files) {
     addEventListener: (type, fn) => { on['window ' + type] = fn; } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(source, context);
+  loadScript.run(source, context);
   const frames = () => { while (timers.length) timers.shift()(); };
   return { context, loading: context.RC.loading, document, nodes, added, on, frames,
     percent: () => parseInt(node('loading-percent').textContent, 10) };
@@ -81,7 +82,7 @@ test('a game that cannot draw takes the screen away and keeps its own message', 
 
 test('work that comes in pieces is drawn between them, with what it says', () => {
   const p = page(['a.js']);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/startup-work.js'), 'utf8'), p.context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/startup-work.js'), 'utf8'), p.context);
   const work = p.context.RC.startupWork;
   p.on.DOMContentLoaded();
   p.frames();
@@ -101,7 +102,7 @@ test('work that comes in pieces is drawn between them, with what it says', () =>
 
 test('a piece that breaks is named, and all at once does every piece', () => {
   const p = page(['a.js']);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/startup-work.js'), 'utf8'), p.context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/startup-work.js'), 'utf8'), p.context);
   const work = p.context.RC.startupWork, ran = [];
   work.run(work.stages([['A', () => { ran.push('a'); }], ['B', () => { ran.push('b'); }]]));
   assert.deepStrictEqual(ran, ['a', 'b']);

@@ -1,17 +1,18 @@
 /* node --test real-car/test/*.test.js — expensive graphics changes are
  * spread over quiet frames, one per frame, newest value per kind. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = { console };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'quality-schedule.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'quality-schedule.js'), 'utf8'), context);
   return context.RC.qualitySchedule;
 }
 
@@ -60,4 +61,19 @@ test('a slow frame between quiet ones keeps the rest waiting', () => {
   assert.deepStrictEqual(applied, ['ratio'], 'the resize waits for quiet');
   q.step(16, apply);
   assert.deepStrictEqual(applied, ['ratio', 'shadowSize']);
+});
+test('where every frame is slow, what takes work away still goes', () => {
+  const q = load();
+  const applied = [];
+  const apply = k => applied.push(k);
+  q.push('shadowSize', 8192);
+  q.push('ratio', 0.5, true);
+  q.step(900, apply);
+  q.step(900, apply);
+  assert.deepStrictEqual(applied, [], 'not at the first slow frames');
+  q.step(900, apply);
+  assert.deepStrictEqual(applied, ['ratio']);
+  assert.ok(!q.waiting('ratio') && q.waiting('shadowSize'));
+  for (let i = 0; i < 9; i++) q.step(900, apply);
+  assert.deepStrictEqual(applied, ['ratio'], 'the dear one waits for quiet');
 });

@@ -1,16 +1,17 @@
 /* The warhead's dust goes round what stands in its way, and its flash borrows
  * a lamp and gives it back (js/warhead-dust.js, js/warhead-light.js). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load(files, RC) {
   const window = { RC, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
   const context = vm.createContext({ window, RC, THREE });
-  for (const f of files) vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), context);
+  for (const f of files) loadScript.run(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), context);
   return window;
 }
 

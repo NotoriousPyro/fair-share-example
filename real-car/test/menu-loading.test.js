@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — the loading screen does not spend its
  * time waiting for the next frame. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 
@@ -28,4 +28,16 @@ test('one frame draws the town until its time is up', () => {
     { now: () => now }, () => { slices++; now += 10; return false; });
   assert.strictEqual(done, false);
   assert.strictEqual(slices, 3);
+});
+
+test('a round started before the menu is ready builds the chase shaders', () => {
+  const vm = require('node:vm');
+  const window = { RC: { core: { renderer: { compile: () => compiled++ }, scene: {} }, camera: {} } };
+  let compiled = 0;
+  /* the real lamps module: a stand-in would answer to whatever is called */
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/emergency-lighting.js', 'utf8'),
+    { window, RC: window.RC, THREE: require('../js/vendor/three.min.js') });
+  new Function('RC', 'var chaseBuilt = false, chaseParts = {};' +
+    'function makeChaseParts() {}' + part('buildChaseShaders') + 'buildChaseShaders();')(window.RC);
+  assert.strictEqual(compiled, 1);
 });

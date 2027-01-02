@@ -273,6 +273,7 @@ RC.models.sedanParts = (function () {
         panel.position.copy(pivots[name].position).negate();
         panel.castShadow = panel.receiveShadow = true;
         panel.userData.onBody = mesh.userData.onBody;
+        panel.userData.skin = true;   /* the door's own skin, for its edge panels */
         pivots[name].add(panel);
       });
       mesh.geometry = parts.shell;
@@ -415,6 +416,7 @@ RC.models.sedanParts = (function () {
         panel.position.copy(pivot.position).negate();
         panel.castShadow = mesh.castShadow;
         panel.receiveShadow = mesh.receiveShadow;
+        panel.userData.skin = true;   /* the door's own skin, for its edge panels */
         pivot.add(panel);
       });
       mesh.geometry = parts.shell;

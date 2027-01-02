@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — every standing building, the big ones
  * too, loses storeys and comes down under enough shelling. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,7 +15,7 @@ function town() {
   context.window = context.self = context;
   vm.createContext(context);
   const load = file => loadScript(context, path.join(__dirname, '..', file));
-  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
+  ['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
     'js/models/nature.js', 'js/models/civic-detail.js',
     'js/models/landmark-damage.js', 'js/models/exposed-room.js', 'js/models/roof-debris.js',
     'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(load);
@@ -23,7 +23,7 @@ function town() {
   const scene = new THREE.Scene();
   RC.core = { scene };
   RC.car = { groundHeight: () => 0 };
-  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, shatter() {}, clear() {}, update() {},
+  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, cut: () => () => 0, clear() {}, update() {},
     register() {} };
   RC.models.brokenPane = { create(pane) {
     const mesh = new THREE.Group();
@@ -72,7 +72,7 @@ test('no broken pane hangs in the hole rammed through the station', () => {
   assert.strictEqual(inHole.filter(o => o.visible).length, 0);
 });
 
-test('nothing of a fallen hospital is left hanging over it', () => {
+test('nothing of a fallen hospital is left hanging over it', { timeout: 60000 }, () => {
   const t = town(), body = t.RC.models.buildings.hospital(), D = t.RC.buildingDamage;
   const { THREE } = t;
   t.scene.add(body);
@@ -83,7 +83,9 @@ test('nothing of a fallen hospital is left hanging over it', () => {
     }
   }
   t.RC.rotorStrike = t.RC.structuralParts = t.RC.models.interiorDamage = { update() {} };
-  for (let frame = 0; frame < 4000; frame++) D.update(0.05);
+  /* until the collapse is done and nothing is still falling: the frames
+     after that change nothing, and the falling hospital makes each cost */
+  for (let frame = 0; frame < 4000 && !(D.fallen(body) && !D.busy(body)); frame++) D.update(0.05);
   body.updateMatrixWorld(true);
   let high = 0;
   body.traverse(o => {

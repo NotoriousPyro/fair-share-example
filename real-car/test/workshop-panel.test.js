@@ -3,12 +3,13 @@
  * and the model strip, labels update without wiping the drawings, and the
  * arrow keys walk the rail. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const ids = {}, keys = [];
@@ -82,10 +83,10 @@ function town() {
     'vehicle-handling.js', 'data/transmissions.js', 'transmission.js',
     'tuning-parts.js', 'workshop-art.js', 'garage-paint.js', 'workshop-session.js', 'garage.js'
   ].forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, save = { carParts: {}, ownedCars: [],
     garage: { damage: 40, engine: 0, handling: 0, plate: 'RC 01' } };
-  let wallet = 500;
+  let wallet = 5000;
   RC.save = { load: () => save, save() {}, wallet: () => wallet,
     spendWallet: n => n <= wallet && (wallet -= n, true) };
   RC.core = { input: { keys: {}, touch: {} }, scene: new THREE.Scene() };
@@ -158,13 +159,13 @@ test('labels update without wiping the drawings', () => {
   assert.ok(/Repair/.test(t.textOf(repair)), 'damaged car: a price to repair');
   assert.ok(repair.querySelector('.ws-ico').innerHTML.indexOf('<svg') === 0, 'icon kept');
   const wallet = t.ids['garage-wallet'];
-  assert.ok(/\$500/.test(t.textOf(wallet)), 'the balance');
+  assert.ok(/\$5,000/.test(t.textOf(wallet)), 'the balance');
   assert.ok(wallet.querySelector('.ws-ico').innerHTML.indexOf('<svg') === 0, 'coin kept');
   t.wallet(700);
   t.update();
   assert.ok(/\$700/.test(t.textOf(wallet)), 'the balance follows');
   assert.ok(wallet.querySelector('.ws-ico').innerHTML.indexOf('<svg') === 0, 'coin still kept');
-  assert.ok(/\$500/.test(t.textOf(wallet)) === false, 'old text gone');
+  assert.ok(/\$5,000/.test(t.textOf(wallet)) === false, 'old text gone');
 });
 
 test('the arrow keys walk the category rail', () => {
@@ -190,7 +191,7 @@ test('engine work looks under the bonnet, but the exhaust is left to the camera'
   const t = town();
   let view, slot = 'intake';
   t.RC.workshopCamera = { update: (mesh, building, v) => { view = v; }, release() {} };
-  t.RC.workshopHood = { update() {}, close() {}, anchor: () => new THREE.Vector3() };
+  t.RC.workshopHood = { update() {}, close() {}, anchor: () => new THREE.Vector3(), selection: () => null };
   t.driveIn();
   t.RC.workshop.state = () => ({ system: 'Engine', slot });
   t.RC.tuningMenu = { isOpen: false, refresh() {}, step() {}, close() {} };
@@ -200,4 +201,24 @@ test('engine work looks under the bonnet, but the exhaust is left to the camera'
   slot = 'exhaust';
   t.update();
   assert.strictEqual(view, null);
+});
+
+test('a tuning tab closes when the car he is in stops being his', () => {
+  const t = town(), menu = t.RC.tuningMenu = { isOpen: false,
+    open() { menu.isOpen = true; }, close() { menu.isOpen = false; }, refresh() {} };
+  t.driveIn();
+  t.ids['tuning-tab-engine'].click();
+  t.update();
+  assert.ok(menu.isOpen, 'his own car is tuned');
+  /* a bought car whose record is gone */
+  t.RC.player.state.car = { kind: 'parked', mesh: t.RC.car.mesh,
+    entry: { edgeId: 'dealership', t: 'van', owned: true } };
+  t.update();
+  assert.ok(!menu.isOpen);
+  t.ids['tuning-tab-engine'].click();
+  assert.ok(!menu.isOpen, 'and stays shut');
+  t.RC.player.state.car = { kind: 'own', mesh: t.RC.car.mesh };
+  t.update();
+  t.ids['tuning-tab-engine'].click();
+  assert.ok(menu.isOpen, 'his own car is tuned again');
 });

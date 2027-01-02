@@ -4,18 +4,19 @@
  * lose their eaves wall or ridge end are released, with their drawn tilt,
  * and the far side stands. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; }, console });
 for (const file of ['buildings.js', 'residential-parts.js', 'residential-rafters.js',
   'residential-roof.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, residentialParts: parts, residentialRoof: roof,
   residentialRafters: rafters } = window.RC.models;
@@ -181,7 +182,7 @@ function town() {
   ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
   ['js/vendor/three.min.js', 'js/data/tuning.js', 'js/models/buildings.js',
-    'js/models/structural-parts.js', 'js/models/rubble-support.js', 'js/models/fractured-wall.js',
+    'js/models/structural-parts.js', 'js/models/rubble-support.js', 'js/models/wall-courses.js', 'js/models/fractured-wall.js',
     'js/models/exposed-room.js', 'js/models/interior-damage.js', 'js/models/roof-debris.js',
     'js/rotor-strike.js', 'js/world/building-registry.js', 'js/models/support-motion.js',
     'js/models/residential-parts.js', 'js/models/residential-spans.js', 'js/models/residential-stairs.js',
@@ -189,7 +190,7 @@ function town() {
     'js/models/house-structure.js', 'js/building-damage.js', 'js/building-restoration.js',
     'js/flame-texture.js'
   ].filter(file => fs.existsSync(path.join(__dirname, '..', file)))
-    .forEach(file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx));
+    .forEach(file => loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx));
   const { RC } = ctx;
   const any = () => new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 :
     k === 'data' ? new Uint8ClampedArray(1 << 20) : any(), apply: () => any(), set: () => true });

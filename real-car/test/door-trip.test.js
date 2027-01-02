@@ -1,15 +1,16 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the real door trip, on a bare car and a figure made of empty joints */
 function setup(options) {
   const context = vm.createContext({});
   context.window = context;
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/vendor/three.min.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/vendor/three.min.js'), 'utf8'), context);
   const T = context.THREE;
   const camera = { camera: new T.PerspectiveCamera(), setMode() {} };
   const grips = [];
@@ -21,8 +22,8 @@ function setup(options) {
   };
   const heads = [];
   context.RC.lanPassengerCamera = { head: (rig, off) => heads.push(off) };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/entry-camera.js'), 'utf8'), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/vehicle-entry.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/entry-camera.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/vehicle-entry.js'), 'utf8'), context);
 
   const scene = new T.Group(), car = new T.Group(), figure = new T.Group();
   scene.add(car, figure);

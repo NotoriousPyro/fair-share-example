@@ -1,4 +1,5 @@
 // Rain and storms: how much falls, and that strikes are the same for everybody.
+require('./helpers/script-limit.js');
 const assert = require('assert');
 global.window = global;
 window.RC = { data: {} };

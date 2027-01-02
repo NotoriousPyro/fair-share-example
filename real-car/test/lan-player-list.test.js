@@ -1,10 +1,11 @@
 /* node --test — the Players list follows who is really connected. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 test('Tab in play shows everyone, follows joining and leaving, and lets go', () => {
   const node = tag => ({ tag, children: [], textContent: '', scrollTop: 0,
@@ -20,7 +21,7 @@ test('Tab in play shows everyone, follows joining and leaving, and lets go', () 
   context.window = context;
   context.RC = { lan, app: { getState: () => state }, lanNames: { of: id => ['', 'Ann', 'Bo', 'Bo 2'][id], on() {} } };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/lan/player-list.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/lan/player-list.js'), 'utf8'), context);
   context.RC.lanPlayers.init();
   let kept = 0;
   const tab = target => keys.keydown({ code: 'Tab', target, preventDefault() { kept++; } });
@@ -68,7 +69,7 @@ test('a mouse click on a HUD button lets go of the focus, so Tab shows the list'
   context.window = context;
   context.RC = { lan, app: { getState: () => state }, lanNames: { of: id => 'P' + id, on() {} } };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/lan/player-list.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/lan/player-list.js'), 'utf8'), context);
   context.RC.lanPlayers.init();
 
   const hudBtn = node('button');
@@ -111,7 +112,7 @@ test('his own row is scrolled into view when a full city list opens', () => {
   context.window = context;
   context.RC = { lan, app: { getState: () => 'play' }, lanNames: { of: id => 'P' + id, on() {} } };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/lan/player-list.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/lan/player-list.js'), 'utf8'), context);
   context.RC.lanPlayers.init();
 
   /* give each row a position: 20px tall, his own (seat 32) at the bottom */

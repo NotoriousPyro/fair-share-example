@@ -30,6 +30,13 @@ RC.graphicsQuality = (function () {
   var capped = false;
 
   var previous = 0, trial = null, rejected = 0, settle = 0;
+  /* ms: a frame this long counts only as one of a run of them, so that a
+     hitch or two says nothing; a longer gap than the other is no frame */
+  var LONG = 500, RUN = 3, BREAK = 10000;
+  var longs = 0;
+  /* the shadows coming and going shows: each time they had to go again, they
+     wait twice as long to come back, whatever the rest recovers in */
+  var shadowsBack = false, shadowWait = 0;
 
   function defaults() {
     return { mode: 'auto', scale: 1, shadows: 'high', mirrors: 'high',
@@ -136,20 +143,26 @@ RC.graphicsQuality = (function () {
     level = startLevel;
     recovery = 8;
     probing = false;
+    shadowWait = 0;
+    shadowsBack = false;
     settings = defaults();
     set({});
   }
 
   function sample(now, active) {
-    if (!active) { if (trial) restart(); else clear(); return; }
+    if (!active) { longs = 0; if (trial) restart(); else clear(); return; }
     var dt = now - last;
-    if (last === null || dt <= 0 || dt > 500) {
+    if (last === null || dt <= 0 || dt > BREAK) {
       if (trial && last !== null) restart();
       clear();
       last = now;
       return;
     }
     last = now;
+    longs = dt > LONG ? longs + 1 : 0;
+    if (longs && longs < RUN) return;
+    /* the pixels asked for are not there yet: nothing to judge them by */
+    if (trial && RC.qualitySchedule && RC.qualitySchedule.waiting('ratio')) return;
     if (settle > 0) { settle -= dt; return; }
     elapsed += dt;
     frames++;
@@ -194,8 +207,13 @@ RC.graphicsQuality = (function () {
       level = next;
       // A failed recovery probe should not keep repeating in the same scene.
       if (probing) recovery = Math.min(32, recovery * 2);
+      if (shadowsBack && !steps[level][1]) {
+        shadowWait = Math.max(16, shadowWait * 2);
+        shadowsBack = false;
+      }
       probing = false;
-    } else if (fast >= recovery && level > 0) {
+    } else if (level > 0 && fast >= (returnsShadows() ? Math.max(recovery, shadowWait) : recovery)) {
+      if (returnsShadows()) shadowsBack = true;
       rejected = 0;
       level--;
       while (level && steps[level][0] < 1 && steps[level][0] >= settings.scale) level--;
@@ -207,6 +225,8 @@ RC.graphicsQuality = (function () {
     /* the frames that put the change in place say nothing about it */
     settle = 300;
   }
+
+  function returnsShadows() { return !steps[level][1] && !!steps[level - 1][1]; }
 
   /* frames of the next ms say nothing of how fast the game runs */
   function hold(ms) { settle = Math.max(settle, ms); }

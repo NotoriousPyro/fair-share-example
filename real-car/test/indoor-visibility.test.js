@@ -1,18 +1,19 @@
 'use strict';
 /* From inside, with no opening in view, the town is left out of the picture
  * and is back right after (js/world/indoor-visibility.js). */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('the town is left out only while no opening is in view', () => {
   const context = { THREE, RC: {} };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/world/indoor-visibility.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/world/indoor-visibility.js'), 'utf8'), context);
   const RC = context.RC;
   const named = (object, name) => Object.assign(object, { name });
   const scene = new THREE.Scene(), world = named(new THREE.Group(), 'world');
@@ -75,7 +76,7 @@ test('a home tells its windows, its glass and its door, from its ground floor on
   const context = { THREE, RC: { models: {} } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/homes.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/homes.js'), 'utf8'), context);
   const homes = context.RC.homes;
   const shell = new THREE.Group();
   shell.position.set(100, 0, 0);
@@ -106,7 +107,7 @@ test('through a window only what can be seen there, or throws its shadow there, 
   const context = { THREE, RC: {} };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/world/indoor-visibility.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/world/indoor-visibility.js'), 'utf8'), context);
   const RC = context.RC;
   const scene = new THREE.Scene(), world = Object.assign(new THREE.Group(), { name: 'world' });
   const house = new THREE.Mesh(new THREE.BoxGeometry(8, 4, 8));
