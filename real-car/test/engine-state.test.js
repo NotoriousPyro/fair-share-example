@@ -64,3 +64,15 @@ test('standing still the revs are the real ones', () => {
   const idle = run(1, { rpm: 800, speed: 0, pedal: 0 });
   assert.ok(Math.abs(idle.rpm - 800) <= 15 && idle.overrun === 0);
 });
+
+test('a slower box unloads longer, and the note reaches the top of the tacho', () => {
+  const half = shiftTime => {
+    state.reset();
+    run(0, { pedal: 1, shiftTime });
+    state.read({ t: 1.05, rpm: 2500, gear: 4, speed: 20, pedal: 1, shiftTime });
+    return state.read({ t: 1.2, rpm: 2500, gear: 4, speed: 20, pedal: 1, shiftTime }).load;
+  };
+  assert.ok(half(0.06) > 0.99 && half(0.5) === 0);
+  state.reset();
+  assert.strictEqual(run(0, { rpm: 6400, speed: 0 }).rpm, 6400);
+});

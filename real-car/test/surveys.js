@@ -14,6 +14,7 @@ function surveys(id, x, z) {
       const timer = setInterval(() => town.tick(), 50);
       const late = setTimeout(() => end(reject, new Error('No survey of ' + id)), 60000);
       const town = populations.create({ read, walkers, send() {}, log: m => end(reject, new Error(m)),
+        built(list) { surveys.outbuildings = list; },
         surveyed(home) { if (home.id === id) end(resolve, home); } });
       function end(done, value) {
         clearInterval(timer);

@@ -8,7 +8,8 @@
  *
  * RC.tuningEngine = {
  *   use(parts)      the driven car's { slot: partId } (js/garage.js)
- *   step(dt, rpm, load, gear) -> factor on the stock pull (js/car.js)
+ *   step(dt, rpm, load, gear, shiftTime) -> factor on the stock pull
+ *                   (js/car.js); shiftTime: s the box takes for a change
  *   torque(rpm, boost, parts) -> the same factor for any parts, cold
  *   curve(parts)    [{ rpm, torque, boost }] at full throttle, for previews
  *   airflow(rpm, load, boost) -> 0..1, what the intake draws
@@ -67,7 +68,7 @@ RC.tuningEngine = (function () {
   /* rotor speed at which the wastegate holds full pressure; above it the
      rotor and the air still gain with the revs */
   var REG = 0.85;
-  var SHIFT_CUT = 0.18;      /* s the throttle is shut for a gear change */
+  var SHIFT_CUT = 0.18;      /* s the throttle is shut for a change, if not told */
   var STAGES = { 'turbo-stage-1': 1, 'turbo-stage-2': 2, 'turbo-stage-3': 3 };
 
   var state = { rpm: 700, load: 0, gear: 1, boost: 0, bar: 0, heat: 0, turbo: false,
@@ -138,14 +139,14 @@ RC.tuningEngine = (function () {
     state.turbo = !!fitted.turbo;
   }
 
-  function step(dt, rpm, load, gear) {
+  function step(dt, rpm, load, gear, shiftTime) {
     var t = turboOf(fitted);
     var lifted = state.load > 0.5 && load <= 0;
     var shifted = gear !== state.gear;
     if (shifted) {
       state.shift = gear > state.gear ? 'up' : 'down';
       state.shifts++;
-      cut = SHIFT_CUT;
+      cut = shiftTime || SHIFT_CUT;
     }
     if (lifted || shifted) state.valve = state.boost;
     if (lifted && state.valve > 0.3) state.releases++;

@@ -525,6 +525,7 @@ RC.buildingDamage = (function () {
   var ROOF_LOAD = 135, FLOOR_LOAD = 315, WALL_LOAD = 145;
   var HOLE = { wide: 1.1, high: 0.8, in: 0.45, out: 1.2 };   /* m from its middle */
   var BANDS = 3;                /* of the wall of a building without floors */
+  var POST_SHARE = 0.21;        /* of an impulse, what reaches a sound pier */
   var TIMBER_HOLDS = 170000, BRICK_HOLDS = 250000, LARGE_HOLDS = 330000;
   var WALL = 0.2;               /* m, half the thickness of a standing wall */
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
@@ -623,7 +624,7 @@ RC.buildingDamage = (function () {
     if (HOLLOW[body.name]) storeys = Math.min(BANDS, storeys);
     var loads = RC.buildingParts && RC.buildingParts.loads(body);
     f = { body: body, loads: loads || { floor: FLOOR_LOAD, wall: WALL_LOAD * tall / storeys },
-      bays: [], walls: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
+      bays: [], walls: [], columns: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
       storeys: storeys, storey: tall / storeys, rise: rise, kept: new Map(), todo: [] };
     for (var i = 0; i + 1 < xLines.length; i++) {
       for (var j = 0; j + 1 < zLines.length; j++) {
@@ -652,12 +653,46 @@ RC.buildingDamage = (function () {
         }
       });
     });
-    /* what each wall carries while all stands, which it was built for */
+    if (framed(body) && structure && structure.columns) addColumns(f, structure.columns);
+    /* what each support carries while all stands, which it was built for */
     shed(f);
-    f.walls.forEach(function (w) { w.rest = w.force; });
+    f.walls.concat(f.columns).forEach(function (w) { w.rest = w.force; });
     shed(f);
     frames.set(body, f);
     return f;
+  }
+
+  /* The inner columns of a framed building: one a storey where its column
+     lines cross, each bearing the bays that meet there. The outer lines are
+     its walls' piers. */
+  function addColumns(f, lines) {
+    function inner(values) {
+      return values.slice().sort(function (a, b) { return a - b; }).slice(1, -1);
+    }
+    inner(lines.x).forEach(function (x) {
+      inner(lines.z).forEach(function (z) {
+        var bays = f.bays.filter(function (b) { return (b.x0 === x || b.x1 === x) && (b.z0 === z || b.z1 === z); });
+        var below = null;
+        for (var level = 0; bays.length && level < f.storeys; level++) {
+          var column = { x: x, z: z, level: level, below: below, bays: bays, taken: 0, holds: LARGE_HOLDS,
+            broken: false };
+          f.columns.push(column);
+          bays.forEach(function (b) {
+            var at = b.columns || (b.columns = []);
+            (at[level] || (at[level] = [])).push(column);
+          });
+          below = column;
+        }
+      });
+    });
+  }
+
+  function columnsAt(bay, level) { return bay.columns && bay.columns[level] || []; }
+
+  /* a column stands on the ones under it, down to the ground */
+  function upright(c) {
+    for (var at = c; at; at = at.below) if (at.broken) return false;
+    return c.bays.some(function (b) { return c.level < b.top; });
   }
 
   function next(f, bay, side) { return f.grid[(bay.i + side[1]) + ',' + (bay.j + side[2])]; }
@@ -668,6 +703,13 @@ RC.buildingDamage = (function () {
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
     var walls = wallsAt(bay, level), own = Object.keys(walls);
+    /* A floor rests on two columns, whatever the cladding does. Without them
+       an inner one of a framed building comes down by itself, in the stiff
+       core only once it has none left; a bay with an outer wall has the ways
+       below as well. */
+    var columns = columnsAt(bay, level);
+    if (columns.filter(upright).length > 1) return true;
+    if (columns.length && !own.length && !(bay.coreBay && columns.some(upright))) return false;
     function up(di, dj) {
       var o = f.grid[(bay.i + di) + ',' + (bay.j + dj)];
       return o && o.top > level ? o : null;
@@ -756,6 +798,11 @@ RC.buildingDamage = (function () {
         outside(at.z, Math.min(w.az, w.bz), Math.max(w.az, w.bz)));
       gap = Math.min(gap, w.distance);
     });
+    var posts = f.columns.filter(function (c) { return !c.level && upright(c); });
+    posts.forEach(function (c) {
+      c.distance = Math.hypot(at.x - c.x, at.z - c.z);
+      gap = Math.min(gap, c.distance);
+    });
     load /= 1 + gap;
     f.walls.forEach(function (w) {
       if (!live(w) || w.level) return;
@@ -763,8 +810,9 @@ RC.buildingDamage = (function () {
       var loss = 1 - (w.bearing == null ? 1 : w.bearing);
       // Most of the impulse crushes the car and the outer leaf. The
       // remaining joint area determines what reaches the pier behind it.
-      w.taken += load * Math.max(0, 1 - d / 1.65) * (0.21 + 0.42 * loss);
+      w.taken += load * Math.max(0, 1 - d / 1.65) * (POST_SHARE + 0.42 * loss);
     });
+    posts.forEach(function (c) { c.taken += load * Math.max(0, 1 - (c.distance - gap) / 1.65) * POST_SHARE; });
     shed(f);
   }
 
@@ -800,14 +848,14 @@ RC.buildingDamage = (function () {
      down the piers. A lintel over a gap can share reaction with both
      jambs. A missing beam end cannot carry half a floor on its own. */
   function shed(f) {
-    f.walls.forEach(function (w) { w.force = 0; });
+    f.walls.concat(f.columns).forEach(function (w) { w.force = 0; });
     for (var level = f.storeys - 1; level >= 0; level--) {
       f.bays.forEach(function (b) {
         if (b.top <= level) return;
         var area = (b.x1 - b.x0) * (b.z1 - b.z0);
         var weight = area * (level === b.top - 1 ? ROOF_LOAD : f.loads.floor) * 9.81;
         var below = wallsAt(b, level), above = wallsAt(b, level + 1);
-        var piers = Object.values(below).filter(live);
+        var piers = Object.values(below).filter(live).concat(columnsAt(b, level).filter(upright));
         var transfer = weight;
         Object.values(above).forEach(function (upper) {
           if (!live(upper)) return;
@@ -815,7 +863,9 @@ RC.buildingDamage = (function () {
           if (lower && live(lower)) lower.force += upper.force;
           else transfer += upper.force;
         });
-        if (!piers.length) {
+        /* one that has lost all its columns is coming down: it leans on
+           nobody */
+        if (!piers.length && !columnsAt(b, level).length) {
           SIDES.forEach(function (side) {
             var other = next(f, b, side);
             if (other) piers.push.apply(piers, Object.values(wallsAt(other, level)).filter(live));
@@ -832,7 +882,14 @@ RC.buildingDamage = (function () {
           w.section = level ? 1 - (1 - bearing) / (level + 1) : bearing;
         });
       });
+      /* then down each column, what the one on it carries */
+      f.columns.forEach(function (c) {
+        if (c.level === level + 1 && upright(c)) c.below.force += c.force;
+      });
     }
+    f.columns.forEach(function (c) {
+      if (upright(c)) c.stress = c.force / (SPARE * (c.rest || c.force)) + c.taken / c.holds;
+    });
     f.walls.forEach(function (w) {
       if (!live(w)) return;
       var span = Math.hypot(w.bx - w.ax, w.bz - w.az);
@@ -844,10 +901,19 @@ RC.buildingDamage = (function () {
       var capacity = Math.max(span * 105000, made) * Math.max(0.025, w.section);
       w.stress = w.force / capacity + w.taken / (w.holds * Math.max(0.15, w.section));
     });
-    if (!(f.creak > 0) && f.walls.some(overloaded)) f.creak = 0.32;
+    if (!(f.creak > 0) && (f.walls.some(overloaded) || f.columns.some(crushed))) f.creak = 0.32;
   }
 
   function overloaded(w) { return live(w) && w.stress >= 1; }
+  function crushed(c) { return upright(c) && c.stress >= 1; }
+
+  function breakColumn(f, c) {
+    c.broken = true;
+    changes++;
+    if (!RC.impactDebris) return;
+    var at = f.body.localToWorld(new THREE.Vector3(c.x, 1.2 + c.level * f.storey, c.z));
+    RC.impactDebris.emit('masonry', at, new THREE.Vector3(0, 1, 0), 14);
+  }
 
   /* A ground wall that fails under its load is no longer in anybody's way,
      so it has to be seen to go: it is taken out of the house with a torn
@@ -873,6 +939,7 @@ RC.buildingDamage = (function () {
       breakThrough(f, w);
       if (!w.level) burst(f, w);
     });
+    f.columns.filter(crushed).forEach(function (c) { breakColumn(f, c); });
     /* rooms already open to view lose their side of it too */
     if (f.ruin && through.some(function (w) { return !w.level; })) buildRuin(f);
     /* what is solid changed with it: the car and the walker look again */
@@ -1947,6 +2014,14 @@ RC.buildingDamage = (function () {
         w.broken = broke = true;
         breakThrough(f, w);
       }
+    });
+    f.columns.forEach(function (c) {
+      if (!upright(c)) return;
+      var d = Math.hypot(at.x - c.x, at.z - c.z, outside(at.y, c.level * f.storey, (c.level + 1) * f.storey));
+      c.taken += Math.max(0, joules * (1 - d / radius) - SHRUG);
+      if (c.taken < c.holds) return;
+      breakColumn(f, c);
+      broke = true;
     });
     /* the studs and boards of a house take the blast where it lands, unless
        the strike already wrecked them (a rotor's own hole) */
@@ -3163,7 +3238,7 @@ RC.buildingDamage = (function () {
     var f = p.f, bay = s.supportBay;
     if (!framed(f.body) || !bay) return;
     var level = Math.max(0, p.level - 1);
-    var supports = Object.values(wallsAt(bay, level)).filter(live);
+    var supports = Object.values(wallsAt(bay, level)).filter(live).concat(columnsAt(bay, level).filter(upright));
     if (!supports.length) {
       SIDES.forEach(function (side) {
         var other = next(f, bay, side);

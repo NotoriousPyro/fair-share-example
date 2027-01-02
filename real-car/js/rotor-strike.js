@@ -353,5 +353,5 @@ RC.rotorStrike = (function () {
     }
   }
 
-  return { create: create, update: update, pieces: pieces, handles: handles, clear: function () { cells = null; update(5); } };
+  return { create: create, update: update, pieces: pieces, handles: handles, surfaces: surfaces, contact: contact, clear: function () { cells = null; update(5); } };
 })();
