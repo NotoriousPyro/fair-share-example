@@ -1,0 +1,72 @@
+/* node --test real-car/test/*.test.js — the gearing panel: the chart and its
+ * buttons stay apart from the rows, and a key press keeps its button. */
+'use strict';
+const test = require('./helpers/test.js');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
+
+/* a page with only what the panel touches */
+function page() {
+  const doc = { activeElement: null };
+  function node() {
+    const listeners = {};
+    const n = {
+      children: [], style: {}, scrollTop: 0, id: '', className: '', disabled: false,
+      set textContent(value) { n._text = String(value); n.children = []; },
+      get textContent() { return n._text || ''; },
+      appendChild(child) { n.children.push(child); return child; },
+      addEventListener(type, fn) { listeners[type] = fn; },
+      getContext() { return new Proxy({}, { get: () => () => {} }); },
+      /* a keyboard's click has no detail, a pointer's counts the taps */
+      press(detail) { doc.activeElement = n; listeners.click({ detail }); },
+      blur() { doc.activeElement = null; },
+      focus() { doc.activeElement = n; }
+    };
+    return n;
+  }
+  const find = (n, id) => n.id === id ? n
+    : n.children.reduce((hit, child) => hit || find(child, id), null);
+  doc.createElement = node;
+  return { doc, node, find };
+}
+
+function panel() {
+  const dom = page(), host = dom.node(), live = dom.node(), context = { document: dom.doc };
+  context.window = context;
+  vm.createContext(context);
+  ['data/tuning', 'data/transmissions', 'vehicle-handling', 'transmission', 'transmission-setup',
+    'tuning-parts', 'workshop-gearing-chart', 'workshop-transmission']
+    .forEach(f => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f + '.js'), 'utf8'), context));
+  const RC = context.RC, data = { carParts: {}, ownedCars: [] };
+  RC.vehicleHandling.of = () => RC.vehicleHandling.PROFILES.sedan;
+  RC.save = { load: () => data, save() {}, wallet: () => 2000, spendWallet: () => true };
+  dom.doc.getElementById = id => dom.find(live, id) || dom.find(host, id);
+  RC.tuningParts.fit('own', 'gearbox-race-6');
+  assert.strictEqual(RC.workshopTransmission.render(host, { id: 'own', mesh: null },
+    'gearbox-race-6', () => {}, live), true);
+  return { dom, host, live };
+}
+
+test('the chart and what applies it stay out of the list of gears', () => {
+  const t = panel();
+  ['gearing-chart', 'gear-apply'].forEach(id => {
+    assert.ok(t.dom.find(t.live, id), id);
+    assert.ok(!t.dom.find(t.host, id), id);
+  });
+  assert.ok(t.dom.find(t.host, 'gear-more-final'));
+});
+
+test('a step from the keyboard keeps its button, a tap lets go of it', () => {
+  const t = panel(), more = () => t.dom.find(t.host, 'gear-more-final');
+  const value = () => t.dom.find(t.host, 'gear-value-final').textContent;
+  const before = value();
+  more().press(0);
+  assert.strictEqual(t.dom.doc.activeElement, more());
+  more().press(0);
+  assert.notStrictEqual(value(), before);
+  more().press(1);
+  assert.strictEqual(t.dom.doc.activeElement, null);
+});

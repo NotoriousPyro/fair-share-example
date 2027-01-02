@@ -7,6 +7,7 @@
  *                 base: { maxSpeed, knots } the stock pull and top speed,
  *                 list, actions, detail: where the choices, what can be done
  *                 with the chosen one and the comparison go,
+ *                 live: over detail, what stays in sight while it scrolls,
  *                 onChange, condition() -> 0..100, wear() -> wheel damage }
  *   close(), refresh() (every frame: redraws only after a change), isOpen
  *   propose(fitted, slot, partId or null)  the slot map that would result
@@ -128,8 +129,9 @@ RC.tuningMenu = (function () {
       ico.innerHTML = art;
     }
     add(b, 'span', 'ws-btn-label', text);
-    b.addEventListener('click', function () {
-      if (b.blur) b.blur();
+    b.addEventListener('click', function (e) {
+      /* one worked from the keyboard keeps it, for the next step */
+      if (b.blur && !(e && e.detail === 0)) b.blur();
       run();
     });
     return b;
@@ -224,10 +226,22 @@ RC.tuningMenu = (function () {
       var act = button(el.actions, 'tuning-act', label, off ? function () {} : run, 'ws-btn ws-go');
       act.disabled = off;
     }
-    if (system === 'Chassis') setup(car);
-    if (system === 'Transmission') {
-      RC.workshopTransmission.render(el.detail, car, parts.transmission, function () { done(true); });
-    }
+    if (system === 'Chassis') split(setup(car) && 'ws-split');
+    else if (system === 'Transmission') {
+      /* with another box picked, its comparison matters more than this one's gears */
+      var own = picked.id === (parts.transmission || null);
+      var geared = RC.workshopTransmission.render(el.detail, car, parts.transmission,
+        function () { done(true); }, own && el.live);
+      split(geared && own && 'ws-split ws-gearing');
+    } else split();
+  }
+
+  /* the pane in two: what stays in sight, and the set-up scrolling under it */
+  function split(names) {
+    var pane = el.detail.parentNode;
+    if (!pane || !pane.classList) return;
+    pane.classList.remove('ws-split', 'ws-gearing');
+    if (names) names.split(' ').forEach(function (name) { pane.classList.add(name); });
   }
 
   function setup(car) {
@@ -237,7 +251,7 @@ RC.tuningMenu = (function () {
     if (!open.length) {
       add(el.detail, 'div', 'ws-caption',
         'Fit a suspension kit to adjust ride height, springs and bars, or a race brake kit to adjust brake balance');
-      return;
+      return false;
     }
     /* the bias reads as this car's own front share, not the sedan's */
     var kind = RC.vehicleHandling ?
@@ -252,6 +266,7 @@ RC.tuningMenu = (function () {
       add(line, 'span', 'ws-value', shown);
       button(line, 'tuning-more-' + s.key, '+', function () { step(1); });
     });
+    return true;
   }
 
   /* the visit's own picture of what is chosen (js/workshop-session.js) */
@@ -281,7 +296,9 @@ RC.tuningMenu = (function () {
     var detailAt = el.detail.scrollTop;
     el.list.textContent = '';
     el.actions.textContent = '';
+    var held = typeof document !== 'undefined' && document.activeElement && document.activeElement.id;
     el.detail.textContent = '';
+    if (el.live) el.live.textContent = '';
     el.slots = add(el.list, 'div', 'ws-row');
     var choices = add(el.list, 'div', 'ws-row');
     function choose(slot, id) {
@@ -315,6 +332,8 @@ RC.tuningMenu = (function () {
     el.slots.scrollLeft = slotsAt;
     el.detail.scrollTop = detailAt;
     el.list.scrollLeft = listAt;
+    var again = held && document.getElementById(held);
+    if (again && again.focus) again.focus({ preventScroll: true });
   }
 
   function stamp() {
@@ -335,7 +354,7 @@ RC.tuningMenu = (function () {
   /* one system's parts, into the hosts the garage's view gives */
   function open(options) {
     o = options;
-    el = { list: o.list, actions: o.actions, detail: o.detail };
+    el = { list: o.list, actions: o.actions, detail: o.detail, live: o.live };
     system = o.system;
     isOpen = true;
     picked = null;
@@ -349,6 +368,8 @@ RC.tuningMenu = (function () {
       el.list.textContent = '';
       el.actions.textContent = '';
       el.detail.textContent = '';
+      if (el.live) el.live.textContent = '';
+      split();
     }
     isOpen = false;
   }
