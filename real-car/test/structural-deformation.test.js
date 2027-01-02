@@ -365,3 +365,34 @@ test('hits that keep coming do not hold a break off', () => {
   }
   assert.ok(broke && broke < 400, 'broke at frame ' + broke);
 });
+
+[15, 200].forEach(second => test('a tear while a wall is bent never lets the bend go, torn at frame ' + second, () => {
+  const game = integration(), { RC, THREE } = game;
+  let clock = 0;
+  game.performance = { now: () => (clock += 0.5) };
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  /* several meshes, so a cut of them takes more than one frame */
+  for (const x of [-15, -5, 5, 15]) {
+    body.add(new THREE.Mesh(new THREE.BoxGeometry(10, 12, 30, 5, 6, 15).translate(x, 6, 0),
+      new THREE.MeshBasicMaterial()));
+  }
+  RC.core.scene.add(body);
+  RC.homes = { list: [] };
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  const low = roof(RC, THREE, body);
+  let tore = false;
+  for (let i = 0; i < 300; i++) {
+    RC.buildingDamage.update(1 / 30);
+    if (i === second) {
+      RC.buildingDamage.rotor(body, new THREE.Vector3(-20.3, 5, 8), new THREE.Vector3(-1, 0, 0), 700000, 4.3);
+      tore = RC.buildingDamage.frameOf(body).notches.length > 0;
+    }
+    for (const [at, y] of roof(RC, THREE, body)) {
+      assert.ok(!(y > low.get(at) + 0.01), 'frame ' + i + ' at ' + at + ': up from ' + low.get(at) + ' to ' + y);
+      low.set(at, Math.min(y, low.get(at) || y));
+    }
+  }
+  assert.ok(tore, 'the second blow tore the wall');
+}));
