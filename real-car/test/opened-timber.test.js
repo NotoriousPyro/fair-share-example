@@ -153,7 +153,7 @@ test('a floor falls with the wall under it, is not walked on, and comes back', (
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/residential-parts', 'models/residential-spans',
+    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/support-motion', 'models/residential-parts', 'models/residential-spans',
     'models/residential-stairs', 'models/house-structure', 'models/exposed-room', 'models/house-stairs',
     'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']
     .forEach(name => vm.runInContext(read(name + '.js'), game));
