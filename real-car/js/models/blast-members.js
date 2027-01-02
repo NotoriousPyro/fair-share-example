@@ -7,13 +7,13 @@
  * sections that lose their support give way, while the debris goes as one
  * grouped piece a side and floor, the floors and roof sections that give way
  * likewise, within one live bound across all houses.
- * building-damage.js reads where the blast lands (its blastBox) and passes
+ * building-damage.js reads where the blast lands (its blastHits) and passes
  * it in; only what the wide blast does with the frame lives here.
  *
  * RC.models.blastMembers = { blast(f, s, hit, push, hooks) }
  *   f      the house's frame, as building-damage.js keeps it
  *   s      its registered members (models/residential-parts.js)
- *   hit    { box, load, nx, nz } from building-damage.js blastBox, or null
+ *   hit    { box, load, nx, nz, struck }, one of building-damage.js blastHits
  *   push   the world velocity the debris leaves at, m/s
  *   hooks  from building-damage.js:
  *          wall      m, half a standing wall's thickness (how deep a notch cuts)
@@ -110,7 +110,7 @@ RC.models.blastMembers = (function () {
      debris is grouped and bounded. */
   function blast(f, s, hit, push, hooks) {
     if (!hit || !s) return;
-    var result = RC.models.residentialParts.strike(s, hit.box, hit.load);
+    var result = RC.models.residentialParts.strike(s, hit.box, hit.load, hit.struck);
     (f.exposed || (f.exposed = [])).push(hit.box);
     f.notches = f.notches || [];        /* the floors and roofs below cut it */
     /* one piece a side and floor, heavy members and boards together; a piece

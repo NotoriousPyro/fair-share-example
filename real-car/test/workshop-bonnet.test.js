@@ -70,6 +70,25 @@ test('no crash dent goes on the cabin or engine seen through a hole', () => {
   }
 });
 
+test('the coolers in the nose are faced from in front, through a window cut in the skin', () => {
+  const context = game(), { RC, THREE } = context;
+  const { model, pivot } = car(THREE);
+  RC.car = { panels: () => ({ hood: { pivot } }) };
+  const windows = [];
+  RC.models.cutaway = { open: (root, takes, planes) => { windows.push(planes); return () => {}; } };
+  RC.workshopHood.update(2, model, true, {}, 'radiator');
+  const radiator = RC.workshopHood.selection('radiator');
+  assert.ok(radiator, 'the radiator has selection bounds');
+  assert.ok(radiator.face.z < -0.9,
+    'its visible side faces the nose, not the sky: ' + radiator.face.toArray().map(v => v.toFixed(2)));
+  assert.equal(windows.length, 1, 'a window is cut in the nose ahead of it');
+  const cooler = RC.workshopHood.selection('oilcooler');
+  assert.ok(cooler, 'the oil cooler has selection bounds, offset mount included');
+  assert.ok(Math.abs(cooler.face.y) < 0.5,
+    'the oil cooler shows a side, not its top: ' + cooler.face.toArray().map(v => v.toFixed(2)));
+  RC.workshopHood.close();
+});
+
 test('the bay walls stay inside a nose that is rounded off', () => {
   const context = game(), { RC, THREE } = context;
   const { model, pivot } = car(THREE);
@@ -88,4 +107,16 @@ test('the bay walls stay inside a nose that is rounded off', () => {
     /* the floor lies too deep to be seen past the nose */
     if (walls.getZ(i) < -1.9 && walls.getY(i) > floor + 0.1) assert.ok(Math.abs(walls.getX(i)) < 0.46, 'out at ' + walls.getX(i));
   }
+});
+
+test('a small cooler is not looked at from inside the bumper', () => {
+  const { RC } = game();
+  const window = { RC };
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/workshop-focus.js'), 'utf8'), vm.createContext(Object.assign(window, { window })));
+  const small = [{ f: 2, s: 0, u: 0.3 }, { f: 2.05, s: 0.1, u: 0.36 }].map(p => [p.f, p.s, p.u]);
+  const seen = RC.workshopFocus.part(small, [1, 0, 0]);
+  for (let k = 0; k < 3; k++) assert.ok(seen.max[k] - seen.min[k] >= 0.55 - 1e-9, 'axis ' + k);
+  /* a wide one already fills the view and is framed as it is */
+  const wide = RC.workshopFocus.part([[2, -0.45, 0.3], [2.05, 0.45, 0.6]], [1, 0, 0]);
+  assert.ok(wide.max[0] - wide.min[0] < 0.2, 'no padding in front of a radiator');
 });

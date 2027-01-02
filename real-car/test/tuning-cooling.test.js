@@ -57,28 +57,13 @@ test('a stock car and a mild turbo never lose pull to heat', () => {
   assert.strictEqual(engine.hardRun({ turbo: 'turbo-conversion', stage: 'turbo-stage-1' }, 600, 0).lost, 0);
 });
 
-test('a cooler with no room is refused by name, in either order, and nothing is billed', () => {
-  const { parts, wallet } = game();
-  assert.match(parts.fit('hatch', 'oilcooler-sports').reason, /short nose/);
-  assert.strictEqual(wallet(), 50000);
-  assert.ok(parts.fit('hatch', 'radiator-sports').ok);
-
-  /* his own car's nose is not the sedan's */
-  assert.match(parts.fit('own', 'oilcooler-sports').reason, /short nose/);
-
-  assert.ok(parts.fit('sedan', 'oilcooler-sports').ok);
-  assert.ok(parts.fit('sedan', 'turbo-conversion').ok);
-  let before = wallet();
-  assert.match(parts.fit('sedan', 'intercooler-sports').reason, /oil cooler is there/);
-  assert.strictEqual(wallet(), before);
-  assert.strictEqual(parts.fitted('sedan').oilcooler, 'oilcooler-sports');
-  parts.remove('sedan', 'oilcooler');
-  assert.ok(parts.fit('sedan', 'intercooler-sports').ok);
-  before = wallet();
-  assert.match(parts.fit('sedan', 'oilcooler-race').reason, /intercooler fills the nose/);
-  assert.strictEqual(wallet(), before);
-
-  for (const id of ['turbo-conversion', 'intercooler-sports', 'oilcooler-race']) {
-    assert.ok(parts.fit('coupe', id).ok, id);
+test('every car takes an oil cooler beside a charge cooler, in either order', () => {
+  const { parts } = game();
+  for (const car of ['own', 'hatch', 'sedan']) {
+    assert.ok(parts.fit(car, 'oilcooler-sports').ok, car);
+    assert.ok(parts.fit(car, 'turbo-conversion').ok, car);
+    assert.ok(parts.fit(car, 'intercooler-sports').ok, car);
+    assert.ok(parts.fit(car, 'oilcooler-race').ok, car);
+    assert.strictEqual(parts.fitted(car).intercooler, 'intercooler-sports');
   }
 });

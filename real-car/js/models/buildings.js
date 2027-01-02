@@ -544,8 +544,9 @@
         'float roughnessFactor = vPartRoughness;');
   }
 
-  /* Plain parts share a material per type, metalness and side.
-   * Textured and transparent parts retain their material settings.
+  /* Plain parts share a material per type, metalness and side, as do
+   * tinted parts of one picture (onOnePicture). Other textured and the
+   * transparent parts retain their material settings.
    * look names everything that shapes the parts: buildings of one look
    * draw the same merged geometry, each with materials of its own.
    * Whoever cuts or bends such a building works on a copy. */
@@ -560,13 +561,13 @@
       var rough = m.roughness === undefined ? '-' : m.roughness;
       var metal = m.metalness === undefined ? '-' : m.metalness;
       var key, vc = false;
-      if (m.map || m.transparent) {
+      if (m.transparent || m.map && !m.userData.tinted) {
         key = m.type + '|' + (m.color ? m.color.getHexString() : '-') + '|' + rough + '|' +
           metal + '|' + (m.map ? m.map.uuid : 'nomap') + '|' +
           (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side;
       } else {
         vc = true;
-        key = 'vc|' + m.type + '|' + metal + '|' + m.side;
+        key = 'vc|' + m.type + '|' + metal + '|' + m.side + '|' + (m.map ? m.map.uuid : 'nomap');
       }
       if (!groups[key]) groups[key] = { mat: m, meshes: [], vc: vc };
       groups[key].meshes.push(o);
@@ -595,12 +596,14 @@
         if (buildingBand === 'far') {
           mat = new THREE.MeshLambertMaterial({
             vertexColors: true,
+            map: grp.mat.map,
             side: grp.mat.side
           });
           mat.onBeforeCompile = nightShader;
         } else {
           mat = new THREE.MeshStandardMaterial({
             vertexColors: true,
+            map: grp.mat.map,
             metalness: grp.mat.metalness === undefined ? 0.02 : grp.mat.metalness,
             side: grp.mat.side
           });
@@ -2150,7 +2153,7 @@
   function weathered(css, rough) {
     var m = mat(css, rough);
     var picture = shared('weathered', function () {
-    var cv = makeCanvas(128, 256, function (g, w, h) {
+    var cv = makeCanvas(WHITE.w, WHITE.h, function (g, w, h) {
       var seed = 11;
       function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
       g.fillStyle = '#f4f4f4';
@@ -2168,11 +2171,32 @@
         g.fillStyle = 'rgba(70,55,40,' + (0.15 + rnd() * 0.3) + ')';
         g.fillRect(rnd() * w, h - rnd() * rnd() * h * 0.45, 1 + rnd() * 2.5, 1 + rnd() * 1.5);
       }
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, WHITE.px, WHITE.px);
     });
     return cv && texFrom(cv);
     });
     if (picture) { picture.needsUpdate = true; m.map = picture; }
     return m;
+  }
+
+  /* a corner of the weathered paint picture left pure white */
+  var WHITE = { px: 8, w: 128, h: 256 };
+
+  /* Lets the parts of one group share a draw with its painted ones: the
+     bare ones take the same picture at its white corner, which leaves their
+     colour as it was, and every part's colour goes into the vertices. */
+  function onOnePicture(group, picture) {
+    var u = WHITE.px / 2 / WHITE.w, v = 1 - WHITE.px / 2 / WHITE.h;
+    group.children.forEach(function (o) {
+      if (!o.material.map) {
+        var uv = o.geometry.attributes.uv;
+        for (var i = 0; i < uv.count; i++) uv.setXY(i, u, v);
+      }
+      o.material = o.material.clone();       /* brass is on the jamb too */
+      o.material.map = picture;              /* one texture, not a twin each */
+      o.material.userData.tinted = true;
+    });
   }
 
   /* The front door in its doorway: jamb, stop, sill, hinges and strike plate
@@ -2222,6 +2246,7 @@
     part(0.004, 0.16, 0.026, steel, dw, 0.93, 0);
     part(0.012, 0.022, 0.014, brass, dw + 0.004, 1.0, 0);               /* latch bolt */
     if (near) part(dw - 0.08, 0.2, 0.004, steel, dw / 2, 0.035, 0.0245); /* kick plate */
+    if (leaf.map) onOnePicture(hinge, leaf.map);
     mergeStaticParts(hinge, 'door|' + [fx, fz, F, paint.trim, paint.door, !!paint.plain].join('|'));
     shades(hinge, false);
     return hinge;

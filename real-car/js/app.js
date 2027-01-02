@@ -271,9 +271,11 @@ RC.app = (function () {
     if (!shaderQueue.length) return;
     /* compile() takes lights and fog from the scene it is given, but builds
        every mesh in it at once: hand it the scene with a shorter list. */
-    var until = performance.now() + LOADING_MS;
     var part = Object.create(scene);
+    /* the time counts from the first mesh: what compile() does before it can
+       take all of a slow machine's slice, and the queue would never move */
     part.traverse = function (visit) {
+      var until = performance.now() + LOADING_MS;
       while (shaderQueue.length && performance.now() < until) visit(shaderQueue.pop());
     };
     RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
@@ -724,6 +726,7 @@ RC.app = (function () {
     if (RC.roadRunoff) RC.roadRunoff.update(dt);
     if (RC.wetRoads) RC.wetRoads.update(dt);
     if (RC.ultraReflections) RC.ultraReflections.update(dt);
+    if (RC.models.exhaustVapour) RC.models.exhaustVapour.update(dt);
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
