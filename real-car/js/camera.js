@@ -79,6 +79,7 @@ RC.camera = (function () {
   var PITCH_SENS = 0.004;
   var LOCK_JUMP = 500;      /* px in one event of a captured mouse: not a hand */
   var LEAD = 2.5;           /* m forward lead of the chase look target */
+  var SIGHT_DROP = 0.14;    /* m down per m ahead: the sightline behind a car */
   var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
   var TRAIL_WAIT = 600;     /* ms the view rests before it trails again */
   var FOOT_EASE = 14;       /* the same behind a walking player */
@@ -426,7 +427,10 @@ RC.camera = (function () {
   }
 
   /* The drag while flying (js/flight.js places that camera itself). */
+  var lookedFromCar = false;
   function flightLook(dt) {
+    /* the way he looked round a car is not the way he looks out of this */
+    if (lookedFromCar) { lookYaw = lookPitch = 0; lookedFromCar = false; }
     recenter(dt);
     return { yaw: lookYaw, pitch: lookPitch };
   }
@@ -471,9 +475,19 @@ RC.camera = (function () {
     return mesh && mesh.userData && mesh.userData.size || null;
   }
 
+  /* a car has its own framing (js/car-orbit.js); a tank and the rest keep
+     the tuning values */
+  function carEnds() { return RC.carOrbit && inCar() ? RC.carOrbit.ends(carSize()) : null; }
+  function usualDist() {
+    var e = carEnds();
+    return e ? e.usual : tuning.chaseDistance;
+  }
+  /* the distance he has now, before walls and a narrow screen */
+  function carDist() { return userDist !== null ? zoomDist : usualDist(); }
+
   /* what he chose, kept within the ends of the car he is in now */
   function chosenDist() {
-    if (userDist === null || !RC.carOrbit) return tuning.chaseDistance;
+    if (userDist === null || !RC.carOrbit) return usualDist();
     return RC.carOrbit.clamp(userDist, RC.carOrbit.ends(carSize()));
   }
 
@@ -481,8 +495,8 @@ RC.camera = (function () {
     if (onFoot()) return FOOT_DIST * narrow();
     /* his chosen distance, glided; a tank keeps its own higher view, or a
        closer one while the steady sight is held */
-    var d = userDist !== null && inCar() && RC.carOrbit ? zoomDist : tuning.chaseDistance;
-    return d * (inTank() ? (steady ? 0.95 : 1.7) : 1);
+    if (carEnds()) return carDist() * narrow();
+    return tuning.chaseDistance * (inTank() ? (steady ? 0.95 : 1.7) : 1);
   }
 
   /* May the wheel, a pinch or V move the distance right now? */
@@ -517,14 +531,14 @@ RC.camera = (function () {
   /* the wheel or a pinch: metres to add to the chosen distance */
   function zoomBy(by) {
     if (!by) return;
-    setDistance((userDist === null ? tuning.chaseDistance : userDist) + by, false);
+    setDistance((userDist === null ? usualDist() : userDist) + by, false);
   }
 
   /* V: the near or the far end, whichever he is not at */
   function toggleEnds() {
     if (!RC.carOrbit) return;
     var e = RC.carOrbit.ends(carSize());
-    var at = userDist === null ? tuning.chaseDistance : userDist;
+    var at = userDist === null ? usualDist() : userDist;
     setDistance(at <= (e.near + e.far) / 2 ? e.far : e.near, true);
   }
   function indoors() { return !!(RC.homes && RC.homes.active); }
@@ -547,7 +561,16 @@ RC.camera = (function () {
   }
   /* Driving: the closer a wall pushes the camera over the car, the higher it
      goes, so that the car stays in view below it. */
-  function driveHeight(d) { return tuning.chaseHeight + Math.max(0, MIN_DIST - d) * 0.5; }
+  function driveHeight(d) {
+    if (carEnds()) return RC.carOrbit.height(d / narrow(), carSize());
+    return tuning.chaseHeight + Math.max(0, MIN_DIST - d) * 0.5;
+  }
+  /* A car is looked at over its roof, at one shallow angle at any distance. */
+  function lookHeight() {
+    if (!carEnds()) return 1.0;
+    var d = carDist();
+    return RC.carOrbit.height(d, carSize()) - (d + LEAD) * SIGHT_DROP;
+  }
   function chaseHeight() {
     if (!onFoot()) {
       var at = RC.car && RC.car.state.pos, den = at && denRoom(at, 0);
@@ -933,6 +956,28 @@ RC.camera = (function () {
      at his legs. */
   var OVER_RISE = 3.4, OVER_CLOSER = 0.55;
 
+  /* The share of the way from `from` to `to` that no wall or thing closes,
+     looking past the car `past`: 1 where all of it is free. */
+  function freeShare(from, to, past, dt) {
+    if (!raycaster) return 1;
+    refreshCandidates(from, dt);
+    var way = to.clone().sub(from), len = way.length();
+    if (!len || !rayCandidates) return 1;
+    var sides = houseMaterials.map(function (m) { return m.side; });
+    houseMaterials.forEach(function (m) { m.side = THREE.DoubleSide; });
+    raycaster.set(from, way.divideScalar(len));
+    raycaster.near = 0;
+    raycaster.far = len;
+    var hit = meshHits(rayCandidates.concat(houseCandidates)).find(function (h) {
+      for (var p = h.object; p; p = p.parent) {
+        if (p === past || p.userData.ownPlayer || p.userData.weaponEffect) return false;
+      }
+      return true;
+    });
+    houseMaterials.forEach(function (m, i) { m.side = sides[i]; });
+    return hit ? hit.distance / len : 1;
+  }
+
   function carInSight(pos, t) {
     if (!vehicleRay) {
       vehicleRay = new THREE.Ray();
@@ -980,7 +1025,7 @@ RC.camera = (function () {
     var drop = 4.8 * bayBlend * clamp((1 - camera.aspect) * 2, 0, 1);
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
-      carState.pos.y + 1.0 + (carState.lift || 0) + lookPitch * 6 - drop,
+      carState.pos.y + lookHeight() + (carState.lift || 0) + lookPitch * 6 - drop,
       carState.pos.z - Math.cos(a) * lead
     );
     /* a car lying over is beside where it stood: aim at the body */
@@ -1029,6 +1074,7 @@ RC.camera = (function () {
       camAngle = target;
       curDist = chaseDistance();
     }
+    if (orbiting()) lookedFromCar = true;
     /* on foot it answers the hand at once; a car is followed softly */
     var looking = orbiting() && performance.now() - lookedAt < RC.carOrbit.WAIT;
     var follow = footYaw !== null || looking ? FOOT_EASE : POS_EASE;
@@ -1602,8 +1648,9 @@ RC.camera = (function () {
     } else {
       /* the chosen distance glides to a new value, so that even the
          small steps of a trackpad arrive smoothly */
-      if (userDist !== null && inCar() && RC.carOrbit) {
+      if (inCar() && RC.carOrbit) {
         var zWant = chosenDist();
+        if (userDist === null) zoomDist = zWant;
         zoomDist += (zWant - zoomDist) * (1 - Math.exp(-dt * ZOOM_EASE));
       }
       chasePosition(carState, dt, p);
@@ -1796,6 +1843,7 @@ RC.camera = (function () {
 
   var api = {
     init: init,
+    freeShare: freeShare,
     update: update,
     shake: shake,
     snap: snap,

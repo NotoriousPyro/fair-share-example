@@ -3,6 +3,13 @@
  * SMG in the left hand; the left button then fires through js/weapons.js
  * while the keys go on driving. Q changes between the two he owns.
  *
+ * On a phone one compact button does the same in the on-foot Aim slot,
+ * which is free in a car: hold it to lean out (the right mouse button's
+ * hold), tap it to switch gun (the weapon button's tap), and drag the
+ * road view with another finger to lay the aim. The Fire button already
+ * shoots through here while the aim is up, so steering and shooting stay
+ * on separate fingers.
+ *
  * The aim is a direction in the world, so it stays put as the car turns.
  * The shoulder view is laid over whatever js/camera.js draws and taken off
  * again before it next works, so letting go eases back to that view.
@@ -11,6 +18,8 @@
  *   active                 the button is held and he may shoot
  *   blend                  0 the usual view .. 1 at the window
  *   weapon()               'pistol', 'smg' or null
+ *   kick()                 a round was fired: the barrel jumps
+ *   recoil                 rad it is still up, for whoever poses the gun
  *   aim()                  unit vector, or null when not aiming
  *   hand()                 where the gun hand goes (world), or null
  *   gun()                  the gun in that hand, or null
@@ -23,11 +32,23 @@ RC.driveBy = (function () {
 
   var TURN = 0.0026, TILT = 0.0024, LOW = -0.6, HIGH = 0.5;
   var EASE = 0.2;                  /* s to the window and back */
+  /* rad the barrel jumps per round; a burst climbs no further than MOST */
+  var KICK = { pistol: 0.3, smg: 0.09 }, MOST = 0.4;
+  var FLAME = { pistol: 0.34, smg: 0.28 };  /* m across */
+  var SETTLE = 0.1;                /* s in which a third of it is left */
+  var SHOVE = 0.2;                 /* m back along the barrel per rad */
+  var REACH = 0.26;                /* m the hand is out past the window */
+  var WALL_ROOM = 0.15;            /* of the way to the eye, kept off a wall */
+  var OVER_ROOF = 0.8;             /* m above the window that clears the roof */
 
   var held = false, active = false, blend = 0, yaw = 0, pitch = 0;
   var chosen = 'pistol', guns = {}, gun = null, reticle = null;
   var base = null, laid = false;   /* the camera as camera.js left it */
   var spot = null, window_ = null;
+  /* touch: the compact aim button, its press, and the fingers laying the aim */
+  var aimBtn = null, pressId = null, pressTimer = 0, committed = false, pressing = false;
+  var touchAim = {}, wasMay = false, coarseMql = null;
+  var recoil = 0, unseen = false;  /* a kick not drawn yet */
 
   function usable() {
     var w = RC.weapons, list = [];
@@ -55,6 +76,97 @@ RC.driveBy = (function () {
       !!RC.weapons && RC.weapons.canAct() && !!weapon() && !!carMesh();
   }
 
+  /* the same rule the other touch controls follow (player.js, input.js) */
+  function isTouch() {
+    if (typeof window === 'undefined') return false;
+    if (window.innerWidth < 761) return true;
+    if (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 0) return true;
+    if (window.matchMedia) {
+      try {
+        if (!coarseMql) coarseMql = window.matchMedia('(pointer: coarse)');
+        return !!coarseMql.matches;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  /* Q and a tap on the touch button both come round the guns he owns */
+  function cycle() {
+    var list = usable();
+    if (list.length < 2) return;
+    chosen = list[(list.indexOf(weapon()) + 1) % list.length];
+    if (RC.hud && typeof RC.hud.flash === 'function') {
+      RC.hud.flash(chosen === 'smg' ? 'SMG' : 'Pistol');
+    }
+  }
+
+  /* One compact button in the on-foot Aim slot, free while driving: hold
+     to lean out (the right mouse button's hold), tap to switch gun (the
+     weapon button's tap). Each finger is tracked on its own, so steering
+     and Fire presses never stick or steal this one. */
+  function buildButton() {
+    if (aimBtn || typeof document === 'undefined') return;
+    aimBtn = document.createElement('button');
+    aimBtn.id = 'btn-drive-aim';
+    aimBtn.type = 'button';
+    aimBtn.textContent = 'Aim';
+    aimBtn.setAttribute('aria-label', 'Aim from the car. Hold to lean out, tap to switch gun');
+    function release(e) {
+      if (pressId === null || (e && e.pointerId !== pressId)) return;
+      pressId = null;
+      pressing = false;
+      clearTimeout(pressTimer);
+      var wasHeld = committed;
+      committed = false;
+      aimBtn.classList.remove('held');
+      if (wasHeld) { held = false; return; }      /* the hold ends the aim */
+      if (!e || e.type === 'pointerup') cycle();  /* a tap switches the gun */
+    }
+    aimBtn.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' || pressId !== null || !may()) return;
+      e.preventDefault();
+      pressId = e.pointerId;
+      pressing = true;
+      committed = false;
+      if (aimBtn.setPointerCapture) {
+        try { aimBtn.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      pressTimer = setTimeout(function () {
+        if (pressId === null || !pressing) return;
+        committed = true;
+        held = true;
+        aimBtn.classList.add('held');
+      }, 250);
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) {
+      aimBtn.addEventListener(type, release);
+    });
+    /* capture can fail; the window still sees the finger lift */
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    aimBtn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    document.body.appendChild(aimBtn);
+  }
+
+  function syncButton() {
+    if (!aimBtn) return;
+    var show = may() && isTouch();
+    var display = show ? 'block' : 'none';
+    if (aimBtn.style.display !== display) aimBtn.style.display = display;
+    var down = held && active;
+    if (aimBtn.classList.contains('held') !== down) aimBtn.classList.toggle('held', down);
+  }
+
+  /* said once a session, the first time he sits in a car with a gun */
+  function hint(allowed) {
+    if (allowed && !wasMay && RC.hud && typeof RC.hud.flash === 'function') {
+      RC.hud.flash(isTouch() ?
+        'Hold Aim to lean out, Fire to shoot, tap Aim to switch gun' :
+        'Hold right mouse to aim from the car, left click to fire');
+    }
+    wasMay = allowed;
+  }
+
   function direction() {
     var c = Math.cos(pitch);
     return new THREE.Vector3(-Math.sin(yaw) * c, Math.sin(pitch), -Math.cos(yaw) * c);
@@ -65,17 +177,22 @@ RC.driveBy = (function () {
     var g;
     if (id === 'smg') {
       g = RC.models.extraWeapons.make('smg');
-      var flash = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffc878, transparent: true,
-        depthWrite: false, blending: THREE.AdditiveBlending }));
-      flash.scale.setScalar(0.1);
-      flash.visible = false;
-      g.userData.muzzle.add(flash);
-      g.userData.flash = flash;
       g.userData.grip = g.userData.grips.right;
     } else {
       g = RC.models.pistol(null, true, true);
       g.userData.grip = new THREE.Vector3(0, -0.06, 0.01);
     }
+    /* a flame to be seen over his shoulder in daylight: a white core fading
+       out, and not additive, which is lost against a bright sky */
+    var flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: RC.weapons.flashTexture(),
+      transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+    flash.scale.setScalar(FLAME[id]);
+    flash.visible = false;
+    g.updateMatrixWorld(true);
+    g.userData.muzzle.getWorldPosition(flash.position);
+    flash.position.z -= FLAME[id] / 5;
+    g.add(flash);
+    g.userData.flash = flash;
     g.traverse(function (o) { o.userData.weaponEffect = true; });
     g.userData.ownPlayer = true;
     RC.core.scene.add(g);
@@ -96,9 +213,32 @@ RC.driveBy = (function () {
     reticle.style.display = on ? 'block' : 'none';
   }
 
+  /* the gun with its grip in the hand, thrown back and up by the kick */
+  function place(dir) {
+    spot = window_.clone().addScaledVector(dir, REACH - recoil * SHOVE);
+    spot.y += 0.02;
+    gun.quaternion.setFromRotationMatrix(new THREE.Matrix4()
+      .lookAt(spot, spot.clone().add(dir), new THREE.Vector3(0, 1, 0)));
+    gun.rotateX(recoil);
+    gun.position.copy(spot).sub(gun.userData.grip.clone().applyQuaternion(gun.quaternion));
+    gun.updateMatrixWorld(true);
+  }
+
+  /* a live round has left the gun (js/weapons.js); it shows at once */
+  function kick() {
+    if (!active || !gun) return;
+    recoil = Math.min(MOST, recoil + KICK[weapon()]);
+    unseen = true;
+    place(direction());
+  }
+
   /* after camera.js has placed its view: the gun, then the view laid over it */
   function update(dt, camera) {
+    recoil = unseen ? recoil : recoil * Math.exp(-dt / SETTLE);
+    unseen = false;
     var allowed = may();
+    if (isTouch()) buildButton();
+    hint(allowed);
     if (!allowed) held = false;      /* a new press is needed after a menu */
     var on = held && allowed, mesh = allowed ? carMesh() : null;
     var body = mesh && (on || blend > 0) && RC.player.body;
@@ -110,6 +250,7 @@ RC.driveBy = (function () {
       pitch = Math.max(LOW, Math.min(HIGH, Math.asin(d.y) + 0.12));
     }
     active = on;
+    syncButton();
     blend = Math.max(0, Math.min(1, blend + (on ? dt : -dt) / EASE));
     cross(active);
     if (gun) gun.visible = false;
@@ -122,20 +263,23 @@ RC.driveBy = (function () {
     var side = new THREE.Vector3(-flat.z, 0, flat.x);         /* right of the aim */
     window_ = points.window;
     if (active) {
-      spot = window_.clone().addScaledVector(dir, 0.26);
-      spot.y += 0.02;
       gun = prop(weapon());
       gun.visible = true;
-      gun.quaternion.setFromRotationMatrix(new THREE.Matrix4()
-        .lookAt(spot, spot.clone().add(dir), new THREE.Vector3(0, 1, 0)));
-      gun.position.copy(spot).sub(gun.userData.grip.clone().applyQuaternion(gun.quaternion));
-      gun.updateMatrixWorld(true);
+      place(dir);
     }
     /* across the car, to his right, the view has to clear the roof */
     var h = RC.car.state.heading;
     var across = Math.max(0, dir.x * Math.cos(h) - dir.z * Math.sin(h));
     var eye = window_.clone().addScaledVector(dir, -0.75).addScaledVector(side, 0.24);
     eye.y += 0.3 + 0.7 * across;
+    /* a wall beside him: in towards the window, and up over the roof */
+    var free = RC.camera.freeShare(window_, eye, mesh, dt);
+    if (free < 1) {
+      var share = Math.max(0, free - WALL_ROOM);
+      eye.x = window_.x + (eye.x - window_.x) * share;
+      eye.z = window_.z + (eye.z - window_.z) * share;
+      eye.y += (1 - share) * Math.max(0, OVER_ROOF - (eye.y - window_.y));
+    }
     var look = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4()
       .lookAt(eye, eye.clone().add(dir), new THREE.Vector3(0, 1, 0)));
     var k = blend * blend * (3 - 2 * blend);
@@ -164,6 +308,13 @@ RC.driveBy = (function () {
 
   function clear() {
     held = active = false;
+    pressId = null;
+    pressing = false;
+    committed = false;
+    clearTimeout(pressTimer);
+    touchAim = {};
+    if (aimBtn) aimBtn.classList.remove('held');
+    recoil = 0;
     cross(false);
     if (gun) gun.visible = false;
   }
@@ -171,29 +322,51 @@ RC.driveBy = (function () {
   if (typeof window !== 'undefined' && window.addEventListener) {
     ['pointerdown', 'pointermove', 'pointerup'].forEach(function (type) {
       window.addEventListener(type, function (e) {
-        if (e.pointerType !== 'mouse') return;
-        if (e.button === 2) {
-          held = !!(e.buttons & 2) && may() && e.target === RC.core.renderer.domElement;
-        } else if (!(e.buttons & 2)) held = false;
-        if (type !== 'pointermove' || !active) return;
-        yaw -= (e.movementX || 0) * TURN;
-        pitch = Math.max(LOW, Math.min(HIGH, pitch - (e.movementY || 0) * TILT));
+        if (e.pointerType === 'mouse') {
+          if (e.button === 2) {
+            held = !!(e.buttons & 2) && may() && e.target === RC.core.renderer.domElement;
+          } else if (!(e.buttons & 2)) held = false;
+          if (type !== 'pointermove' || !active) return;
+          yaw -= (e.movementX || 0) * TURN;
+          pitch = Math.max(LOW, Math.min(HIGH, pitch - (e.movementY || 0) * TILT));
+          return;
+        }
+        /* a finger on the road view lays the aim while the window view is
+           up; camera.js leaves its own drag alone then (js/camera.js) */
+        var t = touchAim[e.pointerId];
+        if (type === 'pointerdown') {
+          if (active && e.target === RC.core.renderer.domElement) {
+            touchAim[e.pointerId] = { x: e.clientX, y: e.clientY };
+          }
+          return;
+        }
+        if (!t) return;
+        if (type !== 'pointermove' || !active) { delete touchAim[e.pointerId]; return; }
+        yaw -= (e.clientX - t.x) * TURN;
+        pitch = Math.max(LOW, Math.min(HIGH, pitch - (e.clientY - t.y) * TILT));
+        t.x = e.clientX;
+        t.y = e.clientY;
       }, true);
     });
-    window.addEventListener('pointercancel', clear, true);
+    /* a finger the browser takes away ends its own drag only: the button's
+       own hears of it in buildButton */
+    window.addEventListener('pointercancel', function (e) {
+      if (e.pointerType === 'mouse') clear();
+      else delete touchAim[e.pointerId];
+    }, true);
     window.addEventListener('blur', clear);
     window.addEventListener('keydown', function (e) {
       if (e.code !== 'KeyQ' || e.repeat || e.ctrlKey || e.altKey || e.metaKey ||
           /^(INPUT|TEXTAREA|SELECT)$/.test(e.target && e.target.tagName) || !may()) return;
-      var list = usable();
-      chosen = list[(list.indexOf(weapon()) + 1) % list.length];
-      if (RC.hud) RC.hud.flash(chosen === 'smg' ? 'SMG' : 'Pistol');
+      cycle();
     });
   }
 
   var api = {
     get active() { return active; },
     get blend() { return blend; },
+    get recoil() { return recoil; },
+    kick: kick,
     weapon: weapon,
     aim: function () { return active ? direction() : null; },
     hand: function () { return active && spot ? spot : null; },

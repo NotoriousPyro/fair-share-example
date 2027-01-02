@@ -783,6 +783,10 @@ RC.models.cockpit = (function () {
       var spoke = rounded(0.15, 0.036, 0.018, 0.008, grips, s * 0.125, 0.012, 0);
       spoke.rotation.z = s * 0.12;
       spoke.add(rounded(0.09, 0.009, 0.006, 0.003, spokeMat, -s * 0.01, -0.01, 0.009));
+      /* thumb switches */
+      [-0.014, 0.014].forEach(function (x) {
+        spoke.add(rounded(0.02, 0.013, 0.008, 0.004, pad, s * -0.028 + x, 0.008, 0.01));
+      });
       spin.add(spoke);
     });
     [-0.017, 0.017].forEach(function (x) {

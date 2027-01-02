@@ -1,0 +1,61 @@
+'use strict';
+/* The fitted dashboard lies behind the starter car's own windscreen. */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+/* the real shell and cockpit, with canvases that draw nothing */
+function game() {
+  const drawing = { addColorStop() {}, measureText: () => ({ width: 10 }) };
+  const ctx = new Proxy({}, { get: (t, k) => k in t ? t[k] : k in drawing ? drawing[k] : () => drawing });
+  const window = { RC: {}, console, atob, Image: function () {}, setTimeout: () => 0,
+    document: { createElement: () => ({ getContext: () => ctx }) } };
+  const context = vm.createContext(Object.assign(window, { window }));
+  for (const name of ['vendor/three.min', 'assets/models', 'models/sedan', 'models/cockpit',
+    'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin']) {
+    vm.runInContext((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+      fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
+  }
+  return context;
+}
+
+test('no part of the dash comes out through the windscreen', () => {
+  const { RC, THREE } = game();
+  for (const model of Object.values(RC.assets.models)) model.tex = null;
+  const car = RC.models.sedan();
+  let glass;
+  car.traverse(o => { if (o.isMesh && o.name === 'body') glass = o; });
+  const model = glass.parent.parent;
+  glass.material.side = THREE.DoubleSide;       /* met from inside */
+  RC.fittedCabin.fit(model);
+  car.updateMatrixWorld(true);
+  const dash = model.getObjectByName('cockpit-dashboard'), point = new THREE.Vector3();
+  const forward = new THREE.Vector3(0, 0, -1).transformDirection(model.matrixWorld);
+  let tried = 0;
+  const outside = [];
+  dash.traverse(o => {
+    if (!o.isMesh) return;
+    const at = o.geometry.attributes.position;
+    for (let i = 0; i < at.count; i += 5) {
+      const local = model.worldToLocal(point.fromBufferAttribute(at, i).applyMatrix4(o.matrixWorld));
+      /* below the glass is the cowl, which hides what is under it */
+      if (local.y < 0.26) continue;
+      tried++;
+      const hit = new THREE.Raycaster(model.localToWorld(local.clone()), forward).intersectObject(glass, false);
+      if (!hit.length) outside.push(local.toArray().map(v => v.toFixed(2)).join(' '));
+    }
+  });
+  /* pressed under the glass at its corners, it still fills the middle:
+     no way under the cowl into the engine bay */
+  for (const x of [-0.3, 0, 0.3]) {
+    const from = model.localToWorld(new THREE.Vector3(x, 0.6, -0.9));
+    const down = new THREE.Vector3(0, -1, 0).transformDirection(model.matrixWorld);
+    dash.traverse(o => { if (o.isMesh) { o.raycast = THREE.Mesh.prototype.raycast; o.material.side = THREE.DoubleSide; } });
+    const hit = new THREE.Raycaster(from, down).intersectObject(dash, true)[0];
+    assert.ok(hit && model.worldToLocal(hit.point).y > 0.23, 'the top is low at ' + x);
+  }
+  assert.ok(tried > 100, 'looked at ' + tried);
+  assert.deepEqual(outside.slice(0, 5), [], outside.length + ' of ' + tried + ' points are out in the open');
+});

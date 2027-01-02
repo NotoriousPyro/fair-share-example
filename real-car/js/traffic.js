@@ -825,7 +825,9 @@ RC.traffic = (function () {
     var speed = Math.abs(v.speed || 0);
     var yawRateInst = dt > 0 ? dyaw / dt : 0;
     v.yawRateLP += (yawRateInst - v.yawRateLP) * Math.min(1, dt * WHEEL_YAW_LP);
-    var target = v.body ? v.body.wheel : speed > 0.5 ?
+    /* a guest's copy is told where the host's wheels point; the host's
+       own car has a number on the wire too, but works it out itself */
+    var target = v.body ? v.body.wheel : v.netWheel !== undefined ? v.netWheel : speed > 0.5 ?
       Math.atan2(v.wheelBase * v.yawRateLP, Math.max(speed, 3)) : 0;
     if (target > WHEEL_STEER_MAX) target = WHEEL_STEER_MAX;
     else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
@@ -1696,9 +1698,7 @@ RC.traffic = (function () {
       v.swerveTarget = v.swerve;
       if (!placeVehicle(v)) v.dead = true;
       spinWheels(v, dt);
-      var near = playerPos();
-      if (near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
-          farFromFriends(v.x, v.z, FAR_DESPAWN)) v.dead = true;
+      if (leftBehind(v)) v.dead = true;
       return;
     }
     /* a pursuing cruiser on its way round something drives its own line */
@@ -2710,6 +2710,10 @@ RC.traffic = (function () {
     var accelerating = v.speed > prev + 0.01;
     var braking = v.speed < prev - 0.01 || (v.speed < 0.5 && !accelerating);
     v.prevSpeed = v.speed;
+    showBraking(v, braking);
+  }
+
+  function showBraking(v, braking) {
     if (v.braking === braking) return;
     v.braking = braking;
     lightBrakes(v, braking);
@@ -3487,7 +3491,11 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
-        if (v === RC.vehicleEntry.vehicle && !v.skid) continue;
+        /* nor one whose driver was pulled out: it stands until left far behind */
+        if ((v === RC.vehicleEntry.vehicle || v.pulled) && !v.skid) {
+          if (v.pulled && leftBehind(v)) v.dead = true;
+          continue;
+        }
         standing = RC.trafficDetours ? RC.trafficDetours.obstacles(v, left, vehicles) : left;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
@@ -3572,9 +3580,11 @@ RC.traffic = (function () {
          the same x, z and heading */
       rideKerb(c);
       c.mesh.userData.sirenActive = r.siren;
+      c.netWheel = r.wheel;
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      showBraking(c, r.braking);
       c.indicatorIntent = r.signal;
       indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
@@ -3588,6 +3598,12 @@ RC.traffic = (function () {
     if (RC.models && RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     updateSiren();
     syncVehicleBatches();
+  }
+
+  function leftBehind(v) {
+    var near = playerPos();
+    return !!near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
+      farFromFriends(v.x, v.z, FAR_DESPAWN);
   }
 
   /* far from the host and from every friend */

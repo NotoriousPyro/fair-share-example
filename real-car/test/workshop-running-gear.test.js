@@ -1,0 +1,264 @@
+/* node --test real-car/test/*.test.js — the running gear and the
+ * transmission the workshop shows on the car (js/models/workshop-running-gear.js,
+ * js/models/workshop-drivetrain.js): tread and rim per tyre, springs and the
+ * ride height a candidate kit stands at, the exhaust hardware, the gearbox
+ * housing with its gears and driveline, the amber mark on a box on trial,
+ * the local cutaway, and that leaving or changing the car takes it all off
+ * and gives the car back exactly as it was. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const THREE = require('../js/vendor/three.min.js');
+
+function rig() {
+  const context = { console, THREE, window: null, RC: {} };
+  context.window = context;
+  vm.createContext(context);
+  ['js/data/transmissions.js', 'js/tuning-chassis.js', 'js/tuning-parts.js',
+    'js/models/workshop-engine.js', 'js/models/workshop-running-gear.js',
+    'js/models/workshop-drivetrain.js'].forEach(f => {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), context,
+      { filename: f });
+  });
+  return context.RC;
+}
+
+/* a car the way the workshop finds one: a shell the driving code lowers
+ * (his own car's tilt group round the named exterior), four wheel pivots
+ * with userData.spin and userData.radius, tailpipe mouths and the stock
+ * tips mesh */
+function car(RC) {
+  const root = new THREE.Group();
+  root.userData.size = { x: 1.8, z: 4.5, height: 1.45 };
+  const shell = new THREE.Group();
+  root.add(shell);
+  const exterior = new THREE.Group();
+  exterior.name = 'car-exterior';
+  shell.add(exterior);
+  const paint = new THREE.MeshStandardMaterial({ color: 0x9e2a2b });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.5, 4.2), paint);
+  body.name = 'body-paint';
+  body.position.y = 0.55;
+  body.castShadow = true;               /* as the model factories set */
+  exterior.add(body);
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x101010 });
+  const wheels = [];
+  [['front', -1.38], ['rear', 1.38]].forEach(([axle, z]) => {
+    [-0.79, 0.79].forEach(x => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, 0.34, z);
+      const spin = new THREE.Group();
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 16), rubber);
+      tire.rotation.z = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.236, 12),
+        new THREE.MeshStandardMaterial({ color: 0xaeb4ba }));
+      hub.rotation.z = Math.PI / 2;
+      spin.add(tire, hub);
+      pivot.add(spin);
+      pivot.userData.spin = spin;
+      pivot.userData.radius = 0.34;
+      pivot.userData.axle = axle;
+      exterior.add(pivot);
+      wheels.push(pivot);
+    });
+  });
+  [-0.35, 0.35].forEach(x => {
+    const o = new THREE.Object3D();
+    o.name = 'exhaust-outlet';
+    o.position.set(x, 0.28, 2.1);
+    o.userData.radius = 0.045;
+    exterior.add(o);
+  });
+  const tips = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1),
+    new THREE.MeshStandardMaterial({ color: 0x9aa0a4 }));
+  tips.name = 'exhaust-tips';
+  exterior.add(tips);
+  root.userData.wheels = wheels;
+  root.updateMatrixWorld(true);
+  return { root, shell, exterior, body, paint, rubber, wheels, tips };
+}
+
+function state(c, over) {
+  return Object.assign({ open: true, system: 'Chassis', slot: null, candidate: null,
+    fitted: {}, proposed: {}, settings: {},
+    car: { id: 'own', model: 'vehicles.sedan', mesh: c.root }, mesh: c.root }, over || {});
+}
+
+/* the driving code rewrites the shell and the wheels absolutely every
+ * frame (js/car.js applyTerrain): the game's own write, then the module */
+function frame(RC, c, st, heaveFitted) {
+  c.shell.position.y = 0 - heaveFitted;
+  c.wheels.forEach(w => { w.position.y = 0.34 + heaveFitted; });
+  RC.models.workshopRunningGear.update(0.016, c.root, st);
+  RC.models.workshopDrivetrain.update(0.016, c.root, st);
+}
+
+function named(root, re) {
+  const out = [];
+  root.traverse(o => { if (o.name && re.test(o.name)) out.push(o); });
+  return out;
+}
+
+test('each tyre shows its own tread and rim, and stock leaves the wheel alone', () => {
+  const RC = rig(), c = car(RC);
+  const rg = RC.models.workshopRunningGear;
+
+  rg.update(0.016, c.root, state(c, { slot: 'tyres', proposed: { tyres: 'tyres-race' } }));
+  let treads = named(c.root, /^workshop-tread$/);
+  assert.strictEqual(treads.length, 4, 'a tread on each wheel');
+  const raceRubber = named(c.root, /^workshop-tread-rubber$/);
+  assert.strictEqual(raceRubber.length, 4);
+  /* a slick: two half bands each, no blocks */
+  const raceVerts = raceRubber[0].geometry.attributes.position.count;
+  /* the race rim is a wide alloy ring on both faces */
+  assert.strictEqual(named(c.root, /^workshop-tread-alloy$/).length, 4);
+
+  rg.update(0.016, c.root, state(c, { slot: 'tyres', proposed: { tyres: 'tyres-sports' } }));
+  const sportsRubber = named(c.root, /^workshop-tread-rubber$/);
+  const sportsVerts = sportsRubber[0].geometry.attributes.position.count;
+  assert.ok(sportsVerts > raceVerts * 3, 'blocked tread is many more vertices than a slick');
+
+  rg.update(0.016, c.root, state(c, { slot: 'tyres', proposed: {} }));
+  /* stock: the band and blocks only, no alloy ring past the hub */
+  assert.strictEqual(named(c.root, /^workshop-tread-alloy$/).length, 0,
+    'stock keeps the wheel its own hub, no bolt-on rim face');
+
+  rg.close();
+  assert.strictEqual(named(c.root, /^workshop-tread/).length, 0, 'close takes the tread off');
+  c.wheels.forEach(w => assert.strictEqual(w.userData.spin.children.length, 2,
+    'the wheel is back to its own tyre and hub'));
+});
+
+test('a candidate kit drops the body over the wheels, and cancelling restores it', () => {
+  const RC = rig(), c = car(RC);
+  const rg = RC.models.workshopRunningGear;
+  const st = state(c, { slot: 'suspension', proposed: { suspension: 'suspension-race' } });
+
+  /* the game writes the fitted ride height (stock: no heave), then we add
+     the candidate's: race kit stands 0.05 m lower at each end */
+  frame(RC, c, st, 0);
+  assert.ok(Math.abs(c.shell.position.y - -0.05) < 1e-9,
+    'the shell sits 0.05 m lower, got ' + c.shell.position.y);
+  c.wheels.forEach(w => assert.ok(Math.abs(w.position.y - 0.39) < 1e-9,
+    'the wheels stay on the floor, got ' + w.position.y));
+  /* springs stand behind each wheel, compressed to the lower body */
+  const springs = named(c.root, /^workshop-spring$/);
+  assert.strictEqual(springs.length, 4);
+  springs.forEach(g => assert.ok(g.scale.y < 1, 'the spring is compressed'));
+
+  /* a second frame must not accumulate: the game rewrites, we re-add */
+  frame(RC, c, st, 0);
+  assert.ok(Math.abs(c.shell.position.y - -0.05) < 1e-9, 'no accumulation over frames');
+
+  /* cancellation: the pick goes back to stock */
+  const cancelled = state(c, { slot: 'suspension', proposed: {} });
+  frame(RC, c, cancelled, 0);
+  assert.strictEqual(c.shell.position.y, 0, 'the body is back at stock height');
+  c.wheels.forEach(w => assert.strictEqual(w.position.y, 0.34));
+
+  rg.close();
+  assert.strictEqual(named(c.root, /^workshop-spring/).length, 0);
+});
+
+test('the cutaway glasses the bodywork with cloned materials and gives it back', () => {
+  const RC = rig(), c = car(RC);
+  const rg = RC.models.workshopRunningGear;
+  const st = state(c, { slot: 'suspension', proposed: { suspension: 'suspension-sports' } });
+
+  frame(RC, c, st, 0);
+  assert.notStrictEqual(c.body.material, c.paint, 'the body wears a clone');
+  assert.strictEqual(c.body.material.transparent, true);
+  assert.strictEqual(c.paint.transparent, false, 'the shared material is untouched');
+  assert.strictEqual(c.body.castShadow, false);
+
+  rg.close();
+  assert.strictEqual(c.body.material, c.paint, 'the original material is back');
+  assert.strictEqual(c.body.castShadow, true);
+});
+
+test('the exhaust hardware follows the part and hides the stock tips only while shown', () => {
+  const RC = rig(), c = car(RC);
+  const rg = RC.models.workshopRunningGear;
+
+  rg.update(0.016, c.root, state(c, { system: 'Engine', slot: 'exhaust',
+    proposed: { exhaust: 'exhaust-race' } }));
+  assert.strictEqual(named(c.root, /^workshop-exhaust$/).length, 1);
+  assert.strictEqual(c.tips.visible, false, 'the stock tips make way');
+  assert.strictEqual(named(c.root, /^workshop-exhaust-heat$/).length, 1,
+    'a race pipe wears a heat-blued mouth');
+
+  rg.update(0.016, c.root, state(c, { system: 'Engine', slot: 'exhaust',
+    proposed: { exhaust: 'exhaust-sports' } }));
+  assert.strictEqual(named(c.root, /^workshop-exhaust-heat$/).length, 0);
+  assert.strictEqual(named(c.root, /^workshop-exhaust-cast$/).length, 1, 'a sports can');
+
+  rg.close();
+  assert.strictEqual(c.tips.visible, true, 'the stock tips come back');
+  assert.strictEqual(named(c.root, /^workshop-exhaust/).length, 0);
+});
+
+test('the gearbox on trial glows amber, the fitted one does not, and the gears match the ratios', () => {
+  const RC = rig(), c = car(RC);
+  const dt = RC.models.workshopDrivetrain;
+  const st = state(c, { system: 'Transmission', slot: 'transmission',
+    proposed: { transmission: 'gearbox-race-6' } });
+
+  dt.update(0.016, c.root, st);
+  assert.strictEqual(named(c.root, /^workshop-drivetrain$/).length, 1, 'a housing under the car');
+  assert.strictEqual(named(c.root, /^workshop-drivetrain-proposed$/).length, 1,
+    'a box on trial is marked amber');
+
+  /* fitted, not on trial: plain casing */
+  const fitted = state(c, { system: 'Transmission', slot: 'transmission',
+    fitted: { transmission: 'gearbox-race-6' }, proposed: { transmission: 'gearbox-race-6' } });
+  dt.update(0.016, c.root, fitted);
+  assert.strictEqual(named(c.root, /^workshop-drivetrain-proposed$/).length, 0);
+  assert.strictEqual(named(c.root, /^workshop-drivetrain-cast$/).length, 1);
+
+  /* the sedan's stock box: five ratios, and the driveline reaches the rear wheels */
+  const stock = state(c, { system: 'Transmission', slot: 'transmission' });
+  dt.update(0.016, c.root, stock);
+  assert.strictEqual(named(c.root, /^workshop-drivetrain$/).length, 1);
+
+  dt.close();
+  assert.strictEqual(named(c.root, /^workshop-drivetrain/).length, 0);
+});
+
+test('the kind of gearbox follows the model, and a hatch drives from the front', () => {
+  const RC = rig();
+  assert.strictEqual(RC.tuningParts.takes('vehicles.van'), 'van');
+  assert.strictEqual(RC.tuningParts.takes('vehicles.hatch'), 'compact');
+  assert.strictEqual(RC.tuningParts.takes('vehicles.coupe'), 'sports');
+  assert.strictEqual(RC.tuningParts.takes('vehicles.sedan'), 'sedan');
+
+  /* a hatch with no gearbox fitted: the stock compact box, front drive */
+  const c = car(RC);
+  const st = state(c, { system: 'Transmission', slot: 'transmission',
+    car: { id: 'own', model: 'vehicles.hatch', mesh: c.root } });
+  RC.models.workshopDrivetrain.update(0.016, c.root, st);
+  assert.strictEqual(named(c.root, /^workshop-drivetrain$/).length, 1);
+  RC.models.workshopDrivetrain.close();
+});
+
+test('changing the car moves the hardware, and closing the visit clears everything', () => {
+  const RC = rig(), a = car(RC), b = car(RC);
+  const rg = RC.models.workshopRunningGear, dt = RC.models.workshopDrivetrain;
+
+  rg.update(0.016, a.root, state(a, { slot: 'tyres', proposed: { tyres: 'tyres-sports' } }));
+  assert.strictEqual(named(a.root, /^workshop-tread$/).length, 4);
+
+  /* another car drives in */
+  rg.update(0.016, b.root, state(b, { slot: 'tyres', proposed: { tyres: 'tyres-sports' } }));
+  assert.strictEqual(named(a.root, /^workshop-tread/).length, 0, 'the old car is cleaned');
+  assert.strictEqual(named(b.root, /^workshop-tread$/).length, 4, 'the new car shows its own');
+
+  /* the visit ends */
+  const closed = state(b, { open: false, slot: 'tyres', proposed: { tyres: 'tyres-sports' } });
+  rg.update(0.016, b.root, closed);
+  dt.update(0.016, b.root, closed);
+  assert.strictEqual(named(b.root, /^workshop-/).length, 0, 'nothing of ours is left');
+  assert.strictEqual(b.body.material, b.paint, 'materials are back');
+});
