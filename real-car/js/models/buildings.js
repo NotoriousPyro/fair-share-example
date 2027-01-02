@@ -905,7 +905,7 @@
     g.add(panes);
 
     /* The canopy stands apart from the wall, in pieces that break one by
-       one (models/landmark-damage.js): each half of the roof, each column,
+       one (models/canopy-parts.js): each half of the roof, each column,
        the sign, and the lamps that hang from the middle. */
     var canopy = {};
     function piece(name) {
