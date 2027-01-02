@@ -6,7 +6,8 @@
  *         its rays and its sounds never miss it.
  *
  * Buildings that can tell are asked by shelter(eye): RC.farm,
- * RC.hospitalFloors and RC.homes. It gives null, or { building, keep: [objects of it],
+ * RC.hospitalFloors, RC.hospital (reception), RC.models.bank, RC.armyBunker
+ * and RC.homes. It gives null, or { building, keep: [objects of it],
  * openings: [THREE.Box3 in the world], shade }. shade: what stands within
  * so many metres of it is drawn too, for the shadows it throws in. A damaged building is drawn with
  * everything round it. */
@@ -21,6 +22,9 @@ RC.indoorVisibility = (function () {
   function shelterAt(eye) {
     var spot = RC.farm && RC.farm.shelter(eye) ||
       RC.hospitalFloors && RC.hospitalFloors.shelter(eye) ||
+      RC.hospital && RC.hospital.shelter(eye) ||
+      RC.models && RC.models.bank && RC.models.bank.shelter(eye) ||
+      RC.armyBunker && RC.armyBunker.shelter(eye) ||
       RC.homes && RC.homes.shelter(eye);
     if (!spot) return null;
     var building = spot.building;
