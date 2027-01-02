@@ -1,10 +1,11 @@
 'use strict';
 /* Family cabins fitted to the real procedural road-car shells. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const drawing = { addColorStop() {}, measureText: () => ({ width: 10 }) };
@@ -17,7 +18,7 @@ function game() {
     'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin', 'models/road-cars',
     'models/street-variants', 'models/vehicle-access', 'models/sedan-parts', 'models/vehicles',
     'models/fleet-cabins']) {
-    vm.runInContext((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+    loadScript.run((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }
   context.RC.car = { state: { gear: 1, cvt: false, handbrake: false } };
@@ -143,6 +144,43 @@ test('the fire engine door uses its real step and handhold on either side of a s
   assert.ok(Math.abs(heights[0] - heights[1]) > 0.1, 'the two sides meet different ground heights');
 });
 
+const COLUMN = 0.1;   /* m */
+/* every ray of one test points along the model's own length, so it can only
+   meet triangles that cross its column: a raycaster over those alone finds
+   what one over the whole body finds, a hundred times sooner */
+function columns(THREE, model, meshes) {
+  const inverse = new THREE.Matrix4().copy(model.matrixWorld).invert(), cells = new Map();
+  for (const mesh of meshes) {
+    const toModel = inverse.clone().multiply(mesh.matrixWorld);
+    assert.ok(toModel.determinant() > 0, 'a mirrored part would turn its triangles over');
+    const { index, attributes: { position } } = mesh.geometry;
+    for (let t = 0, n = (index || position).count; t + 2 < n; t += 3) {
+      const corners = [0, 1, 2].map(k => new THREE.Vector3()
+        .fromBufferAttribute(position, index ? index.getX(t + k) : t + k).applyMatrix4(toModel));
+      const span = axis => [Math.min(...corners.map(c => c[axis])), Math.max(...corners.map(c => c[axis]))]
+        .map(v => Math.floor(v / COLUMN));
+      const [x0, x1] = span('x'), [y0, y1] = span('y');
+      for (let x = x0; x <= x1; x++) {
+        for (let y = y0; y <= y1; y++) {
+          const key = x + ',' + y + ',' + mesh.material.uuid;
+          if (!cells.has(key)) cells.set(key, { x, y, material: mesh.material, points: [] });
+          for (const c of corners) cells.get(key).points.push(c.x, c.y, c.z);
+        }
+      }
+    }
+  }
+  const byColumn = new Map();
+  for (const { x, y, material, points } of cells.values()) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    const part = new THREE.Mesh(geometry, material);
+    part.matrixWorld.copy(model.matrixWorld);
+    const key = x + ',' + y;
+    byColumn.set(key, (byColumn.get(key) || []).concat(part));
+  }
+  return local => byColumn.get(Math.floor(local.x / COLUMN) + ',' + Math.floor(local.y / COLUMN)) || [];
+}
+
 test('upper dash, pad and demisters stay behind every real windscreen', () => {
   const { RC, THREE } = game();
   for (const kind of KINDS) {
@@ -156,6 +194,7 @@ test('upper dash, pad and demisters stay behind every real windscreen', () => {
     /* Below the cowl the bonnet hides the lower panel; test the upper moulding. */
     const floor = Math.max(screen.samples[0][1] - 0.30, screen.post[0][1] - 0.05);
     const forward = new THREE.Vector3(0, 0, -1).transformDirection(model.matrixWorld);
+    const ahead = columns(THREE, model, glass);
     const point = new THREE.Vector3(), outside = [];
     let tried = 0;
     dash.traverse(o => {
@@ -165,7 +204,7 @@ test('upper dash, pad and demisters stay behind every real windscreen', () => {
         const local = model.worldToLocal(point.fromBufferAttribute(at, i).applyMatrix4(o.matrixWorld));
         if (local.y < floor) continue;
         tried++;
-        const hit = new THREE.Raycaster(model.localToWorld(local.clone()), forward).intersectObjects(glass, false);
+        const hit = new THREE.Raycaster(model.localToWorld(local.clone()), forward).intersectObjects(ahead(local), false);
         if (!hit.length) outside.push(local.toArray().map(v => v.toFixed(2)).join(' '));
       }
     });

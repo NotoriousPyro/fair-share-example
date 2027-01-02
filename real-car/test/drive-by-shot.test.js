@@ -1,10 +1,11 @@
 /* node --test real-car/test/*.test.js — a round fired from the driver's
  * window: it kicks, and its flash is seen and leaves no light behind. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* at the window with the pistol out, on a page just big enough for weapons.js */
 function start(clock) {
@@ -14,7 +15,7 @@ function start(clock) {
   const document = { createElement: any, getElementById: () => null, querySelector: () => null,
     addEventListener() {}, body: { appendChild() {} } };
   const context = vm.createContext({ window, document, console, performance: clock || performance, setTimeout });
-  const run = file => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
+  const run = file => loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
   run('vendor/three.min.js');
   const THREE = context.THREE || window.THREE;
   context.THREE = THREE;

@@ -2,10 +2,11 @@
    shadows and restrained contact shading at wall bases, all of it switched
    out and let go on every other profile. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(__dirname + '/../' + f, 'utf8');
 
@@ -37,9 +38,9 @@ function boot(homes, groundHeight) {
   const context = vm.createContext({ console: { warn() {}, log() {} } });
   context.window = context;
   context.document = { createElement: () => canvasStub() };
-  vm.runInContext(read('js/vendor/three.min.js'), context);
+  loadScript.run(read('js/vendor/three.min.js'), context);
   const THREE = context.THREE;
-  vm.runInContext(read('js/ultra-lighting.js'), context);
+  loadScript.run(read('js/ultra-lighting.js'), context);
   const RC = context.RC;
   const scene = new THREE.Scene();
   const sun = new THREE.DirectionalLight(0xfff1de, 3.0);
@@ -232,7 +233,7 @@ test('core.js applies the module on profile changes and updates it every frame',
   context.document = { hidden: false, createElement: () => canvasStub(), addEventListener() {} };
   context.performance = { now: () => 1000 };
   context.requestAnimationFrame = fn => { rafCalls.push(fn); return rafCalls.length; };
-  vm.runInContext(read('js/vendor/three.min.js'), context);
+  loadScript.run(read('js/vendor/three.min.js'), context);
   const THREE = context.THREE;
   const rendered = [];
   function FakeRenderer() {
@@ -248,8 +249,8 @@ test('core.js applies the module on profile changes and updates it every frame',
   FakeRenderer.prototype.setSize = function () {};
   FakeRenderer.prototype.render = function (scene, cam) { rendered.push([scene, cam]); };
   THREE.WebGLRenderer = FakeRenderer;
-  vm.runInContext(read('js/core.js'), context);
-  vm.runInContext(read('js/ultra-lighting.js'), context);
+  loadScript.run(read('js/core.js'), context);
+  loadScript.run(read('js/ultra-lighting.js'), context);
   const RC = context.RC;
   let listener = null;
   let effective = Object.assign({}, HIGH);

@@ -1,7 +1,7 @@
 /* Road cars one can see into: clear glass that stays clear on copies, a
    crew only where somebody drives, and meshes a parked car can merge. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');

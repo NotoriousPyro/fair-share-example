@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — gunshot wounds in a LAN game: rolled once on
  * the host, copied by everybody, kept for who comes back. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* a host and friends, each with the real wound rules; messages arrive at once */
 function game() {
@@ -40,7 +41,7 @@ function game() {
     const THREE = { Vector3: function (x, y, z) { this.x = x; this.y = y; this.z = z; } };
     const context = vm.createContext({ window, RC, Math, THREE });
     ['wounds.js', 'lan/wounds.js'].forEach(f =>
-      vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context));
+      loadScript.run(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context));
     const resolve = RC.wounds.resolve;
     RC.wounds.resolve = (state, hit) => { rolls++; return resolve(state, hit, () => 0.99); };
     RC.lanWounds.init();

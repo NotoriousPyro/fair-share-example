@@ -3,7 +3,7 @@
  * Needs Chrome or Chromium (or CHROME=/path/to/it); it is driven over its
  * own debugging protocol, so there is nothing to install. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');

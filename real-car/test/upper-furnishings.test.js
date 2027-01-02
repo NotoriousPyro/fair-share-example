@@ -3,7 +3,7 @@
    household's colours, light baked from its own windows and lamps, clear
    doors and stairs, and loot anchors on every room's surfaces. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');

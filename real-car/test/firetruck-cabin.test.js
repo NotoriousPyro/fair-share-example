@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function boot() {
   const RC = { models: {} };
@@ -37,7 +38,7 @@ function boot() {
     upholstery: (colour) => new THREE.MeshStandardMaterial({ color: colour }),
     weld() {}
   };
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/models/firetruck-cabin.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/models/firetruck-cabin.js', 'utf8'), context);
   return RC;
 }
 
@@ -171,7 +172,7 @@ function realBoot() {
     setTimeout: () => 0, document: { createElement: () => ({ getContext: () => ctx }) } };
   vm.createContext(context);
   for (const name of ['cockpit', 'firetruck-cabin']) {
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context);
   }
   return RC;
 }

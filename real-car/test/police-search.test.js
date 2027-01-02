@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — police recognise only what was described,
  * and stars go while the suspect stays unrecognised, however near they are. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the edge of the map in the air: a warning with
  * time to turn back, then the aircraft is turned home; nothing wrecks it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

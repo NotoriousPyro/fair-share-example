@@ -1,10 +1,11 @@
 /* node --test — falling sections strike moving vehicles and each other. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* one car driving along +x at `speed`, moved a frame at a time as the game does */
 function world(speed) {
@@ -12,7 +13,7 @@ function world(speed) {
   context.window = context.self = context;
   vm.createContext(context);
   for (const file of ['js/vendor/three.min.js', 'js/models/structural-contact.js', 'js/structural-debris.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   const mesh = {}, car = { x: -6, speed, harm: [], pushes: [] };
   context.RC.car = {

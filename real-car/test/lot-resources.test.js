@@ -1,15 +1,16 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
+const loadScript = require('./helpers/load-script.js');
 
 test('a building left behind frees only what is its own, and keeps its damage', () => {
   const context = vm.createContext({});
   context.window = context;
   for (const file of ['vendor/three.min', 'world/lot-resources']) {
-    vm.runInContext((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+    loadScript.run((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
   }
   const { RC, THREE } = context;

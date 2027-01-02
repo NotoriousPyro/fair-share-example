@@ -1,16 +1,17 @@
 /* The starter car's wheels (js/models/starter-detail.js) and the lamps at
  * its tail beside the red ones (js/models/starter-body.js). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = vm.createContext({ console });
 context.window = context.self = context;
 for (const name of ['vendor/three.min', 'models/starter-body', 'models/starter-detail', 'models/exhaust-tips']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), context);
 }
 const { THREE, RC } = context;
 const box = mesh => new THREE.Box3().setFromBufferAttribute(mesh.geometry.attributes.position);

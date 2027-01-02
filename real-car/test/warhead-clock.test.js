@@ -1,10 +1,11 @@
 /* node --test real-car/test/warhead-clock.test.js — the planted warhead goes
  * off on time whatever the host is doing. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(__dirname + '/../js/' + file, 'utf8');
 
@@ -26,7 +27,7 @@ function game() {
   const element = { style: {}, setAttribute() {} };
   const context = vm.createContext({ window: { RC }, RC, warmNewcomers() {},
     document: { createElement: () => element, body: { appendChild() {}, classList: { contains: () => false } } } });
-  vm.runInContext(read('warhead.js'), context);
+  loadScript.run(read('warhead.js'), context);
   real.warhead = context.window.RC.warhead;
   const source = read('app.js').match(/\n  function update\(dt\) \{[\s\S]*?\n  \}\n/)[0];
   const app = vm.runInContext('(function () { var state = "play", menuEl, introActive;' + source +

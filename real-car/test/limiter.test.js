@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — the rev limiter holds the driven wheels, so
  * pushing against a wall stores no speed that launches the car afterwards. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
@@ -14,7 +15,7 @@ function town() {
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/transmissions', 'data/inputMap',
     'vehicle-handling', 'transmission', 'tyre-forces', 'models/wheel-damage', 'body-attitude',
     'vehicle-impact', 'vehicle-roll', 'car']
-    .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+    .forEach(name => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
   game.RC.data.physicsTuning.grip.asphaltDry = 0.5;   /* a wet road: the wheels spin */
   game.RC.car.init(game.RC.core.scene);

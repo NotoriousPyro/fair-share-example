@@ -1,8 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function open(role) {
   const sent = [], listeners = {};
@@ -41,7 +42,7 @@ test('the money button adds a million that is saved, and never past an exact sum
     getItem: key => stored[key] || null, setItem(key, value) { stored[key] = value; } } };
   window.window = window;
   vm.createContext(window);
-  const run = name => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name, 'utf8'), window);
+  const run = name => loadScript.run(fs.readFileSync(__dirname + '/../js/' + name, 'utf8'), window);
   run('save.js');
   run('cheats.js');
   assert.equal(window.RC.cheats.addCash(), true);
