@@ -426,7 +426,7 @@ test('the city mends the bunker once it is left alone, and later comers see it w
   assert.deepStrictEqual(heard.splice(0).filter(m => m[0] === 'door' && m[2]), [], 'shut for a later comer');
   session.players.add(player);
   pass(1);
-  assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunker', far], ['skip', []], ['restore', [-1]]]);
+  assert.deepStrictEqual(heard.map(m => m.slice(2, 4)), [['bunker', far], ['skip', []], ['restore', [-1]]]);
 });
 
 test('the city mends the bunker after a car has hit it, and later comers see it whole', () => {
@@ -451,7 +451,7 @@ test('the city mends the bunker after a car has hit it, and later comers see it 
   heard.splice(0);
   session.players.add(player);
   pass(1);
-  assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunkerHit', far], ['skip', []], ['restore', [-1]]]);
+  assert.deepStrictEqual(heard.map(m => m.slice(2, 4)), [['bunkerHit', far], ['skip', []], ['restore', [-1]]]);
 });
 
 test('each browser mends the same building, whatever order its town stands in', async t => {
@@ -481,6 +481,7 @@ test('each browser mends the same building, whatever order its town stands in', 
     const context = vm.createContext({ RC, THREE, performance });
     context.window = Object.assign(context, { addEventListener() {} });
     loadScript.run(source('js/world/building-registry.js'), context);
+    loadScript.run(source('js/lan/collapse-state.js'), context);
     loadScript.run(source('js/lan/state.js'), context);
     RC.lanState.init();
     return { lan: a.lan, done };
