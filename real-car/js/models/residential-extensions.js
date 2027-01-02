@@ -42,10 +42,6 @@ RC.residentialExtensions = (function () {
     var piece = new THREE.Group();
     taken.meshes.forEach(function (m) {
       m.geometry.translate(-bay.x, -low, -bay.z);
-      /* cut from a tinted mesh, it lies in the open: the colours as painted */
-      if (m.tinted && RC.models.buildings && RC.models.buildings.paintedColours) {
-        RC.models.buildings.paintedColours(m.geometry);
-      }
       var mesh = new THREE.Mesh(m.geometry, m.material);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData.weaponEffect = true;

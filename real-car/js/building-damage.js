@@ -153,8 +153,10 @@ RC.buildingDamage = (function () {
       geo.setAttribute(name, new THREE.BufferAttribute(out, size, from.normalized));
     });
     geo.applyMatrix4(matrix);
+    /* cut from a tinted mesh, it lies or turns in the open: the colours as painted */
+    if (o.userData.undersideTint) RC.models.buildings.paintedColours(geo);
     geo.computeBoundingBox();
-    return { geometry: geo, material: material, tinted: !!o.userData.undersideTint,
+    return { geometry: geo, material: material,
       bottom: geo.boundingBox.min.y, top: geo.boundingBox.max.y };
   }
 
