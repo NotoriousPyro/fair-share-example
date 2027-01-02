@@ -9,6 +9,7 @@ RC.models.fracturedWall = (function () {
 
   var walls = new WeakMap(), nearby = [], active = [], due = [];
   var SLICE = 4;                /* ms a frame for jointing a wall that was struck */
+  var AHEAD = 2;                /* and for one the car is coming up to */
   var cube, material, depth = RC.models.wallCourses.depth;
   var pose = new THREE.Object3D(), tint = new THREE.Color();
   var EPS = 0.0001;
@@ -648,7 +649,11 @@ RC.models.fracturedWall = (function () {
       if (!wall.ready && d < closest) { closest = d; next = wall; }
       if (wall.faces && d > 70) restore(wall);
     });
-    if (next) advance(next, performance.now() + 2);
+    if (next) {
+      var ahead = function (until) { advance(next, until); };
+      if (RC.frameBudget) RC.frameBudget.run(AHEAD, ahead);
+      else ahead(performance.now() + AHEAD);
+    }
   }
 
   /* A piece let go by its falling wall: it starts where it was. */
