@@ -14,7 +14,7 @@ function load(extra) {
   const game = Object.assign({ console, Math }, extra);
   game.window = game;
   vm.createContext(game);
-  ['engine-cycle', 'engine-families', 'engine-buffer', 'engine-acoustics']
+  ['engine-geometry', 'engine-cycle', 'engine-families', 'engine-buffer', 'engine-acoustics']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), game));
   return game;
 }
@@ -37,7 +37,6 @@ const FAMILIES = RC.engineFamilies.FAMILIES;
 test('every family fires half its cylinders a revolution, all of them in turn', () => {
   for (const name in FAMILIES) {
     const cylinders = FAMILIES[name].motor.fire.length;
-    assert.strictEqual(cylinders, FAMILIES[name].pitch * 4, name);
     const { engine } = run(FAMILIES[name].motor, { rpm: 3000, load: 1 });
     engine.fired.fill(0);
     const buses = [0, 1, 2].map(() => new Float32Array(RATE));
@@ -48,17 +47,34 @@ test('every family fires half its cylinders a revolution, all of them in turn', 
   }
 });
 
-test('the muscle coupe fires its banks in turn, unevenly', () => {
-  const engine = RC.engineCycle.create(RATE), fired = [];
+/* crank degrees between one firing and the next in each exhaust bank, a
+   cycle's worth at a steady 3000 rpm, in the order they come */
+function intervals(motor) {
+  const engine = RC.engineCycle.create(RATE), banks = motor.runner.map(() => []);
   let done = 0;
-  engine.receive({ spec: FAMILIES.muscle.motor, controls: { rpm: 3000 } });
-  engine.onFire = (cylinder, bank, sample) => fired.push({ bank, at: done + sample });
+  engine.receive({ spec: motor, controls: { rpm: 3000 } });
+  engine.onFire = (cylinder, bank, sample) => banks[bank].push(done + sample);
   const buses = [0, 1, 2].map(() => new Float32Array(128));
   for (; done < RATE; done += 128) engine.render(...buses, 128);
-  const last = fired.slice(-13);
-  last.slice(1).forEach((f, i) => assert.notStrictEqual(f.bank, last[i].bank));
-  const gaps = last.slice(1).map((f, i) => f.at - last[i].at);
-  assert.ok(Math.max(...gaps) > 1.5 * Math.min(...gaps), 'gaps ' + gaps);
+  const degrees = 3000 * 6 / RATE;
+  return banks.map((at, bank) => {
+    const own = motor.bank.filter(b => b === bank).length, last = at.slice(-own - 1);
+    return last.slice(1).map((t, i) => Math.round((t - last[i]) * degrees / 10) * 10);
+  });
+}
+
+test('each engine fires its banks at the intervals of its layout', () => {
+  const same = (name, expected) => intervals(FAMILIES[name].motor).forEach((gaps, bank) =>
+    assert.deepStrictEqual(gaps.slice().sort((a, b) => a - b), expected[bank], name + ' bank ' + bank));
+  same('everyday', [[180, 180, 180, 180]]);
+  same('light', [[180, 180, 180, 180]]);
+  same('van', [[180, 180, 180, 180]]);
+  same('pumper', [[120, 120, 120, 120, 120, 120]]);
+  same('police', [[240, 240, 240], [240, 240, 240]]);
+  same('bike', [[270, 450]]);
+  /* the cross-plane burble: neither bank of a V8 is even by itself */
+  same('muscle', [[90, 180, 180, 270], [90, 180, 180, 270]]);
+  same('ambulance', [[90, 180, 180, 270], [90, 180, 180, 270]]);
 });
 
 test('the sound is the same however the blocks are cut up', () => {
@@ -67,6 +83,16 @@ test('the sound is the same however the blocks are cut up', () => {
   const pieces = run(FAMILIES.everyday.motor, controls, 0.5, 128);
   assert.ok(pieces.outlet.every((v, i) => v === whole.outlet[i]), 'tail pipe');
   assert.ok(pieces.block.every((v, i) => v === whole.block[i]), 'block');
+});
+
+test('the revs it is given are the revs it fires at, at idle and flat out', () => {
+  for (const [name, rpm] of [['pumper', 800], ['pumper', 2300], ['muscle', 6500], ['bike', 6500]]) {
+    const { engine } = run(FAMILIES[name].motor, { rpm, load: 1 });
+    engine.fired.fill(0);
+    engine.render(...[0, 1, 2].map(() => new Float32Array(RATE)), RATE);
+    const total = engine.fired.reduce((a, b) => a + b);
+    assert.ok(Math.abs(total - FAMILIES[name].motor.fire.length * rpm / 120) <= 2, name + ' ' + rpm);
+  }
 });
 
 test('load makes it louder, fuel cut quieter, and it keeps turning', () => {

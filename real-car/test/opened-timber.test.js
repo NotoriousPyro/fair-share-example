@@ -48,7 +48,7 @@ test('rafters stay under the roof when it sags', () => {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage']
     .forEach(name => vm.runInContext(read(name + '.js'), game));
   const { THREE: T, RC } = game;
@@ -74,4 +74,29 @@ test('rafters stay under the roof when it sags', () => {
   let straight;
   RC.buildingDamage.straight(house, () => { straight = height(); });
   assert.ok(bent < straight - 0.05, 'bent down with the house: ' + bent + ' of ' + straight);
+});
+
+test('a timber home struck open shows its framing until it is repaired', () => {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
+  game.window = game.self = game;
+  vm.createContext(game);
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
+    'models/structural-parts', 'models/fractured-wall', 'models/house-structure', 'models/exposed-room',
+    'models/house-stairs', 'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']
+    .forEach(name => vm.runInContext(read(name + '.js'), game));
+  const { THREE: T, RC } = game;
+  RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
+  RC.buildingRestoration = { touch() {}, update() {} };    /* what is hurt can be repaired */
+  /* two storeys, and the first colours are boards */
+  const scene = new T.Scene(), house = RC.models.buildings.house(0, 6);
+  scene.add(house);
+  RC.core = { scene };
+  RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
+  assert.strictEqual(house.userData.wallFinish, 'lap', 'a boarded house');
+  const front = house.userData.plan.outline[0][1];
+  RC.buildingDamage.rotor(house, new T.Vector3(1, 4, front), new T.Vector3(0, 0, 1), 200000);
+  for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
+  assert.ok(house.getObjectByName('framing'), 'studs in the hole');
+  RC.buildingDamage.restore(house);
+  assert.ok(!house.getObjectByName('framing'), 'gone with the repair');
 });

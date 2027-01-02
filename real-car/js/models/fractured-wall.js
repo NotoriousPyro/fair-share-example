@@ -309,8 +309,24 @@ RC.models.fracturedWall = (function () {
     return geo;
   }
 
+  function erase(p) {
+    p.spans.forEach(function (s) {
+      var index = s.geo.index;
+      for (var i = s.start; i < s.end; i++) index.setX(i, s.start);
+      index.needsUpdate = true;
+      s.geo.userData.loosened = true;
+    });
+  }
+
   function expose(wall, p) {
-    if (p.removed || p.slot !== undefined) return;
+    if (p.removed) return false;
+    if (p.slot !== undefined) return true;
+    if (RC.models.rubbleSupport.stray(p)) {
+      erase(p);
+      p.discarded = true;
+      p.removed = true;
+      return false;
+    }
     if (!wall.batch || wall.batch.count === wall.batch.instanceMatrix.count) {
       var old = wall.batch;
       cube = cube || fractureCube();
@@ -349,9 +365,11 @@ RC.models.fracturedWall = (function () {
     wall.batch.setColorAt(p.slot, tint);
     wall.batch.instanceColor.needsUpdate = true;
     place(wall, p);
+    return true;
   }
 
   function place(wall, p) {
+    if (p.discarded || p.slot === undefined || !wall.batch) return;
     pose.position.copy(p.position);
     pose.rotation.copy(p.rotation);
     pose.scale.copy(p.size).multiplyScalar(p.shifted ? 0.945 : 0.975);
@@ -388,15 +406,10 @@ RC.models.fracturedWall = (function () {
   }
 
   function disturb(wall, p, impulse, speed) {
-    expose(wall, p);
+    if (!expose(wall, p)) return;
     if (!p.shifted) {
       p.shifted = true;
-      p.spans.forEach(function (s) {
-        var index = s.geo.index;
-        for (var i = s.start; i < s.end; i++) index.setX(i, s.start);
-        index.needsUpdate = true;
-        s.geo.userData.loosened = true;
-      });
+      erase(p);
       p.links.forEach(function (link) { expose(wall, link.other); });
     }
     var n = p.face, wobble = Math.sin(17 * p.col + 91 * p.row);
@@ -436,6 +449,7 @@ RC.models.fracturedWall = (function () {
         tests.push(point, point.clone().addScaledVector(dir, -hit.travel));
       }
     }
+    RC.models.rubbleSupport.wake(wall, at, dir, speed);
     var radius = Math.min(0.86, 0.22 + speed * 0.024), touched = [];
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed || Math.abs(p.center.y - at.y) > radius + 0.12 ||
@@ -494,6 +508,9 @@ RC.models.fracturedWall = (function () {
     if (!wall.ready) advance(wall, Infinity);
     var dir = new THREE.Vector3(velocity.x, 0, velocity.z).normalize()
       .transformDirection(body.matrixWorld.clone().invert());
+    var data = body.userData, floor = data.floorY || data.plan && data.plan.floorY || 0;
+    RC.models.rubbleSupport.wake(wall, new THREE.Vector3((rect.x0 + rect.x1) / 2, floor + 0.55,
+      (rect.z0 + rect.z1) / 2), dir, speed);
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed || p.center.x < rect.x0 || p.center.x > rect.x1 ||
           p.center.z < rect.z0 || p.center.z > rect.z1) return;
@@ -505,39 +522,8 @@ RC.models.fracturedWall = (function () {
     return count;
   }
 
-  // Resting fragments form local supports. Moving pieces exchange normal
-  // momentum once per pair, independent of the total debris left in town.
-  function pile(wall, p, insert) {
-    var x = Math.floor(p.position.x * 2), z = Math.floor(p.position.z * 2);
-    var key = x * 4096 + z;
-    if (insert) {
-      if (!wall.settled.has(key)) wall.settled.set(key, []);
-      wall.settled.get(key).push(p);
-      return;
-    }
-    /* indoors it comes to rest on the floor of the room */
-    var size = wall.body.userData.size;
-    var indoors = Math.abs(p.position.x) < size.x / 2 && Math.abs(p.position.z) < size.z / 2;
-    var data = wall.body.userData;
-    var floor = indoors ? data.floorY || data.plan && data.plan.floorY || 0 : 0, reach = wall.timber ? 3 : 1;
-    for (var i = -reach; i <= reach; i++) {
-      for (var j = -reach; j <= reach; j++) {
-        var stack = wall.settled.get(key + i * 4096 + j);
-        if (!stack) continue;
-        for (var k = 0; k < stack.length; k++) {
-          var b = stack[k];
-          if (Math.abs(b.position.x - p.position.x) < (b.size.x + p.size.x) * 0.45 &&
-              Math.abs(b.position.z - p.position.z) < (b.size.z + p.size.z) * 0.45) {
-            floor = Math.max(floor, b.position.y + b.size.y / 2);
-          }
-        }
-      }
-    }
-    /* broken wall slumps: a heap stays low however much lands on it */
-    if (p.shard) floor = Math.min(floor, p.rest);
-    return floor + p.size.y / 2;
-  }
-
+  // Moving pieces exchange normal momentum once per pair, independent of the
+  // total debris left in town; rubble-support.js says what they come to rest on.
   var normal = new THREE.Vector3();
   function collide(p, b) {
     normal.subVectors(p.position, b.position);
@@ -564,19 +550,23 @@ RC.models.fracturedWall = (function () {
           for (var k = i - 1; k >= 0; k--) if (!wall.moving[k].shard) collide(p, wall.moving[k]);
         }
         if (v.y < 0) {
-          var floor = pile(wall, p, false);
+          var rubble = RC.models.rubbleSupport;
+          var held = rubble.support(wall, p), floor = held.y;
           if (p.position.y < floor) {
             p.position.y = floor;
             v.y *= -0.23;
             v.x *= 0.6; v.z *= 0.6;
             p.spin.multiplyScalar(0.55);
             if (v.lengthSq() < 0.08) {
-              r.x = r.z = 0;
-              /* rubble lies every way, not stacked */
-              if (p.shard) { r.x = p.tilt; r.z = -p.tilt * 0.6; }
-              v.set(0, 0, 0);
-              pile(wall, p, true);
-              wall.moving.splice(i, 1);
+              var rest = rubble.settle(p, held, h);
+              if (rest.sleep) {
+                v.set(0, 0, 0);
+                p.spin.set(0, 0, 0);
+                rubble.insert(wall, p);
+                wall.moving.splice(i, 1);
+              } else if (rest.slide) {
+                v.x += rest.slide.x; v.z += rest.slide.z;
+              }
             }
           }
         }
@@ -625,9 +615,6 @@ RC.models.fracturedWall = (function () {
   function release(wall, p, low) {
     var n = p.face, odd = Math.sin(12.9 * p.col + 78.2 * p.row + 3.1 * p.face.i);
     var out = 0.3 + Math.abs(odd) * 2.6;
-    var other = Math.sin(39.3 * p.col + 11.7 * p.row);
-    p.rest = Math.abs(other) * 0.45;          /* m, how high in the heap it may lie */
-    p.tilt = other * 0.5;
     p.detached = p.shard = true;
     p.velocity = new THREE.Vector3(n.nx * out + n.nz * odd * 0.5, odd * 0.4,
       n.nz * out + n.nx * odd * 0.5);
@@ -648,7 +635,7 @@ RC.models.fracturedWall = (function () {
       if (p.detached || p.removed) return;
       var at = body.localToWorld(p.center.clone());
       if (!down(body, at.x, at.z)) return;
-      expose(wall, p);
+      if (!expose(wall, p)) return;
       p.links.forEach(function (l) { l.bond.strength = 0; });
       release(wall, p, 0);
       p.removed = true;
@@ -753,7 +740,7 @@ RC.models.fracturedWall = (function () {
       var p = { id: 'fall/' + c.row + '/' + c.col, face: f, row: c.row, col: c.col, links: [], spans: [],
         damage: 1, center: new THREE.Vector3(f.axis ? across : along, c.y, f.axis ? along : across),
         size: new THREE.Vector3(f.axis ? depth : wide, high, f.axis ? wide : depth), colour: c.colour };
-      expose(wall, p);
+      if (!expose(wall, p)) return;
       tint.copy(c.colour).multiplyScalar(0.7 + 0.04 * (Math.abs(c.col * 3 + c.row) % 5));
       var turn = Math.abs(c.col * 5 + c.row * 3) % 7;
       /* a third of the chunks show the brick under the paint or render */

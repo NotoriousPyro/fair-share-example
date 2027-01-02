@@ -370,7 +370,8 @@ RC.audio = (function () {
       try { cockpit = !!(RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit'); } catch (e) {}
       slip = typeof st.slip === 'number' ? st.slip : (st.lateralSlip || 0);
       var falling = RC.precipitation && RC.precipitation.falling();
-      v.road.update(RC.roadAudio.map({ kmh: speedKmh, surface: st.surface, rain: falling ? falling.rain : 0,
+      v.road.update(RC.roadAudio.map({ kmh: speedKmh, surface: st.surface, grassFraction: st.grassFraction,
+        rain: falling ? falling.rain : 0,
         wetness: wet, slip: slip }), t, cockpit);
       v.tg.gain.setTargetAtTime(0.0001, t, 0.10);
       v.wg.gain.setTargetAtTime(0.0001, t, 0.15);
@@ -1101,7 +1102,9 @@ RC.audio = (function () {
         ? st.groundSpeed : (st.speed || 0)) * 3.6,
       wheelSlip: st.wheelSlip,
       slip: handbrake ? Math.max(slip, 0.26) : slip,
-      handbrake: handbrake
+      handbrake: handbrake,
+      /* turf does not squeal: the rustle there is road-audio.js's */
+      squeal: RC.roadAudio ? 1 - RC.roadAudio.grass(st) : 1
     };
   }
 
@@ -1129,7 +1132,7 @@ RC.audio = (function () {
     }
     var active = live && (st.active !== undefined ? !!st.active
       : (slip > 0.25 || !!st.handbrake));
-    try { skidHandle.set(active, tyreKmh, slip); } catch (e) {}
+    try { skidHandle.set(active, tyreKmh, slip, st.squeal); } catch (e) {}
     skidLast = { active: active, speedKmh: speedKmh, slip: slip,
       handbrake: !!st.handbrake };
   }

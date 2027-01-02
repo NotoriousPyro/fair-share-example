@@ -14,7 +14,8 @@ window.RC = window.RC || {};
 RC.engineAcoustics = (function () {
   'use strict';
 
-  var FILES = ['js/sounds/engine-cycle.js', 'js/sounds/engine-worklet.js'];
+  var FILES = ['js/sounds/engine-geometry.js', 'js/sounds/engine-cycle.js',
+    'js/sounds/engine-worklet.js'];
   var BUSES = ['outlet', 'intake', 'block'];
   var LEVEL = { outlet: 4.8, intake: 2.7, block: 1.5 };
   var asked = null;                 /* { ac, state: null | 'worklet' | 'buffer' } */
@@ -26,8 +27,10 @@ RC.engineAcoustics = (function () {
       now.state = 'buffer';
       return now;
     }
-    ac.audioWorklet.addModule(FILES[0])
-      .then(function () { return ac.audioWorklet.addModule(FILES[1]); })
+    /* one after the other: each needs the one before it */
+    FILES.reduce(function (before, file) {
+      return before.then(function () { return ac.audioWorklet.addModule(file); });
+    }, Promise.resolve())
       .then(function () { now.state = 'worklet'; },
         function (error) {
           console.warn('engine sound: no worklet, rendering on the page', error);
