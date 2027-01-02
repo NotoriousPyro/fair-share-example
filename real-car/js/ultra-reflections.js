@@ -76,6 +76,11 @@ RC.ultraReflections = (function () {
   var root = null;                 /* the car mesh last scanned */
   var dressed = [];                /* [{ m, prior, priorKey, strength, wrapper, mine }] */
   var dressSeq = 0;                /* every dress gets its own program key */
+  var watched = null;              /* the canvas whose restore we rebuild for */
+
+  /* A fresh program compile can cost a frame on a slow machine, so the
+     dresses of one scan are spread over several updates. */
+  var DRESS_PER_UPDATE = 2;
 
   function ensure() {
     if (target) return;
@@ -85,6 +90,24 @@ RC.ultraReflections = (function () {
     });
     probe = new THREE.CubeCamera(NEAR, FAR, target);
     cityMap.value = target.texture;
+    watchContext();
+  }
+
+  /* the target's GL texture dies with the context: build a new one when
+     the driver gives the context back (three re-initialises itself; the
+     dressed materials keep their wrappers and sample the shared uniform,
+     which ensure() points at the new texture) */
+  function watchContext() {
+    var r = RC.core && RC.core.renderer;
+    if (!r || !r.domElement || watched === r.domElement) return;
+    watched = r.domElement;
+    watched.addEventListener('webglcontextrestored', function () {
+      if (!active) return;
+      if (target) { target.dispose(); target = null; probe = null; }
+      face = 0;
+      lastAt = -Infinity;
+      ensure();
+    });
   }
 
   function release() {
@@ -175,19 +198,28 @@ RC.ultraReflections = (function () {
   /* The driven car's paint and glass are dressed with a fixed strength.
    * Runs on every due update, so a material the colormap swaps in later,
    * or a different car driven into, is picked up without a hook of its own. */
+  function isDressed(m) {
+    for (var i = 0; i < dressed.length; i++) {
+      if (dressed[i].m === m && m.onBeforeCompile === dressed[i].wrapper) return true;
+    }
+    return false;
+  }
+
   function scan() {
     var car = RC.car && RC.car.mesh;
     if (!car) return;
     if (car !== root) { undressAll(true); root = car; }
+    var budget = DRESS_PER_UPDATE;
     car.traverse(function (o) {
-      if (!o.isMesh || !o.material) return;
+      if (budget <= 0 || !o.isMesh || !o.material) return;
       var mats = Array.isArray(o.material) ? o.material : [o.material];
       mats.forEach(function (m) {
-        if (!m || !m.isMeshStandardMaterial) return;
+        if (budget <= 0 || !m || !m.isMeshStandardMaterial) return;
         var paint = /(^|-)body-paint$/.test(o.name || '');
         var glass = !!(m.userData && m.userData.vehicleGlass);
-        if (!paint && !glass) return;
+        if ((!paint && !glass) || isDressed(m)) return;
         dress(m, { value: paint ? PAINT : GLASS }, true);
+        budget--;
       });
     });
   }
@@ -207,6 +239,10 @@ RC.ultraReflections = (function () {
     var renderer = core && core.renderer, scene = core && core.scene;
     var st = car && car.state, mesh = car && car.mesh;
     if (!renderer || !scene || !st || !st.pos || !mesh) return;
+    /* while the driver has dropped the context every GL call is a no-op;
+       rendering into the dead target would only waste the frame */
+    var gl = renderer.getContext && renderer.getContext();
+    if (gl && gl.isContextLost && gl.isContextLost()) return;
     var now = performance.now();
     if (!due(now)) return;
     scan();

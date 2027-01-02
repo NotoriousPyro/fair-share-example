@@ -221,7 +221,8 @@ test('glass, smoke and sky are never touched', () => {
     'contact writes no depth over glass or smoke');
 });
 
-test('core.js applies the module on profile changes and updates it every frame', () => {
+/* the real core.js on a stub renderer, with any further scripts it may use */
+function bootCore(scripts) {
   const rafCalls = [];
   const context = vm.createContext({ console: { warn() {}, log() {} } });
   context.window = context;
@@ -250,6 +251,7 @@ test('core.js applies the module on profile changes and updates it every frame',
   FakeRenderer.prototype.render = function (scene, cam) { rendered.push([scene, cam]); };
   THREE.WebGLRenderer = FakeRenderer;
   loadScript.run(read('js/core.js'), context);
+  (scripts || []).forEach(f => loadScript.run(read(f), context));
   loadScript.run(read('js/ultra-lighting.js'), context);
   const RC = context.RC;
   let listener = null;
@@ -265,11 +267,17 @@ test('core.js applies the module on profile changes and updates it every frame',
   RC.app = { getState: () => 'play' };
   RC.camera = { camera: new THREE.PerspectiveCamera() };
   RC.core.init({ appendChild() {} });
-  assert.ok(listener, 'core registered its quality listener');
+  return { RC, rafCalls, rendered, listening: () => !!listener,
+    choose(detail) { effective = Object.assign({}, detail); listener(effective); } };
+}
+
+test('core.js applies the module on profile changes and updates it every frame', () => {
+  const core = bootCore();
+  const { RC, rafCalls, rendered } = core;
+  assert.ok(core.listening(), 'core registered its quality listener');
   assert.strictEqual(RC.ultraLighting.on, false, 'the starting profile keeps nothing');
   assert.strictEqual(contact(RC.core.scene), null);
-  effective = Object.assign({}, ULTRA);
-  listener(effective);
+  core.choose(ULTRA);
   assert.strictEqual(RC.ultraLighting.on, true, 'applyQuality switched Ultra on');
   assert.ok(contact(RC.core.scene), 'contact mesh built on the real core scene');
   assert.strictEqual(RC.core.sun.shadow.normalBias, 0.06);
@@ -283,11 +291,21 @@ test('core.js applies the module on profile changes and updates it every frame',
   assert.strictEqual(updates, 1, 'frame called the module update before rendering');
   assert.strictEqual(rendered.length, 1, 'frame rendered');
   /* lowering the profile, as when driving into the garage on Laptop */
-  effective = { mode: 'laptop', scale: 0.5, shadows: 'low', fineShadows: false, fineTextures: false, nativeClarity: false };
-  listener(effective);
+  core.choose({ mode: 'laptop', scale: 0.5, shadows: 'low', fineShadows: false, fineTextures: false, nativeClarity: false });
   assert.strictEqual(RC.ultraLighting.on, false);
   assert.strictEqual(contact(RC.core.scene), null, 'every allocation let go');
   assert.strictEqual(RC.core.sun.shadow.normalBias, 0.10, 'bias back to the atmosphere');
+});
+
+test('a heavy change still waiting its turn is dropped when the player switches back', () => {
+  const core = bootCore(['js/quality-schedule.js']);
+  const { RC, rafCalls } = core;
+  RC.core.start(() => true);
+  core.choose(ULTRA);
+  core.choose(HIGH);          /* before a quiet frame had its turn */
+  for (let i = 1; i <= 8; i++) rafCalls[i - 1](1000 + i * 16);
+  assert.strictEqual(RC.core.sun.shadow.mapSize.x, 4096, 'no fine map on High');
+  assert.strictEqual(RC.ultraLighting.on, false);
 });
 
 test('no wall strip hangs across the front door', () => {

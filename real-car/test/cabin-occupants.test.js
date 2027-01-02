@@ -100,10 +100,48 @@ test('the rear seats come from the bench the car really draws', () => {
   assert.ok(left && right, 'the sedan has rear anchors');
   assert.ok(left.z > front.z + 0.4, 'the rear seats are behind the front: ' + left.z + ' vs ' + front.z);
   assert.ok(left.x < right.x, 'rear left is left of rear right');
-  const van = roadCar(RC, 'van');           /* the van draws no rear bench */
-  occ.fit(van);
-  assert.strictEqual(occ.eye(van, 2), null, 'no anchor where no cushion is drawn');
-  assert.strictEqual(occ.place(van, 3), null);
+  const ambulance = roadCar(RC, 'ambulance');    /* its box draws no bench */
+  occ.fit(ambulance);
+  assert.strictEqual(occ.eye(ambulance, 2), null, 'no anchor where no cushion is drawn');
+  assert.strictEqual(occ.place(ambulance, 3), null);
+});
+
+test('the van seats two behind, in front of its load', () => {
+  const { RC, THREE } = game();
+  const occ = RC.models.cabinOccupants;
+  const van = roadCar(RC, 'van');
+  const rec = occ.fit(van);
+  const left = occ.place(van, 2), right = occ.place(van, 3);
+  assert.ok(Math.abs(left.point.x + right.point.x) < 1e-6 && left.point.x < 0,
+    'the bench is in the middle of the van');
+  rec.model.updateWorldMatrix(true, true);
+  const at = name => rec.model.worldToLocal(new THREE.Box3()
+    .setFromObject(rec.fitted.group.getObjectByName(name)).getCenter(new THREE.Vector3()));
+  assert.ok(at('cargo-bulkhead').z > at('van-rear-seat-back').z, 'the load is behind the seat');
+  assert.ok(left.pedals.z < left.point.z && left.pedals.z > occ.place(van, 1).point.z,
+    'feet are between the rows');
+});
+
+test('the starter car seats all four alike, one\'s own or a friend\'s', () => {
+  const { RC, THREE } = game();
+  const occ = RC.models.cabinOccupants;
+  const friend = RC.models.sedan({});
+  assert.ok(occ.fit(friend));
+  /* one's own: car.js has already fitted the cockpit into the packed sedan */
+  const own = new THREE.Group();
+  own.name = 'player-car';
+  const packed = RC.models.sedan({});
+  const model = RC.models.sedanParts.attach(packed).doorLeft.parent;
+  const fitted = RC.fittedCabin.fit(model);
+  own.add(packed);
+  assert.strictEqual(occ.fit(own).fitted, fitted, 'no second set of seats');
+  for (const seat of [1, 2, 3]) {
+    const a = occ.eye(friend, seat), b = occ.eye(own, seat);
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 1e-6, 'seat ' + seat);
+  }
+  const rear = RC.models.sedanParts.rear;
+  assert.strictEqual(occ.place(own, 2).point.x, -rear.x);
+  assert.strictEqual(occ.place(own, 3).point.y, rear.y);
 });
 
 test('the door to board by follows the seat', () => {

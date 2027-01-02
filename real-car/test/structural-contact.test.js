@@ -29,6 +29,7 @@ function world(speed) {
 function slab(THREE, w, h, d, x, y) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d));
   m.position.set(x, y, 0);
+  new THREE.Group().add(m);          /* in the scene, as a broken piece is */
   return m;
 }
 
@@ -69,4 +70,65 @@ test('a falling section strikes one still in the air instead of passing through 
   }
   assert.ok(closest > 0.15, 'never through it: ' + closest);
   assert.ok(under.v.y < -6 || under.asleep || low.position.y < 2, 'the lower one was driven on');
+});
+
+test('a slab at rest on a parked car falls on when the car pulls away, harming it once', () => {
+  const w = world(0);
+  w.car.x = 0;
+  const m = slab(w.THREE, 3, 0.2, 3, 0, 2.6), body = w.debris.body(m);
+  run(w, 1 / 60, 8);
+  w.debris.settle(body, 'home');
+  assert.ok(body.asleep && m.position.y > 1.2, 'it lies on the roof: ' + m.position.y);
+  const harmed = w.car.harm.length;
+  run(w, 1 / 60, 3);
+  assert.strictEqual(w.car.harm.length, harmed, 'lying there does no more harm');
+  w.car.speed = 5;
+  run(w, 1 / 60, 4);
+  assert.ok(body.asleep && m.position.y < 0.4, 'down on the road: ' + m.position.y);
+  assert.ok(w.car.harm.length <= 1, 'one blow in all');
+});
+
+test('a car driving into a piece at rest wakes it, and what lay on it comes along', () => {
+  const w = world(0);
+  w.car.x = -30;
+  const low = slab(w.THREE, 2, 0.6, 2, 0, 0.5), high = slab(w.THREE, 1.5, 0.2, 1.5, 0, 2);
+  const under = w.debris.body(low);
+  run(w, 1 / 60, 4);
+  w.debris.settle(under, 'home');
+  const over = w.debris.body(high);
+  run(w, 1 / 60, 4);
+  w.debris.settle(over, 'home');
+  assert.ok(under.asleep && over.asleep && high.position.y > 0.6, 'one on the other');
+  w.car.speed = 12;
+  run(w, 1 / 60, 7);
+  assert.ok(Math.hypot(low.position.x, low.position.z) > 0.2, 'the lower one was shoved');
+  assert.ok(high.position.y < 0.6 || Math.abs(high.position.x) > 0.2, 'and the upper one moved');
+});
+
+test('a sheet lies along a slope and a steep one lets it slide', () => {
+  const w = world(0);
+  w.car.x = 100;
+  const gentle = slab(w.THREE, 2, 0.1, 2, 0, 1), steep = slab(w.THREE, 2, 0.1, 2, 0, 1);
+  steep.position.z = 20;
+  w.debris.body(gentle, { floor: x => -0.3 * x });
+  w.debris.body(steep, { floor: x => -0.9 * x });
+  run(w, 1 / 60, 3);
+  const up = new w.THREE.Vector3(0, 1, 0).applyQuaternion(gentle.quaternion);
+  assert.ok(up.x > 0.2, 'leans with the ground: ' + up.x);
+  assert.ok(gentle.position.x < 0.8, 'and holds there: ' + gentle.position.x);
+  assert.ok(steep.position.x > 1.5, 'slid downhill: ' + steep.position.x);
+});
+
+test('a fragment that rode on a parked car is part of the heap once the car has left', () => {
+  const w = world(0);
+  w.car.x = 0;
+  const m = slab(w.THREE, 0.5, 0.2, 0.5, 0, 2.2), body = w.debris.body(m);
+  run(w, 1 / 60, 8);
+  let lain = 0;
+  w.debris.settle(body, 'home', { after: () => lain++ });
+  assert.ok(m.userData.held && !lain, 'waiting on the car');
+  w.car.speed = 5;
+  run(w, 1 / 60, 20);
+  assert.ok(body.asleep && m.position.y < 0.4, 'down on the road: ' + m.position.y);
+  assert.ok(!m.userData.held && lain === 1, 'and lies there: ' + lain);
 });
