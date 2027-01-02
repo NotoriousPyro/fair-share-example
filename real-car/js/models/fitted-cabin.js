@@ -234,6 +234,105 @@ RC.fittedCabin = (function () {
       front: box.min.z + 0.03, back: box.max.z - 0.03 };
   }
 
+  /* Thin edge panels joining the door's skin to its inner card at the
+     front, rear and bottom, on the swinging pivot. The skin is a sheet
+     and the card hangs inboard of it, so with the door open they read as
+     two separate sheets with the cavity between them open at the edges.
+     Each panel's outer edge follows the skin's own cut boundary (the
+     panels are tagged in js/models/sedan-parts.js), sampled in buckets
+     and tucked a few millimetres behind the skin; the inner edge tucks
+     into the card's face. The top stays open, so the window opening and
+     the seat are left alone, and closed the panels hide inside the door. */
+  function edges(model, door, side, card) {
+    var skins = [];
+    door.traverse(function (o) { if (o.isMesh && o.userData.skin) skins.push(o); });
+    if (!skins.length || !card) return null;
+    model.updateMatrixWorld(true);
+    var toDoor = new THREE.Matrix4().copy(door.matrixWorld).invert();
+    var m = new THREE.Matrix4(), part = new THREE.Box3(), v = new THREE.Vector3();
+    function boxOf(list) {
+      var box = new THREE.Box3();
+      list.forEach(function (o) {
+        o.traverse(function (c) {
+          if (!c.isMesh || !c.geometry) return;
+          if (!c.geometry.boundingBox) c.geometry.computeBoundingBox();
+          m.multiplyMatrices(toDoor, c.matrixWorld);
+          part.copy(c.geometry.boundingBox).applyMatrix4(m);
+          box.union(part);
+        });
+      });
+      return box;
+    }
+    var skinBox = boxOf(skins), cardBox = boxOf([card]);
+    var faceX = side < 0 ? cardBox.min.x : cardBox.max.x;
+    var EPS = 0.004, BUCKET = 0.03;
+    function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
+    /* the skin's cut boundary along one edge: the outboard-most vertex in
+       each bucket along the edge, as { along, across, x } in pivot metres */
+    function boundary(kind) {
+      var buckets = {};
+      skins.forEach(function (o) {
+        o.traverse(function (c) {
+          if (!c.isMesh || !c.geometry) return;
+          var pos = c.geometry.attributes.position;
+          m.multiplyMatrices(toDoor, c.matrixWorld);
+          for (var i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(m);
+            var along, across;
+            if (kind === 'bottom') {
+              if (v.y > skinBox.min.y + EPS) continue;
+              along = v.z; across = v.y;
+            } else {
+              if (kind === 'front' ? v.z > skinBox.min.z + EPS : v.z < skinBox.max.z - EPS) continue;
+              if (v.y > cardBox.max.y + EPS) continue;   /* never into the window */
+              along = v.y; across = v.z;
+            }
+            var key = Math.round(along / BUCKET), old = buckets[key];
+            if (!old || side * v.x > side * old.x) {
+              buckets[key] = { along: along, across: across, x: v.x };
+            }
+          }
+        });
+      });
+      return Object.keys(buckets).map(function (k) { return buckets[k]; })
+        .sort(function (a, b) { return a.along - b.along; });
+    }
+    var positions = [];
+    function wall(samples, outer, inner) {
+      for (var i = 0; i + 1 < samples.length; i++) {
+        var p = outer(samples[i]), q = outer(samples[i + 1]);
+        var r = inner(samples[i]), s = inner(samples[i + 1]);
+        positions.push(p[0], p[1], p[2], q[0], q[1], q[2], s[0], s[1], s[2]);
+        positions.push(p[0], p[1], p[2], s[0], s[1], s[2], r[0], r[1], r[2]);
+      }
+    }
+    function outerSide(s) { return [s.x - side * EPS, s.along, s.across]; }
+    function outerBottom(s) { return [s.x - side * EPS, s.across, s.along]; }
+    wall(boundary('front'), outerSide, function (s) {
+      return [faceX - side * EPS, clamp(s.along, cardBox.min.y, cardBox.max.y), cardBox.min.z + EPS];
+    });
+    wall(boundary('rear'), outerSide, function (s) {
+      return [faceX - side * EPS, clamp(s.along, cardBox.min.y, cardBox.max.y), cardBox.max.z - EPS];
+    });
+    wall(boundary('bottom'), outerBottom, function (s) {
+      return [faceX - side * EPS, cardBox.min.y + EPS, clamp(s.along, cardBox.min.z, cardBox.max.z)];
+    });
+    if (!positions.length) return null;
+    var geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    /* a plain dark trim, like the cabin's own fallback: no maps, so the
+     * panel costs no new shader program */
+    var material = new THREE.MeshLambertMaterial({ color: 0x4a515c, emissive: 0x2a2d33,
+      side: THREE.DoubleSide });
+    var mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'door-edge';
+    mesh.raycast = function () {};
+    mesh.userData.noDent = true;   /* nothing here stops a bullet: the skin does */
+    door.add(mesh);
+    return mesh;
+  }
+
   /* each door's inner trim is part of the door: it opens and is lost with it */
   function cards(model, profile) {
     var made = [];
@@ -251,7 +350,7 @@ RC.fittedCabin = (function () {
       var card = RC.cabinTrim.doorCard(side[1], bounds);
       card.position.sub(door.position);
       door.add(card);
-      made.push({ door: door, card: card });
+      made.push({ door: door, card: card, edge: edges(model, door, side[1], card) });
     });
     return made;
   }
@@ -349,6 +448,10 @@ RC.fittedCabin = (function () {
       entry.door.traverse(function (o) { if (/door-plain-card$/.test(o.name)) o.visible = true; });
       if (entry.card.parent) entry.card.parent.remove(entry.card);
       own(entry.card, true);
+      if (entry.edge) {
+        if (entry.edge.parent) entry.edge.parent.remove(entry.edge);
+        own(entry.edge, true);
+      }
     });
     cabin.pillars.forEach(function (pillar) {
       if (pillar.parent) pillar.parent.remove(pillar);
