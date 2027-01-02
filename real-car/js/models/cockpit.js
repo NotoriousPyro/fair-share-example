@@ -95,7 +95,8 @@ RC.models.cockpit = (function () {
 
   /* Still parts of one material become one mesh, so that the detail costs
      no more draw calls than it must. */
-  function weld(group) {
+  /* deep: through unnamed groups too, for a set in which nothing turns */
+  function weld(group, deep) {
     group.updateMatrixWorld(true);
     var home = new THREE.Matrix4().copy(group.matrixWorld).invert();
     var kept = [], parts = [];
@@ -104,7 +105,8 @@ RC.models.cockpit = (function () {
         if (child.isMesh && !child.name && !child.material.transparent) {
           parts.push(child);
           gather(child);
-        } else kept.push(child);
+        } else if (deep && child.isGroup && !child.name) gather(child);
+        else kept.push(child);
       });
     })(group);
     var by = new Map();
@@ -871,6 +873,7 @@ RC.models.cockpit = (function () {
     side.add(box(0.04, 0.04, 0.55, railMat, 0.18, FOOTWELL + 0.06, 0.18));
 
     g.userData.size = { x: 0.53, z: 0.85, height: 1.3 };
+    weld(g, true);
     return g;
   }
 
