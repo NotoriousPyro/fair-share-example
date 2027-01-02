@@ -1050,6 +1050,7 @@
    * behind the surface, where the body hides it. The shell is identical for
    * every instance, so the projected geometry is cached per size. */
   var decalCache = {};
+  var RAY = 0.6;      /* m each side of a piece that its rays search */
   /* only the triangles of `mesh` that reach into `box` (world), sharing its
      corners: a ray that stays in the box hits the same, without testing the
      whole shell */
@@ -1096,14 +1097,14 @@
         .addScaledVector(right, pos.getX(i))
         .addScaledVector(up, pos.getY(i) + (sweep || 0) * pos.getX(i));
       flat.push(v.clone());
-      reach.expandByPoint(v.clone().addScaledVector(n, 0.6));
-      reach.expandByPoint(v.clone().addScaledVector(n, -0.6));
+      reach.expandByPoint(v.clone().addScaledVector(n, RAY));
+      reach.expandByPoint(v.clone().addScaledVector(n, -RAY));
     }
     var shell = target && !target.children.length ? within(target, reach.expandByScalar(0.01)) : target || model;
     for (i = 0; i < pos.count; i++) {
       v.copy(flat[i]);
-      ray.set(v.clone().addScaledVector(n, 0.6), dir);
-      ray.far = 1.2;
+      ray.set(v.clone().addScaledVector(n, RAY), dir);
+      ray.far = 2 * RAY;
       var hits = ray.intersectObject(shell, true);
       if (hits.length) {
         v.copy(hits[0].point).addScaledVector(n, out);
