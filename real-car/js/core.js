@@ -106,30 +106,19 @@ RC.core = (function () {
   }
 
   /* The shadow shaders of the whole town, built while the game loads: the
-     first sight of a new kind of thing held a frame up. None with shadows off. */
-  var shadowsWarmed = false;
+     first sight of a new kind of thing held a frame up. A few kinds a call,
+     true while more are left. None with shadows off. */
+  var shadowStep = null;
   function warmShadows(cam) {
-    if (shadowsWarmed || RC.graphicsQuality.effective.shadows === 'off') return;
-    shadowsWarmed = true;
-    var group = new THREE.Group();
-    shadowSamples(api.scene).forEach(function (one) { group.add(one); });
-    /* the stand-ins and the lamps alone, not the town four times over */
-    var hidden = api.scene.children.filter(function (child) {
-      var lit = false;
-      child.traverse(function (o) { lit = lit || !!o.isLight; });
-      return child.visible && !lit;
-    });
-    hidden.forEach(function (child) { child.visible = false; });
-    api.scene.add(group);
-    function draw() {
-      api.sun.shadow.needsUpdate = true;
-      api.renderer.render(api.scene, cam);
-    }
-    draw();
-    RC.emergencyLighting.eachCount(draw);   /* a siren's lamps change them */
-    api.scene.remove(group);
-    hidden.forEach(function (child) { child.visible = true; });
-    api.sun.shadow.needsUpdate = true;
+    if (RC.graphicsQuality.effective.shadows === 'off') return false;
+    shadowStep = shadowStep ||
+      RC.firstDraw.standIns(shadowSamples(api.scene), RC.emergencyLighting);
+    return !shadowStep(api.renderer, api.scene, api.sun, cam);
+  }
+
+  /* how much of that is done, 0..1 */
+  function shadowsDone() {
+    return shadowStep ? shadowStep.drawn() / shadowStep.total() : 0;
   }
 
   function applyQuality(detail) {
@@ -402,6 +391,7 @@ RC.core = (function () {
   var api = {
     init: init,
     warmShadows: warmShadows,
+    shadowsDone: shadowsDone,
     sharpen: sharpen,
     keepShaders: keepShaders,
     shadowSamples: shadowSamples,
