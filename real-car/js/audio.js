@@ -19,11 +19,12 @@
  *
  * engine(rpm): the engine and road audio. app.js calls
  * it every frame while driving; each call reads the car state — rpm
- * (clamped 800..6000), speed, gear, throttle — and drives ONE continuous
+ * (clamped 800..6000), speed, gear, pedal, through js/sounds/engine-state.js
+ * — and drives ONE continuous
  * voice built on the synth foundation (context and master come from
  * RC.synth.outputNode()): recorded engine loops (js/sounds/engine-bank.js),
  * crossfaded by firing rate f0 = rpm/30 Hz and pulling or overrun by the
- * throttle, through one low-pass (Q 0.7) and a 30 Hz high-pass, plus a looped
+ * load, through one low-pass (Q 0.7) and a 30 Hz high-pass, plus a looped
  * noise layer band-passed at 4*f0 (Q 0.8, gain 0.008 + 0.020*r), then tire
  * (low-pass 250 Hz, gain 0.018*v) and wind (high-pass 700 Hz, gain
  * 0.035*v*v) layers from one reused 2 s noise buffer — silent fallbacks
@@ -31,12 +32,12 @@
  * have decoded — with
  * v = clamp(speedKmh/140, 0, 1) and
  * r = clamp((rpm-800)/5200, 0, 1); engine gain = 0.035 + 0.085*r +
- * 0.025*throttle (closed-throttle overrun above 2000 rpm *0.80,
+ * 0.025*load (overrun down to *0.80,
  * braking *0.85); cutoff as below, clamped to
- * 900..5400 Hz (cutoff 900 + 3000*r + 1500*throttle). Frequency smoothing 0.04 s, gain/filter 0.04-0.08 s,
+ * 900..5400 Hz (cutoff 900 + 3000*r + 1500*load). Frequency smoothing 0.04 s, gain/filter 0.04-0.08 s,
  * tire/wind smoothing 0.10/0.15 s; sources are never recreated
- * per frame. At standstill the voice holds an 800 rpm idle with a slow
- * 4 Hz +/-15 rpm modulation and no wind layer. Gear changes (physics
+ * per frame. The revs are the gearbox's own; at idle they carry a slow
+ * 4 Hz +/-15 rpm modulation. At standstill there is no wind layer. Gear changes (physics
  * supplies the shift points) apply audio envelopes on a trim
  * gain and, once the road sounds have decoded, a short recorded
  * mechanical clunk (more insulated in the cockpit): upshift torque cut
@@ -348,18 +349,22 @@ RC.audio = (function () {
     if (rode) rpmArg = rode.rpm;
     var speed = Math.abs(st.speed || 0);                 /* m/s */
     var speedKmh = speed * 3.6;
-    var throttle = st.throttle ? 1 : 0;
     var brake = 0;
     try { brake = (!rode && RC.core && RC.core.input && RC.core.input.state().brake) ? 1 : 0; } catch (e) {}
-    var rpm = clamp(rpmArg === undefined ? (st.rpm || 800) : rpmArg, 800, 6000);
-    /* idle: hold 800 rpm with a slow 4 Hz +/-15 rpm modulation */
-    if (speed < 0.2) rpm = 800 + 15 * Math.sin(2 * Math.PI * 4 * t);
+    /* the pedal the gearbox has, friends' cars by their own word; the brake
+       key drives the car backwards */
+    var drivetrain = !rode && RC.tuningEngine && RC.tuningEngine.state;
+    var pedal = drivetrain ? drivetrain.load : st.throttle ? 1 : 0;
+    if (brake && (st.speed || 0) < -0.2) { pedal = 1; brake = 0; }
+    var engine = RC.engineState.read({ t: t, pedal: pedal, gear: st.gear, speed: speed,
+      rpm: rpmArg === undefined ? st.rpm : rpmArg });
+    var rpm = engine.rpm, load = engine.load;
     var r = clamp((rpm - 800) / 5200, 0, 1);
     var f0 = v.f0 = RC.engineBank.firing(rpm);   /* the note follows the revs */
-    var gain = 0.035 + 0.085 * r + 0.025 * throttle;
-    if (throttle < 0.05 && rpm > 2000) gain *= 0.80;      /* closed-throttle overrun */
+    var gain = 0.035 + 0.085 * r + 0.025 * load;
+    gain *= 1 - 0.2 * engine.overrun;                     /* closed-throttle overrun */
     if (brake) gain *= 0.85;                              /* braking load cue */
-    var cutoff = clamp(900 + 3000 * r + 1500 * throttle, 900, 5400);
+    var cutoff = clamp(900 + 3000 * r + 1500 * load, 900, 5400);
     var family = engineFamily(v, rode);
     cutoff = clamp(cutoff * family.tone, 500, 8000);
     if (!v.bank) {
@@ -380,7 +385,7 @@ RC.audio = (function () {
     }
     /* the loops are quieter than full scale; the load, not the revs, says
        whether the engine pulls or is dragged round */
-    if (v.bank) v.bank.set(f0 * family.pitch, throttle, 1.8 * family.level * (1 + family.pull * throttle), t);
+    if (v.bank) v.bank.set(f0 * family.pitch, load, 1.8 * family.level * (1 + family.pull * load), t);
     v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
     v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
     v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);
@@ -414,14 +419,14 @@ RC.audio = (function () {
     /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
     if (RC.tuningAudio) {
       var ps = RC.player && RC.player.state;
-      RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: throttle,
+      RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: load,
         fade: fade, gain: Math.max(gain * fade, 0.0001), cutoff: cutoff,
         engine: rode && rode.engine, driving: !!rode || !ps || ps.mode === 'driving' });
     }
     var gear = st.gear || 1;
     if (gear !== lastGear) {
       var up = gear > lastGear;
-      var kick = !up && throttle > 0.85 && rpm < 2200;
+      var kick = !up && pedal > 0.85 && rpm < 2200;
       shiftEnvelope(v, t, up, kick);
       if (v.road) v.road.shift(up ? 'shiftUp' : 'shiftDown', t);
       lastGear = gear;

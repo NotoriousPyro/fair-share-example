@@ -21,6 +21,7 @@ RC.engineBank = (function () {
 
   var PULL = ['idle', 'low', 'mid', 'high'];
   var COAST = ['idle', 'low', 'coastLow', 'coastHigh'];
+  var OPEN = 11000, SHUT = 1600;   /* Hz, the muffler */
   var asked = {};           /* set: its script has been asked for */
   var decoded = {};         /* set: { ac, loops, left } */
 
@@ -79,60 +80,118 @@ RC.engineBank = (function () {
     return out;
   }
 
+  var BINS = 64;
+
+  /* What mixing needs to know of one recording: where in it a firing starts,
+     its one average firing cycle (what repeats, and so can add up or cancel
+     against another), and how loud it is. */
+  function study(loop) {
+    if (loop.study) return loop.study;
+    var buffer = loop.buffer;
+    if (!buffer || !buffer.getChannelData) {
+      return (loop.study = { offset: 0, cycle: null, rms: 0, peak: 0 });
+    }
+    var x = buffer.getChannelData(0), rate = buffer.sampleRate, hz = loop.hz;
+    var turn = 2 * Math.PI * hz / rate, c = 0, s = 0, square = 0, peak = 0, i;
+    for (i = 0; i < x.length; i++) {
+      c += x[i] * Math.cos(turn * i);
+      s += x[i] * Math.sin(turn * i);
+      square += x[i] * x[i];
+      peak = Math.max(peak, Math.abs(x[i]));
+    }
+    var offset = ((Math.atan2(s, c) / (2 * Math.PI)) % 1 + 1) % 1 / hz;
+    var cycle = new Float64Array(BINS), count = new Float64Array(BINS);
+    for (i = 0; i < x.length; i++) {
+      var at = (i / rate - offset) * hz;
+      var bin = Math.floor((at - Math.floor(at)) * BINS) % BINS;
+      cycle[bin] += x[i];
+      count[bin]++;
+    }
+    for (i = 0; i < BINS; i++) cycle[i] /= count[i] || 1;
+    return (loop.study = { offset: offset, cycle: cycle, rms: Math.sqrt(square / x.length), peak: peak });
+  }
+
+  /* how alike two recordings are once in step: 0 unrelated, 1 the same */
+  function alike(a, b) {
+    if (!a.cycle || !b.cycle || !a.rms || !b.rms) return 0;
+    var sum = 0;
+    for (var i = 0; i < BINS; i++) sum += a.cycle[i] * b.cycle[i];
+    return Math.max(-0.5, Math.min(1, sum / BINS / (a.rms * b.rms)));
+  }
+
+  /* Every loop has one path: source, its own muffler, its own level. A
+     second, filtered copy of the same recording would comb against the first. */
   function player(ac, loops, dest) {
-    var pull = ac.createGain(), coast = ac.createGain(), dull = ac.createBiquadFilter();
-    dull.type = 'lowpass';
-    dull.frequency.value = 1600;       /* a shut throttle takes the edge off */
-    pull.gain.value = coast.gain.value = 0.0001;
-    pull.connect(dest);
-    coast.connect(dull);
-    dull.connect(dest);
-    var sources = [], nodes = [pull, coast, dull], layers = {}, now = {};
-    Object.keys(loops).forEach(function (name) {
-      var source = ac.createBufferSource();
+    var names = Object.keys(loops), facts = {}, mean = 0;
+    names.forEach(function (n) { facts[n] = study(loops[n]); mean += facts[n].rms / names.length; });
+    var likeness = {};
+    names.forEach(function (a) {
+      likeness[a] = {};
+      names.forEach(function (b) { likeness[a][b] = a === b ? 1 : alike(facts[a], facts[b]); });
+    });
+    var sources = [], nodes = [], layers = {}, now = {}, started = false;
+    var when = ac.currentTime + 0.02;         /* one moment for all */
+    names.forEach(function (name) {
+      var fact = facts[name], source = ac.createBufferSource();
+      var muffler = ac.createBiquadFilter(), gain = ac.createGain();
       source.buffer = loops[name].buffer;
       source.loop = true;
-      var layer = layers[name] = { source: source, hz: loops[name].hz, into: [] };
-      [[PULL, pull], [COAST, coast]].forEach(function (bus) {
-        if (bus[0].indexOf(name) < 0) return;
-        var gain = ac.createGain();
-        gain.gain.value = 0.0001;
-        source.connect(gain);
-        gain.connect(bus[1]);
-        layer.into.push({ names: bus[0], gain: gain });
-        nodes.push(gain);
-      });
-      source.start(ac.currentTime);
+      /* whole firings only, or the loops creep apart over a long drive */
+      if (loops[name].buffer && loops[name].buffer.duration) {
+        source.loopEnd = Math.round(loops[name].buffer.duration * loops[name].hz) / loops[name].hz;
+      }
+      muffler.type = 'lowpass';
+      muffler.frequency.value = OPEN;
+      gain.gain.value = 0.0001;
+      source.connect(muffler);
+      muffler.connect(gain);
+      gain.connect(dest);
+      /* recordings of unequal loudness are brought together, short of clipping */
+      var trim = fact.rms ? Math.max(0.6, Math.min(1.6, mean / fact.rms)) : 1;
+      if (fact.peak) trim = Math.min(trim, 0.98 / fact.peak);
+      layers[name] = { source: source, muffler: muffler, gain: gain, hz: loops[name].hz, trim: trim };
+      source.start(when, fact.offset);
       sources.push(source);
-      nodes.push(source);
+      nodes.push(gain, muffler, source);
     });
 
-    function share(names, hz) {
-      var have = names.filter(function (n) { return layers[n]; });
+    function share(group, hz) {
+      var have = group.filter(function (n) { return layers[n]; });
       var w = weights(hz, have.map(function (n) { return layers[n].hz; })), out = {};
       have.forEach(function (n, i) { out[n] = w[i]; });
       return out;
     }
 
     function set(hz, load, level, t) {
-      var shares = [share(PULL, hz), share(COAST, hz)];
-      pull.gain.setTargetAtTime(Math.max(level * load, 0.0001), t, 0.05);
-      coast.gain.setTargetAtTime(Math.max(level * (1 - load), 0.0001), t, 0.05);
-      Object.keys(layers).forEach(function (name) {
-        var layer = layers[name];
-        layer.source.playbackRate.setTargetAtTime(Math.max(0.25, Math.min(4, hz / layer.hz)), t, 0.04);
-        layer.into.forEach(function (to) {
-          var w = shares[to.names === PULL ? 0 : 1][name] || 0;
-          to.gain.gain.setTargetAtTime(Math.max(w, 0.0001), t, 0.05);
-        });
+      var pull = share(PULL, hz), coast = share(COAST, hz), raw = {}, power = 0;
+      names.forEach(function (n) { raw[n] = load * (pull[n] || 0) + (1 - load) * (coast[n] || 0); });
+      names.forEach(function (a) {
+        names.forEach(function (b) { power += raw[a] * raw[b] * likeness[a][b]; });
       });
-      now.pull = shares[0];
-      now.coast = shares[1];
+      /* as loud between two recordings, or at half throttle, as on one */
+      var even = power > 0 ? level / Math.sqrt(power) : 0;
+      names.forEach(function (name) {
+        var layer = layers[name];
+        /* no tighter: a loop held back while silent would fall out of step */
+        var rate = Math.max(0.1, Math.min(8, hz / layer.hz));
+        /* at once the first time: a glide from 1 would put them out of step */
+        if (!started && layer.source.playbackRate.setValueAtTime) {
+          layer.source.playbackRate.setValueAtTime(rate, when);
+        } else layer.source.playbackRate.setTargetAtTime(rate, t, 0.04);
+        /* a shut throttle takes the edge off */
+        var shut = raw[name] ? (1 - load) * (coast[name] || 0) / raw[name] : coast[name] === undefined ? 0 : 1 - load;
+        layer.muffler.frequency.setTargetAtTime(OPEN * Math.pow(SHUT / OPEN, shut), t, 0.05);
+        layer.gain.gain.setTargetAtTime(Math.max(raw[name] * even * layer.trim, 0.0001), t, 0.05);
+        layer.level = raw[name] * even * layer.trim;
+      });
+      started = true;
+      now.pull = pull;
+      now.coast = coast;
       now.load = load;
       now.level = level;
     }
 
-    return { set: set, sources: sources, nodes: nodes, weights: now };
+    return { set: set, sources: sources, nodes: nodes, layers: layers, weights: now };
   }
 
   return { load: load, buffers: buffers, player: player, weights: weights, firing: firing };
