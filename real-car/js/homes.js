@@ -1170,8 +1170,7 @@ RC.homes = (function () {
     list.forEach(function (h) {
       var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
       /* the ruin's own copy of the rooms is up and shows instead */
-      var ready = down && !!RC.buildingDamage &&
-        (RC.buildingDamage.furnished(h.shell) || RC.buildingDamage.indoors(h.shell));
+      var ready = down && RC.buildingDamage.furnished(h.shell);
       /* From the first bay that falls until that copy is published the rooms
          still standing stay in view just as they were; a house with nothing
          left in its rooms, or none loaded, shows what it showed before. */
@@ -1184,7 +1183,7 @@ RC.homes = (function () {
         RC.buildingDamage.follow(h.shell, d.object);
       });
       if (h.shell.userData.rooms) h.shell.userData.rooms(!furnished && !ready,
-        !(furnished && h.upper && h.upper[1] && h.upper[1].visible) && !ready);
+        !((furnished || ready) && h.upper && h.upper[1] && h.upper[1].visible));
       /* the plaque marks a shut door from the street */
       if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 && !down;
     });

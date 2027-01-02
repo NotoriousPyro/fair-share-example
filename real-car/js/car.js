@@ -1058,6 +1058,12 @@ RC.car = (function () {
     }
   }
 
+  /* the outline collisions take of the car he drives */
+  function shapeOf(mesh) {
+    return mesh === root && sedanSize ?
+      { name: 'sedan', userData: { size: sedanSize, addedKg: root.userData.addedKg } } : mesh;
+  }
+
   /* ---- for js/aircraft-contact.js ---- */
 
   function contactVehicle(mesh, x, z, heading, vx, vz, yawRate) {
@@ -1065,7 +1071,8 @@ RC.car = (function () {
       { x: 1.9, z: 4.4, height: 1.5 };
     return { mesh: mesh, x: x, y: groundHeight(x, z), z: z, heading: heading, vx: vx, vz: vz,
       yawRate: yawRate || 0, hx: size.x / 2, hz: size.z / 2, height: size.height || 1.5,
-      mass: RC.vehicleImpact.massOf(mesh === root ? { name: 'sedan', userData: { size: size } } : mesh) };
+      mass: RC.vehicleImpact.massOf(mesh === root ? { name: 'sedan', userData: { size: size } } : mesh) +
+        (mesh.userData && mesh.userData.addedKg || 0) };
   }
 
   /* everybody who can be touched now, the car he drives first */
@@ -1515,8 +1522,7 @@ RC.car = (function () {
   function resolveVehicles(dt) {
     if (!isDriving()) return;            /* slideVehicles has the car he left */
     var mesh = drivenRoot();
-    var shape = mesh === root && sedanSize ?
-      { name: 'sedan', userData: { size: sedanSize } } : mesh;
+    var shape = shapeOf(mesh);
     for (var i = 0; i < roster.length; i++) {
       var v = roster[i];
       if (v.dead && !v.wreck) continue;
@@ -1791,7 +1797,7 @@ RC.car = (function () {
     var weather = RC.roadGrip &&
       RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z);
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    var front = { mu: 0, n: 0 }, rear = { mu: 0, n: 0 };
+    var front = { mu: 0, n: 0, left: 0, right: 0 }, rear = { mu: 0, n: 0, left: 0, right: 0 };
     var grass = 0, tyres = 0, slick = 0;
     wheelRest.forEach(function (w) {
       var surface = surfaceAt({ x: state.pos.x + w.x * cosH + w.z * sinH,
@@ -1799,14 +1805,19 @@ RC.car = (function () {
       var tyre = !tune ? 1 : surface === 'grass' ? tune.grass : tune.grip;
       var wet = weather ? RC.roadGrip.factor(surface, weather, tune) : 1;
       var axle = w.z < 0 ? front : rear;
-      axle.mu += RC.data.physicsTuning.grip[DRY_GRIP[surface]] * tyre * wet;
+      var grip = RC.data.physicsTuning.grip[DRY_GRIP[surface]] * tyre * wet;
+      axle.mu += grip;
       axle.n++;
+      axle[w.x < 0 ? 'left' : 'right'] += grip;
       if (surface === 'grass') grass++;
       tyres += tyre;
       slick += wet;
     });
     var n = wheelRest.length;
+    /* each side's grip over the mean of the axle's two */
+    function sides(axle) { return [2 * axle.left / axle.mu, 2 * axle.right / axle.mu]; }
     return { frontMu: front.mu / front.n, rearMu: rear.mu / rear.n,
+      frontSides: sides(front), rearSides: sides(rear),
       grassFraction: grass / n, tyreGrip: tyres / n, slick: slick / n };
   }
 
@@ -3766,6 +3777,11 @@ RC.car = (function () {
       }
       else if (reversing) drive = -back[1];
     }
+    /* weight fitted parts add: the same engine and brakes have it to move */
+    var load = RC.tuningMass ? RC.tuningMass.forCar(tuneId, { kg: mass }) :
+      { kg: mass, added: 0, swing: 0, turnIn: 1 };
+    drive *= mass / load.kg;
+    if (mesh && mesh.userData) mesh.userData.addedKg = load.added;
 
     var absV = Math.abs(v), rack = physics.steering;
     /* Led by its unsteered end a car turns ever sharper with speed, so
@@ -3800,18 +3816,22 @@ RC.car = (function () {
       latVel *= slow;
     }
     var motion = tyres.step(dt, {
+      driven: kind.driven, trackM: 2 * WHEEL_TRACK,
+      diff: RC.differential && RC.differential.forCar(tuneId),
+      sides: onSide ? null : kind.driven === 'front' ? ground.frontSides : ground.rearSides,
       speed: v, lateral: latVel, yawRate: turning,
       steer: hurt ? steerVis * hurt.steer + hurt.pull : steerVis,
       drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu,
       grass: ground.grassFraction,
       frontMu: (onSide ? mu : ground.frontMu * handling * kind.grip) * (hurt ? hurt.muFront : 1),
       rearMu: (onSide ? mu : ground.rearMu * handling * kind.grip) * (hurt ? hurt.muRear : 1),
-      massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
+      massKg: load.kg, frontShare: load.front, wheelbaseM: wheelbase, radiusM: tyreRadius,
       /* never below the ground speed: the road may always turn a wheel */
       rimMax: Math.max(Math.abs(v), RC.transmission.reach(box, gearbox, dt, tyreRadius)),
       frontBias: clamp(kind.bias + (tune ? tune.biasShift : 0), 0.55, 0.9),
       drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
-      yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
+      yawInertia: (mass * 0.23 + load.swing) * wheelbase * wheelbase * kind.turnIn *
+        load.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
       brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * ground.tyreGrip *
         (hurt ? hurt.brake : 1),
@@ -3836,7 +3856,7 @@ RC.car = (function () {
     if (!obstacles) buildObstacles();
     collectRoster(dt);
     if (RC.aircraftContact) RC.aircraftContact.others(dt);
-    var shape = mesh === root && sedanSize ? { name: 'sedan', userData: { size: sedanSize } } : mesh;
+    var shape = shapeOf(mesh);
     var me = RC.vehicleImpact.body(shape, state.pos.x, state.pos.z, state.heading, 0, 0, turning);
     var radius = Math.hypot(me.hx, me.hz);
     var frameDist = Math.hypot(v, latVel) * dt;
@@ -3928,13 +3948,13 @@ RC.car = (function () {
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
     state.groundSpeed = Math.sqrt(state.speed * state.speed + latVel * latVel);
-    state.wheelSlip = Math.min(SLIP_MAX, Math.abs(motion.front.slip));
+    state.wheelSlip = Math.min(SLIP_MAX, Math.abs(motion.driven.slip));
     var lateralSlip = Math.max(Math.abs(latVel) / Math.max(Math.abs(state.speed), SLIP_V_FLOOR),
       Math.abs(motion.front.slipAngle), Math.abs(motion.rear.slipAngle));
     state.slip = Math.min(SLIP_MAX, Math.max(lateralSlip, state.wheelSlip, Math.abs(motion.rear.slip)));
     absV = Math.abs(state.speed);
 
-    wheelSpeed = Math.abs(motion.front.omega) * tyreRadius;
+    wheelSpeed = Math.abs(motion.driven.omega) * tyreRadius;
 
     /* session odometer: distance actually moved this frame (pos delta,
        so impact pushes count); reset re-syncs the reference so

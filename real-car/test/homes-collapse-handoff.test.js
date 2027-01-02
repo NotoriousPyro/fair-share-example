@@ -66,7 +66,7 @@ test('the rooms still standing stay in view until the ruin copy is published', (
   let roomsArgs = null;
   shell.userData.rooms = (ground, upper) => { roomsArgs = [ground, upper]; };
   let real = null;
-  RC.buildingDamage = { fallen: () => true, furnished: () => !!real, indoors: () => real, follow() {} };
+  RC.buildingDamage = { fallen: () => true, furnished: () => !!real, follow() {} };
 
   RC.homes.update();
   assert.strictEqual(home.inside.visible, true,
@@ -74,6 +74,11 @@ test('the rooms still standing stay in view until the ruin copy is published', (
   assert.strictEqual(roomsArgs[0], false, 'no plain rooms are drawn over the furnished ones');
 
   real = new THREE.Group();                     /* the copy is published */
+  const upper = home.upper;
+  home.upper = null;                            /* no floor over it was built */
+  RC.homes.update();
+  assert.deepStrictEqual(roomsArgs, [false, true], 'the plain rooms stay over a copy without upper floors');
+  home.upper = upper;
   RC.homes.update();
   assert.strictEqual(home.inside.visible, false, 'the live rooms step aside once the copy is up');
   assert.deepStrictEqual(roomsArgs, [false, false], 'the copy shows the rooms, not the plain ones');

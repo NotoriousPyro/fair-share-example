@@ -2,14 +2,18 @@
  *
  * A driven car's row (vehicles.js) ends with [front ride height mm, rear
  * ride height mm, sound parts, rpm, boost %, gear and throttle, exhaust
- * bursts, turbo rotor %, driveline]; a parked bought car's with the two heights.
+ * bursts, turbo rotor %, driveline, added kg, front shift]; a parked bought car's
+ * with the two heights and the two weights. The weights are what fitted parts
+ * add (js/tuning-mass.js) and the change of the share on the front axle in
+ * thousandths, both signed, so that a collision with a friend's car feels it.
  * Gear 0 stands for a continuously variable box. The driveline is one number:
  * ratio, final drive (both x100) and the time a change takes (x100 s). Only looks and sound
  * travel: what is owned and fitted stays in its owner's save.
  *
  * RC.lanTuning = {
- *   fields(mesh, driven)   his own car's nine numbers
- *   heights(carId)         [front mm, rear mm] of a car of his, [0, 0] stock
+ *   fields(mesh, driven)   his own car's eleven numbers
+ *   parked(mesh, carId)    the four of a car of his that is parked
+ *   weigh(mesh, numbers)   give a car the [added kg, front shift] it was sent
  *   valid(numbers)         whether a guest's can be
  *   pose(mesh, front, rear)  set a copy's body at that height
  *   update(car, dt)        a friend's drawn car: stance and exhaust flames
@@ -18,15 +22,15 @@
  *                            grassFraction, driveline, engine } or null
  *   read(car)              the same current driving numbers without the
  *                          passenger's shift history or a surface lookup
- * An older friend sends seven or eight, without the turbo rotor or driveline.
+ * An older friend sends seven to nine, without rotor, driveline or weight.
  * } */
 window.RC = window.RC || {};
 RC.lanTuning = (function () {
   'use strict';
 
-  var COUNT = 9, OLD = 7;     /* OLD: before the rotor was sent */
+  var COUNT = 11, OLD = 7;     /* OLD: before the rotor was sent */
   var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100],
-    [0, 99999999]];
+    [0, 99999999], [-500, 500], [-500, 500]];
   var FINAL = 1000, SHIFT = 1000000;      /* places in the driveline number */
   var seen = null;          /* what the passenger heard last */
 
@@ -67,13 +71,35 @@ RC.lanTuning = (function () {
     return [Math.round(c.front * 1000), Math.round(c.rear * 1000)];
   }
 
+  /* A car of his weighs the same on his own screen as he tells the others,
+     also one he has not driven since the page opened. */
+  function weights(mesh, carId) {
+    if (!carId || !RC.tuningMass) return [0, 0];
+    var car = { kg: RC.vehicleImpact.massOf(mesh) };
+    var load = RC.tuningMass.forCar(carId, car);
+    var sent = [Math.round(load.added),
+      Math.round((load.front - RC.tuningMass.forCar(null, car).front) * 1000)];
+    weigh(mesh, sent);
+    return sent;
+  }
+
+  function weigh(mesh, sent) {
+    mesh.userData.addedKg = sent[0] || 0;
+    mesh.userData.frontShift = (sent[1] || 0) / 1000;
+  }
+
+  function parked(mesh, carId) {
+    return heights(carId).concat(weights(mesh, carId));
+  }
+
   function fields(mesh, driven) {
     /* whose car it is is only known while he sits in it */
     if (driven) {
       mesh.userData.tuneId = mesh === RC.car.mesh ? 'own' :
         RC.tuningParts ? RC.tuningParts.current() : null;
     }
-    var h = heights(mesh.userData.tuneId || (mesh === RC.car.mesh ? 'own' : null));
+    var carId = mesh.userData.tuneId || (mesh === RC.car.mesh ? 'own' : null);
+    var h = heights(carId), w = weights(mesh, carId);
     var e = driven && RC.tuningEngine && RC.tuningEngine.state;
     var flames = RC.models && RC.models.exhaustFlames;
     var bursts = flames && flames.bursts ? flames.bursts() : 0;
@@ -83,7 +109,8 @@ RC.lanTuning = (function () {
       e ? (RC.car.state.cvt ? 0 : RC.car.state.gear || 1) * 2 + (RC.car.state.throttle ? 1 : 0) : 0,
       bursts % 2001,
       e ? Math.round((e.rotor || 0) * 100) : 0,
-      e ? packLine(RC.car.state.driveline) : 0];
+      e ? packLine(RC.car.state.driveline) : 0,
+      w[0], w[1]];
   }
 
   function valid(a) {
@@ -195,5 +222,5 @@ RC.lanTuning = (function () {
         releases: seen.releases } };
   }
 
-  return { fields: fields, heights: heights, valid: valid, pose: pose, update: update, heard: heard, read: read };
+  return { fields: fields, parked: parked, weigh: weigh, valid: valid, pose: pose, update: update, heard: heard, read: read };
 })();

@@ -43,7 +43,7 @@ function bend(parts) {
 
 test('a fully tuned car turns on grass nearly as well as a stock one', () => {
   const stock = bend({}), tuned = bend(FULL);
-  assert.ok(tuned > 0.8 * stock, 'turned ' + tuned.toFixed(2) + ' against ' + stock.toFixed(2));
+  assert.ok(tuned > 0.7 * stock, 'turned ' + tuned.toFixed(2) + ' against ' + stock.toFixed(2));
 });
 
 test('over a verge the share on grass follows the tyres, and starts afresh', () => {

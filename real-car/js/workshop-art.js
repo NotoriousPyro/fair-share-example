@@ -338,7 +338,8 @@ RC.workshopArt = (function () {
     var gear = null;
     if (id && typeof RC !== 'undefined' && RC.data && RC.data.gearboxes) gear = RC.data.gearboxes[id] || null;
 
-    var R = RENDERS[slot] || RENDERS.stock;
+    var art = own(slot);
+    var R = art ? art.render : RENDERS[slot] || RENDERS.stock;
     var body = R.call(null, level || 0, id, gear, {
       M: M, ell: ell, rect: boxRect, cylV: cylV, cylH: cylH, box: box, pipe: pipe,
       disc: disc, coil: coil, fins: fins, shadow: shadow, glow: glow, bolts: bolts, lin: lin
@@ -653,8 +654,15 @@ RC.workshopArt = (function () {
     return wrap(ICONS[name] || ICONS.gear);
   }
 
+  /* a part family brings its own drawings (js/parts/) */
+  function own(slot) {
+    var family = RC.tuningParts && RC.tuningParts.family(slot);
+    return family && family.art;
+  }
+
   function part(slot) {
-    return wrap(PARTS[slot] || PARTS.stock);
+    var art = own(slot);
+    return wrap(art ? art.part : PARTS[slot] || PARTS.stock);
   }
 
   /* the garage's roundel: a toothed steel ring around an amber piston */
