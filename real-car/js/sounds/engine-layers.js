@@ -8,9 +8,10 @@
  * at one rate, so they keep one crank phase. The filters behind them stand
  * still in pitch while the revs move, which is what makes a pipe or a duct.
  *
- * RC.engineLayers = { create(ac, dest, now), render(kind, rate) }
+ * RC.engineLayers = { ready(ac), create(ac, dest, now), render(kind, rate) }
  * now    { f0: firing Hz, rpm, load: 0..1, overrun: 0..1, speed: m/s,
  *          gain: the engine's own level, tone: 1 for the stock car, parts }
+ * ready  call each frame until true: builds the loops, one a call
  * create { sources, nodes, update(now, t), levels }; starts silent
  * render the loop of 'exhaust', 'block', 'intake' or 'driveline' at a sample
  *        rate, as a Float32Array */
@@ -79,16 +80,15 @@ RC.engineLayers = (function () {
     return out;
   }
 
-  function buffers(ac) {
-    if (cache && cache.ac === ac) return cache.buffers;
-    var made = {};
-    NAMES.forEach(function (name) {
-      var data = render(name, ac.sampleRate);
-      made[name] = ac.createBuffer(1, data.length, ac.sampleRate);
-      made[name].getChannelData(0).set(data);
-    });
-    cache = { ac: ac, buffers: made };
-    return made;
+  /* builds one loop a call, so no frame pays for all four; true once done */
+  function ready(ac) {
+    if (!cache || cache.ac !== ac) cache = { ac: ac, buffers: {}, made: 0 };
+    if (cache.made < NAMES.length) {
+      var name = NAMES[cache.made++], data = render(name, ac.sampleRate);
+      var buffer = cache.buffers[name] = ac.createBuffer(1, data.length, ac.sampleRate);
+      buffer.getChannelData(0).set(data);
+    }
+    return cache.made === NAMES.length;
   }
 
   /* what each layer should be doing at this moment */
@@ -111,7 +111,8 @@ RC.engineLayers = (function () {
   }
 
   function create(ac, dest, now) {
-    var loops = buffers(ac), start = mix(now), when = ac.currentTime + 0.02;
+    while (!ready(ac)) {}
+    var loops = cache.buffers, start = mix(now), when = ac.currentTime + 0.02;
     var bus = ac.createGain(), sources = [], nodes = [bus], layers = {}, levels = {};
     bus.gain.value = 1;
     bus.connect(dest);
@@ -159,5 +160,5 @@ RC.engineLayers = (function () {
     return { sources: sources, nodes: nodes, update: update, levels: levels, layers: layers };
   }
 
-  return { create: create, render: render };
+  return { ready: ready, create: create, render: render };
 })();

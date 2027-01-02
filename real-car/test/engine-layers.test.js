@@ -30,6 +30,12 @@ test('the loops are textured, level and short of clipping', () => {
   }
 });
 
+test('the loops are built one a call', () => {
+  const fresh = Object.assign({}, ac);
+  const calls = [1, 2, 3, 4].map(() => layers.ready(fresh));
+  assert.deepStrictEqual(calls, [false, false, false, true]);
+});
+
 test('exhaust, block and intake keep one crank phase', () => {
   const engine = layers.create(ac, node(), now());
   assert.strictEqual(new Set(engine.sources.map(s => s.when)).size, 1, 'started together');

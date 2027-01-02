@@ -423,11 +423,12 @@ RC.audio = (function () {
       var machine = { f0: f0 * family.pitch, rpm: rpm, load: load, overrun: engine.overrun,
         speed: speed, tone: family.tone, gain: Math.max(gain * fade * family.level, 0.0001),
         parts: rode ? rode.engine && rode.engine.parts : drivetrain && drivetrain.parts };
-      if (!v.layers) {
+      if (v.layers) v.layers.update(machine, t);
+      else if (RC.engineLayers.ready(ac)) {
         v.layers = RC.engineLayers.create(ac, v.trim, machine);
         v.sources.push.apply(v.sources, v.layers.sources);
         v.nodes.push.apply(v.nodes, v.layers.nodes);
-      } else v.layers.update(machine, t);
+      }
     }
     /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
     if (RC.tuningAudio) {
