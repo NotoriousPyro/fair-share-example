@@ -6,7 +6,7 @@
  * Only drawing is concerned: whoever registers keeps collisions, aim and
  * state on something that stays.
  *
- * RC.streaming = { add(item), update(camera, ms), reach(near, far, keep),
+ * RC.streaming = { add(item), update(camera, ms), reach(near, far, keep, ms),
  *                  refresh(), stats() }
  * item = { x, z,
  *   build() -> detail,    make it (the costly part)
@@ -25,7 +25,7 @@ RC.streaming = (function () {
   var JUMP = 60;           /* m in one frame: placed elsewhere, not travelling */
 
   var cells = new Map(), fresh = [], resident = [], cache = [];
-  var near = 180, far = 220, keep = 24;
+  var near = 180, far = 220, keep = 24, budget = BUDGET;
   var last = null, vx = 0, vz = 0, built = 0, freed = 0;
 
   function clock() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
@@ -107,7 +107,7 @@ RC.streaming = (function () {
       }
     }
     wanted.sort(function (a, b) { return distance(a, p.x, p.z) - distance(b, p.x, p.z); });
-    var until = clock() + (jumped ? PRIME : BUDGET);
+    var until = clock() + (jumped ? PRIME : budget);
     for (var j = 0; j < wanted.length; j++) {
       enter(wanted[j]);
       if (clock() >= until) break;
@@ -115,10 +115,11 @@ RC.streaming = (function () {
     trim();
   }
 
-  function reach(n, f, cached) {
+  function reach(n, f, cached, ms) {
     near = n;
     far = f;
     if (cached !== undefined) keep = cached;
+    if (ms !== undefined) budget = ms;
   }
 
   /* the look has changed: everything near is put together anew */
