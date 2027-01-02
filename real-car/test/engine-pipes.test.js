@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const game = { console, Math };
 game.window = game;
 vm.createContext(game);
-['engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-cycle', 'engine-families'].forEach(n =>
+['engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-gears', 'engine-cycle', 'engine-families'].forEach(n =>
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sounds', n + '.js'), 'utf8'), game));
 const { RC } = game;
 const RATE = 48000;
