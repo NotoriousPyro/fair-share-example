@@ -775,6 +775,7 @@ RC.buildingDamage = (function () {
 
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
+    if (f.razed) return false;
     if (f.span) return !!bearers(f, bay, level);
     var walls = wallsAt(bay, level), own = Object.keys(walls);
     /* A floor rests on two columns, whatever the cladding does. Without them
@@ -1436,10 +1437,12 @@ RC.buildingDamage = (function () {
     } while (performance.now() < until);
   }
 
-  /* One slice of the frame for all of them, whoever has waited longest first. */
+  /* One slice of the frame for all of them: a fall with nothing left to hold
+     it first, then whoever has waited longest. */
   function share(busy) {
+    function waits(f) { return f.razed && f.wave ? 0 : 1; }
     function work(until) {
-      busy.sort(function (a, b) { return a.served - b.served; });
+      busy.sort(function (a, b) { return waits(a) - waits(b) || a.served - b.served; });
       for (var i = 0; i < busy.length; i++) {
         busy[i].served = ++turns;
         labour(busy[i], until);
@@ -1724,6 +1727,9 @@ RC.buildingDamage = (function () {
   /* m: a wider blast (the warhead's wave, house after house) draws what it
      breaks grouped: single members from each would be thousands of pieces */
   var CLOSE = 25;
+  /* m from its footprint: nearer than this to a wider blast, a building is
+     left no support at all, however heavy it is built */
+  var TOTAL = 22;
   /* what the wide blast's member response (models/blast-members.js) reads
      from here: the sections that lose their support, and how debris falls */
   var memberHooks = { wall: WALL, floors: floorsGiveWay, roofs: roofsGiveWay,
@@ -2271,6 +2277,21 @@ RC.buildingDamage = (function () {
     return count;
   }
 
+  /* at: in the building's own frame */
+  function footprintWithin(body, at, metres) {
+    var size = body.userData.size;
+    return Math.hypot(outside(at.x, -size.x / 2, size.x / 2),
+      outside(at.z, -size.z / 2, size.z / 2)) < metres;
+  }
+
+  /* every wall and column gives: nothing is left to stand as a core */
+  function raze(f) {
+    f.razed = true;
+    /* no holes cut one by one first: the fall takes every wall whole */
+    f.walls.forEach(function (w) { w.broken = true; });
+    f.columns.forEach(function (c) { c.broken = true; });
+  }
+
   function blastFrame(body, point, radius, joules, alreadyWrecked) {
     shatter(body, point, radius);     /* before any wall gives */
     if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
@@ -2307,6 +2328,10 @@ RC.buildingDamage = (function () {
       breakColumn(f, c);
       broke = true;
     });
+    if (radius > CLOSE && !f.razed && footprintWithin(body, at, TOTAL)) {
+      raze(f);
+      broke = true;
+    }
     /* the studs and boards of a house take the blast where it lands, unless
        the strike already wrecked them (a rotor's own hole) */
     if (!alreadyWrecked) {
@@ -3010,7 +3035,7 @@ RC.buildingDamage = (function () {
         var core = Object.values(b.walls).reduce(function (best, w) {
           return Math.max(best, (w.bearing == null ? 1 : w.bearing) * Math.min(1, w.holds / Math.max(1, w.taken)));
         }, 0);
-        if (core > 0.25) b.core = {
+        if (core > 0.25 && !f.razed) b.core = {
           x: (b.x0 + b.x1) / 2 + out.x * 0.4, z: (b.z0 + b.z1) / 2 + out.z * 0.4,
           hx: 0.38 + core * 0.38, hz: 0.32 + core * 0.3, height: 1.13
         };
