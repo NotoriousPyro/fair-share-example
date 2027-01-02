@@ -195,7 +195,7 @@ RC.models.paneFittings = (function () {
   /* put a record's panes back as they were built */
   function restore(rec) {
     rec.panes.forEach(function (p) {
-      p.gone = false;
+      p.gone = p.fallen = false;
       var base = rec.base.get(p.mesh);
       if (base && p.mesh.geometry !== base) {
         p.mesh.geometry.dispose();

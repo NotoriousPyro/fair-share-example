@@ -2035,6 +2035,11 @@ RC.buildingDamage = (function () {
     f.opened = rooms;
     var known = f.cuts || (f.cuts = []);
     boxes.forEach(function (b) { if (known.indexOf(b) < 0) known.push(b); });
+    /* a window left without its masonry goes with this cut */
+    var fit = fittingsOf(body), loosed = fit && fit.unseated ? fit.unseated(body, known) : [];
+    boxes = boxes.concat(loosed);
+    known.push.apply(known, loosed);
+    dropPanes(body, loosed);
     var inv = body.matrixWorld.clone().invert();
     function collect(o) {
       if (o.isMesh && !o.isInstancedMesh && !o.userData.ruin && o !== f.ruin) meshes.push(o);
