@@ -101,3 +101,38 @@ test('loose wall pieces use oriented support, discard cut slivers and wake on a 
   assert.ok(p.velocity.length() > 0 && p.spin.length() > 0);
   wall.clear();
 });
+
+test('a storey falling while the wall is still being prepared does not crash', () => {
+  /* Mock the clock so advance() gets only a few generator steps: the
+     preparation is interrupted mid-partitioning, and collapse() then runs
+     on a wall whose pieces may not all have centres yet. */
+  let calls = 0;
+  const clock = { now: () => (++calls > 8 ? 10000 : 0) };
+  const RC = { core: { scene: new THREE.Scene() },
+    car: { state: { pos: new THREE.Vector3(0, 0, 0) }, groundHeight: () => 0 },
+    buildingDamage: { wallChanged() {} } };
+  const context = { window: { RC }, RC, THREE, performance: clock };
+  vm.createContext(context);
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => loadScript.run(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context));
+  const wall = RC.models.fracturedWall, body = new THREE.Group();
+  body.name = 'home';
+  body.userData = { size: { x: 8, z: 6, height: 6 }, floorY: 0,
+    plan: { outline: [[-4, 3], [4, 3], [4, -3], [-4, -3]] } };
+  /* a dense mesh: many triangles, so a few generator steps cannot finish */
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(8, 6, 32, 32).translate(0, 3, 3),
+    new THREE.MeshStandardMaterial({ color: 0xaaaaaa }));
+  body.add(front);
+  RC.core.scene.add(body);
+  wall.register(body, false);
+  /* one update: advance() runs a few generator steps, then the clock jumps */
+  wall.update(1 / 60);
+  const pieces = Array.from(wall.pieces(body).values());
+  /* collapse() must not crash on pieces whatever state preparation reached */
+  assert.doesNotThrow(() => wall.collapse(body, () => true),
+    'collapse on a half-prepared wall');
+  /* every piece that exists has a centre, whenever it was created */
+  pieces.forEach(p => assert.ok(p.center && isFinite(p.center.x),
+    'piece ' + p.id + ' has a centre'));
+  wall.clear();
+});
