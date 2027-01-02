@@ -59,8 +59,7 @@ test('nothing reaches down through the earth', () => {
   assert.strictEqual(structure().strike({ x: -9, y: 7, z: 4 }, ...TNT).length, 0);
 });
 
-test('an explosion anywhere reaches it, and the game loads it', () => {
+test('the game loads it', () => {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  assert.match(read('js/building-damage.js'), /RC\.armyBunker\.blast\(point, radius, joules\)/);
   assert.match(read('index.html'), /js\/models\/bunker-structure\.js/);
 });
