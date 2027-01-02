@@ -15,9 +15,11 @@ RC.models.vehicleAccess = (function () {
   var fittings = new WeakMap(), shapes = {};
   var finish = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.32 });
 
-  // One shared draw per door for the hinge pins, inner card and pull.
-  function hardware(kind, side, grip, bottom) {
-    var key = kind + side;
+  // One shared draw per door for the hinge pins, inner card and pull. The
+  // sedan's plain card is a draw of its own, for a fitted cabin to hide:
+  // `card` true builds that alone, false all but it.
+  function hardware(kind, side, grip, bottom, card) {
+    var key = kind + side + card;
     if (shapes[key]) return shapes[key];
     var positions = [], colors = [], colour = new THREE.Color();
     function box(x, y, z, w, h, d, tint) {
@@ -31,14 +33,16 @@ RC.models.vehicleAccess = (function () {
     }
     var length = grip.z + 0.15, steel = 0x9ea5ac, dark = 0x20252c;
     var inset = kind === 'ambulance' ? 0.14 : 0.085;
-    box(-inset, bottom / 2, length / 2, 0.055, -bottom - 0.07, length - 0.08, dark);
-    box(-inset - 0.04, bottom * 0.48, length * 0.54, 0.065, 0.048, length * 0.51, 0x454952);
-    box(-inset - 0.032, bottom * 0.23, length * 0.28, 0.018, 0.021, 0.12, steel);
-    [bottom + 0.1, -0.09].forEach(function (y) {
+    if (card !== false) {
+      box(-inset, bottom / 2, length / 2, 0.055, -bottom - 0.07, length - 0.08, dark);
+      box(-inset - 0.04, bottom * 0.48, length * 0.54, 0.065, 0.048, length * 0.51, 0x454952);
+      box(-inset - 0.032, bottom * 0.23, length * 0.28, 0.018, 0.021, 0.12, steel);
+    }
+    if (card !== true) [bottom + 0.1, -0.09].forEach(function (y) {
       box(-inset / 2 - 0.034, y, 0.039, inset, 0.052, 0.052, 0x4c5057);
       box(-0.04, y, 0.017, 0.026, 0.082, 0.026, steel);
     });
-    if (kind === 'player_sedan') {
+    if (kind === 'player_sedan' && card !== true) {
       var x = side * grip.x;
       box(x - 0.036, grip.y, grip.z, 0.023, 0.056, 0.188, dark);
       [-0.073, 0.073].forEach(function (dz) {
@@ -83,9 +87,14 @@ RC.models.vehicleAccess = (function () {
         }
         grip.x = (hits.length ? hits[0].point.x : hinge.x) - hinge.x + side * 0.037;
       }
-      var trim = new THREE.Mesh(hardware(kind, side, grip, bottom), finish);
+      var trim = new THREE.Mesh(hardware(kind, side, grip, bottom, packed ? false : undefined), finish);
       trim.name = 'door-fittings';
       pivot.add(trim);
+      if (packed) {
+        var plain = new THREE.Mesh(hardware(kind, side, grip, bottom, true), finish);
+        plain.name = 'door-plain-card';
+        pivot.add(plain);
+      }
       fittings.set(pivot, { grip: grip, bottom: bottom, ends: ends.filter(function (e) {
         return Math.abs(e.mesh.geometry.attributes.position.getX(e.index) - hinge.x - grip.x) < 0.002;
       }) });
