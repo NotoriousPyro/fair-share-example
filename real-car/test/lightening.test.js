@@ -273,3 +273,37 @@ test('sync applies what the save has fitted, and nothing to a stock car', () => 
   assert.strictEqual(lb.of(car), null);
   assert.ok(visible(car, /grille-slat/i) > 0, 'the trim is back');
 });
+
+test('a rebuilt cabin keeps the purchased stage: sync re-hides the new liners', () => {
+  const RC = carGame(), tp = RC.tuningParts, lb = RC.models.lightweightBody, THREE = RC.THREE;
+  const car = playerCar(RC);
+  tp.fit('own', 'lightening-trim');
+  tp.fit('own', 'lightening-panels');
+  tp.fit('own', 'lightening-shell');   /* stage 3: the whole cabin stripped */
+  const rec = lb.sync(car, 'own');
+  assert.ok(rec && rec.level === 3, 'stage 3 shows on the car');
+  assert.strictEqual(visible(car, /cabin-lining/i), 0, 'the cabin is stripped');
+  /* the cabin is rebuilt: the old liners are disposed and new ones fitted
+   * visible, as getting out and back in does */
+  const old = rec.hidden.filter(o => /cabin-lining/i.test(o.name || ''));
+  assert.ok(old.length > 0, 'the record holds the hidden liners');
+  old.forEach(o => { if (o.parent) o.parent.remove(o); });
+  const fresh = [];
+  old.forEach(o => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1),
+      new THREE.MeshBasicMaterial());
+    mesh.name = o.name;
+    car.add(mesh);
+    fresh.push(mesh);
+  });
+  assert.ok(visible(car, /cabin-lining/i) > 0, 'the new liners are visible');
+  /* sync must refresh the stale references and hide the new liners */
+  const again = lb.sync(car, 'own');
+  assert.ok(again === rec, 'the same record is kept');
+  assert.strictEqual(visible(car, /cabin-lining/i), 0, 'the new liners are hidden too');
+  assert.ok(rec.hidden.indexOf(fresh[0]) >= 0, 'the record points at the new meshes');
+  assert.ok(rec.hidden.indexOf(old[0]) < 0, 'the disposed meshes are let go');
+  /* and dispose still restores the new ones */
+  lb.dispose(car);
+  assert.ok(visible(car, /cabin-lining/i) > 0, 'dispose brings the new liners back');
+});
