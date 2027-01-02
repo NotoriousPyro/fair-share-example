@@ -26,7 +26,9 @@
  * throttle, through one low-pass (Q 0.7) and a 30 Hz high-pass, plus a looped
  * noise layer band-passed at 4*f0 (Q 0.8, gain 0.008 + 0.020*r), then tire
  * (low-pass 250 Hz, gain 0.018*v) and wind (high-pass 700 Hz, gain
- * 0.035*v*v) layers from one reused 2 s noise buffer, with
+ * 0.035*v*v) layers from one reused 2 s noise buffer — silent fallbacks
+ * once the recorded road layers (js/sounds/road-audio.js, assets/audio/road)
+ * have decoded — with
  * v = clamp(speedKmh/140, 0, 1) and
  * r = clamp((rpm-800)/5200, 0, 1); engine gain = 0.035 + 0.085*r +
  * 0.025*throttle (closed-throttle overrun above 2000 rpm *0.80,
@@ -35,8 +37,10 @@
  * tire/wind smoothing 0.10/0.15 s; sources are never recreated
  * per frame. At standstill the voice holds an 800 rpm idle with a slow
  * 4 Hz +/-15 rpm modulation and no wind layer. Gear changes (physics
- * supplies the shift points) only apply audio envelopes on a trim
- * gain: upshift torque cut to 70% for 100 ms then restore over 120 ms,
+ * supplies the shift points) apply audio envelopes on a trim
+ * gain and, once the road sounds have decoded, a short recorded
+ * mechanical clunk (more insulated in the cockpit): upshift torque cut
+ * to 70% for 100 ms then restore over 120 ms,
  * downshift rev-match blip +10% for ~90 ms, kickdown (full throttle
  * below 2200 rpm) +15% for 120 ms — frequency always follows the
  * physical rpm, never swept artificially, and the trim never drops
@@ -229,7 +233,7 @@ RC.audio = (function () {
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
     return { out: out, trim: trim, eg: eg, lp: lp, hp: hp,
-             bank: null, f0: 0,       /* the recorded loops, once decoded */
+             bank: null, road: null, f0: 0,   /* the recorded loops, once decoded */
              bp: bp, ng: ng, noise: noise,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
              sources: [noise, tire, wind],
@@ -244,10 +248,26 @@ RC.audio = (function () {
     v.out.gain.cancelScheduledValues(t);
     v.out.gain.setValueAtTime(Math.max(v.out.gain.value, 0.0001), t);
     v.out.gain.exponentialRampToValueAtTime(0.0001, t + 0.20);   /* fade out 0.20 s */
-    v.sources.forEach(function (s) { try { s.stop(t + 0.25); } catch (e) {} });
-    v.o1.onended = function () {
+    /* stop every live source; ones already stopped (or never started)
+       throw and are left out, so the anchor below is a real live source */
+    var live = [];
+    v.sources.forEach(function (s) {
+      try { s.stop(t + 0.25); live.push(s); } catch (e) {}
+    });
+    /* release the nodes once, when a real source has actually ended —
+       after the bank conversion there is no v.o1 any more. The noise
+       source always exists, but a voice built without any source still
+       releases after the fade, and a repeated stop is safe. */
+    var released = false;
+    function release() {
+      if (released) return;
+      released = true;
       v.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
-    };
+    }
+    var anchor = live.length ? live[live.length - 1] : null;
+    if (anchor) anchor.onended = release;
+    else if (typeof setTimeout === 'function') setTimeout(release, 300);
+    else release();
   }
 
   function ensureVoice() {
@@ -367,8 +387,30 @@ RC.audio = (function () {
     var fade = rode ? 1 : engineFade();
     v.eg.gain.setTargetAtTime(Math.max(gain * fade, 0.0001), t, 0.05);
     var vv = clamp(speedKmh / 140, 0, 1);
-    v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
-    v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
+    if (!v.road && RC.roadAudio) {
+      var rloops = RC.roadAudio.buffers(ac);
+      if (rloops) {
+        v.road = RC.roadAudio.create(ac, rloops, v.out);
+        v.sources.push.apply(v.sources, v.road.sources);
+        v.nodes.push.apply(v.nodes, v.road.nodes);
+      }
+    }
+    if (v.road) {
+      /* the recorded road layers replace the synthesized tyre and wind
+         noise; the skid stays the synth's own, slip only raises the tyres */
+      var wet = 0, cockpit = false, slip = 0;
+      try { wet = (RC.weather && RC.weather.state && RC.weather.state.wetness) || 0; } catch (e) {}
+      try { cockpit = !!(RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit'); } catch (e) {}
+      slip = typeof st.slip === 'number' ? st.slip : (st.lateralSlip || 0);
+      var falling = RC.precipitation && RC.precipitation.falling();
+      v.road.update(RC.roadAudio.map({ kmh: speedKmh, surface: st.surface, rain: falling ? falling.rain : 0,
+        wetness: wet, slip: slip }), t, cockpit);
+      v.tg.gain.setTargetAtTime(0.0001, t, 0.10);
+      v.wg.gain.setTargetAtTime(0.0001, t, 0.15);
+    } else {
+      v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
+      v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
+    }
     /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
     if (RC.tuningAudio) {
       var ps = RC.player && RC.player.state;
@@ -381,6 +423,7 @@ RC.audio = (function () {
       var up = gear > lastGear;
       var kick = !up && throttle > 0.85 && rpm < 2200;
       shiftEnvelope(v, t, up, kick);
+      if (v.road) v.road.shift(up ? 'shiftUp' : 'shiftDown', t);
       lastGear = gear;
     }
   }
