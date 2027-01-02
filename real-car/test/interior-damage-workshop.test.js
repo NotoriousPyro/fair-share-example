@@ -103,7 +103,7 @@ test('the workshop wall is cut to the breach from the room side, and clear mends
   assert.notStrictEqual(detail.geometry, was.detail, 'the attached detail is cut anew');
   assert.strictEqual(skin.geometry, was.skin, 'the fracture own skin is never replaced');
 
-  /* a second blow somewhere else widens the cut, and clear puts it all back */
+  /* clear puts it all back */
   RC.models.interiorDamage.clear(body);
   assert.strictEqual(finish.geometry, was.finish, 'clear puts the finish back');
   assert.strictEqual(leaf.geometry, was.leaf, 'clear puts the backing back');
