@@ -18,7 +18,10 @@ window.RC = window.RC || {};
 RC.firstDraw = (function () {
   'use strict';
 
-  var LAYER = 5, SHORT_MS = 20, MOST = 32, LOOKS = 2;
+  var LAYER = 5, SHORT_MS = 20, LOOKS = 2;
+  /* the most in one render: of the town, whose shaders are built by then; of
+     the stand-ins, which may each still have one to build */
+  var MOST_TOWN = 256, MOST_STAND_INS = 32;
 
   /* Draws these alone, lit by what has the layer; how long it took. */
   function alone(renderer, scene, sun, cam, part) {
@@ -31,7 +34,11 @@ RC.firstDraw = (function () {
     var mask = cam.layers.mask, began = performance.now();
     cam.layers.set(LAYER);
     sun.shadow.needsUpdate = true;
+    /* nobody sees it: one pixel, so that no time goes on filling the picture */
+    renderer.setScissor(0, 0, 1, 1);
+    renderer.setScissorTest(true);
     renderer.render(scene, cam);
+    renderer.setScissorTest(false);
     cam.layers.mask = mask;
     part.forEach(function (o, i) {
       o.frustumCulled = culled[i];
@@ -40,13 +47,22 @@ RC.firstDraw = (function () {
     return performance.now() - began;
   }
 
-  /* how many to draw next: more for as long as a call stays short */
-  function next(size, took) {
-    return took < SHORT_MS ? Math.min(MOST, size * 2) : Math.max(1, size >> 1);
+  /* how many to draw next: more for as long as a call stays short. A slow
+     machine spends longer than that just going through a large scene: there a
+     call is short while it costs little more than the cheapest one has. */
+  function pace(most) {
+    var least = Infinity, size = 1;
+    return function (took) {
+      if (took === undefined) return size;
+      least = Math.min(least, took);
+      size = took < Math.max(SHORT_MS, least * 1.5) ?
+        Math.min(most, size * 2) : Math.max(1, size >> 1);
+      return size;
+    };
   }
 
   function create() {
-    var waiting = [], drawn = new WeakSet(), size = 1, count = 0, looks = 0;
+    var waiting = [], drawn = new WeakSet(), batch = pace(MOST_TOWN), count = 0, looks = 0;
 
     function step(renderer, scene, sun, cam) {
       if (!waiting.length) {
@@ -59,10 +75,10 @@ RC.firstDraw = (function () {
         });
         if (!waiting.length) { looks = 0; return true; }
       }
-      var part = waiting.splice(0, size);
+      var part = waiting.splice(0, batch());
       count += part.length;
       part.forEach(function (o) { drawn.add(o); });
-      size = next(size, alone(renderer, scene, sun, cam, part));
+      batch(alone(renderer, scene, sun, cam, part));
       return false;
     }
     step.drawn = function () { return count; };
@@ -71,23 +87,23 @@ RC.firstDraw = (function () {
   }
 
   function standIns(samples, lamps) {
-    var lit = 0, at = 0, size = 1;
+    var lit = 0, at = 0, batch = pace(MOST_STAND_INS);
 
     function step(renderer, scene, sun, cam) {
       if (step.drawn() === step.total()) return true;
       if (!lit && !at) {
         scene.traverse(function (o) { if (o.isLight) o.layers.enable(LAYER); });
       }
-      var part = samples.slice(at, at + size);
+      var part = samples.slice(at, at + batch());
       lamps.withCount(lit, function () {
         part.forEach(function (o) { scene.add(o); });
-        size = next(size, alone(renderer, scene, sun, cam, part));
+        batch(alone(renderer, scene, sun, cam, part));
         part.forEach(function (o) { scene.remove(o); });
       });
       /* the map now holds the stand-ins alone */
       sun.shadow.needsUpdate = true;
       at += part.length;
-      if (at === samples.length) { lit++; at = 0; size = 1; }
+      if (at === samples.length) { lit++; at = 0; batch = pace(MOST_STAND_INS); }
       return step.drawn() === step.total();
     }
     step.drawn = function () { return lit * samples.length + at; };

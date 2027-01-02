@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const THREE = require('../js/vendor/three.min.js');
 
-test('the camera key switches the passenger\'s own view, and the driver\'s for a driver', () => {
+test('the camera key switches the passenger\'s own view, a tank\'s in a tank, and the driver\'s for a driver', () => {
   const app = fs.readFileSync(__dirname + '/../js/app.js', 'utf8');
   const toggle = app.match(/function toggleCamera\([\s\S]*?\n  }\n/)[0];
   const set = [];
@@ -17,6 +17,11 @@ test('the camera key switches the passenger\'s own view, and the driver\'s for a
   press(RC);
   assert.deepStrictEqual(set, []);
   assert.strictEqual(mine, 1);
+  ps.mode = 'tank';
+  RC.tankDrive = { toggleView() { mine++; } };
+  press(RC);
+  assert.deepStrictEqual(set, []);
+  assert.strictEqual(mine, 2);
   ps.mode = 'driving';
   press(RC);
   assert.deepStrictEqual(set, ['cockpit']);

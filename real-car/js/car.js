@@ -921,6 +921,9 @@ RC.car = (function () {
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
+  /* m: what can stand in for an obstacle, such as all walls of the building
+     it is part of, reaches no farther from it */
+  var REPLACED_WITHIN = 80;
   function nearbySolids(reach, x0, z0, withParked, keep) {
     var list = [];
     if (x0 === undefined) { x0 = state.pos.x; z0 = state.pos.z; }
@@ -935,6 +938,8 @@ RC.car = (function () {
       list.push(o);
     }
     obstacles.forEach(function (o) {
+      var far = reach + o.hx + o.hz + REPLACED_WITHIN;
+      if (Math.abs(x0 - o.x) > far || Math.abs(z0 - o.z) > far) return;
       if (keep && !keep(o)) return;      /* before a ruin's boxes are worked out */
       if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
         var ruin = ruinSolids(o) || RC.vehicleBreach && RC.vehicleBreach.solids(o);
@@ -3789,7 +3794,7 @@ RC.car = (function () {
     state.rpm = gearbox.rpm;
     state.cvt = !!box.cvt;      /* the dash says D, there is no gear to count */
     state.driveline = { ratio: RC.transmission.ratio(gearbox, box), final: box.final,
-      radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
+      radius: tyreRadius, cvt: state.cvt, race: !!box.race, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime, Math.abs(state.speed)) : 1;
     /* for the cabin's boost dial: nothing where no turbo is fitted */

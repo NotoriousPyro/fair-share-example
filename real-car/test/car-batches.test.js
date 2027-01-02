@@ -24,8 +24,10 @@ const renderer = {
 };
 const RC = { core: { weak: false, renderer }, camera: { camera },
   traffic: { vehicles: [], wrecks: [] }, player: { state: { mode: 'foot' } } };
-vm.runInNewContext(fs.readFileSync(__dirname + '/../js/car-lod.js', 'utf8'),
-  { window: { RC }, RC, THREE });
+for (const name of ['models/vehicle-glass', 'car-lod']) {
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'),
+    { window: { RC }, RC, THREE });
+}
 
 const shape = new THREE.BoxGeometry(1, 1, 1), skin = new THREE.MeshStandardMaterial();
 const person = shape.clone();
@@ -38,7 +40,8 @@ function car(x) {
     mesh.name = name;
     return mesh;
   };
-  group.add(part('body', shape, new THREE.MeshStandardMaterial({ transparent: true })),
+  /* see-through things are sorted by their own distance: no batch has one */
+  group.add(part('body', shape, RC.models.vehicleGlass.apply(new THREE.MeshStandardMaterial(), 'atlas')),
     part('body-paint', shape, new THREE.MeshStandardMaterial({ color: 0x8c3a3a })),
     part('taillight', shape, new THREE.MeshStandardMaterial({ color: 0xff0000 })),
     part('wheel-front-left', shape, new THREE.MeshStandardMaterial()));
@@ -98,4 +101,47 @@ test('parked cars of one body share their merged parts until knocked', () => {
   assert.strictEqual(frame().batches['parked-static-0'], 2);
   delete parked[0].userData.unmerge;       /* hit: on its own from now */
   assert.strictEqual(frame().batches['parked-static-0'], 1);
+});
+
+test('a car in the town\'s traffic is drawn once, also when its crew change', () => {
+  const town = new THREE.Scene(), eye = new THREE.PerspectiveCamera();
+  eye.position.set(0, 3, 20);
+  let wheels;
+  const screen = { render() {
+    wheels = 0;
+    town.traverseVisible(o => {
+      if (/wheel-front-left/.test(o.name)) wheels += o.isInstancedMesh ? o.count : 1;
+    });
+  } };
+  const seat = new THREE.Group();
+  const game = { core: { weak: false, renderer: screen }, camera: { camera: eye },
+    player: { state: { mode: 'foot' } }, models: { vehicles: { van() {
+      const group = new THREE.Group();
+      group.name = 'van';
+      group.userData.size = { x: 2, z: 5, height: 2 };
+      ['body', 'contact-shadow', 'wheel-front-left', 'wheel-front-right',
+        'wheel-back-left', 'wheel-back-right'].forEach(name => {
+        const mesh = new THREE.Mesh(shape, new THREE.MeshStandardMaterial());
+        mesh.name = name;
+        group.add(mesh);
+      });
+      group.add(seat);
+      group.crew = [seat];
+      game.carLod.attach(group, () => null);
+      return group;
+    } } } };
+  ['car-lod', 'traffic'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + `/../js/${name}.js`, 'utf8'), { window: { RC: game }, RC: game, THREE }));
+  game.traffic.init(town);
+  const frame = () => {
+    game.traffic.mirror([{ id: 1, type: 'van', x: 0, z: 0, h: 0 }], 0.016);
+    game.carLod.update();
+    screen.render(town, eye);
+    return wheels;
+  };
+  frame();                                 /* the shared shaders are built */
+  assert.strictEqual(frame(), 1);
+  seat.add(new THREE.Object3D());
+  frame();
+  assert.strictEqual(frame(), 1, 'with somebody in the seat');
 });
