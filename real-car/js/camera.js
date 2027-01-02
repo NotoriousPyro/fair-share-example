@@ -104,6 +104,8 @@ RC.camera = (function () {
   var PERSIST_MS = 250;       /* ms between writes of a wheeled-in distance */
 
   var COCKPIT_WIDTH = 0.8;    /* rad across at least, in the driver's view */
+  var COCKPIT_RIGHT = 0.62;   /* rad right of centre the cluster reaches:
+                                 the turbo pod's bezel, with a small margin */
 
   var VIEW_FOV = 62;          /* degrees up and down */
   var tuning = DEFAULTS;
@@ -1156,13 +1158,29 @@ RC.camera = (function () {
       var wide = 2 * Math.atan(0.54 / camera.aspect) * 180 / Math.PI;
       fov += (Math.min(104, Math.max(fov, wide)) - fov) * bayBlend;
     }
+    var shift = 0;                     /* horizontal lens shift, in tan space */
     if (mode === 'cockpit' && !aiming) {
       fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
+      /* A phone held upright is narrow across. Holding the left edge, the
+         frame widens to the right, far enough for the whole cluster — the
+         turbo pod at its right end included — with a small margin. Screens
+         wide enough see all of it already and keep their framing. */
+      var half = Math.atan(Math.tan(fov * Math.PI / 360) * camera.aspect);
+      if (half < COCKPIT_RIGHT) {
+        var l = -Math.tan(half), r = Math.tan(COCKPIT_RIGHT);
+        fov = 2 * Math.atan((r - l) / (2 * camera.aspect)) * 180 / Math.PI;
+        shift = (r + l) / 2;
+      }
     }
     if (aiming && scope()) fov += (scope() - fov) * clamp((aimBlend - 0.7) / 0.3, 0, 1);
-    if (Math.abs(camera.fov - fov) < 0.01) return;
+    /* the shift rides the projection: elements[8] = elements[0] * shift */
+    var m8 = shift / (Math.tan(fov * Math.PI / 360) * camera.aspect);
+    if (Math.abs(camera.fov - fov) < 0.01 &&
+        Math.abs(camera.projectionMatrix.elements[8] - m8) < 0.0001) return;
     camera.fov = fov;
     camera.updateProjectionMatrix();
+    camera.projectionMatrix.elements[8] = m8;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
 
   function cockpitTarget(carState, outPos, outLook) {
