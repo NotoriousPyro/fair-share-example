@@ -25,7 +25,7 @@ function drive(mu, steer, speed, seconds, pedal) {
     const t = i / 60, on = pedal(t) ? 1 : 0;
     const pull = RC.transmission.step(gears, box, 1 / 60, { road: now.speed, wheel, radius: R, throttle: on });
     const m = car.step(1 / 60, Object.assign({ mu, grass: true, steer, drive: on * 3.5 * pull,
-      rimMax: RC.transmission.speed(box, gears.gear, RC.transmission.REDLINE, R) }, now));
+      rimMax: Math.max(Math.abs(now.speed), RC.transmission.reach(box, gears, 1 / 60, R)) }, now));
     now = { speed: m.speed, lateral: m.lateral, yawRate: m.yawRate };
     wheel = Math.abs(m.front.omega) * R;
     log.push({ t, speed: m.speed, wheel, spin: wheel - m.speed, side: Math.abs(m.front.fy),
@@ -44,7 +44,7 @@ test('under power on grass the front wheels still steer, and recover on the lift
 
 test('on wet grass a spin is brief, then the wheels settle without a loop', () => {
   const log = drive(WET_GRASS, 0, 0, 7, () => true);
-  assert.ok(at(log, 0.25).spin > 4, 'a pull-away still spins them');
+  assert.ok(at(log, 0.5).spin > 3, 'a pull-away still spins them, as fast as the engine winds up');
   for (const s of log.filter(s => s.t > 2)) {
     assert.ok(s.spin < 2.6, 'still spinning ' + s.spin.toFixed(1) + ' m/s at ' + s.t.toFixed(1));
   }
