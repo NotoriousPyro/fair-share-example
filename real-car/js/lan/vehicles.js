@@ -322,6 +322,15 @@ RC.lanVehicles = (function () {
         return false;
       }
     }
+    /* A town vehicle one driver already drives cannot be taken by another:
+       two drivers of one net would both move it and both remove its traffic
+       copy. A parked row (driven 0) leaves the net free for the next hand. */
+    if (r[6] && r[7]) {
+      for (var id in said) {
+        /* no 'fix': the last row is of another car, maybe a street away */
+        if (Number(id) !== driver && said[id].row[6] && said[id].row[7] === r[7]) return false;
+      }
+    }
     said[driver] = { row: r, at: now, seatAt: old && old.seatAt };
     if (r[6]) {
       if (r[7] && RC.lanTrafficEntry) RC.lanTrafficEntry.driven(r[7]);
