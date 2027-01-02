@@ -43,8 +43,20 @@ RC.models.collapseInteriors = (function () {
       group.position.copy(f.body.position);
       group.rotation.copy(f.body.rotation);
       f.inside.updateMatrixWorld(true);
-      /* The simple upper rooms remain behind the surviving windows. */
-      f.inside.children[0].traverse(function (o) { if (o.isMesh) list.push(o); });
+      /* The ground floor and each upper group are children of the inside. */
+      f.inside.children.forEach(function (floor) {
+        var culled = (floor.fittings || []).map(function (e) { return e.item; });
+        var valuables = (floor.userData.valuables || []).map(function (v) { return v.object; });
+        floor.traverse(function (o) {
+          if (!o.isMesh) return;
+          /* a floor not ready yet, or a thing he has taken, stays out; what
+             homes.js only hides from this viewpoint is still in the house */
+          for (var p = o; p && p !== f.inside; p = p.parent) {
+            if (!p.visible && (culled.indexOf(p) < 0 || valuables.indexOf(p) >= 0)) return;
+          }
+          list.push(o);
+        });
+      });
       f.cutting = { group: group, list: list, at: 0, boxes: boxes, made: [],
         back: new THREE.Matrix4().copy(f.inside.matrixWorld).invert() };
     }
@@ -70,6 +82,9 @@ RC.models.collapseInteriors = (function () {
         c.made.forEach(function (m) { damage.hang(f, m.mesh, m.mesh.geometry, m.bent); });
         f.body.parent.add(f.real);
         f.real.updateMatrixWorld(true);
+        /* the live rooms step aside in this same frame, whichever of the two
+           updates ran first, so no frame draws both or neither */
+        if (f.inside) f.inside.visible = false;
       });
     }
 

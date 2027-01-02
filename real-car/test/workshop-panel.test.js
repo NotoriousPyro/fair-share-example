@@ -202,3 +202,23 @@ test('engine work looks under the bonnet, but the exhaust is left to the camera'
   t.update();
   assert.strictEqual(view, null);
 });
+
+test('a tuning tab closes when the car he is in stops being his', () => {
+  const t = town(), menu = t.RC.tuningMenu = { isOpen: false,
+    open() { menu.isOpen = true; }, close() { menu.isOpen = false; }, refresh() {} };
+  t.driveIn();
+  t.ids['tuning-tab-engine'].click();
+  t.update();
+  assert.ok(menu.isOpen, 'his own car is tuned');
+  /* a bought car whose record is gone */
+  t.RC.player.state.car = { kind: 'parked', mesh: t.RC.car.mesh,
+    entry: { edgeId: 'dealership', t: 'van', owned: true } };
+  t.update();
+  assert.ok(!menu.isOpen);
+  t.ids['tuning-tab-engine'].click();
+  assert.ok(!menu.isOpen, 'and stays shut');
+  t.RC.player.state.car = { kind: 'own', mesh: t.RC.car.mesh };
+  t.update();
+  t.ids['tuning-tab-engine'].click();
+  assert.ok(menu.isOpen, 'his own car is tuned again');
+});

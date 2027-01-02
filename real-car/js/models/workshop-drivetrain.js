@@ -31,10 +31,6 @@ RC.models.workshopDrivetrain = (function () {
     sports: { w: 0.27, h: 0.21, l: 0.52 },
     compact: { w: 0.34, h: 0.27, l: 0.48 }
   };
-  /* which axle drives, per kind */
-  var DRIVE = { compact: 'front', sedan: 'rear', sports: 'rear', van: 'rear',
-    police: 'rear', truck: 'rear' };
-
   var now = null;
   var amber = null;
 
@@ -124,7 +120,7 @@ RC.models.workshopDrivetrain = (function () {
   function build(state, parts, car, wheels) {
     var rg = RC.models.workshopRunningGear;
     var kind = kindOf(state, parts);
-    var drive = DRIVE[kind] || 'rear';
+    var drive = RC.vehicleHandling.profile(kind).driven;
     var dims = HOUSING[kind] || HOUSING.sedan;
     var ratios = ratiosOf(kind, parts);
     var skin = onTrial(state, parts, 'transmission') ? 'proposed' : 'cast';

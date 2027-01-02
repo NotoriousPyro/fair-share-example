@@ -80,6 +80,10 @@ RC.workshopFocus = (function () {
     function box(f0, f1, s0, s1, u0, u1) {
       return { min: [f0 * L, s0 * W, u0 * H], max: [f1 * L, s1 * W, u1 * H] };
     }
+    /* a part family says for itself where to look */
+    var family = state && RC.tuningParts && RC.tuningParts.family(state.slot);
+    var f = family && family.focus;
+    if (f) return view(box.apply(null, f.box), f.az, f.el, f.fov, true);
     if (what === 'engine') return view(box(0.18, 0.5, -0.5, 0.5, 0.4, 0.72), 28, 34, 40);
     if (what === 'turbo') return view(box(0.22, 0.48, -0.15, 0.5, 0.38, 0.68), 55, 38, 38);
     if (what === 'transmission') {

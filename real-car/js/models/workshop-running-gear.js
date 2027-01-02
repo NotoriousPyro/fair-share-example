@@ -468,7 +468,18 @@ RC.models.workshopRunningGear = (function () {
         brakeHardware(w, discLevel, pads).forEach(function (g) { now.groups.push(g); });
       });
     }
-    cutaway(CUTAWAY[slot] || null);
+    var family = RC.tuningParts && RC.tuningParts.family(slot);
+    if (family && family.hardware && parts[slot]) {
+      var fitted = family.hardware(state.settings || {}, builder(material), now);
+      now.mesh.add(fitted);
+      now.groups.push(fitted);
+    }
+    cutaway(cutawayOf(slot));
+  }
+
+  function cutawayOf(slot) {
+    var family = RC.tuningParts && RC.tuningParts.family(slot);
+    return CUTAWAY[slot] || family && family.cutaway || null;
   }
 
   /* per frame: the candidate's ride height on top of the fitted one, the
@@ -491,7 +502,7 @@ RC.models.workshopRunningGear = (function () {
         g.scale.y = len / L0;
       });
     }
-    cutaway(CUTAWAY[state.slot] || null);
+    cutaway(cutawayOf(state.slot));
   }
 
   function update(dt, mesh, state) {
@@ -508,6 +519,8 @@ RC.models.workshopRunningGear = (function () {
     var parts = shown(state);
     var key = state.slot + '|' + (parts.tyres || '') + '|' + springKey(state, parts) + '|' +
       (parts.exhaust || '') + '|' + (parts.pads || '') + '|' + (parts.brakes || '');
+    var family = RC.tuningParts && RC.tuningParts.family(state.slot);
+    if (family) key += '|' + (parts[state.slot] || '') + '|' + JSON.stringify(state.settings);
     if (key !== now.key) rebuild(state, parts, key);
     pose(state);
   }

@@ -15,7 +15,8 @@
  *   A part that looks forward sits behind the nose, where a window is cut
  *   (js/models/cutaway.js) while that part is selected.
  * RC.workshopHood.measure(pivot) -> the opening's envelope, with front(x, y)
- *   the real skin's forward limit at that height and side
+ *   the real skin's forward limit at that height and side, and sideAt(y, z)
+ *   its sideways limit at that height and place along the bay
  * RC.workshopHood.close()  shut at once and take everything away */
 window.RC = window.RC || {};
 RC.workshopHood = (function () {
@@ -113,6 +114,7 @@ RC.workshopHood = (function () {
     pivot.rotation.x = was;
     model.updateWorldMatrix(true, true);
     space.front = frontLimit(skin, space, crown);
+    space.sideAt = sideLimit(skin, space, crown);
     return space;
   }
 
@@ -180,6 +182,66 @@ RC.workshopHood = (function () {
       var z = (cell(i, j) * (1 - tx) + cell(i + 1, j) * tx) * (1 - ty) +
         (cell(i, j + 1) * (1 - tx) + cell(i + 1, j + 1) * tx) * ty;
       return Math.max(space.nose, z + MARGIN);
+    };
+  }
+
+  /* the sideways limit by height: the outermost skin at each (z, y) on a
+   * grid, so a fitting low in the bay stops where the body tucks in below
+   * the belt line instead of following the bonnet's plan width all the way
+   * down. Empty cells take the outermost reach of their neighbours, so an
+   * opening (a wheel arch, a door gap) is judged by its rim. The result
+   * never exceeds the opening's own plan width, and without any skin it
+   * is that width. */
+  function sideLimit(skin, space, crown) {
+    var CELL = 0.05, MARGIN = 0.015;
+    var floor = Math.min(space.top(space.cowl), space.top((space.cowl + space.nose) / 2),
+      space.top(space.nose)) - 0.4;
+    var z0 = space.nose - 0.08, z1 = space.cowl + 0.08;
+    var y0 = floor - 0.05, y1 = crown + 0.05;
+    var nz = Math.max(2, Math.round((z1 - z0) / CELL) + 1),
+      ny = Math.max(2, Math.round((y1 - y0) / CELL) + 1);
+    var grid = new Float64Array(nz * ny).fill(-1);
+    skin.forEach(function (p) {
+      if (p[2] < z0 || p[2] > z1 || p[1] < y0 || p[1] > y1) return;
+      var i = Math.min(nz - 1, Math.max(0, Math.floor((p[2] - z0) / CELL))),
+        j = Math.min(ny - 1, Math.max(0, Math.floor((p[1] - y0) / CELL)));
+      var idx = j * nz + i;
+      if (Math.abs(p[0]) > grid[idx]) grid[idx] = Math.abs(p[0]);
+    });
+    for (var pass = 0; pass < 6; pass++) {
+      var changed = false;
+      for (var j = 0; j < ny; j++) {
+        for (var i = 0; i < nz; i++) {
+          var idx = j * nz + i;
+          if (grid[idx] >= 0) continue;
+          var best = -1;
+          for (var b = -1; b <= 1; b++) {
+            for (var a = -1; a <= 1; a++) {
+              if (!a && !b) continue;
+              var ii = i + a, jj = j + b;
+              if (ii < 0 || jj < 0 || ii >= nz || jj >= ny) continue;
+              var q = grid[jj * nz + ii];
+              if (q > best) best = q;
+            }
+          }
+          if (best >= 0) { grid[idx] = best; changed = true; }
+        }
+      }
+      if (!changed) break;
+    }
+    function cell(i, j) {
+      var q = grid[j * nz + i];
+      return q >= 0 ? q : 0;
+    }
+    return function (y, z) {
+      var fz = (z - z0) / CELL - 0.5, fy = (y - y0) / CELL - 0.5;
+      var zz = Math.max(0, Math.min(nz - 1.001, fz)),
+        yy = Math.max(0, Math.min(ny - 1.001, fy));
+      var i = Math.min(nz - 2, Math.floor(zz)), j = Math.min(ny - 2, Math.floor(yy));
+      var tz = zz - i, ty = yy - j;
+      var w = (cell(i, j) * (1 - tz) + cell(i + 1, j) * tz) * (1 - ty) +
+        (cell(i, j + 1) * (1 - tz) + cell(i + 1, j + 1) * tz) * ty;
+      return Math.min(w, space.side(z) + MARGIN) - MARGIN;
     };
   }
 

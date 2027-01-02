@@ -209,11 +209,26 @@ RC.fittedCabin = (function () {
     });
   }
 
+  /* The closed door's own extent in the model's metres, measured on the
+     pivot's local geometry: a world-axis box would swell with the swing the
+     door hangs at when the cabin is fitted (entering a car fits it with the
+     door open) and with the heading the car is parked at, and a swollen box
+     stretches the card out of its door — into the skin, or into the seat. */
   function doorBounds(model, door, side) {
     model.updateMatrixWorld(true);
-    var box = new THREE.Box3().setFromObject(door);
-    box.applyMatrix4(new THREE.Matrix4().copy(model.matrixWorld).invert());
-    var hinge = model.worldToLocal(door.getWorldPosition(new THREE.Vector3()));
+    var toDoor = new THREE.Matrix4().copy(door.matrixWorld).invert();
+    var box = new THREE.Box3(), part = new THREE.Box3(), m = new THREE.Matrix4();
+    door.traverse(function (o) {
+      if (!o.isMesh || !o.geometry) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      m.multiplyMatrices(toDoor, o.matrixWorld);
+      part.copy(o.geometry.boundingBox).applyMatrix4(m);
+      box.union(part);
+    });
+    /* pivot-local back to model metres: the pivot's parent is the model, so
+       this is the hinge, and the swing never enters the measure */
+    box.translate(door.position);
+    var hinge = door.position;
     return { x: side < 0 ? box.max.x + 0.025 : box.min.x - 0.025,
       bottom: box.min.y + 0.04, top: hinge.y - 0.04,
       front: box.min.z + 0.03, back: box.max.z - 0.03 };
