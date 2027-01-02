@@ -173,7 +173,8 @@ RC.car = (function () {
   var exteriorWheel = null;
   var wheels = [];
   var updateLights = null;
-  var tailLamp = null, tailBase = 1;
+  /* the car at the wheel and the sedan's own brake lamps */
+  var atWheel = { brakeLamps: [] }, ownTails = [];
   var shadowGround = 0;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var driverPose = null;        /* cockpit driver: feet on the pedals, arms */
@@ -2774,9 +2775,8 @@ RC.car = (function () {
       wheels = sedan.userData.wheels || [];
       /* Both lenses share a material. Keep the mesh because the packed
          sedan replaces its material when the paint texture arrives. */
-      var tails = sedan.userData.taillights;
-      tailLamp = tails && tails.length ? tails[0] : null;
-      if (tailLamp) tailBase = tailLamp.material.emissiveIntensity;
+      ownTails = sedan.userData.taillights || [];
+      atWheel = { brakeLamps: ownTails };
       updateLights = sedan.userData.updateLights || null;
       if (updateLights) updateLights();
     } else if (window.console) {
@@ -2991,7 +2991,6 @@ RC.car = (function () {
     }
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (driverPose) driverPose(1, false, false);
-    if (tailLamp) tailLamp.material.emissiveIntensity = tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     sync();
@@ -3363,6 +3362,13 @@ RC.car = (function () {
     if (!onlyRoot) showWarning('', false);
   }
 
+  /* written on a change only: a wreck's dark lamps stay dark */
+  function lightBrakes(on) {
+    if (atWheel.braking === on || !RC.traffic) return;
+    atWheel.braking = on;
+    RC.traffic.lightBrakes(atWheel, on);
+  }
+
   /* Keep pressure, wheel speeds and steering with the driven vehicle.
      Road cars carry their wheel pivots under a single sprung model. */
   function resetTyres(mesh) {
@@ -3377,6 +3383,10 @@ RC.car = (function () {
     }
     chassis = null;
     tyreCar = mesh;
+    /* off on the car he leaves, and on the next one whatever traffic left lit */
+    if (atWheel.braking) lightBrakes(false);
+    atWheel = !mesh || mesh === root ? { brakeLamps: ownTails } : { mesh: mesh };
+    lightBrakes(false);
     /* the one he leaves stays the way it is damaged */
     if (left && left !== mesh && RC.models.wheelDamage.effects(left)) {
       RC.models.wheelDamage.pose(wheelRig(left));
@@ -3752,7 +3762,7 @@ RC.car = (function () {
     /* backing up, the "brake" key is the accelerator */
     if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
     /* Reverse drive does not light the brake lamps. */
-    if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
+    lightBrakes(braking);
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     syncLights();
