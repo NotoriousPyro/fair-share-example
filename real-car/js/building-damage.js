@@ -2069,6 +2069,8 @@ RC.buildingDamage = (function () {
         saved.bare = t.geo;
         mesh.geometry = t.geo;
         hangCut(f, mesh, t.geo, t.bent);
+        /* a wall hanging out of true keeps the edge it had */
+        if (!t.bent) tearEdge(f, { mesh: mesh, torn: edgeOf(body, saved.was, t.geo) });
         if (t.took) releaseDebris(f, mesh, t.took);
       });
       if (stale) {
@@ -2558,6 +2560,30 @@ RC.buildingDamage = (function () {
     });
   }
 
+  function edgeOf(body, was, left) {
+    var edges = RC.models.fractureEdges;
+    return edges ? edges.between(was, left, boarded(body)) : null;
+  }
+
+  /* The thickness shown at the torn border of a wall that stays up. It hangs
+     with the wall it edges, and goes when that is cut again or rebuilt. */
+  function tearEdge(f, r) {
+    var old = r.mesh.getObjectByName('torn-edge');
+    if (old) {
+      f.kept.delete(old);
+      r.mesh.remove(old);
+      old.geometry.dispose();
+    }
+    if (!r.torn) return;
+    var edge = r.edge = new THREE.Mesh(r.torn, RC.models.fractureEdges.material());
+    edge.name = 'torn-edge';
+    edge.userData.ruin = true;
+    edge.castShadow = true;
+    edge.raycast = function () {};
+    r.mesh.add(edge);
+    (f.edges || (f.edges = [])).push(edge);
+  }
+
   /* The storeys from `level` up come down in these bays. */
   function* collapse(f, bays, level) {
     var body = f.body, full = body.levels ? body.levels[0].object : body;
@@ -2623,7 +2649,8 @@ RC.buildingDamage = (function () {
       var base = saved ? saved.bare : rec ? rec.base : o.geometry;
       var cut = yield* carve(base, matrix, o.name === 'distant-rooms' ? open : boxes);
       if (!cut) continue;
-      replacements.push({ mesh: o, saved: saved, bare: cut.keep, geo: yield* lined(cut.keep, matrix, eaves, o.userData.undersideTint) });
+      replacements.push({ mesh: o, saved: saved, bare: cut.keep,
+        torn: edgeOf(body, saved ? saved.was : o.geometry, cut.keep), geo: yield* lined(cut.keep, matrix, eaves, o.userData.undersideTint) });
       var p = o, drawn = false;
       while (p) { drawn = drawn || p === full; p = p.parent; }
       if (drawn) {
@@ -2687,7 +2714,7 @@ RC.buildingDamage = (function () {
     var deformation = RC.models.structuralDeformation;
     /* All that takes frames comes first, while the building still stands as
        it was drawn: the break below is made in one. */
-    var bentSections = [], bentKept = [];
+    var bentSections = [], bentKept = [], bentEdges = [];
     /* Held to this sag while it is cut, over many frames: what comes meanwhile
        is taken up after the break, or the cutting might never catch up. */
     f.posing = true;
@@ -2702,6 +2729,12 @@ RC.buildingDamage = (function () {
             new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
           hung.cut = kept;
           bentKept.push(hung);
+          if (kept.torn) {
+            var edge = yield* bentCopy(f, kept.torn,
+              new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
+            edge.cut = kept;
+            bentEdges.push(edge);
+          }
         }
       }
     } finally {
@@ -2721,11 +2754,16 @@ RC.buildingDamage = (function () {
       } else f.saved.push(prev = { mesh: mesh, was: mesh.geometry });
       prev.bare = r.bare;
       mesh.geometry = r.geo;
+      tearEdge(f, r);
     });
     /* what stays up goes on hanging as it hung */
     bentKept.forEach(function (t) {
       hangCut(f, t.cut.mesh, t.cut.geo, t);
       t.cut.mesh.geometry = t.geo;
+    });
+    bentEdges.forEach(function (t) {
+      hangCut(f, t.cut.edge, t.cut.torn, t);
+      t.cut.edge.geometry = t.geo;
     });
     if (f.bent) {
       f.bent = Array.from(f.kept.values());
@@ -3696,6 +3734,11 @@ RC.buildingDamage = (function () {
     Array.from(f.kept.keys()).forEach(function (mesh) { drop(f, mesh); });
     if (f.cutting) scrap(f.cutting.group);
     f.pieces.forEach(scrap);
+    (f.edges || []).forEach(function (edge) {
+      if (edge.parent) edge.parent.remove(edge);
+      edge.geometry.dispose();
+    });
+    f.edges = [];
     f.saved.forEach(function (s) {
       s.mesh.geometry.dispose();
       if (s.bare !== s.mesh.geometry) s.bare.dispose();
