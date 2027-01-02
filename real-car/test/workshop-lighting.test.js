@@ -88,3 +88,64 @@ test('the fill follows a respray and a different car, and close restores all of 
   wl.update(null);                            /* no driven car: nothing stays lit */
   assert.strictEqual(c.paint.emissive.getHex(), 0);
 });
+
+/* the starter car's paint shares the tail lamps (sedan.js shareLampPaint):
+   one material, red emissive ff2828, the lamp shader on it, and the bay
+   fill's uniform handle on userData.paintFill */
+function sharedCar(dark) {
+  const c = car(dark);
+  c.paint.emissive.setRGB(1, 0.021, 0.021);       /* ff2828, read in the bay */
+  c.paint.emissiveIntensity = 1;
+  c.paint.userData.paintFill = { value: 0 };
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), c.paint);
+  tail.name = 'taillight_LR';
+  c.g.add(tail);
+  return c;
+}
+
+test('lamp-sharing paint takes the fill through its uniform and never its emissive', () => {
+  const wl = rig();
+  const c = sharedCar(true);
+  const red = c.paint.emissive.getHex();
+  assert.strictEqual(red, 0xff2828, 'the shared tail-lamp emissive');
+  wl.update({ mesh: c.g });
+  assert.strictEqual(c.paint.userData.paintFill.value, 0.8, 'the day fill rides the uniform');
+  assert.strictEqual(c.paint.emissive.getHex(), red, 'the emissive is never written');
+  assert.strictEqual(c.paint.emissiveIntensity, 1, 'nor its intensity');
+  rig({ from: 'night', to: 'night', name: 'night', blend: 0 }).update({ mesh: c.g });
+  assert.strictEqual(c.paint.userData.paintFill.value, 1.3, 'night lifts the uniform more');
+  wl.close();
+  assert.strictEqual(c.paint.userData.paintFill.value, 0, 'closing zeroes the uniform');
+  assert.strictEqual(c.paint.emissive.getHex(), red, 'and leaves the lamps alone');
+  assert.strictEqual(c.paint.emissiveIntensity, 1);
+});
+
+test('paint that gains the lamp shader mid-visit hands over without touching the lamps', () => {
+  const wl = rig();
+  const c = car(true);
+  wl.update({ mesh: c.g });
+  assert.strictEqual(c.paint.emissive.getHex(), c.paint.color.getHex(), 'plain paint takes the emissive fill');
+  /* the colormap arrives mid-visit: shareLampPaint runs on this material */
+  c.paint.emissive.setRGB(1, 0.021, 0.021);
+  c.paint.userData.paintFill = { value: 0 };
+  wl.update({ mesh: c.g });
+  assert.strictEqual(c.paint.emissive.getHex(), 0xff2828, 'the red lamp emissive stands');
+  assert.strictEqual(c.paint.emissiveIntensity, 1, 'the lamps get their own strength back');
+  assert.strictEqual(c.paint.userData.paintFill.value, 0.8, 'the fill moved to the uniform');
+  wl.close();
+  assert.strictEqual(c.paint.userData.paintFill.value, 0);
+  assert.strictEqual(c.paint.emissive.getHex(), 0xff2828, 'close does not restore black over the lamps');
+});
+
+test('braking boosts the shared emissive and the fill leaves it alone', () => {
+  const wl = rig();
+  const c = sharedCar(true);
+  wl.update({ mesh: c.g });
+  c.paint.emissiveIntensity = 3;                 /* car.js: braking triples it */
+  wl.update({ mesh: c.g });
+  assert.strictEqual(c.paint.emissiveIntensity, 3, 'the brake signal survives the fill');
+  assert.strictEqual(c.paint.emissive.getHex(), 0xff2828);
+  assert.strictEqual(c.paint.userData.paintFill.value, 0.8, 'the fill keeps riding the uniform');
+  wl.close();
+  assert.strictEqual(c.paint.emissiveIntensity, 3, 'close does not touch the brake signal either');
+});
