@@ -634,10 +634,18 @@ RC.buildingDamage = (function () {
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
     var walls = wallsAt(bay, level), own = Object.keys(walls);
-    if (own.some(function (k) { return !walls[k].broken; })) return true;
     function up(di, dj) {
       var o = f.grid[(bay.i + di) + ',' + (bay.j + dj)];
       return o && o.top > level ? o : null;
+    }
+    /* A frame hangs a bay from any one of its piers. Without one, a single
+       wall is no support: a second side has to carry, by a wall of its own or
+       through the bay next to it. */
+    if (own.some(function (k) { return !walls[k].broken; })) {
+      var carrying = SIDES.filter(function (side) {
+        return walls[side[0]] ? !walls[side[0]].broken : !!up(side[1], side[2]);
+      });
+      return framed(f.body) || carrying.length > 1;
     }
     /* an inner floor or roof rests on its neighbours; the core spans to
        whichever one still stands */
@@ -1041,7 +1049,6 @@ RC.buildingDamage = (function () {
       if (!p.sagFrom || buildingOf(p.obj || p.body) !== f.body) return;
       p.mesh.position.copy(p.sagFrom);
       if (p.sagTurn) p.mesh.quaternion.copy(p.sagTurn);
-      if (p.sagScale) p.mesh.scale.copy(p.sagScale);
     });
   }
 
@@ -1218,8 +1225,28 @@ RC.buildingDamage = (function () {
     if (item.sagTurn && item.sagTurnTo) {
       item.mesh.quaternion.copy(was ? was.turn : item.sagTurn).slerp(item.sagTurnTo, ease);
     }
-    if (item.sagScale && item.sagScaleTo) {
-      item.mesh.scale.copy(was ? was.scale : item.sagScale).lerp(item.sagScaleTo, ease);
+  }
+
+  /* Glass does not stretch: where the wall under a pane gives more than its
+     frame can take up, across or up and down, the frame has split. `turn` is
+     the body's, `scale` how far the wall is stretched along its own axes. */
+  var GLASS_GIVE = 0.25;
+
+  function frameTorn(item, turn, scale) {
+    var along = new THREE.Vector3(1, 0, 0).applyQuaternion(item.mesh.quaternion)
+      .applyQuaternion(turn.clone().invert());
+    var across = Math.abs(along.x) > Math.abs(along.z) ? scale.x : scale.z;
+    return Math.abs(across - 1) > GLASS_GIVE || Math.abs(scale.y - 1) > GLASS_GIVE;
+  }
+
+  /* The glass of a split frame falls out in pieces, once. */
+  function dropGlass(item) {
+    if (item.fallen) return;
+    item.fallen = true;
+    item.mesh.visible = false;
+    if (RC.impactDebris) {
+      RC.impactDebris.emit('glass', item.mesh.position,
+        new THREE.Vector3(0, 0, 1).applyQuaternion(item.mesh.quaternion), 6);
     }
   }
 
@@ -1229,8 +1256,7 @@ RC.buildingDamage = (function () {
   function warp(f) {
     var hung = panes.filter(function (p) { return p.sagFrom && buildingOf(p.obj || p.body) === f.body; })
       .map(function (p) {
-        return { item: p, position: p.mesh.position.clone(), turn: p.mesh.quaternion.clone(),
-          scale: p.mesh.scale.clone() };
+        return { item: p, position: p.mesh.position.clone(), turn: p.mesh.quaternion.clone() };
       });
     unwarp(f);
     /* what has given way stays given: losing a part, and its weight, never
@@ -1274,14 +1300,12 @@ RC.buildingDamage = (function () {
       if (buildingOf(item.obj || item.body) !== body) return;
       item.sagFrom = item.sagFrom || item.mesh.position.clone();
       item.sagTurn = item.sagTurn || item.mesh.quaternion.clone();
-      item.sagScale = item.sagScale || item.mesh.scale.clone();
       var at = item.spot ? new THREE.Vector3(item.spot.x, item.spot.y, item.spot.z) :
         item.at ? item.at.clone() : null;
       if (!at) return;
       body.worldToLocal(at);
       item.sagTo = item.sagTo || new THREE.Vector3();
       item.sagTurnTo = item.sagTurnTo || new THREE.Quaternion();
-      item.sagScaleTo = item.sagScaleTo || new THREE.Vector3();
       item.sagDelay = 0;
       if (deformation) {
         var localTurn = new THREE.Quaternion(), localScale = new THREE.Vector3();
@@ -1291,12 +1315,11 @@ RC.buildingDamage = (function () {
         var turn = body.getWorldQuaternion(new THREE.Quaternion());
         var delta = turn.clone().multiply(localTurn).multiply(turn.clone().invert());
         item.sagTurnTo.copy(delta).multiply(item.sagTurn);
-        item.sagScaleTo.copy(item.sagScale).multiply(localScale);
+        if (frameTorn(item, turn, localScale)) dropGlass(item);
       } else {
         moved(f, sag, at.x, at.y, at.z, q);
         item.sagTo.copy(item.sagFrom).add(body.localToWorld(q.clone()).sub(body.localToWorld(at)));
         item.sagTurnTo.copy(item.sagTurn);
-        item.sagScaleTo.copy(item.sagScale);
       }
       paneSpring(item, f.spring == null ? 1 : f.spring);
     });
@@ -2541,7 +2564,6 @@ RC.buildingDamage = (function () {
           p.mesh.position.add(shift);
           /* every end of the pane's spring is the half's from now on */
           [p.sagFrom, p.sagTo, p.sagWas && p.sagWas.position].forEach(function (v) { if (v) v.add(shift); });
-          [p.sagScale, p.sagScaleTo, p.sagWas && p.sagWas.scale].forEach(function (v) { if (v) v.x *= 0.5; });
         }
         return true;
       }
@@ -2785,7 +2807,7 @@ RC.buildingDamage = (function () {
     if (!eye) return;
     panes.forEach(function (p) {
       var d = Math.hypot(eye.x - p.at.x, eye.z - p.at.z);
-      p.mesh.visible = d < PANE_SEEN && !tornOut(p.body, p.at);
+      p.mesh.visible = !p.fallen && d < PANE_SEEN && !tornOut(p.body, p.at);
       if (p.mesh.userData.far) p.mesh.userData.far(d > PANE_FINE);
     });
   }

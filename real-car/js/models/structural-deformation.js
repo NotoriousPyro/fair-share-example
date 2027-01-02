@@ -116,11 +116,14 @@ RC.models.structuralDeformation = (function () {
     rec.wallList = Object.keys(walls).map(function (k) { return walls[k]; });
     rec.below = below;
     var ownWear = rec.wallList.map(function (w) { return worn(w); });
-    rec.wear = Math.max(sag ? sag[rec.index] || 0 : 0, ownWear.length ? Math.max.apply(null, ownWear) : 0);
+    /* a joint that has yielded does not spring back when its load moves on */
+    rec.wear = Math.max(rec.wear || 0, sag ? sag[rec.index] || 0 : 0,
+      ownWear.length ? Math.max.apply(null, ownWear) : 0);
     rec.missing = 0;
     rec.support = 0;
     rec.nx = 0;
     rec.nz = 0;
+    var compressed = rec.compression || 0, buckled = rec.buckle || 0;
     rec.compression = 0;
     rec.buckle = 0;
     sides.forEach(function (s) {
@@ -144,13 +147,14 @@ RC.models.structuralDeformation = (function () {
     var length = Math.hypot(rec.nx, rec.nz);
     if (length) { rec.nx /= length; rec.nz /= length; }
     rec.missing = Math.min(4, rec.missing);
-    rec.compression = Math.min(0.38, rec.compression + rec.wear * 0.08);
-    rec.buckle = Math.min(0.34, rec.buckle + Math.max(0, rec.wear - 0.3) * 0.12);
+    rec.compression = Math.max(compressed, Math.min(0.38, rec.compression + rec.wear * 0.08));
+    rec.buckle = Math.max(buckled, Math.min(0.34, rec.buckle + Math.max(0, rec.wear - 0.3) * 0.12));
     rec.twistX = (sides[1].wear - sides[0].wear) * 0.22;
     rec.twistZ = (sides[3].wear - sides[2].wear) * 0.22;
     rec.response = clamp(0.04 + rec.wear * 0.12 + rec.missing * 0.07 + (1 - rec.support / 4) * 0.08 +
       hash(bay.i, bay.j, level) * 0.12, 0, 0.55);
     rec.belowCompression = (below ? below.belowCompression + below.compression : 0);
+    keepShape(rec);
     return rec;
   }
 
@@ -166,6 +170,25 @@ RC.models.structuralDeformation = (function () {
     var wx = span(u, st.sides[0].held, st.sides[1].held);
     var wz = span(v, st.sides[2].held, st.sides[3].held);
     return wx * wz;
+  }
+
+  /* Each way the span has hung, and how far: losing a support changes the
+     curve, and the new one alone would lift parts of the old. */
+  function keepShape(rec) {
+    var key = rec.sides.map(function (s) { return s.held ? 1 : 0; }).join('') + ' ' +
+      Math.round(rec.twistX * 20) + ' ' + Math.round(rec.twistZ * 20);
+    rec.shapes = rec.shapes || new Map();
+    rec.shapes.set(key, { sides: rec.sides, wear: rec.wear, twistX: rec.twistX, twistZ: rec.twistZ });
+  }
+
+  /* how far down the span is at (u, v): the deepest it has been */
+  function drop(st, u, v) {
+    var deepest = -Infinity;
+    st.shapes.forEach(function (s) {
+      deepest = Math.max(deepest,
+        weights(s, u, v) * (s.wear * 0.55 - (u - 0.5) * s.twistX - (v - 0.5) * s.twistZ));
+    });
+    return deepest;
   }
 
   /* The same continuous field is used for every vertex and fitted part.
@@ -184,8 +207,7 @@ RC.models.structuralDeformation = (function () {
     var pinned = weights(st, u, v);
     out.delay = clamp(st.response + (1 - pinned) * 0.12, 0, 0.75);
     out.y -= (st.belowCompression || 0) + st.compression * h;
-    out.y -= st.wear * 0.55 * pinned;
-    out.y += ((u - 0.5) * st.twistX + (v - 0.5) * st.twistZ) * pinned;
+    out.y -= drop(st, u, v);
 
     /* A pier bows between its own ends rather than shaking as a whole. */
     var nearest = null, distance = Infinity, along = 0;
@@ -197,14 +219,24 @@ RC.models.structuralDeformation = (function () {
       if (d < distance) { distance = d; nearest = w; along = t; }
     }
     if (nearest && distance < 0.75) {
-      var sign = hash(bay.i + along, bay.j, level + nearest.level) < 0.5 ? -1 : 1;
-      var dx = st.nx || nearest.nx * sign, dz = st.nz || nearest.nz * sign;
       var bow = st.buckle * Math.sin(Math.PI * h) * (1 - distance / 0.75);
-      out.x += dx * bow;
-      out.z += dz * bow;
+      if (bow) {
+        var way = bowOf(nearest, st);
+        out.x += way.x * bow;
+        out.z += way.z * bow;
+      }
     }
     if (y >= SKIRT) out.y = Math.max(SKIRT, out.y);
     return out;
+  }
+
+  /* which way a pier buckles is settled when it first does */
+  function bowOf(w, st) {
+    if (!w.bow) {
+      var sign = hash(st.index, w.level, w.ax + w.az) < 0.5 ? -1 : 1;
+      w.bow = { x: st.nx || w.nx * sign, z: st.nz || w.nz * sign };
+    }
+    return w.bow;
   }
 
   function delayAt(f, x, y, z) {
