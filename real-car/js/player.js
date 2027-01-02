@@ -213,6 +213,8 @@ RC.player = (function () {
     /* floors, porches and doorsteps of the homes */
     var floor = RC.homes ? RC.homes.floorAt(x, z) : null;
     if (floor !== null) return floor;
+    var barn = RC.farm ? RC.farm.floorAt(x, z) : null;
+    if (barn !== null) return barn;
     if (RC.car && typeof RC.car.groundHeight === 'function') {
       try {
         return RC.car.groundHeight(x, z) || 0;
@@ -317,6 +319,8 @@ RC.player = (function () {
           (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
+      /* and a farm its sliding doors */
+      if (b.mesh.userData.doorStamp) stamp = stamp + ' doors ' + b.mesh.userData.doorStamp;
       if (b.stamp !== stamp) {
         b.stamp = stamp;
         b.lines = null;
@@ -432,6 +436,8 @@ RC.player = (function () {
   function stopAtWalls(from, pos) {
     /* the hospital's stairs and upper floors, for him alone */
     if (pos === state.pos && RC.hospitalFloors && RC.hospitalFloors.move(from, pos)) return;
+    /* the barn's stair and loft, for him alone */
+    if (pos === state.pos && RC.farm && RC.farm.move(from, pos)) return;
     if (RC.homes) RC.homes.move(from, pos);
     if (RC.homes && RC.homes.active) return;
     var length = Math.hypot(pos.x - from.x, pos.z - from.z);
@@ -900,6 +906,8 @@ RC.player = (function () {
       var door = RC.homes.action(state.pos);
       if (door || RC.homes.active && !carIndoors()) return door;
     }
+    var farm = RC.farm && RC.farm.action(state.pos);
+    if (farm) return farm;
     var steal = RC.tankEntry && RC.tankEntry.reach(state.pos);
     if (steal) return steal;
     var ride = RC.lanVehicles && RC.lanVehicles.reach(state.pos);
@@ -1073,6 +1081,7 @@ RC.player = (function () {
 
   function syncTouchButton(act) {
     if (RC.homes) RC.homes.update();
+    if (RC.farm) RC.farm.update();
     if (!touchBtn) return;
     /* the HUD shows its touch controls only on phone/coarse pointers
        (css media query); this button follows the same rule, and only
@@ -1740,6 +1749,7 @@ RC.player = (function () {
     stopping = false;
     endFall();
     if (RC.homes) RC.homes.clear();
+    if (RC.farm) RC.farm.reset();
     if (RC.burglary) RC.burglary.clear();
     if (roomLight.value) roomLight.value.w = 0;
     /* taken cars go back: parked meshes return to the world group,
@@ -2779,7 +2789,8 @@ RC.player = (function () {
     if (RC.camera && typeof RC.camera.update === 'function') {
       /* on the hospital's floors his feet (footY) are on that floor, while
          pos.y may still be the street's */
-      var up = RC.hospitalFloors && RC.hospitalFloors.active ? footY - state.pos.y :
+      var up = RC.hospitalFloors && RC.hospitalFloors.active ||
+        RC.farm && RC.farm.upstairs ? footY - state.pos.y :
         RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
         pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,

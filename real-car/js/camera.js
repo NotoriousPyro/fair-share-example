@@ -532,7 +532,8 @@ RC.camera = (function () {
   function inReception() {
     var pos = onFoot() && RC.player.state.pos;
     return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos) ||
-      !!(RC.hospitalFloors && RC.hospitalFloors.active));
+      !!(RC.hospitalFloors && RC.hospitalFloors.active) ||
+      !!(RC.farm && RC.farm.inside(pos)));
   }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
