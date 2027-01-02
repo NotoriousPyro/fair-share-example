@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function boot() {
+function boot(fleet) {
   const listeners = {};
   const canvas = { style: {}, addEventListener() {} };
   const context = { RC: {}, innerWidth: 960, innerHeight: 540,
@@ -37,7 +37,16 @@ function boot() {
       up.set(0.1, 0.99, 0);
       return true;
     }
-  } };
+  }, fleetCabins: fleet ? {
+    of(mesh) { return mesh === van ? { mesh } : null; },
+    target(mesh, pos, look, yaw, pitch, up) {
+      targets.push({ mesh, yaw, pitch });
+      pos.set(4, 1.5, -6);
+      look.set(4, 1.3, -16);
+      up.set(0, 1, 0);
+      return true;
+    }
+  } : null };
   run('car-orbit.js');
   run('camera.js');
   RC.camera.init();
@@ -63,4 +72,16 @@ test('the real cab does not switch on the starter interior; other taken vehicles
   b.RC.camera.setMode('chase');
   b.RC.camera.setMode('cockpit');
   assert.deepStrictEqual(b.visibility, [false, true], 'the ordinary foreign-car path is unchanged');
+});
+
+test('a fleet-fitted van uses its own eye and never switches on the starter', () => {
+  const b = boot(true);
+  b.RC.player.state.car.mesh = b.van;
+  const state = { pos: new b.THREE.Vector3(10, 0, 20), heading: 0.4, speed: 0 };
+  b.RC.camera.setMode('cockpit');
+  b.RC.camera.snap(state);
+  assert.deepStrictEqual(b.visibility, []);
+  assert.strictEqual(b.targets.length, 1);
+  assert.strictEqual(b.targets[0].mesh, b.van);
+  assert.deepStrictEqual([...b.RC.camera.camera.position.toArray()], [4, 1.5, -6]);
 });

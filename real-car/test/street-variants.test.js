@@ -28,6 +28,8 @@ test('three more street cars, each its own shape, driving its own way', () => {
     assert.strictEqual(car.name, 'traffic-sedan', 'doors and damage know it');
     assert.strictEqual(car.userData.wheels.length, 4);
     assert.ok(car.getObjectByName('body-paint'));
+    assert.strictEqual(car.userData.screen.samples.length, 5, 'real windscreen samples');
+    assert.strictEqual(car.userData.screen.post.length, 2, 'real A-pillar ends');
   }
   assert.ok(hatch.userData.size.z < sedan.userData.size.z - 0.3, 'a short hatch');
   assert.ok(estate.userData.size.z > sedan.userData.size.z + 0.2, 'a long estate');

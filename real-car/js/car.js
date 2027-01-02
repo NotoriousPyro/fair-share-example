@@ -3882,6 +3882,9 @@ RC.car = (function () {
     if (mesh !== root && RC.models.firetruckCabin) {
       RC.models.firetruckCabin.update(mesh, -steerVis * rack.ratio, state);
     }
+    if (mesh !== root && RC.models.fleetCabins) {
+      RC.models.fleetCabins.update(mesh, -steerVis * rack.ratio, state);
+    }
     if (fitted) {
       if (fitted.wheel && wheelSpin) fitted.wheel.rotation.z = wheelSpin.rotation.z;
       if (fitted.pose && cockpit) fitted.pose(dt, !braking && !!(throttle || brake), braking);

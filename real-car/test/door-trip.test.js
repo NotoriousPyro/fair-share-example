@@ -6,17 +6,18 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 /* the real door trip, on a bare car and a figure made of empty joints */
-function setup() {
+function setup(options) {
   const context = vm.createContext({});
   context.window = context;
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/vendor/three.min.js'), 'utf8'), context);
   const T = context.THREE;
   const camera = { camera: new T.PerspectiveCamera(), setMode() {} };
+  const grips = [];
   context.RC = {
     camera,
     car: { solidsNear: () => [], groundHeight: () => 0, health: { state: () => 'ok' } },
     traffic: { vehicles: [], wrecks: [] }, police: { roadblocks: [] }, player: { props: [] },
-    arrest: {}, audio: { arrest() {} }, models: { characters: { reachGrip() {} } }
+    arrest: {}, audio: { arrest() {} }, models: { characters: { reachGrip: (...args) => grips.push(args) } }
   };
   const heads = [];
   context.RC.lanPassengerCamera = { head: (rig, off) => heads.push(off) };
@@ -46,12 +47,16 @@ function setup() {
     middle: new T.Vector3(), stand: new T.Vector3(-1.4, 0, 0), seat: new T.Vector3(-0.4, 0.5, 0),
     door: { missing: true, swing() {}, sill: new T.Vector3(-0.9, 0.3, 0), seat: new T.Vector3(-0.4, 0.5, 0) }
   };
+  Object.assign(trip, options || {});
+  Object.keys(trip).forEach(key => {
+    if (Array.isArray(trip[key])) trip[key] = new T.Vector3().fromArray(trip[key]);
+  });
   const entry = context.RC.vehicleEntry;
   let out = false;
   entry.begin(trip, null, () => { out = true; });
   const state = { pos: new T.Vector3() };
   const frame = () => entry.update(0.05, figure, rig, state, { rest() {} });
-  return { T, car, trip, entry, figure, rig, state, frame, camera: camera.camera, heads, out: () => out };
+  return { T, car, trip, entry, figure, rig, state, frame, camera: camera.camera, heads, grips, out: () => out };
 }
 
 test('he still gets out of a car that is eased out of a broken wall', () => {
@@ -110,4 +115,29 @@ test('chosen from the driver\'s seat, the view goes out with his eyes, his head 
   assert.ok(t.out());
   assert.ok(furthest < 0.9, 'never a look from across the road: ' + furthest);
   assert.deepStrictEqual([t.heads[0], t.heads.at(-1)], [true, false]);
+});
+
+test('a raised cab puts a foot on its step and a hand on its rail', () => {
+  const t = setup({ stand: [-1.4, 0, -1.9], seat: [-0.55, 1.26, -2.05],
+    step: [-1, 0.42, -1.58], handhold: [-1.1, 1.45, -1.68] });
+  t.trip.door.sill.set(-1, 1, -2.05);
+  t.trip.door.seat.copy(t.trip.seat);
+  let nearest = Infinity, held = false;
+  for (let i = 0; i < 35; i++) {
+    t.frame();
+    t.car.updateMatrixWorld(true);
+    t.figure.updateMatrixWorld(true);
+    const step = t.car.localToWorld(t.trip.step.clone().add(new t.T.Vector3(0, 0.09, 0)));
+    for (const side of ['L', 'R']) {
+      const foot = t.rig['foot' + side].getWorldPosition(new t.T.Vector3());
+      nearest = Math.min(nearest, foot.distanceTo(step));
+    }
+    const rail = t.car.localToWorld(t.trip.handhold.clone());
+    for (const grip of t.grips) {
+      const target = t.rig.spine.localToWorld(grip[3].clone());
+      if (grip[5] > 0 && target.distanceTo(rail) < 1e-6) held = true;
+    }
+  }
+  assert.ok(nearest < 0.5, 'the foot follows the raised step: ' + nearest);
+  assert.ok(held, 'the hand reaches the actual handhold');
 });
