@@ -1,0 +1,213 @@
+/* The town's life with no browser: traffic, passers-by, police and the other
+ * services, run by the game's own files as a browser host runs them, in a
+ * thread of their own so that walking never waits for them. The files draw
+ * and play sounds as they go; here that goes nowhere. Where the game looks
+ * for the host's own player it finds one of the players, and nobody can
+ * accuse that one of anything, as the server is seat 1.
+ * With nobody in the city nothing runs, and all of it keeps. */
+'use strict';
+const { Worker } = require('node:worker_threads');
+
+const STEP = 50;              /* ms between steps */
+/* the shell, and what only a person at a screen needs */
+const NOT = /^js\/(loading|first-draw|app|intro|credits|lan\/qr)\.js$/;
+
+/* The thread. It is started from this function's own text, as the packaged
+ * program has only one script: so it names nothing from outside itself. */
+function town() {
+  const { parentPort, workerData } = require('node:worker_threads');
+  const vm = require('node:vm');
+  const { performance } = require('node:perf_hooks');
+  const { files, step } = workerData;
+  const every = setInterval, real = console;
+
+  /* anything asked of it is there, does nothing and counts as nought */
+  function nothing() {
+    const kept = {};
+    return new Proxy(function () {}, {
+      get(t, key) {
+        if (key === Symbol.toPrimitive) return () => 0;
+        if (key === Symbol.iterator) return function* () {};
+        if (key === 'then') return undefined;
+        if (key === 'length') return key in kept ? kept[key] : 0;
+        if (!(key in kept)) kept[key] = key === 'data' ? new Uint8ClampedArray(65536) : nothing();
+        return kept[key];
+      },
+      set(t, key, value) { kept[key] = value; return true; },
+      apply: () => nothing(),
+      construct: () => nothing()
+    });
+  }
+
+  /* this thread's globals are the page */
+  const page = {
+    window: globalThis, self: globalThis, document: nothing(), screen: nothing(),
+    /* or the vendored scripts take this for Node and keep to themselves */
+    module: undefined, exports: undefined, define: undefined,
+    navigator: { userAgent: 'server', maxTouchPoints: 0 },
+    location: { search: '', href: '', hash: '', protocol: 'file:' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
+    addEventListener() {}, removeEventListener() {},
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+    fetch: () => new Promise(() => {}), Image: function () { return nothing(); },
+    Audio: function () { return nothing(); },
+    innerWidth: 800, innerHeight: 600, devicePixelRatio: 1,
+    console: { log() {}, info() {}, debug() {}, warn() {}, error() {} }
+  };
+  for (const [name, value] of Object.entries(page)) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  }
+  for (const [name, code] of files) {
+    vm.runInThisContext(code, { filename: name });
+    /* painting the surfaces pixel by pixel takes minutes, and none is seen */
+    if (name === 'js/textures.js') globalThis.RC.textures = nothing();
+  }
+
+  const RC = globalThis.RC, THREE = globalThis.THREE;
+  const handlers = new Map(), kinds = new Map(), peers = [], walkers = new Map();
+  let out = [];
+  RC.app = { getState: () => 'play', setState() {} };
+  RC.lan = {
+    id: 1, role: 'host', peers,
+    define: (type, kind) => kinds.set(type, kind),
+    on: (type, fn) => handlers.set(type, (handlers.get(type) || []).concat(fn)),
+    send: (type, data, to) => out.push([type, data, to])
+  };
+  RC.lanMotion.player = id => walkers.get(id) || null;
+  const scene = new THREE.Scene();
+  RC.core.scene = scene;
+  RC.world.init(scene);
+  RC.car.init(scene);
+  RC.car.mesh.visible = false;
+  RC.traffic.init(scene);
+  RC.police.init(scene);
+  RC.emergency.init();
+  RC.lanPopulation.init();
+  /* the town itself never moves: place it once */
+  scene.updateMatrixWorld(true);
+  scene.getObjectByName('world').matrixWorldAutoUpdate = false;
+
+  const here = new THREE.Vector3();
+  const emit = (type, data, from) => (handlers.get(type) || []).forEach(fn => fn(data, from));
+  let anchor = null, last = null, steps = 0;
+
+  /* who is in the city now: rows of [id, x, y, z, h, pose, m] */
+  function players(rows) {
+    walkers.clear();
+    rows.forEach(([id, x, y, z, h, pose, m]) => walkers.set(id, { x, y, z, h, pose, m }));
+    for (let i = peers.length - 1; i >= 0; i--) {
+      if (walkers.has(peers[i])) continue;
+      const [gone] = peers.splice(i, 1);
+      emit('leave', gone);
+    }
+    walkers.forEach((w, id) => { if (!peers.includes(id)) peers.push(id); });
+  }
+
+  /* the one the game takes for the host: kept while he stays */
+  function stand() {
+    if (!walkers.has(anchor)) anchor = peers[0];
+    const w = walkers.get(anchor);
+    here.set(w.x, w.y, w.z);
+    const car = RC.car.state;
+    car.pos.copy(here);
+    car.heading = w.h;
+    car.speed = 0;
+    const me = RC.player.state;
+    me.mode = 'foot';
+    me.pos = here;
+    me.heading = w.h;
+  }
+
+  function advance(dt) {
+    if (!peers.length) return;
+    stand();
+    if (steps++ % 4 === 0) scene.updateMatrixWorld();
+    RC.traffic.update(dt);
+    RC.pedestrians.update(dt);
+    RC.emergency.update(dt);
+    RC.police.update(dt);
+    RC.lanPopulation.update(dt);
+  }
+
+  parentPort.on('message', ([type, data, from]) => {
+    if (type === 'players') return players(data);
+    const kind = kinds.get(type);
+    const clean = kind && walkers.has(from) && kind.valid(data);
+    if (clean) emit(type, clean, from);
+  });
+  every(() => {
+    const now = performance.now();
+    const dt = last === null ? step / 1000 : Math.min((now - last) / 1000, 0.1);
+    last = now;
+    try {
+      advance(dt);
+    } catch (e) {
+      real.error(e);
+      throw e;
+    }
+    if (out.length) parentPort.postMessage(out);
+    out = [];
+  }, step);
+}
+
+/* the game's files, in the page's order */
+function gameFiles(read) {
+  const load = name => {
+    const code = read(name);
+    if (!code) throw new Error('The game is missing ' + name);
+    return String(code);
+  };
+  const scripts = load('index.html').matchAll(/(?:data-src|src)="(js\/[^"]+)"/g);
+  return [...scripts].map(m => m[1]).filter(name => !NOT.test(name)).map(name => [name, load(name)]);
+}
+
+/* walkers: id -> where each player is; send(type, data, id) to one of them.
+   The thread starts with the first player. */
+function create({ read, walkers, send, log = () => {} }) {
+  let thread = null, over = false, empty = true;
+
+  function stopped(e) {
+    if (over) return;
+    over = true;
+    /* the players keep their city; it only stops being lived in */
+    log('The town\'s traffic and police have stopped: ' + (e && e.message || e));
+  }
+
+  function start() {
+    try {
+      thread = new Worker('(' + town + ')()', { eval: true, stderr: false,
+        workerData: { files: gameFiles(read), step: STEP } });
+    } catch (e) { return stopped(e); }
+    thread.on('message', batch => {
+      if (!over) batch.forEach(([type, data, to]) => send(type, data, to));
+    });
+    thread.on('error', stopped);
+    thread.on('exit', () => stopped('its thread ended'));
+    thread.unref();
+  }
+
+  function tick() {
+    if (over || empty && !walkers.size) return;
+    if (!thread) start();
+    if (!thread) return;
+    empty = !walkers.size;
+    thread.postMessage(['players', [...walkers].map(([id, w]) =>
+      [id, w.x, w.y || 0, w.z, w.h, w.pose, w.m])]);
+  }
+
+  /* what a player tells the town, such as a crime */
+  function message(id, type, data) {
+    if (thread && !over) thread.postMessage([type, data, id]);
+  }
+
+  function stop() {
+    over = true;
+    if (thread) thread.terminate();
+  }
+
+  return { tick, message, stop, STEP };
+}
+
+module.exports = { create, gameFiles };
