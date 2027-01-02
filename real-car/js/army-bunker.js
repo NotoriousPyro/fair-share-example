@@ -197,10 +197,22 @@ RC.armyBunker = (function () {
     whole.push(function () { at.array.set(was); at.needsUpdate = true; });
   }
 
-  function add(piece) {
-    var left = RC.models.bunkerStructure.draw(piece, piece.out ? dressing.out : dressing.in);
-    site.add(left);
-    wreck.push(left);
+  /* What is left of the broken walls and roofs, drawn again where the lining
+     beside one has broken since. */
+  function redraw() {
+    wreck.forEach(function (w) {
+      var beside = w.piece.kind === 'wall' ? structure.beside(w.piece) : [];
+      if (w.mesh && String(beside) === w.beside) return;
+      if (w.mesh) discard(w.mesh);
+      w.beside = String(beside);
+      w.mesh = RC.models.bunkerStructure.draw(w.piece, w.piece.out ? dressing.out : dressing.in, beside);
+      site.add(w.mesh);
+    });
+  }
+
+  function discard(mesh) {
+    site.remove(mesh);
+    mesh.geometry.dispose();
   }
 
   function shatter(piece) {
@@ -229,7 +241,7 @@ RC.armyBunker = (function () {
       /* never shut in where he stands */
       if (Math.abs(p.x - box.x) > box.hx + 0.4 || Math.abs(p.z - box.z) > box.hz + 0.4) rubble.push(box);
     }
-    add(piece);
+    wreck.push({ piece: piece });
   }
 
   function blast(point, radius, joules) {
@@ -246,19 +258,28 @@ RC.armyBunker = (function () {
       var push = at.clone().sub(point).setY(0).normalize();
       RC.impactDebris.emit('masonry', at, push, 14);
     });
-    if (broke.length) block();
+    if (broke.length) {
+      redraw();
+      block();
+    }
     return broke.length > 0;
   }
 
   function mend() {
     while (whole.length) whole.pop()();
-    wreck.forEach(function (g) {
-      site.remove(g);
-      g.traverse(function (m) { if (m.geometry) m.geometry.dispose(); });
-    });
+    wreck.forEach(function (w) { discard(w.mesh); });
     wreck = [];
     rubble = [];
+    Object.keys(doors).forEach(function (name) {
+      var d = doors[name];
+      if (!d.broken) return;
+      d.open = d.broken = false;
+      d.share = 0;
+      d.part.leaf.rotation.x = 0;
+      d.part.leaf.position.y = 0;
+    });
     structure.reset();
+    block();
   }
 
   /* what stops people now: the walls, the furniture, the doors not open and
@@ -591,7 +612,6 @@ RC.armyBunker = (function () {
       d.part.leaf.position.set(d.part.home.x, 0, d.part.home.z);
     });
     mend();
-    block();
     card = false;
     parts.card.visible = parts.warhead.visible = true;
     light();
@@ -626,7 +646,7 @@ RC.armyBunker = (function () {
   var api = {
     setDoor: setDoor, openDoors: openDoors, onDoor: null,
     init: init, update: update, reset: reset, action: action, inside: inside, lampsAt: lampsAt,
-    blast: blast, place: place, raiseAlarm: raiseAlarm, vault: vault,
+    blast: blast, mend: mend, place: place, raiseAlarm: raiseAlarm, vault: vault,
     get found() { return !!saved().bunkerFound; },
     get alarm() { return alarm; },
     get hits() { return hits; },

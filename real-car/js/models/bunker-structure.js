@@ -99,7 +99,19 @@ RC.models.bunkerStructure = (function () {
       return broke.length ? settle(broke) : broke;
     }
 
-    return { strike: strike, broken: function (part) { return gone.has(part); },
+    /* whether lining still stands beside a wall, on the same face: at its a
+       end and at its b end */
+    function beside(wall) {
+      return [wall.a, wall.b].map(function (end) {
+        return plan.some(function (w) {
+          return w !== wall && w.kind === 'wall' && !gone.has(w) && w.y0 === wall.y0 &&
+            w.n[0] === wall.n[0] && w.n[1] === wall.n[1] &&
+            [w.a, w.b].some(function (p) { return Math.hypot(p[0] - end[0], p[1] - end[1]) < 0.01; });
+        });
+      });
+    }
+
+    return { strike: strike, beside: beside, broken: function (part) { return gone.has(part); },
       reset: function () { taken.clear(); gone.clear(); } };
   }
 
@@ -164,13 +176,37 @@ RC.models.bunkerStructure = (function () {
     return faceted(g, function () { return hex; }, shade, seed);
   }
 
-  function draw(part, material) {
-    var group = new THREE.Group(), shade = part.out ? 1 : 0.6, i, seed;
+  /* the loose geometries, each where it was put, as one */
+  function joined(pieces) {
+    var all = new THREE.BufferGeometry();
+    ['position', 'normal', 'uv', 'color'].forEach(function (name) {
+      var values = [];
+      pieces.forEach(function (p) {
+        var own = p.geometry.attributes[name].array;
+        for (var i = 0; i < own.length; i++) values.push(own[i]);
+      });
+      all.setAttribute(name, new THREE.Float32BufferAttribute(values, name === 'uv' ? 2 : 3));
+    });
+    return all;
+  }
+
+  /* One mesh of what is left of a part. beside: as create().beside tells it. */
+  function draw(part, material, beside) {
+    var pieces = [], shade = part.out ? 1 : 0.6, i, seed;
     function add(geometry) {
-      var m = new THREE.Mesh(geometry, material);
-      m.receiveShadow = true;
-      group.add(m);
+      var m = new THREE.Mesh(geometry);
+      pieces.push(m);
       return m;
+    }
+    function done() {
+      pieces.forEach(function (p) {
+        p.updateMatrix();
+        p.geometry.applyMatrix4(p.matrix);
+      });
+      var mesh = new THREE.Mesh(joined(pieces), material);
+      mesh.receiveShadow = true;
+      pieces.forEach(function (p) { p.geometry.dispose(); });
+      return mesh;
     }
     function drop(x, y, z, size, hex, n) {
       var m = add(lump(size * 1.3, size * 0.6, size, hex, shade, seed + n));
@@ -200,16 +236,21 @@ RC.models.bunkerStructure = (function () {
         return [part.a[0] + dx * u - nx * deep, part.y0 + high * v, part.a[1] + dz * u - nz * deep];
       };
       add(torn(at, 0.5, seed, shade));
-      /* the thick broken edge of the lining, round the sides and the top */
-      var EDGE = [];
-      for (i = 0; i < 6; i++) EDGE.push([0.02, (i + 0.5) / 6], [0.98, (i + 0.5) / 6]);
-      for (i = 0; i < 6; i++) EDGE.push([(i + 0.5) / 6, 0.97]);
-      EDGE.forEach(function (e, n) {
-        if (noise(seed, n + 20) < 0.25) return;
-        var m = add(lump(0.24 + 0.35 * noise(n, seed), 0.2 + 0.4 * noise(seed, n), 0.22, BROKEN, shade, seed + n));
-        m.position.fromArray(at(e[0], e[1], 0.06));
-        m.rotation.set(0, turn, (noise(n, 8) - 0.5) * 0.9);
-      });
+      /* the broken edge of the lining that still stands: thin shards lying in
+         the tear, and along the ceiling where one is over it */
+      var long = Math.hypot(dx, dz);
+      function shard(u, v, wide, tall, n) {
+        var m = add(lump(wide, tall, 0.08, BROKEN, shade, seed + n));
+        m.position.fromArray(at(u, v, 0.05));
+        m.rotation.set(0, turn, (noise(n, 8) - 0.5) * 0.35);
+      }
+      for (i = 0; i < 6; i++) {
+        var wide = 0.1 + 0.18 * noise(i, seed), tall = high / 6 * (0.9 + 0.5 * noise(seed, i));
+        if (beside[0]) shard(wide / 2 / long, (i + 0.5) / 6, wide, tall, i);
+        if (beside[1]) shard(1 - wide / 2 / long, (i + 0.5) / 6, wide, tall, i + 6);
+        var deep = 0.08 + 0.14 * noise(i + 5, seed);
+        if (!part.out) shard((i + 0.5) / 6, 1 - deep / 2 / high, long / 6 * 1.1, deep, i + 12);
+      }
       for (i = 0; i < 16; i++) {
         var u = 0.06 + 0.88 * noise(seed, i), out = 0.1 + 0.7 * noise(i, seed) * noise(i, 3);
         var size = 0.1 + 0.28 * noise(seed + i, 4);
@@ -218,9 +259,9 @@ RC.models.bunkerStructure = (function () {
       /* the reinforcement, bent out from the edges */
       for (i = 0; i < 4; i++) {
         var side = i % 2, v = 0.2 + 0.2 * i;
-        bar(at(side, v, 0.08), at(side ? 0.65 : 0.35, v - 0.15 * noise(i, seed), 0.02), i);
+        if (beside[side]) bar(at(side, v, 0.08), at(side ? 0.65 : 0.35, v - 0.15 * noise(i, seed), 0.02), i);
       }
-      return group;
+      return done();
     }
     var w = part.x1 - part.x0, d = part.z1 - part.z0;
     seed = part.x0 * 7 + part.z0 * 13;
@@ -241,7 +282,7 @@ RC.models.bunkerStructure = (function () {
       var bu = 0.2 + 0.3 * i;
       bar([part.x0 + w * bu, part.y + 0.05, part.z0], [part.x0 + w * bu, part.y - 0.5, part.z0 + d * 0.35], i);
     }
-    return group;
+    return done();
   }
 
   return { create: create, draw: draw };

@@ -59,6 +59,19 @@ test('nothing reaches down through the earth', () => {
   assert.strictEqual(structure().strike({ x: -9, y: 7, z: 4 }, ...TNT).length, 0);
 });
 
+test('the broken edge is drawn only beside lining that stands, as one mesh', () => {
+  const s = structure(), THREE = game.THREE;
+  const inner = site.structure.filter(p => p.kind === 'wall' && !p.out);
+  const wall = inner.find(p => String(s.beside(p)) === 'true,true');
+  const drawn = beside => game.RC.models.bunkerStructure.draw(wall, new THREE.MeshBasicMaterial(), beside);
+  const size = mesh => mesh.geometry.attributes.position.count;
+  assert.strictEqual(drawn([true, true]).children.length, 0);
+  assert.ok(size(drawn([true, true])) > size(drawn([false, true])));
+  assert.ok(size(drawn([false, true])) > size(drawn([false, false])));
+  s.strike({ x: (wall.a[0] + wall.b[0]) / 2 + wall.n[0], y: 1.4, z: (wall.a[1] + wall.b[1]) / 2 + wall.n[1] }, 7, 900000);
+  assert.ok(s.broken(wall));
+});
+
 test('the game loads it', () => {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   assert.match(read('index.html'), /js\/models\/bunker-structure\.js/);
