@@ -11,7 +11,8 @@
  *   of(root)                 the record, or null
  *   dispose(root)            restore the original shell
  *   sync(mesh, carId)        apply whatever the save has fitted for the
- *                            car; no-op while nothing changed
+ *                            car; no-op while nothing changed or
+ *                            a visit is trying a stage on it
  * }
  * Seats, lights, cabin, damage and repairs are left alone: the changes
  * are trim hidden by name and fittings added in their own group. The
@@ -184,10 +185,15 @@ RC.models.lightweightBody = (function () {
 
   function sync(mesh, carId) {
     if (!mesh) return null;
-    /* an open visit on this mesh dresses it itself (js/parts/lightening.js
-     * hardware): the save must not overwrite what is on trial there */
+    /* a visit looking at this slot on this mesh dresses it itself
+     * (js/parts/lightening.js hardware), stock included, so the road fit
+     * makes way; on any other slot the car wears what the save has fitted */
     var visit = RC.workshop && typeof RC.workshop.state === 'function' ? RC.workshop.state() : null;
-    if (visit && visit.open && visit.mesh === mesh) return records.get(mesh) || null;
+    if (visit && visit.open && visit.mesh === mesh && visit.slot === 'lightening') {
+      var shown = records.get(mesh);
+      if (shown && shown.group.parent === mesh) dispose(mesh);
+      return of(mesh);
+    }
     var level = fittedLevel(carId);
     var seen = records.get(mesh);
     if (seen && seen.level === level && hangsOn(mesh, seen.group)) return seen;

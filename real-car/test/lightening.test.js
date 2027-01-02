@@ -232,7 +232,7 @@ test('sync leaves the shell to an open workshop visit on it', () => {
   const host = new RC.THREE.Group();
   car.add(host);
   const shown = lb.fit(car, 1, host);   /* the visit previews the stage 1 proposal */
-  RC.workshop = { state: () => ({ open: true, mesh: car,
+  RC.workshop = { state: () => ({ open: true, mesh: car, slot: 'lightening',
     proposed: { lightening: 'lightening-trim' }, fitted: {} }) };
   assert.ok(lb.sync(car, 'own') === shown, 'the visit keeps its own preview');
   assert.strictEqual(lb.of(car).level, 1, 'the save does not overwrite the proposal');
@@ -240,6 +240,19 @@ test('sync leaves the shell to an open workshop visit on it', () => {
   visitClears(RC, car, shown);
   const rec = lb.sync(car, 'own');
   assert.ok(rec && rec.level === 2, 'the saved stage shows once the visit is gone');
+});
+
+test('a visit keeps the fitted stage on other slots and shows stock on its own', () => {
+  const RC = carGame(), tp = RC.tuningParts, lb = RC.models.lightweightBody;
+  const car = playerCar(RC);
+  tp.fit('own', 'lightening-trim');
+  const visit = slot => { RC.workshop = { state: () => ({ open: true, mesh: car, slot }) }; };
+  visit('tyres');
+  lb.sync(car, 'own');
+  assert.strictEqual(visible(car, /grille-slat/i), 0, 'another tab shows the stripped car');
+  visit('lightening');   /* previewing Stock: nothing fits the car for the visit */
+  lb.sync(car, 'own');
+  assert.ok(visible(car, /grille-slat/i) > 0, 'the stock preview shows the slats');
 });
 
 test('sync applies what the save has fitted, and nothing to a stock car', () => {
