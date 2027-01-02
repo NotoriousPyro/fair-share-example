@@ -35,6 +35,17 @@ test('parts under about two pixels are left out of the picture, lamps are not', 
   RC.sceneryQuality.after();
   assert.deepStrictEqual(drawn(), [true, true, true, true]);
 
+  far.visible = false;        /* the game puts it away between two looks */
+  RC.sceneryQuality.before(camera);
+  RC.sceneryQuality.after();
+  assert.strictEqual(far.visible, false, 'not brought back by what was found before');
+  far.visible = true;
+  camera.position.z = -590;
+  RC.sceneryQuality.before(camera);
+  assert.strictEqual(far.visible, true, 'looked for anew once the camera has moved');
+  RC.sceneryQuality.after();
+  camera.position.z = 0;
+
   camera.zoom = 8;
   camera.updateProjectionMatrix();
   RC.sceneryQuality.before(camera);
