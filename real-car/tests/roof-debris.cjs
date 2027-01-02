@@ -3,7 +3,9 @@
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
-const game = { console: { log: console.log, warn() {}, error() {} }, performance };
+/* collapse work is spread over frames by the clock: here it stands still, so a
+   frame does all of it however slow the machine is */
+const game = { console: { log: console.log, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
