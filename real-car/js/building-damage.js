@@ -1571,14 +1571,18 @@ RC.buildingDamage = (function () {
 
   var DOOR = { w: 0.96, h: 2.16 };
   var LOOSE = 48;               /* members one blow sends flying, at most */
+  var STEEL_REACH = 2.5;        /* m each way that a blast gets at steel */
   /* m: a wider blast (the warhead's wave, house after house) brings walls
      down whole: single members from each would be thousands of pieces */
   var CLOSE = 25;
 
-  /* the walls of a house part by part, made when it is first struck */
+  /* the walls of a house or the steel of the hangar, member by member, made
+     when it is first struck */
   function structureOf(f) {
     var body = f.body, data = body.userData, plan = data.plan;
     if (f.structure !== undefined) return f.structure;
+    var hangar = RC.models.hangarParts;
+    if (hangar && body.name === 'airportHangar') return (f.structure = hangar.register());
     var parts = RC.models.residentialParts;
     if (!parts || !/^(home|house)$/.test(body.name) || !plan || !plan.outline) return (f.structure = null);
     var floor = data.floorY || plan.floorY || STREET_FLOOR, door = data.doorSize || DOOR;
@@ -1595,7 +1599,9 @@ RC.buildingDamage = (function () {
   /* nothing of it is left where its bay has come down */
   function standing(f, m) {
     var x = (m.box[0] + m.box[1]) / 2, z = (m.box[4] + m.box[5]) / 2;
-    var level = Math.floor((m.box[2] - (f.body.userData.floorY || 0)) / f.storey + 0.1);
+    /* what is above the eaves goes with the storey under them */
+    var level = Math.min(f.storeys - 1,
+      Math.floor((m.box[2] - (f.body.userData.floorY || 0)) / f.storey + 0.1));
     return !f.bays.some(function (b) {
       return b.top <= level && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
     });
@@ -1610,7 +1616,8 @@ RC.buildingDamage = (function () {
   function wreck(f, box, joules, push) {
     var s = structureOf(f);
     if (!s) return;
-    var result = RC.models.residentialParts.strike(s, box, joules);
+    var hangar = hangarOf(f.body);
+    var result = (hangar || RC.models.residentialParts).strike(s, box, joules);
     (f.exposed || (f.exposed = [])).push(box);
     var loose = result.broke.map(function (m) { return { m: m, v: push }; })
       .concat(result.fell.map(function (m) { return { m: m, v: null }; }))
@@ -1619,6 +1626,13 @@ RC.buildingDamage = (function () {
     /* the heavy members before the boards, when there are too many */
     loose.sort(function (a, b) { return (a.m.kind === 'board') - (b.m.kind === 'board'); });
     loose.slice(0, LOOSE).forEach(function (l, i) { cutLoose(f, s, [l.m], l.v, i); });
+    if (hangar) {
+      var holes = hangar.cuts(result.broke.concat(result.fell));
+      if (holes.length) f.notches = (f.notches || []).concat(holes);
+      f.exposed = f.exposed.concat(holes);
+      redrawHangar(f);
+      return;
+    }
     /* and the skin goes from what fell, side by side of the house */
     var fallen = {};
     result.fell.forEach(function (m) {
@@ -1633,6 +1647,19 @@ RC.buildingDamage = (function () {
       (f.notches || (f.notches = [])).push(b);
       f.exposed.push(b);
     });
+  }
+
+  function hangarOf(body) {
+    return body.name === 'airportHangar' ? RC.models.hangarParts : null;
+  }
+
+  function redrawHangar(f) {
+    /* a sagging copy of what stood before would come back otherwise */
+    var drawn = f.body.getObjectByName(hangarOf(f.body).NAME);
+    if (drawn) drop(f, drawn);
+    hangarOf(f.body).draw(f.body, f.structure.members.filter(function (m) {
+      return m.kind !== 'sheet' && !m.gone && standing(f, m);
+    }));
   }
 
   /* The upper floors and flights of a house that have lost their wall. */
@@ -1742,6 +1769,10 @@ RC.buildingDamage = (function () {
   function* framing(f) {
     var s = f.structure, made = [], groups = {};
     if (!s) return made;
+    if (hangarOf(f.body)) {
+      redrawHangar(f);          /* it is all on show already */
+      return made;
+    }
     s.members.forEach(function (m) {
       if (m.gone || !standing(f, m) || !f.exposed.some(function (b) { return overlaps(m.box, b); })) return;
       var key = m.id.slice(0, m.id.lastIndexOf('/'));
@@ -1877,11 +1908,13 @@ RC.buildingDamage = (function () {
   /* Whether a blast gets at a building of the registry: null if it is out of
      reach or out of sight, else { body, under: at the hospital's canopy }. */
   function exposed(entry, point, radius, sees) {
+    /* the hangar's size ends at the eaves: its barrel stands above */
+    var roof = hangarOf(entry.body) ? hangarOf(entry.body).CROWN : 0;
     var body = entry.body, near = entry.solids.filter(function (o) {
       o.updateWorldMatrix(true, false);
       var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
       return Math.hypot(outside(at.x, -size.x / 2, size.x / 2), outside(at.z, -size.z / 2, size.z / 2),
-        outside(at.y, 0, size.height || 5)) < radius;
+        outside(at.y, 0, roof || size.height || 5)) < radius;
     });
     /* the canopy stands out well beyond the walls, in the open */
     var under = body.name === 'hospital' && !!RC.models.landmarkDamage &&
@@ -1890,7 +1923,7 @@ RC.buildingDamage = (function () {
     if (sees) near = near.filter(function (o) {
       var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
       at.set(Math.max(-size.x / 2, Math.min(size.x / 2, at.x)),
-        Math.max(0.5, Math.min((size.height || 5) - 0.1, at.y)),
+        Math.max(0.5, Math.min((roof || size.height || 5) - 0.1, at.y)),
         Math.max(-size.z / 2, Math.min(size.z / 2, at.z)));
       return sees(body, o.localToWorld(at));
     });
@@ -1953,7 +1986,10 @@ RC.buildingDamage = (function () {
     });
     /* the studs and boards of a house take the blast where it lands, unless
        the strike already wrecked them (a rotor's own hole) */
-    if (!alreadyWrecked && radius <= CLOSE && structureOf(f)) blastWreck(f, at, radius, joules);
+    if (!alreadyWrecked && radius <= CLOSE && structureOf(f)) {
+      if (hangarOf(f.body)) wreck(f, about(at, STEEL_REACH), joules - SHRUG);
+      else blastWreck(f, at, radius, joules);
+    }
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
@@ -1969,6 +2005,10 @@ RC.buildingDamage = (function () {
         breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
       });
     });
+  }
+
+  function about(at, half) {
+    return [at.x - half, at.x + half, at.y - half, at.y + half, at.z - half, at.z + half];
   }
 
   /* The studs and boards of a house take a blast where it lands: one box on
@@ -3379,6 +3419,7 @@ RC.buildingDamage = (function () {
     if (f.rooms) remove(f.rooms);
     if (f.real) scrap(f.real);
     if (f.wave) f.wave.return();
+    if (hangarOf(f.body)) hangarOf(f.body).draw(f.body);
     if (f.hurt) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
   }
 
