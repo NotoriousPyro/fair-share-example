@@ -825,7 +825,8 @@ RC.traffic = (function () {
     var speed = Math.abs(v.speed || 0);
     var yawRateInst = dt > 0 ? dyaw / dt : 0;
     v.yawRateLP += (yawRateInst - v.yawRateLP) * Math.min(1, dt * WHEEL_YAW_LP);
-    var target = v.body ? v.body.wheel : speed > 0.5 ?
+    /* a guest's copy is told where the host's wheels point */
+    var target = v.body ? v.body.wheel : v.net ? v.netWheel : speed > 0.5 ?
       Math.atan2(v.wheelBase * v.yawRateLP, Math.max(speed, 3)) : 0;
     if (target > WHEEL_STEER_MAX) target = WHEEL_STEER_MAX;
     else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
@@ -2710,6 +2711,10 @@ RC.traffic = (function () {
     var accelerating = v.speed > prev + 0.01;
     var braking = v.speed < prev - 0.01 || (v.speed < 0.5 && !accelerating);
     v.prevSpeed = v.speed;
+    showBraking(v, braking);
+  }
+
+  function showBraking(v, braking) {
     if (v.braking === braking) return;
     v.braking = braking;
     var lamps = brakeLampMeshes(v);
@@ -3567,9 +3572,11 @@ RC.traffic = (function () {
          the same x, z and heading */
       rideKerb(c);
       c.mesh.userData.sirenActive = r.siren;
+      c.netWheel = r.wheel;
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      showBraking(c, r.braking);
       c.indicatorIntent = r.signal;
       indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
