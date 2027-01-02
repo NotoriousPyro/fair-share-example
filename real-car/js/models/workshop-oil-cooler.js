@@ -42,6 +42,8 @@ RC.models.workshopOilCooler = (function () {
   var STEP = 0.02;     /* m between the corner spots tried */
   var TANK = 0.018;    /* m, radius of an end tank */
   var CLEAR = 0.004;   /* m kept clear of the skin, the floor and other parts */
+  var CAP = 0.006;     /* m the end-tank caps reach above the core's top face */
+  var BOLT = 0.049;    /* m the leg bolt's washer reaches back of the core centre */
 
   function build(k, level, engine, avoid) {
     var x = k.x, z = k.z, under = k.under, W = k.W, L = k.L;
@@ -79,6 +81,21 @@ RC.models.workshopOilCooler = (function () {
         cy - core.high / 2 < avoid.max.y + CLEAR && cy + core.high / 2 > avoid.min.y - CLEAR &&
         cz - back - TANK < avoid.max.z + CLEAR && cz + back + TANK > avoid.min.z - CLEAR;
     }
+    /* the whole tagged assembly, not just the core: the fittings reach
+       outerX outboard, the caps CAP over the top face, the leg bolts BOLT
+       back of the centre and the legs down to the floor */
+    function reach(cx, cy, cz) {
+      return new THREE.Box3(new THREE.Vector3(cx - outerX, floor, cz - back - TANK),
+        new THREE.Vector3(cx + outer + 0.002, cy + core.high / 2 + CAP, cz + BOLT));
+    }
+    /* with a charge cooler fitted the pocket is shared out strictly: the
+       whole assembly clears both coolers' boxes, as the corner path does */
+    function hitsBoxes(cx, cy, cz) {
+      if (!avoid) return false;
+      var box = reach(cx, cy, cz);
+      return box.intersectsBox(avoid) ||
+        (!!bay.radiatorBox && box.intersectsBox(bay.radiatorBox));
+    }
     /* one candidate spot: hang left of centre inside the paint over the
        core's whole depth, stand back to the skin, never back into the
        radiator; the offset relaxes towards the centre until the rounded
@@ -91,7 +108,10 @@ RC.models.workshopOilCooler = (function () {
         full = -Math.max(0, paint - 0.025 - outerX);
         cz = Math.min(cz + setback(cz, cy, full), zLimit(cy));
       }
-      for (var relax = 0; relax <= 6; relax++) {
+      /* the core hangs left of centre, where the lines have a column to
+         rise in: a spot that only fits centred is no spot */
+      if (full === 0) return null;
+      for (var relax = 0; relax < 6; relax++) {
         var cx = full * (1 - relax / 6), czTry = cz0;
         for (var p = 0; p < 4; p++) czTry = Math.min(czTry + setback(czTry, cy, cx), zLimit(cy));
         var wide = Math.min(k.side(czTry - back - TANK), k.side(czTry + back + TANK)) + 0.015;
@@ -107,7 +127,7 @@ RC.models.workshopOilCooler = (function () {
             if (front(cx + s * outerX, yy) + 0.009 + CLEAR > czTry + 1e-9) ok = false;
           });
         });
-        if (ok && !hitsAvoid(cx, cy, czTry)) return { cx: cx, cy: cy, cz: czTry };
+        if (ok && !hitsAvoid(cx, cy, czTry) && !hitsBoxes(cx, cy, czTry)) return { cx: cx, cy: cy, cz: czTry };
       }
       return null;
     }
@@ -122,7 +142,7 @@ RC.models.workshopOilCooler = (function () {
           for (var cx = -k.side(cz) + outerX; cx <= -0.25; cx += STEP) {
             if (inside(cx, cy, cz) && !taken.some(function (box) { return box.intersectsBox(
               new THREE.Box3(new THREE.Vector3(cx - outerX, cy - core.high / 2, cz - back - TANK),
-                new THREE.Vector3(cx + outer, cy + core.high / 2, cz + back + TANK))
+                new THREE.Vector3(cx + outer, cy + core.high / 2, cz + BOLT))
                 .expandByScalar(CLEAR)); })) return { cx: cx, cy: cy, cz: cz };
           }
         }
@@ -148,7 +168,7 @@ RC.models.workshopOilCooler = (function () {
     if (avoid) {
       var below = avoid.min.y - CLEAR - 0.001 - core.high / 2;
       [z(0.9), z(0.93), z(0.96)].forEach(function (cz0) { spots.push([cz0, below]); });
-      spots.push([avoid.min.z - CLEAR - back - TANK, floor + 0.03 + core.high / 2]);
+      spots.push([avoid.min.z - CLEAR - BOLT, floor + 0.03 + core.high / 2]);
     }
     var at = null;
     for (var i = 0; i < spots.length && !at; i++) at = place(spots[i][0], spots[i][1]);
@@ -228,13 +248,29 @@ RC.models.workshopOilCooler = (function () {
        bonnet; the ends stay on their fittings */
     var r = 0.011;
     var SLACK = 0.012;   /* m the curve may swing ahead of its waypoints */
+    /* the hose and its clips must clear the paint over their whole cross-
+       section, not just on the centre line: the nose tapers back by height
+       and by side, so the skin furthest back over the reach rules */
+    var REACH = r + 0.007 + CLEAR;   /* hose radius, clip ring, clearance */
     function route(points) {
       return points.map(function (p, i) {
         if (i === 0 || i === points.length - 1) return p;
         var px = Math.max(-k.side(p[2]) + r + 0.02, Math.min(k.side(p[2]) - r - 0.02, p[0]));
         var py = Math.max(floor + r + 0.008, Math.min(k.top(p[2]) - r - 0.01, p[1]));
-        /* the nose leans back: the top of the hose meets it first */
-        return [px, py, Math.max(p[2], Math.max(front(px, py), front(px, py + r)) + r + SLACK)];
+        var skin = -Infinity;
+        [-REACH, 0, REACH].forEach(function (dx) {
+          [-REACH, 0, REACH].forEach(function (dy) {
+            skin = Math.max(skin, front(px + dx, py + dy));
+          });
+        });
+        var z = Math.max(p[2], skin + REACH + SLACK);
+        /* the charge cooler's box: behind it where the line would cross it */
+        if (avoid && px + REACH > avoid.min.x && px - REACH < avoid.max.x &&
+            py + REACH > avoid.min.y && py - REACH < avoid.max.y &&
+            z + REACH > avoid.min.z && z - REACH < avoid.max.z) {
+          z = Math.max(z, avoid.max.z + REACH);
+        }
+        return [px, py, z];
       });
     }
     /* subdivide so the curve hugs the clamped polyline instead of
@@ -267,7 +303,7 @@ RC.models.workshopOilCooler = (function () {
         [low, floor + 0.09 + (s > 0 ? 0.035 : 0), z(0.66)],
         [E[0] - 0.05, floor + 0.05, E[2] - 0.06],
         [E[0] - 0.034, E[1] + s * 0.026, E[2]]];
-      k.hose(r, route(densify(raw, 4)), 'rubber');
+      k.hose(r, route(densify(raw, 6)), 'rubber');
     });
     return new THREE.Vector3(cx, cy, cz);
   }
