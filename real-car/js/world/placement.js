@@ -221,11 +221,10 @@ RC.worldParts.placement = function (W) {
          batches start at count zero when the town is settled onto the
          land, so the drape adds nothing; later refills on camera
          movement restore the source height, which would otherwise be
-         the flat zero. Spots that carry their own offset keep it. */
+         the flat zero. A spot's own y is its height above the ground. */
       var P = RC.roadProfile;
       if (P && P.ready) {
-        bushes.forEach(function (s) { if (!s.y) s.y = P.groundAt(s.x, s.z); });
-        grass.forEach(function (s) { if (!s.y) s.y = P.groundAt(s.x, s.z); });
+        bushes.concat(grass).forEach(function (s) { s.y = (s.y || 0) + P.groundAt(s.x, s.z); });
       }
       vergeBatches.push(M.countryBush.batch(bushes));
       if (grass.length) vergeBatches.push(M.vergeGrass.batch(grass));

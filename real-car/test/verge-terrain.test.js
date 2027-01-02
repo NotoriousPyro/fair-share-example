@@ -55,10 +55,10 @@ test('grass and bush spots take the ground height before batching', () => {
   assert.ok(raised && Math.abs(raised.y - 3) < 1e-9, 'spot at x=30 takes ground height 3: ' + (raised && raised.y));
 });
 
-test('a spot that carries its own offset keeps it', () => {
+test('a spot that carries its own offset stands that far above the ground', () => {
   const batched = town((x, z) => x * 0.1);
   const own = batched.grass.find(p => p.x === 20);
-  assert.ok(own && own.y === 3, 'explicit y=3 is not overwritten: ' + (own && own.y));
+  assert.ok(own && Math.abs(own.y - 5) < 1e-9, '3 above ground at 2: ' + (own && own.y));
 });
 
 test('bushes take the ground height too', () => {
