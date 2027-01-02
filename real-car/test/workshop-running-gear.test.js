@@ -20,6 +20,7 @@ function rig() {
   vm.createContext(context);
   ['js/data/transmissions.js', 'js/tuning-chassis.js', 'js/tuning-parts.js',
     'js/models/workshop-engine.js', 'js/models/workshop-running-gear.js',
+    'js/models/workshop-gearbox-details.js',
     'js/models/workshop-drivetrain.js'].forEach(f => {
     loadScript.run(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), context,
       { filename: f });
@@ -335,4 +336,89 @@ test('changing the car moves the hardware, and closing the visit clears everythi
   dt.update(0.016, b.root, closed);
   assert.strictEqual(named(b.root, /^workshop-/).length, 0, 'nothing of ours is left');
   assert.strictEqual(b.body.material, b.paint, 'materials are back');
+});
+
+test('the train inside the case follows the ratios, pair by pair', () => {
+  const RC = rig();
+  const details = RC.models.workshopGearboxDetails;
+  const o = { w: 0.30, l: 0.58, zc: -0.36, bottom: 0.13, top: 0.33,
+    ratios: [4.23, 2.72, 1.9, 1.41, 0.98], cvt: false };
+  const lay = details.layout(o);
+  assert.strictEqual(lay.cvt, false);
+  assert.strictEqual(lay.gears.length, 5, 'one meshing pair per ratio');
+  assert.ok(lay.yIn > lay.yOut, 'the input shaft runs above the output');
+  lay.gears.forEach(g => {
+    assert.ok(Math.abs(g.rIn + g.rOut - lay.d) < 1e-9, 'a pair spans the shaft centres');
+    assert.ok(Math.abs(g.rOut / g.rIn - g.k) < 1e-9, 'the pair turns at the box ratio');
+    assert.ok(lay.yIn + g.rIn <= o.top - 0.005, 'input gears clear the roof');
+    assert.ok(lay.yOut - g.rOut >= o.bottom + 0.005, 'output gears clear the floor');
+  });
+  /* first gear is the biggest pair, top gear the smallest */
+  assert.ok(lay.gears[0].rOut > lay.gears[4].rOut);
+  assert.ok(lay.gears[0].rIn < lay.gears[4].rIn);
+});
+
+test('a CVT lays out pulleys and a belt, not gears for its ratio endpoints', () => {
+  const RC = rig();
+  const details = RC.models.workshopGearboxDetails;
+  const o = { w: 0.30, l: 0.58, zc: -0.36, bottom: 0.13, top: 0.33,
+    ratios: [4.5, 0.8], cvt: true };
+  const lay = details.layout(o);
+  assert.strictEqual(lay.cvt, true);
+  assert.strictEqual(lay.gears, undefined, 'no gear pairs, whatever the ratios say');
+  assert.ok(lay.belt.points.length > 12, 'a belt loop round both pulleys');
+  /* the belt wraps each pulley centre at its own radius */
+  function nearest(y, z) {
+    return Math.min.apply(null, lay.belt.points.map(p => Math.hypot(p[1] - y, p[2] - z)));
+  }
+  assert.ok(Math.abs(nearest(lay.yIn, o.zc) - lay.belt.rIn) < 1e-9, 'round the input pulley');
+  assert.ok(Math.abs(nearest(lay.yOut, o.zc) - lay.belt.rOut) < 1e-9, 'round the output pulley');
+  assert.ok(lay.belt.rIn < lay.belt.rOut, 'the input pulley runs small, the output large');
+  /* pulleys and belt stay inside the case */
+  assert.ok(lay.yIn + lay.R <= o.top - 0.005 && lay.yOut - lay.R >= o.bottom + 0.005);
+  lay.belt.points.forEach(p => {
+    assert.ok(p[1] <= o.top - 0.005 && p[1] >= o.bottom + 0.005, 'the belt inside the case');
+    assert.ok(Math.abs(p[2] - o.zc) <= lay.R + 0.006, 'the belt inside the case length');
+  });
+});
+
+test('the case keeps its measured bounds, and a CVT shows a belt where gears were', () => {
+  const RC = rig(), c = car(RC);
+  const dt = RC.models.workshopDrivetrain;
+  function bounds() {
+    c.root.updateMatrixWorld(true);
+    return new THREE.Box3().setFromObject(named(c.root, /^workshop-gearbox$/)[0]);
+  }
+  /* the stock sedan box: five pairs in the sedan case */
+  dt.update(0.016, c.root, state(c, { system: 'Transmission', slot: 'transmission' }));
+  let b3 = bounds();
+  assert.ok(b3.max.x <= 0.155 && b3.min.x >= -0.155, 'the case keeps its width');
+  assert.ok(b3.max.y <= 0.345 && b3.min.y >= 0.115, 'the case keeps its height');
+  assert.ok(b3.max.z <= -0.04 && b3.min.z >= -0.68, 'the case keeps its length');
+  const steel5 = named(c.root, /^workshop-drivetrain-steel$/)[0]
+    .geometry.attributes.position.count;
+
+  /* an eight-speed on trial: more gear steel in its own sized case */
+  dt.update(0.016, c.root, state(c, { system: 'Transmission', slot: 'transmission',
+    proposed: { transmission: 'gearbox-road-8' } }));
+  assert.strictEqual(named(c.root, /^workshop-drivetrain-proposed$/).length, 1);
+  const steel8 = named(c.root, /^workshop-drivetrain-steel$/)[0]
+    .geometry.attributes.position.count;
+  assert.ok(steel8 > steel5, 'eight pairs wear more teeth than five');
+  b3 = bounds();
+  assert.ok(b3.max.x <= 0.14 && b3.min.x >= -0.14, 'the sports case keeps its width');
+  assert.ok(b3.max.y <= 0.313 && b3.min.y >= 0.115, 'the sports case keeps its height');
+  assert.ok(b3.max.z <= -0.07 && b3.min.z >= -0.65, 'the sports case keeps its length');
+
+  /* a CVT on trial: a belt round two pulleys, and no clutch behind it */
+  dt.update(0.016, c.root, state(c, { system: 'Transmission', slot: 'transmission',
+    proposed: { transmission: 'gearbox-cvt' } }));
+  assert.strictEqual(named(c.root, /^workshop-drivetrain-rubber$/).length, 1, 'the drive belt');
+  assert.strictEqual(named(c.root, /^workshop-bellhousing-/).length, 0, 'no clutch behind a CVT');
+  b3 = bounds();
+  assert.ok(b3.max.x <= 0.155 && b3.min.x >= -0.155 &&
+    b3.max.y <= 0.345 && b3.min.y >= 0.115, 'the CVT case keeps the sedan bounds');
+
+  dt.close();
+  assert.strictEqual(named(c.root, /^workshop-/).length, 0);
 });
