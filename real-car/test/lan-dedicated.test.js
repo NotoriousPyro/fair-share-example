@@ -609,6 +609,16 @@ test('traffic and passers-by live round players far apart, the police know who d
   assert.ok(got.stars > 0, 'still wanted');
 });
 
+/* A player's move reaches the town thread on the host's tick, whose timer
+   fires late under load. Before a claim: let the server read the move, then
+   flush it with that tick and drive one town step, whose answer says the
+   town has it. */
+async function townHears(population) {
+  await pause(30);
+  population.tick();
+  await population.hurry(1);
+}
+
 /* walk to a vehicle of the town that has come to a halt and claim it: its
    traffic id. `cars()` gives the newest picture's rows, [id, type, colour,
    x, z, ...], and `said` what the town has answered so far. */
@@ -624,14 +634,7 @@ async function claimStanding(who, cars, said, long, population) {
     });
     if (row) {
       who.lan.send('at', [row[3] * 10, row[4] * 10]);
-      /* the town hears where players are a step after the server does:
-         flush the move with the host's own tick and drive one town step,
-         so the step's answer confirms the town thread has the new position
-         before the claim is sent, under any load */
-      setTimeout(() => {
-        population.tick();
-        population.hurry(1).then(() => who.lan.send('hijack', [row[0], 0]));
-      }, 30);
+      townHears(population).then(() => who.lan.send('hijack', [row[0], 0]));
     }
     before = new Map(now);
     return false;
@@ -672,14 +675,7 @@ test('a town vehicle is taken from its driver: one claim at a time, one theft, n
     const before = who.got.said.length, row = who.got.cars.get(id) || rows.get(id);
     rows = new Map([...rows, ...who.got.cars]);
     who.lan.send('at', [row[3] * 10, row[4] * 10]);
-    /* the town hears where players are a step after the server does. A fixed
-       pause does not guarantee that under load: the host's tick timer, which
-       flushes the move to the town thread, can fire late. Flush it with the
-       host's own tick and drive one town step, so the step's answer confirms
-       the town thread has the new position before the claim is sent. */
-    await pause(30);
-    h.city.population.tick();
-    await h.city.population.hurry(1);
+    await townHears(h.city.population);
     who.lan.send('hijack', [id, 0]);
     await long(() => who.got.said.length > before);
     return who.got.said[who.got.said.length - 1][1];
