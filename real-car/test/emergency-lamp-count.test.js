@@ -35,3 +35,15 @@ test('lamps leave or join the scene only outside play', () => {
   change({ spill: 2 });
   assert.strictEqual(lit(), 2, 'chosen in the pause menu, they are back at once');
 });
+
+test('everything the game calls on the lamps is there', () => {
+  const RC = { core: { weak: false } };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/emergency-lighting.js', 'utf8'),
+    { window: { RC }, RC, THREE });
+  const dir = __dirname + '/../js/';
+  const called = new Set(fs.readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.js'))
+    .flatMap(f => Array.from(fs.readFileSync(dir + f, 'utf8')
+      .matchAll(/RC\.emergencyLighting\.(\w+)/g), m => m[1])));
+  assert.ok(called.size > 0);
+  called.forEach(name => assert.notStrictEqual(RC.emergencyLighting[name], undefined, name));
+});
