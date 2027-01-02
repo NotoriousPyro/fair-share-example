@@ -20,7 +20,8 @@
  *                    an open doorway lets the view through
  *   update()         once a frame, for nearby rooms and the hint line
  *   clear()          back to nobody indoors, at every round start
- *   survey(home)     where its doors and valuables are, for a server
+ *   survey(home)     a job that finds where its doors and valuables are, for
+ *                    a server: yields between steps, returns the answer
  * }
  *
  * The house stays standing while he is inside: its walls and panes face
@@ -289,11 +290,18 @@ RC.homes = (function () {
      dedicated server, which shows no rooms: its floors are made, measured
      and dropped. All but `at`, the home's place, is in the home's own x, z
      and heights over it. */
-  function survey(home) {
-    var job = groundJob(home), step;
-    do step = job.next(); while (!step.done && !(step.value && step.value !== true));
+  function* survey(home) {
+    var job = groundJob(home), step = job.next();
+    while (!step.done && !(step.value && step.value !== true)) {
+      yield;
+      step = job.next();
+    }
     var floors = [step.value], st = stairsOf(home);
-    for (var k = 1; st && k < st.levels.length; k++) floors.push(upperFloor(home, k));
+    for (var k = 1; st && k < st.levels.length; k++) {
+      yield;
+      floors.push(home.commercial && home.shell.userData.premises ? upperFloor(home, k) :
+        yield* RC.models.upperRooms.stages(home.shell.userData.plan, k));
+    }
     var at = home.shell.getWorldPosition(new THREE.Vector3());
     return { id: home.id, at: { x: at.x, y: at.y, z: at.z, rotationY: home.shell.rotation.y },
       front: { x: home.front.x, z: home.front.z },

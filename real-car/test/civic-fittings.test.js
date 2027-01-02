@@ -39,7 +39,7 @@ function damage() {
     'models/residential-stairs', 'rotor-strike', 'world/building-registry',
     'models/support-motion', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
-      .replace('return { carve: carve,', 'return { frameOf: frameOf, sectionCells: sectionCells, carve: carve,');
+      .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
     vm.runInContext(source, game);
   });
   const { THREE, RC } = game;
@@ -269,78 +269,4 @@ test('a fallen hospital flight is not drawn, and comes back with the restore', (
   assert.strictEqual(RC.buildingDamage.restore(body), true, 'the hospital is restored');
   update();
   assert.strictEqual(drawn(), whole, 'back as built');
-});
-
-test('a falling wall is cut in rows of floors, not one sheet over several', () => {
-  const g = damage(), RC = g.RC, THREE = g.THREE;
-  const body = RC.models.buildings.hospital();
-  const scene = new THREE.Scene();
-  scene.add(body);
-  scene.updateMatrixWorld(true);
-  RC.core = { scene };
-  const f = RC.buildingDamage.frameOf(body);
-  assert.strictEqual(f.storey, 4, 'the hospital storeys are 4 m');
-  const box = (x0, x1, y0, y1, z0, z1) =>
-    new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
-  /* a wall section five storeys tall along the west face */
-  const cells = RC.buildingDamage.sectionCells(f, box(-30.2, -29.8, 4, 24, -25, 25), true);
-  assert.ok(cells.length >= 5, 'at least one row a floor: ' + cells.length);
-  cells.forEach(c => {
-    assert.ok(c[3] - c[2] <= f.storey + 0.01, 'no row taller than a storey: ' + (c[3] - c[2]).toFixed(2));
-  });
-  /* the rows together cover the whole height, on the floor lines */
-  assert.ok(Math.min(...cells.map(c => c[2])) <= 4, 'the rows start at the bottom');
-  assert.ok(Math.max(...cells.map(c => c[3])) >= 24, 'the rows reach the top');
-  cells.forEach(c => {
-    const line = Math.round((c[2] + 0.003) / f.storey) * f.storey;
-    assert.ok(Math.abs(c[2] + 0.003 - line) < 0.01, 'a row starts on a floor line: ' + c[2]);
-  });
-  /* across, the long wall still parts in two to a side: five rows, two columns */
-  assert.strictEqual(cells.length, 10, 'five rows of two: ' + cells.length);
-  const splits = new Set(cells.map(c => c[4] + ':' + c[5]));
-  assert.strictEqual(splits.size, 2, 'two columns across the wall');
-  /* a short wall keeps its width, but still comes in rows */
-  const short = RC.buildingDamage.sectionCells(f, box(-30.2, -29.8, 0, 8, -3, 3), true);
-  assert.strictEqual(short.length, 2, 'two storeys, two rows: ' + short.length);
-  short.forEach(c => assert.ok(c[5] - c[4] >= 6, 'the short wall keeps its width'));
-  /* what is not a wall is cut as roofDebris.cells cuts it */
-  const slab = box(-30, 30, 23.6, 24, -25, 25);
-  assert.deepStrictEqual(RC.buildingDamage.sectionCells(f, slab, false),
-    RC.roofDebris.cells(slab, false), 'a floor slab is no wall');
-});
-
-test('a falling facade comes down in rows of floors, not one sheet', () => {
-  const g = damage(), RC = g.RC, THREE = g.THREE;
-  const body = RC.models.buildings.clinic();   /* two storeys of 3.5 m */
-  const scene = new THREE.Scene();
-  scene.add(body);
-  scene.updateMatrixWorld(true);
-  RC.core = { scene };
-  RC.homes = { list: [] };
-  /* every panel as it is cut and set falling, before the fall turns it and
-     before settled piles are batched together: a child mesh keeps the matrix
-     it was shown with, a batched pile's meshes have the identity */
-  const heights = [];
-  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1].join();
-  const add = scene.add.bind(scene);
-  scene.add = (...objs) => {
-    objs.forEach(o => {
-      if (!o.isGroup) return;
-      o.children.forEach(m => {
-        if (!m.isMesh || !m.geometry || !m.geometry.attributes.position) return;
-        if (m.matrix.elements.join() === identity) return;
-        m.geometry.computeBoundingBox();
-        const b = m.geometry.boundingBox.clone().applyMatrix4(m.matrix);
-        heights.push(b.max.y - b.min.y);
-      });
-    });
-    return add(...objs);
-  };
-  RC.buildingDamage.blast(new THREE.Vector3(9.5, 2, 0), 8, 1500000);
-  for (let i = 0; i < 120; i++) RC.buildingDamage.update(1 / 30);
-  const f = RC.buildingDamage.frameOf(body);
-  assert.ok(heights.length > 0, 'the blast brings part of the clinic down');
-  const tall = heights.filter(h => h > f.storey + 0.5);
-  assert.deepStrictEqual(tall.map(h => +h.toFixed(2)), [],
-    'no falling panel spans more than a storey');
 });

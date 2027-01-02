@@ -24,6 +24,10 @@ RC.sceneryQuality = (function () {
      is about two pixels across at 720 lines */
   var SPECK = 0.0028;
   var ball;               /* made at the first look: this file loads without THREE */
+  /* looking for the specks walks the whole scene, so what was found holds
+     for some frames of a camera that has not gone far */
+  var SPECK_FRAMES = 6, SPECK_MOVE = 3;   /* frames, m */
+  var looks = new WeakMap();
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
   /* Where trees gain and lose their detail (js/world/streaming.js): on full
@@ -115,17 +119,30 @@ RC.sceneryQuality = (function () {
      town, still cost a draw each. A lit lamp shows however small it is. */
   function specks(camera) {
     if (reach > 1 || !camera.isPerspectiveCamera || !RC.core || !RC.core.scene) return;
-    var scale = camera.projectionMatrix.elements[5];
+    var scale = camera.projectionMatrix.elements[5], look = looks.get(camera);
+    if (!look || !--look.left || look.scale !== scale ||
+        look.at.distanceToSquared(camera.position) > SPECK_MOVE * SPECK_MOVE) {
+      look = { left: SPECK_FRAMES, scale: scale, at: camera.position.clone(), found: find(camera, scale) };
+      looks.set(camera, look);
+    }
+    /* what the game has hidden since stays its own affair */
+    look.found.forEach(function (o) {
+      if (!o.visible) return;
+      o.visible = false;
+      hidden.push(o);
+    });
+  }
+
+  function find(camera, scale) {
+    var found = [];
     ball = ball || new THREE.Sphere();
     RC.core.scene.traverseVisible(function (o) {
       if (!o.isMesh || o.isInstancedMesh || o.children.length || !o.frustumCulled || lit(o.material)) return;
       if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
       ball.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
-      if (ball.radius * scale < SPECK * ball.center.distanceTo(camera.position)) {
-        o.visible = false;
-        hidden.push(o);
-      }
+      if (ball.radius * scale < SPECK * ball.center.distanceTo(camera.position)) found.push(o);
     });
+    return found;
   }
 
   function lit(material) {

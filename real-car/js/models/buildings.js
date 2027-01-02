@@ -161,7 +161,9 @@
     var lod = new THREE.LOD();
     lod.name = name;
     var full = null;
-    [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
+    var bands = [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]];
+    /* where nothing is ever drawn (lan-host/dedicated) nothing is far off */
+    (RC.headless ? bands.slice(0, 1) : bands).forEach(function (level) {
       var g = atBand(level[0], buildLevel);
       if (level[0] === 'full') full = g;
       lod.addLevel(g, level[1]);

@@ -2645,33 +2645,6 @@ RC.buildingDamage = (function () {
   }
 
   var WALL_SECTION = 8;       /* m: what is no longer than this is not cut */
-  var JOINT = 0.003;          /* m: a hair below a floor line, so a face lying
-                                 exactly in the joint belongs to the row above */
-
-  /* The cells a falling section is cut into. A wall never comes off whole in
-   * height: each panel keeps to the storey whose support let go, so a facade
-   * comes down in rows of floors rather than one sheet over several. Across,
-   * a long wall parts in two to a side, as roofDebris.cells cuts it; a short
-   * one, a frame or a piece of trim keeps its width. Anything that is not a
-   * wall is cut as roofDebris.cells cuts it. */
-  function sectionCells(f, bounds, wall) {
-    if (!wall) return RC.roofDebris.cells(bounds, false);
-    var across = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) / 2;
-    /* the horizontal cuts of a long wall, each still full height */
-    var cols = across > WALL_SECTION / 2 ? RC.roofDebris.cells(bounds, across) : [null];
-    var cells = [];
-    for (var y0 = Math.floor(bounds.min.y / f.storey) * f.storey; y0 < bounds.max.y - JOINT; y0 += f.storey) {
-      var y1 = Math.min(y0 + f.storey, bounds.max.y);
-      cols.forEach(function (col) {
-        var cell = col ? col.slice() : [bounds.min.x, bounds.max.x, 0, 0, bounds.min.z, bounds.max.z];
-        cell[2] = y0 - JOINT;
-        cell[3] = y1;
-        cells.push(cell);
-      });
-    }
-    /* a flat remnant no row reaches: as it was cut before */
-    return cells.length ? cells : across > WALL_SECTION / 2 ? RC.roofDebris.cells(bounds, across) : [];
-  }
 
   /* The flat outer wall among what falls comes down brick by brick or board
      by board (models/fractured-wall.js); the rest of each part stays. */
@@ -2810,7 +2783,10 @@ RC.buildingDamage = (function () {
       roof.geo.computeBoundingBox();
       var rest = roof.geo;
       var bounds = roof.geo.boundingBox.clone().applyMatrix4(place);
-      for (var cell of sectionCells(f, bounds, roof.wall)) {
+      /* a long wall comes off in two sections to a side; a short one, a frame
+         or a piece of trim as it is */
+      var across = roof.wall && Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) / 2;
+      for (var cell of roof.wall && across <= WALL_SECTION / 2 ? [] : RC.roofDebris.cells(bounds, across)) {
         var part = yield* carve(rest, place, [cell]);
         if (!part) continue;
         rest.dispose();

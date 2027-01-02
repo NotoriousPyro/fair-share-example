@@ -62,3 +62,18 @@ test('a slow frame between quiet ones keeps the rest waiting', () => {
   q.step(16, apply);
   assert.deepStrictEqual(applied, ['ratio', 'shadowSize']);
 });
+test('where every frame is slow, what takes work away still goes', () => {
+  const q = load();
+  const applied = [];
+  const apply = k => applied.push(k);
+  q.push('shadowSize', 8192);
+  q.push('ratio', 0.5, true);
+  q.step(900, apply);
+  q.step(900, apply);
+  assert.deepStrictEqual(applied, [], 'not at the first slow frames');
+  q.step(900, apply);
+  assert.deepStrictEqual(applied, ['ratio']);
+  assert.ok(!q.waiting('ratio') && q.waiting('shadowSize'));
+  for (let i = 0; i < 9; i++) q.step(900, apply);
+  assert.deepStrictEqual(applied, ['ratio'], 'the dear one waits for quiet');
+});
