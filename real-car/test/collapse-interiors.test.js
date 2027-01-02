@@ -84,6 +84,16 @@ test('a repair leaves nothing shown or pending', () => {
   assert.ok(!f.cutting && !f.real);
 });
 
+test('the live rooms step aside in the same frame the copy takes their place', () => {
+  const { rooms, f, finish, shown } = load(true);
+  f.inside.visible = true;
+  rooms.request(f, []);
+  finish();
+  assert.ok(shown()[0], 'the copy is shown');
+  assert.strictEqual(f.inside.visible, false,
+    'the live inside is hidden at publication, not a frame later');
+});
+
 test('every furnished floor is staged, upper groups at their own height', () => {
   const { rooms, f, finish, shown, upper, hidden } = load(true);
   rooms.request(f, []);
