@@ -3465,18 +3465,21 @@ RC.car = (function () {
     var v = state.speed;
 
     var grip = physics.grip;
-    var mu = grip.asphaltDry, grass = false;
+    var mu = grip.asphaltDry, grass = false, surface = 'asphalt';
     if (RC.world && RC.world.nearestRoad) {
       var near = RC.world.nearestRoad(state.pos);
       var widths = RC.roads && RC.roads.widths;
       var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
       if (near && near.dist > half) {
         var pavement = near.class === 'street' || near.class === 'arterial';
-        if (onForecourt(state.pos)) mu = grip.concrete;
-        else if (near.dist <= half + (pavement ? 3 : 0.6)) mu = pavement ? grip.concrete : grip.gravel;
-        else { mu = grip.grass; grass = true; }
+        if (onForecourt(state.pos)) { mu = grip.concrete; surface = 'concrete'; }
+        else if (near.dist <= half + (pavement ? 3 : 0.6)) {
+          mu = pavement ? grip.concrete : grip.gravel;
+          surface = pavement ? 'concrete' : 'gravel';
+        } else { mu = grip.grass; grass = true; surface = 'grass'; }
       }
     }
+    state.surface = surface;   /* the road audio reads this (js/sounds/road-audio.js) */
     groundGrass = grass;
 
     var car = physics.vehicle;
