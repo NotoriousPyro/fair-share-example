@@ -9,8 +9,9 @@ const THREE = require('../js/vendor/three.min.js');
 test('the cut wall breaks into pieces from where it was, windows stay holes, a restart clears them', () => {
   const RC = { core: { scene: new THREE.Scene() }, car: { state: { pos: new THREE.Vector3() } } };
   const window = { RC };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/fractured-wall.js', 'utf8'),
-    { window, RC, THREE, performance });
+  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
+    { window, RC, THREE, performance }));
   const wall = RC.models.fracturedWall;
   const body = new THREE.Group();
   body.userData.size = { x: 8, z: 6 };
@@ -44,8 +45,9 @@ test('pieces of a boarded house are long boards in the colour its picture shows'
   const green = new Uint8ClampedArray(16 * 16 * 4).map((v, i) => [120, 160, 110, 255][i % 4]);
   const document = { createElement: () => ({ getContext: () => ({
     drawImage() {}, getImageData: () => ({ data: green }) }) }) };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/fractured-wall.js', 'utf8'),
-    { window: { RC }, RC, THREE, performance, document });
+  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
+    { window: { RC }, RC, THREE, performance, document }));
   const body = new THREE.Group();
   body.userData = { size: { x: 8, z: 6 }, wallFinish: 'lap' };
   const group = new THREE.Group();

@@ -21,6 +21,7 @@ RC.models.rubbleSupport = (function () {
 
   var EPS = 0.0001, MAX_NEAR = 96, MAX_WAKE = 32;
   var matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion();
+  var origin = new THREE.Vector3(), direction = new THREE.Vector3();
 
   function rotation(p) {
     return matrix.makeRotationFromEuler(p.rotation || new THREE.Euler());
@@ -68,9 +69,8 @@ RC.models.rubbleSupport = (function () {
      not the underside of a fragment already overlapping another. */
   function top(b, x, z, fromY) {
     quaternion.setFromEuler(b.rotation || new THREE.Euler()).invert();
-    var origin = new THREE.Vector3(x - b.position.x, fromY - b.position.y, z - b.position.z)
-      .applyQuaternion(quaternion);
-    var direction = new THREE.Vector3(0, -1, 0).applyQuaternion(quaternion);
+    origin.set(x - b.position.x, fromY - b.position.y, z - b.position.z).applyQuaternion(quaternion);
+    direction.set(0, -1, 0).applyQuaternion(quaternion);
     var lo = [-b.size.x / 2, -b.size.y / 2, -b.size.z / 2];
     var hi = [b.size.x / 2, b.size.y / 2, b.size.z / 2];
     var o = [origin.x, origin.y, origin.z], d = [direction.x, direction.y, direction.z];
@@ -96,7 +96,10 @@ RC.models.rubbleSupport = (function () {
     var best = { y: base, other: null, edge: Infinity, floor: base }, found = [];
     var reach = Math.min(4, Math.ceil((radius(p) + 1.5) * 2));
     near(wall, p.position, reach, function (b) {
-      if (b !== p) found.push(b);
+      /* a ray straight down misses what is farther aside than its corners
+         reach: ruled out here, or a fall costs milliseconds a step */
+      var dx = b.position.x - p.position.x, dz = b.position.z - p.position.z, s = b.size;
+      if (b !== p && dx * dx + dz * dz <= (s.x * s.x + s.y * s.y + s.z * s.z) / 4) found.push(b);
     });
     if (found.length > MAX_NEAR) {
       found.sort(function (a, b) {
