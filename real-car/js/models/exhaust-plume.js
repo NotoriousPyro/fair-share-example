@@ -69,20 +69,25 @@ RC.models.exhaustPlume = (function () {
     m.renderOrder = order;
     m.raycast = function () {};
     m.userData.weaponEffect = true;
-    m.visible = false;
     return m;
   }
 
-  /* the warm glow on the road, painted under the pipe: the first vertex of
-     the circle is its centre, so the middle is bright and the rim nothing */
-  function roadGlow(radius, drop) {
-    var g = new THREE.CircleGeometry(radius, 18).rotateX(-Math.PI / 2);
-    var c = new THREE.Color(0xff8a30), rgba = [];
+  /* a warm glow painted on a disc in the XY plane: the first vertex of the
+     circle is its centre, so the middle is bright and the rim nothing */
+  function glowDisc(radius, colour, solid) {
+    var g = new THREE.CircleGeometry(radius, 18);
+    var c = new THREE.Color(colour), rgba = [];
     for (var i = 0; i < g.attributes.position.count; i++) {
-      rgba.push(c.r, c.g, c.b, i ? 0 : 0.5);
+      rgba.push(c.r, c.g, c.b, i ? 0 : solid);
     }
     g.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
-    var m = mesh(g, paint(THREE.AdditiveBlending), 1);
+    return g;
+  }
+
+  /* laid on the road under the pipe */
+  function roadGlow(radius, drop) {
+    var m = mesh(glowDisc(radius, 0xff8a30, 0.5).rotateX(-Math.PI / 2),
+      paint(THREE.AdditiveBlending), 1);
     m.name = 'exhaust-glow';
     m.position.set(0, 0.1 - drop, 0.3);
     return m;
@@ -105,10 +110,10 @@ RC.models.exhaustPlume = (function () {
     group.add(amberA, amberB, base, core);
     /* the bumper's warm pulse sits on the mouth plane, outside the group so
        the group's thinning does not shrink it */
-    var bumper = mesh(faded(new THREE.PlaneGeometry(radius * 7, radius * 7), 0xff9a40, 0.5),
-      paint(THREE.AdditiveBlending), 1);
+    var bumper = mesh(glowDisc(radius * 3.5, 0xff9a40, 0.5), paint(THREE.AdditiveBlending), 1);
     bumper.position.z = 0.012;
     var glow = roadGlow(radius * 9, node.getWorldPosition(new THREE.Vector3()).y - road);
+    group.visible = bumper.visible = glow.visible = false;
     node.add(group, bumper, glow);
     return { group: group, base: base, core: core, tongues: [amberA, amberB],
       bumper: bumper, glow: glow, radius: radius,

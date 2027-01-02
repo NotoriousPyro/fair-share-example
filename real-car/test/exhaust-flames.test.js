@@ -147,3 +147,19 @@ test('changing car clears the old pipes and mounts the new', () => {
   assert.ok(!old.getObjectByName('exhaust-flame'), 'the old car is cleared');
   assert.ok(other.getObjectByName('exhaust-flame'), 'the new car has its own');
 });
+
+test('a pulse draws the whole plume, and its bumper glow has no hard edge', () => {
+  const g = game();
+  g.RC.tuningEngine.use(TOP);
+  g.drive(1, 1, 1);
+  g.drive(0.02, 1, 2);
+  const flame = g.RC.car.mesh.getObjectByName('exhaust-flame');
+  assert.deepStrictEqual(flame.children.map(m => m.visible), [true, true, true, true],
+    'both amber tongues, the blue base and the pale centre');
+  const bumper = g.RC.car.mesh.getObjectByName('exhaust-outlet').children
+    .find(o => o.isMesh && o.name !== 'exhaust-glow');
+  const p = bumper.geometry.attributes.position, c = bumper.geometry.attributes.color;
+  for (let i = 0; i < p.count; i++) {
+    if (Math.hypot(p.getX(i), p.getY(i)) > 0.01) assert.strictEqual(c.getW(i), 0, 'the rim fades out');
+  }
+});
