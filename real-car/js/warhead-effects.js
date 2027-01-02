@@ -237,6 +237,9 @@ RC.warheadEffects = (function () {
       ring: bits(130), core: bits(45), stem: bits(80), skirt: bits(34),
       front: bits(180), haze: bits(80), lumps: bits(some(120)),
       billows: bits(36), ash: bits(90) };
+    /* High and Ultra: the dust minds the buildings */
+    live.routed = level() === 2 && !!RC.warheadDust;
+    if (live.routed) RC.warheadDust.start(live.at);
     draw(0);
   }
 
@@ -302,12 +305,22 @@ RC.warheadEffects = (function () {
         o.z + Math.sin(a) * out, wide * 0.19, 0.82, 0.83, 0.86, collar * fade, 0, p[3] * 40);
     });
     var reach = frontAt(t), dust = (1 - ease(9, 22, t)) * ease(0, 0.15, t);
+    var routed = live.routed && q === 2;
+    var ultra = routed && !!(RC.graphicsQuality && RC.graphicsQuality.effective.longRange);
     each(live.front, dust > 0 ? share : 0, function (p) {
       var a = p[0] * 6.283, out = reach * (1 - 0.1 * p[1]), size = 7 + reach * 0.055 + 4 * p[2];
-      var x = o.x + Math.cos(a) * out, z = o.z + Math.sin(a) * out;
-      s.add(x, RC.car.groundHeight(x, z) + size * (0.3 + 0.4 * p[1]), z, size,
-        0.66, 0.57, 0.45, 0.66 * dust, 0, p[3] * 40);
+      var w = routed ? RC.warheadDust.bend(a, out, t, p[3]) :
+        { x: o.x + Math.cos(a) * out, z: o.z + Math.sin(a) * out, lift: 0, share: 1 };
+      /* behind a wall the dust is out of the fireball's light */
+      var lit = ultra ? 0.72 + 0.28 * w.share : 1;
+      s.add(w.x, RC.car.groundHeight(w.x, w.z) + w.lift + size * (0.3 + 0.4 * p[1]), w.z, size,
+        0.66 * lit, 0.57 * lit, 0.45 * lit, 0.66 * dust * w.share, 0, p[3] * 40);
     });
+    if (routed) {
+      RC.warheadDust.plumes(t, ultra, function (x, up, z, size, alpha, seed) {
+        s.add(x, RC.car.groundHeight(x, z) + up, z, size, 0.68, 0.6, 0.5, alpha * fade, 0, seed);
+      });
+    }
     /* and then is drawn back along the street and up the foot of the stem */
     var drawn = 0.5 * ease(9, 20, t) * fade;
     each(live.front, drawn > 0 ? fine * 0.25 : 0, function (p) {
@@ -403,6 +416,7 @@ RC.warheadEffects = (function () {
       built.smoke.material.uniforms.sun.value.copy(RC.core.sun.position).sub(RC.core.sun.target.position).normalize();
     }
     expose(live.t);
+    if (RC.warheadLight) RC.warheadLight.update(live.at, live.t);
     draw();
     fly();
   }
@@ -411,6 +425,8 @@ RC.warheadEffects = (function () {
     if (!live) return;
     RC.core.renderer.toneMappingExposure = baseExposure();
     live = null;
+    if (RC.warheadLight) RC.warheadLight.reset();
+    if (RC.warheadDust) RC.warheadDust.stop();
     stages = STAGES;
     built.flash.style.opacity = '0';
     built.smoke.begin(); built.smoke.end();
