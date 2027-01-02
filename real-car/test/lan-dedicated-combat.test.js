@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
+const vm = require('node:vm');
 const web = require('../lan-host/server.js');
 const dedicated = require('../lan-host/dedicated/index.js');
 
@@ -72,7 +73,7 @@ test('the city judges shots, fists and blasts, and players above seat four see t
   assert.strictEqual(got(watcher, 'seen')[2][4], shooter.id, 'under the thrower\u2019s own seat');
 
   /* a car somebody sits in is the driver's to break */
-  const driver = all[1];
+  const driver = all[3];
   driver.send('car', [1, 0, cm(x), 0, cm(z + 20), 0, 1, 7, cm(x), cm(z + 20), 0, 0, 0]);
   await until(() => city.vehicles.driving(driver.id));
   const south = [0, cm(x), cm(at.y) + 100, cm(z), 0, 0, 1000, 0];
@@ -80,6 +81,19 @@ test('the city judges shots, fists and blasts, and players above seat four see t
   t.after(() => clearInterval(at2));
   await until(() => got(driver, 'dent'));
   clearInterval(at2);
+
+  /* killed at the wheel, they start again across town, as the watchers see */
+  const context = vm.createContext({ window: {} });
+  vm.runInContext('window.RC = {};' + read('js/data/pois.js'), context);
+  const spot = context.window.RC.data.pois.respawns
+    .find(s => Math.hypot(s.x - x, s.z - z) > 500);
+  driver.send('died', 1);
+  await until(() => got(watcher, 'died'));
+  driver.send('respawn', [cm(spot.x), cm(spot.z)]);
+  driver.send('car', [1, 0, cm(spot.x), 0, cm(spot.z), 0, 1, 7, cm(spot.x), cm(spot.z), 0, 0, 0]);
+  const car = () => city.vehicles.driven().find(c => c[0] === driver.id);
+  await until(() => Math.hypot(car()[1] - spot.x, car()[3] - spot.z) < 1);
+  watcher.heard.length = 0;
 
   victim.send('died', 1);
   await until(() => got(watcher, 'died'));
