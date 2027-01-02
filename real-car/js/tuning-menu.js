@@ -91,7 +91,7 @@ RC.tuningMenu = (function () {
     /* a full-throttle start through the gears: the limiter, or sooner the
        air and the road (js/tyre-forces.js), end it */
     var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') },
-      parts.gearbox);
+      parts.transmission);
     var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
     while (v < cap && t < 120) {
@@ -123,10 +123,15 @@ RC.tuningMenu = (function () {
     return node;
   }
 
-  function button(parent, id, text, run, tone) {
-    var b = add(parent, 'button', tone || 'ws-btn', text);
+  function button(parent, id, text, run, tone, art) {
+    var b = add(parent, 'button', tone || 'ws-btn');
     b.id = id;
     b.type = 'button';
+    if (art) {
+      var ico = add(b, 'span', 'ws-ico');
+      ico.innerHTML = art;
+    }
+    add(b, 'span', 'ws-btn-label', text);
     b.addEventListener('click', function () {
       if (b.blur) b.blur();
       run();
@@ -148,21 +153,24 @@ RC.tuningMenu = (function () {
     stage: 'M5 27v-7h6v7M13 27V13h6v14M21 27V5h6v22M3 27h26',
     intercooler: 'M7 8h18v16H7zM11 8v16M15 8v16M19 8v16M2 12h5M25 20h5',
     tyres: 'M16 3a13 13 0 1 0 .1 0M16 10a6 6 0 1 0 .1 0M16 3v7M16 22v7M3 16h7M22 16h7',
-    suspension: 'M16 2v4M9 8l14 4-14 4 14 4-14 4M16 26v4',
-    gearbox: 'M7 7v18M16 7v18M25 7v9H7M7 4a3 3 0 1 0 .1 0M16 25a3 3 0 1 0 .1 0'
+    suspension: 'M16 2v4M9 8l14 4-14 4 14 4-14 4M16 26v4'
   };
   function icon(parent, slot) {
     var span = add(parent, 'span', 'ws-art');
+    if (RC.workshopArt) {
+      span.innerHTML = RC.workshopArt.part(slot);
+      return;
+    }
     span.innerHTML = '<svg viewBox="0 0 32 32" width="30" height="30" fill="none" ' +
       'stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' +
-      '<path d="' + ART[slot] + '"/></svg>';
+      '<path d="' + (ART[slot] || ART.stage) + '"/></svg>';
   }
 
-  function card(parent, id, slot, name, note, on, run, dim) {
+  function card(parent, id, slot, name, note, on, run, dim, state) {
     var b = button(parent, id, '', run, 'ws-card' + (on ? ' ws-on' : '') + (dim ? ' ws-dim' : ''));
     icon(b, slot);
     add(b, 'span', 'ws-name', name);
-    add(b, 'small', '', note);
+    add(b, 'small', 'ws-state' + (state ? ' ws-' + state : ''), note);
     return b;
   }
 
@@ -348,17 +356,21 @@ RC.tuningMenu = (function () {
     }
     slots.forEach(function (c) {
       button(el.slots, 'tuning-slot-' + c.id, c.name, choose(c.id, parts[c.id] || null),
-        'ws-chip' + (c.id === picked.slot ? ' ws-on' : ''));
+        'ws-chip' + (c.id === picked.slot ? ' ws-on' : ''),
+        RC.workshopArt ? RC.workshopArt.part(c.id) : null);
     });
-    card(choices, 'tuning-part-stock-' + picked.slot, picked.slot, 'Stock', parts[picked.slot] ? 'Free' : 'Fitted',
-      picked.id === null, choose(picked.slot, null));
+    card(choices, 'tuning-part-stock-' + picked.slot, 'stock', 'Stock',
+      parts[picked.slot] ? 'Free' : 'Fitted', picked.id === null, choose(picked.slot, null),
+      false, parts[picked.slot] && picked.id === null ? 'fitted' : '');
     var offered = view.filter(function (p) { return p.slot === picked.slot; });
     /* what fits this car comes first */
     offered.sort(function (a, b) { return b.compatible - a.compatible; });
     offered.forEach(function (p) {
-      var note = p.fitted ? 'Fitted' : !p.compatible ? (p.slot === 'gearbox' ? p.reason : 'Needs other parts') : p.owned ? 'Owned' : '$' + p.price;
+      var note = p.fitted ? 'Fitted' : !p.compatible ? (p.slot === 'transmission' ? p.reason : 'Needs other parts') :
+        p.owned ? 'Owned' : '$' + p.price;
+      var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,
-        choose(p.slot, p.id), !p.compatible);
+        choose(p.slot, p.id), !p.compatible, state);
     });
     share(car, parts);
     detail(car, parts);

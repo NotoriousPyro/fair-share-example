@@ -24,7 +24,7 @@ RC.tuningParts = (function () {
     { id: 'intercooler', name: 'Intercooler', system: 'Turbo' },
     { id: 'tyres', name: 'Tyres', system: 'Chassis' },
     { id: 'suspension', name: 'Suspension', system: 'Chassis' },
-    { id: 'gearbox', name: 'Gearbox', system: 'Transmission' }
+    { id: 'transmission', name: 'Gearbox', system: 'Transmission' }
   ];
 
   var PARTS = [];
@@ -72,7 +72,7 @@ RC.tuningParts = (function () {
 
   var gearboxes = RC.data && RC.data.gearboxes || {};
   Object.keys(gearboxes).forEach(function (id) {
-    add(id, 'gearbox', 1, gearboxes[id].name, gearboxes[id].price, {});
+    add(id, 'transmission', 1, gearboxes[id].name, gearboxes[id].price, {});
   });
   /* the kind of gearbox each model takes; the rest take the sedan's */
   var TAKES = { 'vehicles.van': 'van', 'vehicles.hatch': 'compact', 'vehicles.coupe': 'sports' };

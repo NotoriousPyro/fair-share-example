@@ -21,12 +21,12 @@ function game() {
 
 test('a coupe takes the eight-speed, paid once, and goes back to stock free', () => {
   const g = game(), coupe = { name: 'coupe', userData: { handling: 'sports' } };
-  const box = () => g.RC.transmission.of(coupe, g.parts.fitted('c').gearbox);
+  const box = () => g.RC.transmission.of(coupe, g.parts.fitted('c').transmission);
   assert.strictEqual(box().ratios.length, 7);
   assert.ok(g.parts.fit('c', 'gearbox-road-8').ok);
   assert.strictEqual(box().ratios.length, 8);
-  assert.strictEqual(g.parts.fitted('c2').gearbox, undefined, 'the other coupe keeps its own');
-  g.parts.remove('c', 'gearbox');
+  assert.strictEqual(g.parts.fitted('c2').transmission, undefined, 'the other coupe keeps its own');
+  g.parts.remove('c', 'transmission');
   assert.strictEqual(box().ratios.length, 7);
   g.parts.fit('c', 'gearbox-road-8');
   assert.strictEqual(g.wallet(), 660);

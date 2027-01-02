@@ -9,6 +9,14 @@ RC.sceneryQuality = (function () {
     low: { buildings: 325, decoration: 185, mid: 48, far: 100 },
     off: { buildings: 240, decoration: 75, mid: 40, far: 75 }
   };
+  /* How far detail extends, whatever its fineness: where it ends, how many
+     let-go details are kept and the ms a frame spent building them. */
+  var distances = {
+    high: { keep: 24, ms: 3 },
+    low: { buildings: 450, decoration: 130, keep: 16, ms: 2 },
+    off: { buildings: 300, decoration: 85, keep: 8, ms: 1.5 }
+  };
+  var fineness, distance = distances.high;
   var range = null, items = [], hidden = [], changed = [];
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
@@ -16,16 +24,28 @@ RC.sceneryQuality = (function () {
      graphics too, where the stand-ins are trees to look at. */
   function streamReach() {
     if (!RC.streaming) return;
-    var near = range ? range.decoration : 180;
-    RC.streaming.reach(near, near + 40, RC.core && RC.core.weak ? 8 : 24);
-    RC.streaming.refresh();
+    var near = Math.min(180, range ? range.decoration : 180);
+    RC.streaming.reach(near, near + 40, RC.core && RC.core.weak ? 8 : distance.keep, distance.ms);
     if (RC.distantScenery.detailed) RC.distantScenery.detailed(!range);
   }
 
+  function nearer(a, b) { return Math.min(a || Infinity, b || Infinity); }
+
   RC.graphicsQuality.onChange(function (quality) {
-    range = ranges[quality.scenery];
+    var was = fineness;
+    fineness = quality.scenery;
+    distance = distances[quality.distance] || distances.high;
+    var fine = ranges[fineness];
+    range = !fine && !distance.buildings ? null : {
+      buildings: nearer(fine && fine.buildings, distance.buildings),
+      decoration: nearer(fine && fine.decoration, distance.decoration),
+      mid: nearer(fine && fine.mid), far: nearer(fine && fine.far)
+    };
     if (!range) items.forEach(function (item) { stand(item, false); });
     streamReach();
+    /* only another fineness needs what is there built again: a change of
+       reach lets go and fetches as the camera's next look finds it */
+    if (was !== fineness && RC.streaming) RC.streaming.refresh();
   });
 
   function stream(node) {
@@ -36,7 +56,7 @@ RC.sceneryQuality = (function () {
       build: function () { return RC.models.trees.detail(node); },
       attach: function (levels) {
         levels.forEach(function (l, i) {
-          var at = range && i ? Math.min(i === 1 ? 60 : 150, i === 1 ? range.mid : range.far) : l.distance;
+          var at = range && i ? Math.min(l.distance, i === 1 ? range.mid : range.far) : l.distance;
           node.addLevel(l.object, at);
           if (RC.snowCover) l.object.traverse(function (o) { if (o.isMesh) RC.snowCover.patch(o.material); });
         });
@@ -124,6 +144,6 @@ RC.sceneryQuality = (function () {
     /* how far each thing is drawn in full, for whatever else comes and goes */
     get buildings() { return range ? range.buildings : Infinity; },
     get decoration() { return range ? range.decoration : Infinity; },
-    get off() { return range === ranges.off; }
+    get off() { return fineness === 'off'; }
   };
 })();
