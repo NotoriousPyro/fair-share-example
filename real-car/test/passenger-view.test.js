@@ -46,7 +46,12 @@ test('a passenger\'s eyes come from the car\'s own cabin, and its outside is nev
     fit: mesh => { mesh.fitted = (mesh.fitted || 0) + 1; return record = fitted; },
     eye: (mesh, seat) => ({ x: seat, y: 1.2, z: -0.1 }),
   };
-  assert.deepStrictEqual(view.eye({}, 2), { x: 2, y: 1.2, z: -0.1 });
+  /* with the cabin module the eyes are its real seat anchors; a rear seat
+     leans inboard from its anchor, a front seat keeps it exactly */
+  assert.deepStrictEqual(view.eye({}, 1), { x: 1, y: 1.2, z: -0.1 });
+  const leaned = view.eye({}, 2);
+  assert.ok(leaned.x < 2 && leaned.x > 0 && leaned.z < -0.1 && leaned.yaw < 0,
+    'the rear eye leans toward the middle from its anchor: ' + JSON.stringify(leaned));
 
   /* the car's own cabin is fitted once, its dials follow, and nothing of the
      outside is hidden or replaced */
@@ -59,6 +64,28 @@ test('a passenger\'s eyes come from the car\'s own cabin, and its outside is nev
   assert.strictEqual(car.children.length, 2, 'no stretched cabin is added');
   assert.strictEqual(car.fitted, 1, 'the cabin is fitted once');
   assert.strictEqual(fitted.speed, 4, 'the dials follow the car');
+});
+
+test('a rear passenger leans inboard so the road ahead shows past the front seat', () => {
+  const RC = { models: { vehicleAccess: { get: () => ({ seat: { x: -0.4, y: 0.6, z: -0.1 } }) } } };
+  new Function('window', 'RC', 'THREE', fs.readFileSync(__dirname + '/../js/lan/passenger-camera.js', 'utf8'))(
+    { RC }, RC, {});
+  const view = RC.lanPassengerCamera;
+  /* the cabin's own anchors: rear left behind the driver, rear right beside it */
+  RC.models.cabinOccupants = { of: () => ({}), fit: () => ({}), eye: (mesh, seat) =>
+    seat > 1 ? { x: seat === 2 ? -0.36 : 0.36, y: 1.15, z: 0.55 } : { x: -0.36, y: 1.2, z: -0.1 } };
+  const rear = view.eye({}, 2);
+  assert.ok(rear.x > -0.36, 'the eye leans toward the middle of the car: ' + rear.x);
+  assert.ok(rear.x < 0, 'but stays on his own side, inside the cabin');
+  assert.ok(rear.z < 0.55, 'and a little forward');
+  assert.ok(rear.yaw > 0, 'the sightline turns inboard, past the front seat: ' + rear.yaw);
+  const right = view.eye({}, 3);
+  assert.ok(right.x < 0.36 && right.x > 0 && right.yaw < 0, 'mirrored for the rear right seat');
+  /* the front seats keep their own eyes exactly as the cabin anchors them */
+  assert.deepStrictEqual(view.eye({}, 1), { x: -0.36, y: 1.2, z: -0.1 });
+  /* a centre rear seat has no front seat to lean past */
+  RC.models.cabinOccupants.eye = () => ({ x: 0, y: 1.15, z: 0.55 });
+  assert.deepStrictEqual(view.eye({}, 2), { x: 0, y: 1.15, z: 0.55 });
 });
 
 test('a seat yaw turns the look direction without moving the eye around the car', () => {
