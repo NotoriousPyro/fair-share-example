@@ -5,7 +5,9 @@ RC.core = (function () {
 
   /* device pixels a CSS pixel is drawn with, at most; and in Ultra */
   var RATIO = 2, NATIVE_RATIO = 3;
-  var SHADOW_MAP = 4096, FINE_SHADOW_MAP = 6144;   /* texels a side */
+  /* texels a side. The fine map takes about 300 MB of graphics memory; at 8192
+     it took 500 MB, and switching to it often lost the picture */
+  var SHADOW_MAP = 4096, FINE_SHADOW_MAP = 6144;
   var renderer = null;
   var scene = null;
   var sun = null;
