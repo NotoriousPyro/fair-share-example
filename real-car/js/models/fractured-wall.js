@@ -671,6 +671,9 @@ RC.models.fracturedWall = (function () {
     var wall = walls.get(body);
     if (!wall) return;
     land(wall);                   /* what was struck first falls as struck */
+    /* half jointed, its pieces have no centres and the flat wall still
+       stands where they would fall from: finish it first, as a hit does */
+    if (wall.job) advance(wall, Infinity);
     if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed) return;

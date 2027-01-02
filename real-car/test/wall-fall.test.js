@@ -101,3 +101,36 @@ test('loose wall pieces use oriented support, discard cut slivers and wake on a 
   assert.ok(p.velocity.length() > 0 && p.spin.length() > 0);
   wall.clear();
 });
+
+test('a storey falling while the wall is still being prepared does not crash', () => {
+  /* the clock lets the preparation take only a few steps before the
+     storey falls */
+  let calls = 0;
+  const clock = { now: () => (++calls > 8 ? 10000 : 0) };
+  const RC = { core: { scene: new THREE.Scene() },
+    car: { state: { pos: new THREE.Vector3(0, 0, 0) }, groundHeight: () => 0 },
+    buildingDamage: { wallChanged() {} } };
+  const context = { window: { RC }, RC, THREE, performance: clock };
+  vm.createContext(context);
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => loadScript.run(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context));
+  const wall = RC.models.fracturedWall, body = new THREE.Group();
+  body.name = 'home';
+  body.userData = { size: { x: 8, z: 6, height: 6 }, floorY: 0,
+    plan: { outline: [[-4, 3], [4, 3], [4, -3], [-4, -3]] } };
+  /* a dense mesh: many triangles, so a few generator steps cannot finish */
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(8, 6, 32, 32).translate(0, 3, 3),
+    new THREE.MeshStandardMaterial({ color: 0xaaaaaa }));
+  body.add(front);
+  RC.core.scene.add(body);
+  wall.register(body, false);
+  /* one update: advance() runs a few generator steps, then the clock jumps */
+  wall.update(1 / 60);
+  wall.collapse(body, () => true);
+  const pieces = Array.from(wall.pieces(body).values());
+  assert.ok(pieces.length > 0);
+  /* a piece without its stretch of the drawn wall would fall while the
+     flat wall stayed */
+  assert.deepStrictEqual(pieces.filter(p => !p.removed || !p.spans.length).map(p => p.id), []);
+  wall.clear();
+});
