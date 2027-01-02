@@ -316,6 +316,35 @@ test('a long wall is lined over several frames', function () {
   assert.ok(hit.body.parent.children.some((o) => o.name === 'interior-damage'), 'and finished');
 });
 
+test('with two houses hit, one wall is drawn a frame', function () {
+  const add = RC.models.breachLining.add, face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
+  let begun = 0;
+  RC.models.breachLining.add = function* (o) {
+    begun++;
+    yield* add(o);
+  };
+  RC.models.interiorDamage.clear();
+  const homes = [0, 1].map(function () {
+    const body = new THREE.Group(), inside = new THREE.Group();
+    body.name = 'home';
+    body.userData = { floorY: 0.3 };
+    new THREE.Scene().add(body, inside);
+    inside.add(new THREE.Group());
+    return { shell: body, inside, upper: [] };
+  });
+  RC.homes = { list: homes };
+  RC.buildingDamage = { carve: RC.buildingDamage.carve, straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.geometry };
+  RC.models.fracturedWall = { pieces: () => new Map([['a', { detached: true, face, row: 2, col: 3, damage: 1,
+    lo: [1, 0.5, 3.86], hi: [2, 0.9, 4], center: new THREE.Vector3(1.5, 0.7, 3.93),
+    size: new THREE.Vector3(1, 0.4, 0.14) }]]) };
+  homes.forEach((home) => RC.models.interiorDamage.struck(home.shell));
+  RC.models.interiorDamage.update();
+  assert.strictEqual(begun, 1, 'the second waits for its turn');
+  for (let i = 0; i < 400; i++) RC.models.interiorDamage.update();
+  RC.models.breachLining.add = add;
+  assert.strictEqual(begun, 2);
+});
+
 test('beside the front door the wall is cut too, the doorway itself is left', function () {
   const hit = rammed(-0.1, 1.1, [0.2]);
   assert.strictEqual(hit.there(0, 0.81, 0.71), false, 'wall beside the door');

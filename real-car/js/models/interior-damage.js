@@ -297,24 +297,25 @@ RC.models.interiorDamage = (function () {
 
   /* The wall's face drawn anew, a few ms a frame. The old one hangs until the
      new is ready; a blow meanwhile is drawn next, so a long push into a wall
-     never starts it over and over. */
+     never starts it over and over. True while it has work. */
   function line(body, h) {
     if (!h.lining) {
-      if (!h.found) return;
+      if (!h.found) return false;
       h.lining = marks(body, h.found.pieces, h.found.hurt, Array.from(h.cut), h.found.rooms);
       h.found = null;
     }
     var until = performance.now() + SLICE, step;
     do { step = h.lining.next(); } while (!step.done && performance.now() < until);
-    if (!step.done) return;
+    if (!step.done) return true;
     h.lining = null;
     if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
     h.marks = step.value;
-    if (!h.marks) return;
+    if (!h.marks) return true;
     h.marks.position.copy(body.position);
     h.marks.quaternion.copy(body.quaternion);
     body.parent.add(h.marks);
     h.marks.updateMatrixWorld(true);
+    return true;
   }
 
   function homeOf(body) {
@@ -445,10 +446,11 @@ RC.models.interiorDamage = (function () {
   }
 
   function update() {
-    var busy = false;
+    /* one house's wall and one house's rooms a frame, however many were hit */
+    var busy = false, lining = false;
     houses.forEach(function (h, body) {
       read(body, h);
-      line(body, h);
+      lining = lining || line(body, h);
       busy = busy || cut(body, h);
     });
   }
