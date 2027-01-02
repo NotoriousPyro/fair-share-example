@@ -11,7 +11,7 @@ const loadScript = require('./helpers/load-script.js');
 
 const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
   apply: () => ink, set: () => true });
-const game = { console, document: { createElement: () => ({ getContext: () => ink }) } };
+const game = { console, performance, document: { createElement: () => ({ getContext: () => ink }) } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'models/army-bunker', 'models/bunker-structure'].forEach(n =>

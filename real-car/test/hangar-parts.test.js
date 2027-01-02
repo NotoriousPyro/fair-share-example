@@ -15,7 +15,7 @@ function game() {
     'models/house-structure', 'models/airfield-structure', 'models/hangar-parts', 'models/structural-parts',
     'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion',
-    'structural-debris', 'building-damage'].forEach(name => {
+    'models/collapse-interiors', 'structural-debris', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
     loadScript.run(source, context);
@@ -101,7 +101,7 @@ test('blasts that take away both ends of a span bring it down, and the rest stan
 
 /* the live hangar: airport-rooms.js premises applied, as the world has them —
    real front segments round the mouth, sliding door leaves, furnished inside */
-function standingLive() {
+function standingLive(at) {
   const g = game(), { THREE, RC } = g;
   /* the furnished room makes a frame's cutting work large: the clock runs, as in
      the game, so each update spends its slice and the work finishes across frames */
@@ -109,7 +109,7 @@ function standingLive() {
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
     apply: () => ink, set: () => true });
   g.document = { createElement: () => ({ getContext: () => ink }) };
-  ['shop-access', 'building-access', 'models/airport-rooms'].forEach(name => {
+  ['shop-access', 'building-access', 'models/airport-rooms', 'models/pane-fittings', 'models/airfield-fittings'].forEach(name => {
     loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), g, { filename: name });
   });
   RC.models.brokenPane = { create: () => Object.assign(new THREE.Group(), { userData: { hit: () => 0, dispose() {} } }) };
@@ -117,13 +117,16 @@ function standingLive() {
   RC.buildingRestoration = { touch() {}, clear() {}, update() {} };
   RC.homes = { add() {}, list: [] };
   const body = RC.models.buildings.airportHangar(), scene = new THREE.Scene();
+  if (at) body.position.set(at[0], 0, at[1]);
   scene.add(body);
+  body.updateMatrixWorld(true);
   RC.core = { scene };
   RC.buildingAccess.register('buildings.airportHangar', body);
   const room = body.userData.premises.build();
   body.levels[0].object.add(room);
+  body.updateMatrixWorld(true);
   RC.homes.list.push({ shell: body, inside: room, job: null, upper: [] });
-  return { g, body, scene };
+  return { g, body, scene, room };
 }
 
 /* the first thing a ray from the street hits, in the hangar's frame */
@@ -140,7 +143,7 @@ test('a front hit opens a hole you can see through, debris and all, and repair c
   lanes.forEach(x => assert.ok(firstHitZ(THREE, body, x) > 8.5, 'before: the front stops the ray at x=' + x));
 
   /* one front hit, the local panel impact that leaves the roof standing */
-  RC.buildingDamage.blast(new THREE.Vector3(8, 1.5, 10.5), 6, 600000);
+  RC.buildingDamage.blast(new THREE.Vector3(8, 1.5, 10.5).add(body.position), 6, 600000);
   for (let i = 0; i < 900; i++) RC.buildingDamage.update(1 / 30);
 
   const openings = RC.buildingDamage.openings(body);
@@ -196,4 +199,91 @@ test('a broken wall of a building that is no clear span sheds no cut-out claddin
   assert.ok(f.walls.some(w => w.broken && !w.level) && f.bays.every(b => !b.fallen), 'a wall is through, the roof stands');
   for (let i = 0; i < 300; i++) RC.buildingDamage.update(1 / 30);
   assert.strictEqual(scene.children.filter(c => c.name === 'cladding').length, 0);
+});
+
+/* the fittings of the live hangar: the strip lights on its side walls and
+   the sliding door leaves on its front, each held by the wall section it is
+   fixed to, so a bay that comes down takes what it held with it */
+function under(o, root) { for (let p = o; p; p = p.parent) if (p === root) return true; return false; }
+
+test('three impacts on one end drop the lights they unseat, and the far lights stay lit', () => {
+  /* away from the origin, as at the airfield */
+  const { g, body, room } = standingLive([300, 120]), { THREE, RC } = g;
+  const lights = [];
+  room.traverse(o => { if (o.name === 'strip-light') lights.push(o); });
+  assert.strictEqual(lights.length, 4, 'the room is built with its four strip lights');
+  const home = new Map(lights.map(l => {
+    const c = new THREE.Box3().setFromObject(l).getCenter(new THREE.Vector3());
+    return [l, body.worldToLocal(c).clone()];
+  }));
+  for (let i = 0; i < 3; i++) RC.buildingDamage.blast(new THREE.Vector3(-13.5, 1.5, -6.75).add(body.position), 3, 600000);
+  for (let i = 0; i < 900; i++) RC.buildingDamage.update(1 / 30);
+  const f = RC.buildingDamage.frameOf(body);
+  let dropped = 0, kept = 0;
+  lights.forEach(l => {
+    const at = home.get(l);
+    const bay = f.bays.find(b => at.x > b.x0 - 0.01 && at.x < b.x1 + 0.01 && at.z > b.z0 - 0.01 && at.z < b.z1 + 0.01);
+    if (bay && (bay.fallen || bay.top < f.storeys)) {
+      dropped++;
+      assert.ok(!under(l, room), 'a light over a fallen bay has left the room: ' + at.toArray());
+      const c = new THREE.Box3().setFromObject(l).getCenter(new THREE.Vector3());
+      assert.ok(c.y < 1.5, 'and lies on the floor, not in the air: y=' + c.y.toFixed(2));
+      assert.strictEqual(l.material.emissiveIntensity, 0, 'a detached light is out');
+    } else {
+      kept++;
+      assert.ok(under(l, room), 'a light whose bay stands stays in the room');
+      const c = body.worldToLocal(new THREE.Box3().setFromObject(l).getCenter(new THREE.Vector3()));
+      assert.ok(c.distanceTo(at) < 0.01, 'unmoved: ' + c.toArray() + ' vs ' + at.toArray());
+      assert.ok(l.material.emissiveIntensity > 0, 'and still lit');
+    }
+  });
+  assert.ok(dropped > 0 && kept > 0, 'some lights fall and some stay: ' + dropped + ' down, ' + kept + ' lit');
+
+  /* the room dropped and built again: no lamp is back where its bay is down */
+  const again = body.userData.premises.build();
+  let hung = 0;
+  again.traverse(o => { if (o.name === 'strip-light') hung++; });
+  assert.strictEqual(hung, kept, 'only the standing lamps hang in the new room');
+
+  /* repair hangs them back, lit */
+  assert.ok(RC.buildingDamage.restore(body));
+  for (let i = 0; i < 60; i++) RC.buildingDamage.update(1 / 30);
+  let back = 0;
+  again.traverse(o => { if (o.name === 'strip-light') back++; });
+  assert.strictEqual(back, 4, 'repair hangs the fallen ones in the room that is there now');
+  body.levels[0].object.add(again);
+  body.updateMatrixWorld(true);
+  again.traverse(o => {
+    if (o.name !== 'strip-light') return;
+    const c = body.worldToLocal(new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()));
+    assert.ok(o.material.emissiveIntensity > 0, 'lit again');
+    assert.ok([...home.values()].some(h => c.distanceTo(h) < 0.01), 'where a lamp hung: ' + c.toArray());
+  });
+});
+
+test('the front hit and six side hits bring the door leaves down with the front bays, and their collision goes with them', () => {
+  const { g, body, scene, room } = standingLive([300, 120]), { THREE, RC } = g;
+  const leaves = [];
+  body.traverse(o => { if (o.name === 'hangar-door') leaves.push(o); });
+  assert.strictEqual(leaves.length, 6, 'two leaves on each level of detail');
+  const doors = room.userData.colliders.slice(-2);
+  assert.strictEqual(doors.map(c => c.top).join(','), '5.5,5.5', 'the mouth is solid while the leaves stand');
+  RC.buildingDamage.blast(new THREE.Vector3(8, 1.5, 10.5).add(body.position), 6, 600000);
+  for (const x of [13.5, 13.5, 13.5, -13.5, -13.5, -13.5]) {
+    RC.buildingDamage.blast(new THREE.Vector3(x, 1.5, 6.75).add(body.position), 3, 600000);
+  }
+  for (let i = 0; i < 900; i++) RC.buildingDamage.update(1 / 30);
+  const f = RC.buildingDamage.frameOf(body);
+  assert.ok(f.bays.filter(b => b.j === 3).every(b => b.fallen || b.top < f.storeys), 'the front bays are down');
+  leaves.forEach(l => assert.ok(!under(l, body), 'no leaf hangs where its header has gone'));
+  doors.forEach(c => assert.ok(c.top === 0 && c.x0 === c.x1, 'the fallen leaf takes its collision: ' + JSON.stringify(c)));
+  const down = scene.children.filter(c => c.name === 'hangar-door');
+  assert.ok(down.length >= 1, 'the leaves lie in the open');
+  down.forEach(c => assert.ok(new THREE.Box3().setFromObject(c).max.y < 1.5, 'on the floor, not in the air'));
+
+  /* repair hangs them back, solid */
+  assert.ok(RC.buildingDamage.restore(body));
+  for (let i = 0; i < 60; i++) RC.buildingDamage.update(1 / 30);
+  leaves.forEach(l => assert.ok(under(l, body), 'back on the building after repair'));
+  doors.forEach(c => assert.strictEqual(c.top, 5.5, 'and its collision with it'));
 });

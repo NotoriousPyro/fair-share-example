@@ -4,7 +4,8 @@
  * RC.roadGrip = { factor(surface, on, tyres), under(dt, x, y, z), road(), pace() }
  * factor  the share of dry grip, 1 in clear weather. surface is 'asphalt',
  *         'concrete', 'gravel' or 'grass'; on is { wet, snow } 0..1;
- *         tyres (optional) has wet and snow factors (js/tuning-chassis.js)
+ *         tyres (optional) has wet and snow factors (js/tuning-chassis.js),
+ *         the wet one for hard surfaces
  * under   each frame: { wet, snow } where the player's car is, eased, so that
  *         a bridge or a roof takes the water away without a jolt
  * road    the share of dry grip of an open street: for the traffic
@@ -28,7 +29,9 @@ RC.roadGrip = (function () {
   }
 
   function factor(surface, on, tyres) {
-    var wet = Math.min(1, (WET[surface] || WET.asphalt) * (tyres && tyres.wet || 1));
+    /* a tread's way with water tells on a hard road; turf has its own figure */
+    var tread = surface !== 'grass' && tyres && tyres.wet || 1;
+    var wet = Math.min(1, (WET[surface] || WET.asphalt) * tread);
     var snow = Math.min(1, (SNOW[surface] || SNOW.asphalt) * (tyres && tyres.snow || 1));
     return 1 - (1 - wet) * on.wet - (1 - snow) * on.snow;
   }

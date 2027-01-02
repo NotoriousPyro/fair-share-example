@@ -59,3 +59,12 @@ test('a clean update runs and the loop continues normally', () => {
   assert.strictEqual(updates, 2);
   assert.strictEqual(rafCalls.length, 3);
 });
+test('a long frame moves little, and says how long it took, up to a quarter second', () => {
+  const { RC, rafCalls } = load();
+  const seen = [];
+  RC.core.start(dt => { seen.push([dt, RC.core.elapsed]); return false; });
+  rafCalls[0](1000);
+  rafCalls[1](1200);
+  rafCalls[2](3200);
+  assert.deepStrictEqual(seen.slice(1), [[0.05, 0.2], [0.05, 0.25]]);
+});

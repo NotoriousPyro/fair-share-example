@@ -254,3 +254,27 @@ test('a blast as wide as the warhead leaves nothing standing of the nearest buil
   assert.ok(RC.buildingDamage.fallen(near), '10 m from its wall');
   assert.ok(!RC.buildingDamage.fallen(far), 'beyond the inner ring');
 });
+
+test('a house a warhead razes starts down in sections at once, and is cut for real later', () => {
+  const { context, RC, THREE, solid } = town();
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/models/warhead-collapse.js'), 'utf8'), context);
+  const house = solid('house', 0, { x: 10, z: 8, height: 9 });
+  house.userData.storeys = 3;
+  house.userData.wallHeight = 9;
+  house.userData.floorY = 0;
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(10, 9, 8).translate(0, 4.5, 0),
+    new THREE.MeshBasicMaterial());
+  house.add(walls);
+  RC.car = { groundHeight: () => 0 };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, clear() {}, strikeSoon() {}, update() {},
+    clip: poly => poly, changed: () => false };
+  /* a machine that gets no further with the real cut in this frame */
+  let late = 0;
+  context.performance = { now: () => (late += 100) };
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.5, 5), 40, 5e7);
+  RC.buildingDamage.update(0.05);
+  assert.strictEqual(walls.layers.mask, 0, 'the walls as built are not drawn');
+  assert.ok(house.children.some(o => o !== walls && o.isGroup), 'its sections are');
+});

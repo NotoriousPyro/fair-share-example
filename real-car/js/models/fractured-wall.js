@@ -572,7 +572,10 @@ RC.models.fracturedWall = (function () {
   }
 
   function move(wall, dt) {
-    var count = Math.max(1, Math.ceil(dt * 90)), h = dt / count;
+    /* Sub-steps keep a fast brick from tunnelling through another; cap
+       their number so a long frame (a slow machine's 0.25 s) cannot make
+       the brick-to-brick pass cost more than the frame allows. */
+    var count = Math.max(1, Math.min(12, Math.ceil(dt * 90))), h = dt / count;
     for (var j = 0; j < count; j++) {
       for (var i = wall.moving.length - 1; i >= 0; i--) {
         var p = wall.moving[i], v = p.velocity, r = p.rotation;
@@ -580,9 +583,22 @@ RC.models.fracturedWall = (function () {
         v.y -= 9.81 * h;
         p.position.addScaledVector(v, h);
         r.x += p.spin.x * h; r.y += p.spin.y * h; r.z += p.spin.z * h;
-        /* a falling wall is too many to try against one another */
+        /* a falling wall is too many to try against one another; a cheap
+           axis check first, so distant pairs cost three subtractions
+           rather than a vector and a square root */
         if (!p.shard) {
-          for (var k = i - 1; k >= 0; k--) if (!wall.moving[k].shard) collide(p, wall.moving[k]);
+          var px = p.position.x, py = p.position.y, pz = p.position.z;
+          for (var k = i - 1; k >= 0; k--) {
+            var b = wall.moving[k];
+            if (b.shard) continue;
+            var dx = px - b.position.x;
+            if (dx > 0.13 || dx < -0.13) continue;
+            var dy = py - b.position.y;
+            if (dy > 0.13 || dy < -0.13) continue;
+            var dz = pz - b.position.z;
+            if (dz > 0.13 || dz < -0.13) continue;
+            collide(p, b);
+          }
         }
         if (v.y < 0) {
           var rubble = RC.models.rubbleSupport;
@@ -671,6 +687,9 @@ RC.models.fracturedWall = (function () {
     var wall = walls.get(body);
     if (!wall) return;
     land(wall);                   /* what was struck first falls as struck */
+    /* half jointed, its pieces have no centres and the flat wall still
+       stands where they would fall from: finish it first, as a hit does */
+    if (wall.job) advance(wall, Infinity);
     if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed) return;
@@ -814,5 +833,6 @@ RC.models.fracturedWall = (function () {
 
   return { restore: restoreBody, register: register, strike: strike, strikeSoon: strikeSoon, punch: punch, update: update, clear: clear, collapse: collapse,
     cut: cut,
+    clip: clip,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();
