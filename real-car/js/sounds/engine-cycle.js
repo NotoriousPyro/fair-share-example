@@ -3,8 +3,8 @@
  * compresses, burns, expands and blows down at its own crank angle. Nothing
  * is recorded or looped, so the note is the firing itself.
  *
- * The pipes are engine-pipes.js's, the ringing metal engine-resonance.js's
- * and a turbo's sounds engine-boost.js's.
+ * The pipes are engine-pipes.js's, the ringing metal engine-resonance.js's,
+ * a turbo's sounds engine-boost.js's and the gearbox's engine-gears.js's.
  *
  * It runs both inside the audio worklet (engine-worklet.js) and on the page
  * (engine-buffer.js), so it touches neither, and allocates nothing while
@@ -14,7 +14,8 @@
  * create  an engine, silent until it has its motor:
  *         layout(spec)    changes the motor; the crank keeps its angle
  *         controls(c)     { rpm, load: 0..1, cut: 0..1 fuel off, and what
- *                           engine-boost.js takes of a turbo }
+ *                           engine-boost.js takes of a turbo and
+ *                           engine-gears.js of the shafts }
  *         receive(msg)    { spec } and/or { controls }, as a host gets them
  *         render(outlet, intake, block, n)  writes n samples of each
  *         fired           firings so far, by cylinder
@@ -55,7 +56,9 @@
     var spec, table, banks, exhaust, metal, last, charge, flow;
     var manifold = 0.3, filling = pole(1 / (2 * Math.PI * FILL), rate);
     var theta = 0, rpm = 800, load = 0, seed = 22222, pedal;
-    var want = { rpm: 800, load: 0, cut: 0, boost: 0, rotor: 0, flow: 0, stage: 0, vents: 0, vented: 0 };
+    var want = { rpm: 800, load: 0, cut: 0, boost: 0, rotor: 0, flow: 0, stage: 0, vents: 0, vented: 0,
+      shaft: 0, ratio: 0, final: 0, cvt: false };
+    var gears = RC.engineGears.create(rate);
     var turbo = RC.engineBoost.create(rate);
     var glide = pole(1 / (2 * Math.PI * GLIDE), rate);
     var breath = pole(900, rate), air = 0;
@@ -99,6 +102,7 @@
       var rough = spec.rough * (1 + spec.lope * idle);
       exhaust.tune(want.load, spec.muffle * (0.6 + 0.9 * want.load), spec.leak);
       turbo.tune(want);
+      gears.tune(want);
       /* with no fuel burning a diesel's full pumping would ring the pipes */
       var pumping = spec.diesel ? 1 - 0.5 * want.cut : 1;
       for (var s = 0; s < n; s++) {
@@ -141,7 +145,7 @@
         outlet[s] = out / (1 + Math.abs(out));
         intake[s] = suction / (1 + Math.abs(suction));
         /* the limit bends a lopsided knock: its standing part goes after */
-        block[s] = blockDc(body / (1 + Math.abs(body)));
+        block[s] = blockDc(body / (1 + Math.abs(body))) + gears.run();
       }
     }
 

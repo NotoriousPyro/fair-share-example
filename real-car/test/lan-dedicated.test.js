@@ -358,6 +358,31 @@ test('an empty city mends its buildings and runs the warhead down', () => {
   assert.strictEqual(said.filter(d => d[0] === 'state').pop()[1][0], 1, 'a new one on the cradle');
 });
 
+test('the city mends the bunker once it is left alone, and later comers see it whole', () => {
+  let now = 0;
+  const city = require('../lan-host/dedicated/city.js').create(rules.load(read), () => now);
+  const heard = [], player = { id: 2 };
+  const told = [];
+  const session = { players: new Set(), broadcast: (type, m) => told.push(m), send: (p, type, m) => heard.push(m) };
+  const pass = (s, walkers = []) => { now += s * 1000; city.tick(session, walkers); };
+  const at = [-440, 1, 430, 12, 900000], far = [0, 1, 0, 12, 900000];
+
+  city.bunker(session, player, ['door', 'vault', true], { x: -440, z: 430 });
+  city.blow(player, ['bunker', far]);
+  city.blow(player, ['bunker', at]);
+  pass(301, [{ x: -440, z: 430 }]);
+  assert.strictEqual(city.log.length, 2, 'not while somebody stands there');
+  pass(1);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['bunker', 'skip', 'restore']);
+  assert.deepStrictEqual(told.filter(m => m[0] === 'door').slice(-3),
+    [['door', 'front', false], ['door', 'vault', false], ['door', 'back', false]]);
+  city.welcome(session, player);
+  assert.deepStrictEqual(heard.splice(0).filter(m => m[0] === 'door' && m[2]), [], 'shut for a later comer');
+  session.players.add(player);
+  pass(1);
+  assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunker', far], ['skip', []], ['restore', [-1]]]);
+});
+
 test('each browser mends the same building, whatever order its town stands in', async t => {
   const h = await host(t);
   const next = BESIDE;                          /* the house next door */
@@ -376,6 +401,7 @@ test('each browser mends the same building, whatever order its town stands in', 
       save: { held: () => false, hold() {}, release() {} },
       core: { scene: { updateMatrixWorld() {}, traverse: fn => houses.forEach(fn) } },
       player: { standBack() {} },
+      armyBunker: { blast() {}, mend: () => done.push(['bunker back']) },
       furnitureImpact: { blast() {}, clear() {}, restore: body => done.push(['furniture back', body.number]) },
       buildingDamage: { covers: () => true, bodyOf: o => o, clear() {},
         hit: body => done.push(['hit', body.number]) },
@@ -390,15 +416,17 @@ test('each browser mends the same building, whatever order its town stands in', 
   }
   const first = await town(1), second = await town(-1);
   first.lan.send('blow', ['hit', [HOUSE, 10, 20, 1, 0, 9, 0]]);
-  await until(() => second.done.length === 1);
-  first.lan.send('blow', ['hit', [next.id, 10, 20, 1, 0, 9, 0]]);
   await until(() => second.done.length === 2);
+  first.lan.send('blow', ['hit', [next.id, 10, 20, 1, 0, 9, 0]]);
+  await until(() => second.done.length === 3);
   h.city.session.broadcast('op', [1, 2, 'restore', [HOUSE]]);
   h.city.session.broadcast('op', [1, 3, 'restore', [next.id]]);
-  await until(() => second.done.length === 5 && first.done.length === 5);
+  h.city.session.broadcast('op', [1, 4, 'restore', [-1]]);
+  await until(() => second.done.length === 7 && first.done.length === 7);
   for (const g of [first, second]) {
-    assert.deepStrictEqual(g.done, [['hit', HOUSE], ['hit', next.id], ['restore', HOUSE],
-      ['restore', next.id], ['furniture back', next.id]]);
+    /* the first 'bunker back' is the town being made new */
+    assert.deepStrictEqual(g.done, [['bunker back'], ['hit', HOUSE], ['hit', next.id], ['restore', HOUSE],
+      ['restore', next.id], ['furniture back', next.id], ['bunker back']]);
   }
 });
 
@@ -699,6 +727,37 @@ test('the warhead reaches each building as its front does, also when two go off'
   assert.deepStrictEqual(second.sort(), first.sort(), 'and all of them again for the second');
   const catalogue = game.buildingRegistry.catalogue();
   assert.ok(waves().every(([x, , z, id]) => Math.hypot(catalogue.get(id).x - x, catalogue.get(id).z - z) < 520 + 40));
+});
+
+test('the warhead and an unseen blast reach a shed nobody has struck, once the town has told of it', () => {
+  let now = 0;
+  const game = rules.load(read);
+  const city = require('../lan-host/dedicated/city.js').create(game, () => now);
+  const session = { players: new Map(), send() {}, broadcast() {} };
+  const lot = game.cityLots.parcels[0].bounds;
+  const at = (x, z) => [game.buildingRegistry.id(x, z), { x, z, half: 4 }];
+  const garage = at(lot.x0 + 1, lot.z0 + 1), far = at(lot.x0 + 2000, lot.z0);
+  city.built([garage, far]);
+  city.blow({ id: 2 }, ['blast', [lot.x0 + 1, 1, lot.z0 + 1, 12, 500000]]);
+  assert.strictEqual(city.log.length, 1);
+  const cradle = { x: -440, y: 0, z: 419, h: 0 }, spot = { x: lot.x0, y: 0, z: lot.z0, h: 0 };
+  city.bunker(session, { id: 2 }, ['take', 0], cradle);
+  city.bunker(session, { id: 2 }, ['press'], spot);
+  now += 1000;
+  city.bunker(session, { id: 2 }, ['arm'], spot);
+  for (let i = 0; i < 2; i++) {
+    now += 60000;
+    city.tick(session, []);
+  }
+  const waves = city.log.filter(e => e[0] === 'wave').map(e => e[1][3]);
+  assert.strictEqual(waves.filter(id => id === garage[0]).length, 1, 'the front gets to it, once');
+  assert.ok(!waves.includes(far[0]), 'not to one out of reach');
+});
+
+test('the town tells of its sheds and garages as soon as it is built', async () => {
+  await blueHouse();
+  assert.ok(surveys.outbuildings.length > 0);
+  assert.ok(surveys.outbuildings.every(([id, b]) => Number.isSafeInteger(id) && b.half > 0));
 });
 
 test('a blow the city passes on names only what is in sight of it', () => {

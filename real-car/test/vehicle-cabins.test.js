@@ -67,7 +67,8 @@ test('an ambulance gets clear glass, a cab and a crew that shows when it drives'
   model.add(body);
   const crew = RC.vehicleCabins.fit(model, 'ambulance');
   for (const m of [paint, paint.clone()]) {
-    const shader = { fragmentShader: '#include <map_fragment>\n#include <output_fragment>' };
+    const shader = { uniforms: {}, vertexShader: '',
+      fragmentShader: '#include <map_fragment>\n#include <output_fragment>' };
     m.onBeforeCompile(shader);
     assert(m.transparent && m.userData.clear && /gl_FragColor\.a \*=/.test(shader.fragmentShader));
   }
@@ -159,7 +160,8 @@ test('a pane that is see-through already is not thinned twice', () => {
   model.add(body);
   RC.vehicleCabins.fit(model, 'ambulance');
   for (const m of [paint, paint.clone()]) {
-    const shader = { fragmentShader: '#include <map_fragment>\n#include <output_fragment>' };
+    const shader = { uniforms: {}, vertexShader: '',
+      fragmentShader: '#include <map_fragment>\n#include <output_fragment>' };
     m.onBeforeCompile(shader);
     assert.strictEqual(shader.fragmentShader.match(/gl_FragColor\.a \*=/g).length, 1);
     assert(/diffuseColor\.rgb = vec3/.test(shader.fragmentShader), 'no painted seats');
