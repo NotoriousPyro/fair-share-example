@@ -2923,15 +2923,21 @@ RC.buildingDamage = (function () {
         var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
         var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
         var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
-        if (hinge) delay = hinge.delay;
+        var motion = motionOf(parts), spin = 0;
+        if (hinge) {
+          var hingeAxis = hinge.axis.clone().applyQuaternion(turn);
+          spin = Math.max(0, Math.min(SPIN_MOST, motion.w.dot(hingeAxis)));
+          delay = hinge.pull ? deformation.swing(hinge, spin, g.position.y - ground) : hinge.delay;
+        }
         var s = RC.roofDebris.piece(g, floor, delay);
-        s.motion = motionOf(parts);
+        s.motion = motion;
         if (hinge) {
           s.hinge = body.localToWorld(hinge.point.clone());
-          s.hingeAxis = hinge.axis.clone().applyQuaternion(turn);
+          s.hingeAxis = hingeAxis;
           s.preTip = hinge.preTip;
           s.preSag = hinge.preSag;
-          s.spin0 = Math.max(0, Math.min(SPIN_MOST, s.motion.w.dot(s.hingeAxis)));
+          s.pull = hinge.pull;
+          s.spin0 = spin;
         }
         s.drift = drift;
         slabs.push(s);
