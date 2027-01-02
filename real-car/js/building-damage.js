@@ -1536,10 +1536,10 @@ RC.buildingDamage = (function () {
     return RC.homes && RC.homes.list.filter(function (h) { return h.shell === body; })[0];
   }
 
-  /* the furnished rooms there are, on the ground and over it */
   /* the simple rooms behind the windows, once js/world/building-stream.js has them on */
   function distantOf(body) { return body.children.find(function (o) { return o.name === 'distant-rooms'; }); }
 
+  /* the furnished rooms there are, on the ground and over it */
   function furnishedRooms(body) {
     var home = homeOf(body);
     return [insideOf(body)].concat(home && home.upper || []).filter(Boolean);
