@@ -1353,7 +1353,7 @@ RC.buildingDamage = (function () {
 
   /* While shapes are being made to fit the present sag, what comes meanwhile
      waits: they would be stale, and might never catch up. */
-  function shaping(f) { return !!(f.posing || f.notching || f.cutting) || restruck(f); }
+  function shaping(f) { return !!(f.posing || f.first || f.notching || f.cutting) || restruck(f); }
   function restruck(f) { return Array.from(f.kept.values()).some(function (r) { return r.stale; }); }
 
   /* the bent copy of a mesh struck since it was made, swapped for the old */
@@ -1422,7 +1422,9 @@ RC.buildingDamage = (function () {
      then the ruin, its rooms and what still has to be bent. */
   function labour(f, until) {
     do {
-      if (f.notching) {
+      if (f.first) {
+        if (f.first.next().done) f.first = null;
+      } else if (f.notching) {
         if (f.notching.next().done) {
           f.notching = null;
           straight(f.body, function () {});          /* what waited for it */
@@ -1439,10 +1441,11 @@ RC.buildingDamage = (function () {
     } while (performance.now() < until);
   }
 
-  /* One slice of the frame for all of them: a fall with nothing left to hold
-     it first, then whoever has waited longest. */
+  /* One slice of the frame for all of them: a first hole still to be shown
+     first, then a fall with nothing left to hold it, then whoever has waited
+     longest. */
   function share(busy) {
-    function waits(f) { return f.razed && f.wave ? 0 : 1; }
+    function waits(f) { return f.first ? 0 : f.razed && f.wave ? 1 : 2; }
     function work(until) {
       busy.sort(function (a, b) { return waits(a) - waits(b) || a.served - b.served; });
       for (var i = 0; i < busy.length; i++) {
@@ -2328,6 +2331,46 @@ RC.buildingDamage = (function () {
     dropPanes(f.body, [[-99, 99, -99, 99, -99, 99]]);
   }
 
+  /* the meshes a home or shop is drawn with, from outside */
+  function skinMeshes(f) {
+    var found = [], full = f.body.levels ? f.body.levels[0].object : f.body;
+    full.traverse(function (o) {
+      if (o.isMesh && o.name !== 'pane-stand-in' && !o.isInstancedMesh && o !== f.ruin &&
+          !o.userData.ruin && !o.userData.canopy) found.push(o);
+    });
+    return found;
+  }
+
+  function commitBreach(f, boxes, torn) {
+    var body = f.body;
+    straight(body, function () {
+      torn.forEach(function (t) {
+        var mesh = t.mesh;
+        /* cut or rebuilt meanwhile: that is newer than this hole */
+        if (unbent(body, mesh) !== t.from) { t.geo.dispose(); return; }
+        drop(f, mesh);
+        var saved = f.saved.find(function (s) { return s.mesh === mesh; });
+        if (!saved) f.saved.push(saved = { mesh: mesh, was: mesh.geometry });
+        saved.bare = t.geo;
+        mesh.geometry = t.geo;
+        tearEdge(f, { mesh: mesh, torn: edgeOf(body, saved.was, t.geo) });
+      });
+      dropPanes(body, boxes);
+    });
+    if (f.inside) f.cut = true;
+  }
+
+  var firstBreaches = null;
+
+  /* a home or shop not yet broken open gets a hole at once */
+  function breakOpen(f, facing) {
+    if (f.first || f.hurt || f.razed || f.saved.length || framed(f.body) || HOLLOW[f.body.name] ||
+        !RC.models.firstBreach) return;
+    firstBreaches = firstBreaches || RC.models.firstBreach.create({
+      carve: carve, ragged: ragged, meshes: skinMeshes, commit: commitBreach });
+    f.first = firstBreaches.plan(f, facing);
+  }
+
   function blastFrame(body, point, radius, joules, alreadyWrecked) {
     shatter(body, point, radius);     /* before any wall gives */
     if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
@@ -2398,7 +2441,10 @@ RC.buildingDamage = (function () {
         if (fit.giveWay) fit.giveWay(f);
       }
     }
-    if (broke) settle(f); else shed(f);
+    if (broke) {
+      breakOpen(f, facing);
+      settle(f);
+    } else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
       var hit = facing[side], w = hit.w, speed = 20 * (1 - hit.d / radius);
@@ -3860,7 +3906,7 @@ RC.buildingDamage = (function () {
       flex(f, dt);
       renewRooms(f);
       if (f.cut && f.inside) cutInside(f);
-      if (f.wave || f.cutting || f.todo.length) busy.push(f);
+      if (f.first || f.wave || f.cutting || f.todo.length) busy.push(f);
     });
     if (busy.length) share(busy);
     /* last, so that all the work above sees the buildings as they are */
@@ -4165,7 +4211,7 @@ RC.buildingDamage = (function () {
 
   function busy(body) {
     var f = frames.get(body);
-    return !!f && (f.wait > 0 || f.creak > 0 || !!f.wave || falling.some(function (p) { return p.f === f; }));
+    return !!f && (f.wait > 0 || f.creak > 0 || !!f.first || !!f.wave || falling.some(function (p) { return p.f === f; }));
   }
 
   /* One building as built. What was looted or taken stays so. */
