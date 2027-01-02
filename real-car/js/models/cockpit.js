@@ -51,34 +51,6 @@ RC.models.cockpit = (function () {
   var FOOTWELL = 0.12;
   var SLEEVE = 0xe8e2d6;   /* his jacket's cream sleeves, as seen from outside */
   var DIAL_R = 0.065;
-  var panel, steering, coveredUntil = 0;
-
-  /* Keep the HUD fallback for short displays, looking away and a spoke
-     passing between the driver's eye and the centre of the cluster. */
-  function readable() {
-    if (!panel || !panel.parent || !panel.visible || !panel.parent.visible || !RC.camera || RC.camera.getMode() !== 'cockpit') return false;
-    var camera = RC.camera.camera;
-    if (!camera) return false;
-    var look = RC.camera.look();
-    if (look.aiming || Math.abs(look.yaw) > 0.25 || Math.abs(look.pitch) > 0.08) return false;
-    camera.updateWorldMatrix(true, false);
-    var at = panel.getWorldPosition(new THREE.Vector3());
-    var view = at.clone().applyMatrix4(camera.matrixWorldInverse);
-    if (view.z >= 0) return false;
-    var projected = at.clone().project(camera);
-    if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) return false;
-    var pixels = window.innerHeight * camera.projectionMatrix.elements[5] / 2;
-    if (pixels * 0.104 / -view.z < 60) return false;
-    if (steering) {
-      var angle = steering.rotation.z;
-      /* Keep the fallback steady as successive spokes go by. */
-      var now = performance.now();
-      if (Math.abs(Math.sin(angle)) > 0.72 || Math.cos(angle) < -0.72) coveredUntil = now + 400;
-      if (now < coveredUntil) return false;
-    }
-    return true;
-  }
-
   function lambert(color, emissive, emissiveIntensity) {
     var m = new THREE.MeshLambertMaterial({ color: color });
     if (emissive) {
@@ -499,7 +471,6 @@ RC.models.cockpit = (function () {
       readout.name = 'cockpit-speed-panel';
       readout.position.set(0, 0.965, -0.672);
       cluster.add(readout);
-      panel = readout;
     }
     function digits(speed, gear) {
       if (!display || (lastSpeed === speed && lastGear === gear)) return;
@@ -855,7 +826,6 @@ RC.models.cockpit = (function () {
     /* The exposed steering column of a wreck uses this factory too. */
     g.addEventListener('added', function addDriver() {
       if (g.parent.name === 'car-interior') {
-        steering = spin;
         column.add(driverHands(spin));
       }
       g.removeEventListener('added', addDriver);
@@ -1151,7 +1121,6 @@ RC.models.cockpit = (function () {
   }
 
   return {
-    get digitalSpeedVisible() { return readable(); },
     setMirrorQuality: setMirrorQuality,
     dashboard: dashboard,
     wheel: wheel,

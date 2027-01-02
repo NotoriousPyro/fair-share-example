@@ -236,3 +236,21 @@ test('rooms made anew while the break is being cut are the ones shown', () => {
   assert.ok(made && shown);
   assert.ok(shown.children.every(m => m.userData.source.parent.parent === made));
 });
+
+test('a blast as wide as the warhead leaves nothing standing of the nearest building only', () => {
+  const { context, RC, THREE, solid } = town();
+  ['collapse-interiors', 'roof-debris'].forEach(name =>
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/models', name + '.js'), 'utf8'), context));
+  RC.car = { groundHeight: () => 0 };
+  RC.models.exposedRoom = { create: () => null };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {} };
+  const near = solid('house', 0, { x: 30, z: 30, height: 12 });
+  const far = solid('house', 100, { x: 30, z: 30, height: 12 });
+  /* too weak to bring a wall down by its load: only the reach counts */
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.5, 25), 520, 40000);
+  for (let i = 0; i < 20000 && !RC.buildingDamage.fallen(near); i++) RC.buildingDamage.update(0.05);
+  assert.ok(RC.buildingDamage.fallen(near), '10 m from its wall');
+  assert.ok(!RC.buildingDamage.fallen(far), 'beyond the inner ring');
+});
