@@ -40,9 +40,11 @@ RC.ultraLighting = (function () {
   var WALL_DARK = 0.30;     /* alpha at the contact line: restrained */
   var GROUND_DARK = 0.26;
   var LIFT = 0.02;          /* m off the surface, against z-fighting */
+  var DOOR_HALF = 0.55;     /* m either side of a front door left unshaded */
+  var REBUILD_FRAMES = 30;  /* frames between looks at the homes */
   var NIGHT_FLOOR = 0.35;   /* contact keeps this share of its alpha at night */
 
-  var on = false, mesh = null, tex = null, fallbackBias = null, built = -1, frame = 0;
+  var on = false, mesh = null, tex = null, fallbackBias = null, built = '', frame = 0;
 
   /* one shared gradient: black at v=0, clear at v=1. flipY is off, so v=0
      is the canvas's top row — the dark end is drawn there. */
@@ -85,23 +87,56 @@ RC.ultraLighting = (function () {
       ? RC.car.groundHeight(x, z) : fallback;
   }
 
-  /* one merged mesh for every home: per outline edge a wall quad (dark at
+  /* a home with a wall gone: fallen, shot open or rammed */
+  function damaged(h) {
+    var d = RC.buildingDamage, host = h.shell && h.shell.userData.host;
+    if (d && (d.fallen(host || h.shell) || d.openings(h.shell))) return true;
+    return !!(RC.vehicleBreach && RC.vehicleBreach.gaps(h).length);
+  }
+
+  /* which homes there are and which of them are damaged */
+  function state() {
+    return ((RC.homes && RC.homes.list) || []).map(function (h) { return damaged(h) ? '1' : '0'; }).join('');
+  }
+
+  /* an edge's stretches either side of the front door, so no strip hangs
+     across an open doorway */
+  function besideDoor(e, front) {
+    var ex = e.bx - e.ax, ez = e.bz - e.az, len = Math.hypot(ex, ez);
+    if (!front || !len) return [e];
+    var dx = front.x - e.ax, dz = front.z - e.az;
+    var at = (dx * ex + dz * ez) / len;
+    if (Math.abs(dx * ez - dz * ex) / len > 0.05 || at < 0 || at > len) return [e];
+    var part = function (from, to) {
+      return { ax: e.ax + ex * from / len, az: e.az + ez * from / len,
+        bx: e.ax + ex * to / len, bz: e.az + ez * to / len, nx: e.nx, nz: e.nz };
+    };
+    var out = [];
+    if (at - DOOR_HALF > 0) out.push(part(0, at - DOOR_HALF));
+    if (at + DOOR_HALF < len) out.push(part(at + DOOR_HALF, len));
+    return out;
+  }
+
+  /* one merged geometry for every whole home: per outline edge a wall quad (dark at
      the ground, clear at WALL_RISE) and a ground quad reaching GROUND_REACH
      out from the wall (dark at the wall, clear at the far edge). Corners
      sit on the real ground height when the game can say it, so sloped lots
      keep the strip on the ground. Wall quads are group 0, ground quads
      group 1, so each keeps its own restrained opacity. */
-  function build(scene) {
+  function build() {
     var wall = { pos: [], uv: [], idx: [] }, ground = { pos: [], uv: [], idx: [] };
     var wn = 0, gn = 0;   /* vertex counts, for the quad indices */
     var homes = (RC.homes && RC.homes.list) || [];
     var v = new THREE.Vector3(), nWorld = new THREE.Vector3(), origin = new THREE.Vector3();
     homes.forEach(function (h) {
       var shell = h.shell, ud = shell && shell.userData, plan = ud && ud.plan;
-      if (!plan || !plan.outline || plan.outline.length < 3) return;
+      if (!plan || !plan.outline || plan.outline.length < 3 || damaged(h)) return;
       shell.updateWorldMatrix(true, false);
       shell.getWorldPosition(origin);
-      var edges = outward(plan.outline);
+      var edges = [];
+      outward(plan.outline).forEach(function (e) {
+        edges.push.apply(edges, besideDoor(e, plan.front));
+      });
       var toWorld = function (x, z) {
         v.set(x, 0, z);
         return shell.localToWorld(v).clone();
@@ -142,6 +177,22 @@ RC.ultraLighting = (function () {
     g.setIndex(idx);
     g.addGroup(0, wall.idx.length, 0);
     g.addGroup(wall.idx.length, ground.idx.length, 1);
+    return g;
+  }
+
+  /* the mesh is made once; later builds only swap its geometry, so its
+     materials and their shader stay */
+  function rebuild(scene) {
+    built = state();
+    var g = build();
+    if (mesh) {
+      mesh.geometry.dispose();
+      mesh.visible = !!g;
+      if (g) mesh.geometry = g;
+    } else if (g) mesh = contact(g, scene);
+  }
+
+  function contact(g, scene) {
     if (!tex) tex = gradient();
     var material = function (opacity) {
       return new THREE.MeshBasicMaterial({
@@ -167,16 +218,14 @@ RC.ultraLighting = (function () {
       mesh = null;
     }
     if (tex) { tex.dispose(); tex = null; }
-    built = -1;
+    built = '';
   }
 
   function enable(sun, scene) {
     fallbackBias = sun.shadow.normalBias;
     sun.shadow.normalBias = ULTRA_BIAS;
     on = true;
-    built = -1;
-    mesh = build(scene);
-    built = ((RC.homes && RC.homes.list) || []).length;
+    rebuild(scene);
   }
 
   function disable(sun) {
@@ -217,16 +266,9 @@ RC.ultraLighting = (function () {
       mesh.material[0].opacity = WALL_DARK * k;
       mesh.material[1].opacity = GROUND_DARK * k;
     }
-    /* homes can stream in after Ultra was switched on: rebuild once the
-       list has changed, at most every 60 frames */
-    if ((++frame % 60) === 0) {
-      var count = ((RC.homes && RC.homes.list) || []).length;
-      if (count !== built) {
-        dispose();
-        mesh = build(core.scene);
-        built = count;
-      }
-    }
+    /* homes can stream in, be broken open or be repaired: look twice a
+       second and rebuild when that has changed */
+    if ((++frame % REBUILD_FRAMES) === 0 && state() !== built) rebuild(core.scene);
     var cam = sun.shadow.camera, t = sun.target.position, p = sun.position;
     var span = (cam.right - cam.left) || 260;
     var s = span / (sun.shadow.mapSize.x || 4096);

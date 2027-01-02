@@ -288,3 +288,37 @@ test('core.js applies the module on profile changes and updates it every frame',
   assert.strictEqual(contact(RC.core.scene), null, 'every allocation let go');
   assert.strictEqual(RC.core.sun.shadow.normalBias, 0.10, 'bias back to the atmosphere');
 });
+
+test('no wall strip hangs across the front door', () => {
+  const { RC, scene } = boot([[0, 0]]);
+  RC.homes.list[0].shell.userData.plan.front = { x: 0.2, z: 4 };
+  RC.ultraLighting.apply(ULTRA);
+  const pos = contact(scene).geometry.attributes.position;
+  /* five wall stretches now: the front edge is two, ending beside the door */
+  assert.strictEqual(pos.count, 40);
+  assert.ok(Math.abs(pos.getX(1) - (0.2 - 0.55)) < 1e-6, 'stops left of the door');
+  assert.ok(Math.abs(pos.getX(4) - (0.2 + 0.55)) < 1e-6, 'starts again right of it');
+});
+
+test('a broken home loses its strips, and gets them back when repaired', () => {
+  const { RC, scene } = boot([[0, 0], [30, 0]]);
+  const holes = [];
+  RC.vehicleBreach = { gaps: h => h === RC.homes.list[0] ? holes : [] };
+  RC.ultraLighting.apply(ULTRA);
+  const mesh = contact(scene), materials = mesh.material;
+  const count = () => mesh.geometry.attributes.position.count;
+  const look = () => { for (let i = 0; i < 30; i++) RC.ultraLighting.update(); };
+  assert.strictEqual(count(), 64);
+  holes.push({});
+  look();
+  assert.strictEqual(count(), 32, 'rammed: only the whole home is shaded');
+  RC.buildingDamage = { fallen: () => true, openings: () => null };
+  look();
+  assert.strictEqual(mesh.visible, false, 'nothing left standing');
+  delete RC.buildingDamage;
+  holes.length = 0;
+  look();
+  assert.strictEqual(mesh.visible, true);
+  assert.strictEqual(count(), 64, 'repaired');
+  assert.strictEqual(mesh.material, materials, 'same materials: no new shader');
+});
