@@ -82,3 +82,22 @@ test('nothing that stands on the cabin floor reaches down past the footwell', ()
     assert.ok(lowest >= cockpit.footwell - 0.005, name + ' reaches down to ' + lowest.toFixed(3));
   }
 });
+
+test('the dashboard hands its reading to the turbo dial', () => {
+  const context = vm.createContext({});
+  context.window = context;
+  const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
+    apply: () => ink, set: () => true });
+  context.document = { createElement: () => ({ getContext: () => ink }) };
+  for (const file of ['vendor/three.min', 'models/boost-dial', 'models/cockpit']) {
+    loadScript.run((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+      fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
+  }
+  const dash = context.RC.models.cockpit.dashboard();
+  const pod = dash.getObjectByName('cockpit-boost');
+  assert.ok(pod, 'the cluster holds the pod');
+  dash.userData.updateGauges(10, 2000, 0, 0.6);
+  assert.strictEqual(pod.visible, true);
+  dash.userData.updateGauges(10, 2000, 0, null);
+  assert.strictEqual(pod.visible, false);
+});
