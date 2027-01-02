@@ -139,7 +139,9 @@ RC.tuningParts = (function () {
       min: 0.7, max: 1.6, step: 0.1, stock: 1 },
     { key: 'damping', name: 'Damping', needs: 'suspension',
       min: 0.7, max: 1.6, step: 0.1, stock: 1 },
-    { key: 'antiRoll', name: 'Anti-roll bars', needs: 'suspension',
+    { key: 'antiRollFront', name: 'Front anti-roll bar', needs: 'suspension',
+      min: 0.5, max: 1.8, step: 0.1, stock: 1 },
+    { key: 'antiRollRear', name: 'Rear anti-roll bar', needs: 'suspension',
       min: 0.5, max: 1.8, step: 0.1, stock: 1 },
     /* the share of braking on the front axle, as the sedan's 0.8 stock
        reads; the race kit unlocks it, and each car's own stock bias
@@ -164,6 +166,17 @@ RC.tuningParts = (function () {
      anything. */
   var migrations = [];
   function onMigrate(fn) { migrations.push(fn); }
+
+  /* a save from when one setting did for both bars */
+  onMigrate(function (data) {
+    return Object.keys(data.carParts).filter(function (id) {
+      var set = data.carParts[id] && data.carParts[id].settings;
+      if (!set || typeof set.antiRoll !== 'number') return false;
+      set.antiRollFront = set.antiRollRear = set.antiRoll;
+      delete set.antiRoll;
+      return true;
+    }).length > 0;
+  });
 
   var family = {
     record: record,

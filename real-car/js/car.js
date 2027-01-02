@@ -3833,6 +3833,7 @@ RC.car = (function () {
       yawInertia: (mass * 0.23 + load.swing) * wheelbase * wheelbase * kind.turnIn *
         load.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
+      setup: tune && tune.setup,
       brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * ground.tyreGrip *
         (hurt ? hurt.brake : 1),
       fade: tune ? tune.fade : 1
