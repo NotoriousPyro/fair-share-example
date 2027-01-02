@@ -904,6 +904,21 @@ RC.models.cockpit = (function () {
     return glass;
   }
 
+  function mirrorMaterial(tex) {
+    return new THREE.ShaderMaterial({
+      uniforms: { view: { value: tex } },
+      vertexShader: 'varying vec2 vUv; void main() {' +
+        ' vUv = vec2(1.0 - uv.x, uv.y);' +
+        ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D view; varying vec2 vUv; void main() {' +
+        /* the dark edge of the rear window, wider at the top */
+        ' vec2 p = abs(vec2((vUv.x - 0.5) * (2.0 + 0.18 * vUv.y), (vUv.y - 0.47) * 2.0));' +
+        ' vec2 q = max(p - vec2(0.84, 0.56), 0.0) * vec2(3.5, 1.0);' +
+        ' float edge = smoothstep(0.27, 0.31, length(q));' +
+        ' gl_FragColor = vec4(mix(texture2D(view, vUv).rgb * 0.88, vec3(0.03), edge), 1.0); }'
+      });
+  }
+
   /* Draws into a corner of the canvas and copies it from there, just
      before the frame itself is drawn over it: a render target would need
      a second build of every shader in view. */
@@ -924,18 +939,7 @@ RC.models.cockpit = (function () {
       mirrorTex.minFilter = mirrorTex.magFilter = THREE.LinearFilter;
       /* the copy holds finished screen colors: show them as they are,
          left and right swapped */
-      mirrorMat = new THREE.ShaderMaterial({
-        uniforms: { view: { value: mirrorTex } },
-        vertexShader: 'varying vec2 vUv; void main() {' +
-          ' vUv = vec2(1.0 - uv.x, uv.y);' +
-          ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform sampler2D view; varying vec2 vUv; void main() {' +
-          /* the dark edge of the rear window, wider at the top */
-          ' vec2 p = abs(vec2((vUv.x - 0.5) * (2.0 + 0.18 * vUv.y), (vUv.y - 0.47) * 2.0));' +
-          ' vec2 q = max(p - vec2(0.84, 0.56), 0.0) * vec2(3.5, 1.0);' +
-          ' float edge = smoothstep(0.27, 0.31, length(q));' +
-          ' gl_FragColor = vec4(mix(texture2D(view, vUv).rgb * 0.88, vec3(0.03), edge), 1.0); }'
-      });
+      mirrorMat = mirrorMaterial(mirrorTex);
     }
     /* from the rear window, looking back */
     mirrorCam.position.set(0, 1.35, 1.05);
@@ -1124,6 +1128,7 @@ RC.models.cockpit = (function () {
     wheel: wheel,
     seat: seat,
     frame: frame,
+    mirrorMaterial: mirrorMaterial,
     footwell: FOOTWELL,
     /* for other cabins (plane-cabin.js) */
     rounded: rounded,
