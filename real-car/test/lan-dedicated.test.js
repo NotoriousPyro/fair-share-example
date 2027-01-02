@@ -534,7 +534,7 @@ test('traffic and passers-by live round players far apart, the police know who d
 });
 
 test('a player takes a vehicle of the town from its driver', async t => {
-  const h = await host(t, 2, true);
+  const h = await host(t, 4, true);
   const a = await join(h), cars = new Map();
   const said = [];
   a.lan.define('town', { valid: d => d });
@@ -561,6 +561,23 @@ test('a player takes a vehicle of the town from its driver', async t => {
   id = said.find(d => d[1] === 1)[0];
   a.lan.send('hijack', [id, -1]);
   await long(() => cars.get(id)[6] & 256);
+  /* they drive it off and knock it: whoever joins afterwards is told */
+  const row = cars.get(id);
+  const drive = [row[1], row[2], row[3] * 10, 0, row[4] * 10, row[5], 1, id, row[3] * 10, row[4] * 10, 0, 0, 0];
+  const b = await join(h), heard = [];
+  b.lan.define('wear', { valid: d => d });
+  b.lan.on('wear', d => heard.push(d));
+  await long(() => {
+    if (heard.length) return true;
+    a.lan.send('car', drive);
+    a.lan.send('wear', [id, '{"health":60}']);
+    return false;
+  });
+  assert.strictEqual(String(heard[0]), id + ',{"health":60}');
+  const c = await join(h), late = [];
+  c.lan.define('wear', { valid: d => d });
+  c.lan.on('wear', d => late.push(d));
+  await long(() => late.length);
 });
 
 /* one city, its messages, and a walker to put where a check wants him */
