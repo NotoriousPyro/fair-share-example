@@ -9,7 +9,7 @@ const THREE = require('../js/vendor/three.min.js');
 const loadScript = require('./helpers/load-script.js');
 
 const RC = {};
-const game = { window: { RC }, RC, THREE };
+const game = { window: { RC }, RC, THREE, performance };
 vm.createContext(game);
 ['jet-breach', 'hospital-floors'].forEach(name =>
   loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game));
