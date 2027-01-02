@@ -372,12 +372,14 @@ RC.roads = (function () {
     var hw = w / 2;
     var verts = [];
     var idx = [];
+    var rows = [];
     for (var i = 0; i <= segs; i++) {
       var sample = sampleRamp(path, path.len * i / segs);
       var px = sample.x, pz = sample.z;
       var nx = -sample.fz, nz = sample.fx;
       verts.push(px + nx * hw, y, pz + nz * hw);
       verts.push(px - nx * hw, y, pz - nz * hw);
+      rows.push([px + nx * hw, pz + nz * hw, px - nx * hw, pz - nz * hw]);
       if (i < segs) {
         var a0 = 2 * i;
         idx.push(a0, a0 + 2, a0 + 1, a0 + 1, a0 + 2, a0 + 3);
@@ -389,6 +391,10 @@ RC.roads = (function () {
     geo.computeVertexNormals();
     var mesh = new THREE.Mesh(geo, material);
     mesh.receiveShadow = true;
+    /* the ramp's two edges, [x, z, x, z] across, in order along it: for
+       paint and the centre line. The terrain cuts the mesh up afterwards
+       (world/road-mesh.js), so its vertices say nothing of the path. */
+    mesh.userData.rows = rows;
     return mesh;
   }
 
@@ -886,7 +892,8 @@ RC.roads = (function () {
         class: 'ramp',
         width: widthOf('ramp'),
         oneWay: allOneWay,
-        arc: { x: circle.x, z: circle.z, radius: circle.r }
+        arc: { x: circle.x, z: circle.z, radius: circle.r },
+        rows: arc.userData.rows
       };
       group.add(arc);
       counts.surfaces += chainEdges.length;
