@@ -246,8 +246,21 @@ RC.vehicleEntry = (function () {
     blend = null;
   }
 
+  /* Broken off part way through the door: on his feet again. pose() turns
+     him by quaternion, which leaves a roll behind that setting his heading
+     alone does not take away. */
+  function stand(t) {
+    if (!t.figure) return;
+    t.figure.rotation.set(0, t.state.heading || 0, 0, 'XYZ');
+    t.rig.spine.rotation.set(0, 0, 0);
+    ['leg', 'knee', 'foot', 'arm', 'elbow'].forEach(function (name) {
+      [t.rig[name + 'L'], t.rig[name + 'R']].forEach(function (bone) { bone.rotation.set(0, 0, 0); });
+    });
+  }
+
   function cancel() {
     if (trip) {
+      stand(trip);
       trip.door.swing(0);
       if (trip.camera) RC.camera.setMode(trip.camera);
     }
@@ -268,6 +281,9 @@ RC.vehicleEntry = (function () {
       }
       return;
     }
+    t.figure = figure;
+    t.rig = rig;
+    t.state = state;
     var shoved = t.car.position.distanceToSquared(t.origin) > 0.16;
     /* Getting out of a car stopped in broken walls: they ease it out a
        little each frame. He goes with it; only a knock ends the trip. */
