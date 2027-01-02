@@ -42,7 +42,8 @@ test('the bay builds batched: one merged mesh per material, props included', () 
   const names = meshes.map(m => m.name);
   assert.ok(names.indexOf('garage-inBay') >= 0, 'the painted bay floors are in: ' + names.join(','));
   assert.strictEqual(names.filter(n => n === 'garage-inBay').length, 1, 'both bay floors merge into one mesh');
-  assert.ok(meshes.length <= 22, 'main builds 21; the dressed bay adds one merged floor mesh, nothing per prop: ' + meshes.length);
+  assert.strictEqual(names.filter(n => n === 'garage-inBack').length, 1, 'the wall leaf merges into one mesh');
+  assert.ok(meshes.length <= 23, 'main builds 22; the dressed bay adds one merged floor mesh, nothing per prop: ' + meshes.length);
   assert.ok(!names.some(n => /cart|hose|coil/.test(n)), 'no per-prop meshes: ' + names.join(','));
 });
 

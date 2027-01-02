@@ -5,6 +5,7 @@ const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const net = require('node:net');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 const web = require('../lan-host/server.js');
@@ -189,6 +190,49 @@ test('only pages from this server get in, with small messages', async t => {
   assert.strictEqual(await open(origin, 'x'.repeat(5000)), true);
   assert.strictEqual(await open(origin, '{"t":"m"}'), true);
   assert.strictEqual(h.city.info().players, 0);
+});
+
+/* a browser's socket by hand, to choose how its frames arrive */
+async function wire(t, port) {
+  const socket = net.connect(port, '127.0.0.1');
+  t.after(() => socket.destroy());
+  socket.setNoDelay(true);
+  socket.write('GET /city HTTP/1.1\r\nHost: 127.0.0.1:' + port + '\r\nOrigin: http://127.0.0.1:' + port +
+    '\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n' +
+    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+  await new Promise(done => socket.once('data', done));
+  socket.resume();
+  return socket;
+}
+
+/* one masked text frame of exactly that many bytes, if any are asked for */
+function masked(message, bytes = 0) {
+  const body = Buffer.from(JSON.stringify(message).padEnd(bytes));
+  const size = body.length < 126 ? [0x80 | body.length] : [0x80 | 126, body.length >> 8, body.length & 255];
+  /* a mask of zeroes leaves the text as it is */
+  return Buffer.concat([Buffer.from([0x81, ...size, 0, 0, 0, 0]), body]);
+}
+
+test('messages round 127 bytes arrive once each, whole or split, and the player stays', async t => {
+  const h = await host(t);
+  const got = [];
+  h.city.snapshot.at = (player, data) => got.push(data[0]);
+  const socket = await wire(t, h.port);
+  socket.write(masked({ t: 'hello' }));
+  await until(() => h.city.session.players.size === 1);
+  const sent = [];
+  for (const bytes of [125, 126, 127, 128]) {
+    const frame = masked({ t: 'at', d: [bytes, 0] }, bytes);
+    socket.write(frame);
+    /* again in two parts, the first ending inside the frame's head */
+    socket.write(frame.subarray(0, 3));
+    await pause(20);
+    socket.write(Buffer.concat([frame.subarray(3), masked({ t: 'at', d: [-bytes, 0] })]));
+    sent.push(bytes, bytes, -bytes);
+  }
+  await until(() => got.length >= sent.length);
+  assert.deepStrictEqual(got, sent);
+  assert.strictEqual(h.city.session.players.size, 1);
 });
 
 test('the walking speeds are the game’s, and the packaged program has every module', () => {
@@ -548,10 +592,13 @@ test('a player takes a vehicle of the town from its driver', { timeout: 60000 },
     assert.fail('waited in vain for ' + check);
   };
   await long(() => cars.size);
-  /* walk to one after another until one of them is standing */
-  let id;
+  /* walk to one after another until one of them is standing; ten words a
+     second, for the server drops a browser that says 200 */
+  let id, asked = 0;
   await long(() => {
     if (said.some(d => d[1] === 1)) return true;
+    if (Date.now() - asked < 100) return false;
+    asked = Date.now();
     const list = [...cars.values()].filter(r => r[1] !== 4);
     const row = list[Math.floor(Date.now() / 500) % list.length];
     id = row[0];
