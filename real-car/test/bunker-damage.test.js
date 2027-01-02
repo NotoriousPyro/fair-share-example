@@ -99,7 +99,7 @@ function bunker() {
   army.onDoor = (name, open) => doors.push(name + ' ' + open);
   /* a blow from in the hall, which drops roof slabs */
   const hall = open => army.blast({ x: army.vault.x + HALL.x, y: HALL.y, z: army.vault.z + 8.9 + HALL.z }, ...TNT, open);
-  return { army, hall, touched, doors, friends };
+  return { army, hall, touched, doors, friends, RC: game.RC };
 }
 const rubble = army => army.site.userData.blocks.length;
 
@@ -140,7 +140,7 @@ function hit(g, at, normal, joules) {
   return g.army.carHit({ x: g.army.vault.x + at.x, y: at.y || 0.6, z: g.army.vault.z + 8.9 + at.z },
     normal, joules);
 }
-const marks = g => g.army.site.children.filter(o => o.name === 'bunker-mark').length;
+const marks = g => g.army.site.getObjectsByProperty('name', 'bunker-mark').length;
 const torn = g => g.army.site.children.some(o => !o.name);
 const TRENCH_WALL = { x: 2.3, z: 20 };      /* in the south trench, at its east wall */
 
@@ -190,4 +190,17 @@ test('the marks are bounded, and mending clears them and the wear', () => {
   assert.strictEqual(g.army.site.userData.mend(), true, 'the marks are harm to mend');
   assert.strictEqual(marks(g), 0, 'mended clean');
   assert.strictEqual(g.army.site.userData.mend(), false, 'nothing left to mend');
+});
+
+test('the mark on a sliding door goes with the door, and no stone falls off steel', () => {
+  const g = bunker(), site = g.army.site, door = site.userData.doors.front, thrown = [];
+  g.RC.impactDebris = { emit: kind => thrown.push(kind) };
+  site.updateMatrixWorld(true);
+  assert.strictEqual(g.army.carHit({ x: site.position.x + door.box.x, y: 0.6,
+    z: site.position.z + door.box.z + door.box.hz + 0.06 }, { x: 0, z: 1 }, 50000), true);
+  const mark = door.leaf.getObjectByName('bunker-mark');
+  assert.ok(mark, 'the mark is on the door');
+  assert.deepStrictEqual(thrown, ['metal']);
+  g.army.mend();
+  assert.strictEqual(mark.parent, null, 'mended');
 });

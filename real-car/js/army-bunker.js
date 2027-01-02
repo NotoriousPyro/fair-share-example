@@ -269,7 +269,7 @@ RC.armyBunker = (function () {
       var on = piece.kind === 'wall'
         ? segmentDistance(m.x, m.z, piece.a[0], piece.a[1], piece.b[0], piece.b[1]) < 0.45
         : Math.abs(m.x - piece.x) < piece.hx + 0.3 && Math.abs(m.z - piece.z) < piece.hz + 0.3;
-      if (on) site.remove(m.mesh);
+      if (on) m.mesh.removeFromParent();
       return !on;
     });
   }
@@ -366,6 +366,8 @@ RC.armyBunker = (function () {
     return null;
   }
 
+  function onDoor(h) { return h.object.name === 'bunker-door'; }
+
   /* the mark of one blow on the surface it struck, seeded by the blow so
      every screen draws the same */
   function mark(h, at, normal, joules) {
@@ -386,8 +388,10 @@ RC.armyBunker = (function () {
     mesh.scale.set(size, size * 0.55, 1);
     mesh.renderOrder = 1;
     site.add(mesh);
+    /* on a sliding door it goes where the door goes */
+    if (onDoor(h)) h.object.attach(mesh);
     marks.push({ mesh: mesh, x: mesh.position.x, z: mesh.position.z });
-    if (marks.length > MARKS) site.remove(marks.shift().mesh);
+    if (marks.length > MARKS) marks.shift().mesh.removeFromParent();
     return true;
   }
 
@@ -412,7 +416,7 @@ RC.armyBunker = (function () {
     broken(broke, spot, undefined, []);
     if (RC.impactDebris && h && !broke.length) {
       /* dust and chips off the face, when nothing tore open */
-      RC.impactDebris.emit('masonry', h.point, new THREE.Vector3(normal.x, 0.25, normal.z),
+      RC.impactDebris.emit(onDoor(h) ? 'metal' : 'masonry', h.point, new THREE.Vector3(normal.x, 0.25, normal.z),
         Math.min(20, Math.sqrt(joules / 750)));
     }
     return true;
@@ -432,7 +436,7 @@ RC.armyBunker = (function () {
 
   function mend() {
     while (whole.length) whole.pop()();
-    marks.forEach(function (m) { site.remove(m.mesh); });
+    marks.forEach(function (m) { m.mesh.removeFromParent(); });
     marks = [];
     wreck.forEach(function (w) { discard(w.mesh); });
     wreck = [];
