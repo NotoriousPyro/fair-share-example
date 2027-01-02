@@ -26,6 +26,12 @@ function create(seed, events, log = () => {}, capacity = CAPACITY, access = perm
     players.forEach(p => { if (p !== except) send(p, type, data); });
   }
 
+  /* one player's word to all the others, under their own seat */
+  function relay(from, type, data) {
+    const said = JSON.stringify({ t: type, id: from.id, d: data });
+    players.forEach(p => { if (p !== from) p.link.send(said); });
+  }
+
   function settle(player, wanted) {
     let name = clean(wanted);
     if (/^(host|player \d+)$/i.test(name)) name = '';
@@ -117,7 +123,7 @@ function create(seed, events, log = () => {}, capacity = CAPACITY, access = perm
     player.link.send(JSON.stringify({ t: 'owner', d: on }));
   }
 
-  return { connect, send, broadcast, kick, own, players, capacity, access };
+  return { connect, send, broadcast, relay, kick, own, players, capacity, access };
 }
 
 module.exports = { create, clean, CAPACITY, MOST };
