@@ -52,7 +52,7 @@ function town() {
       stopImmediatePropagation() { stopped = true; } }, held)));
     return !stopped;
   };
-  return { RC, car, at, panel, press, prevented: () => prevented, ids, save, close: () => ids['garage-close'].click() };
+  return { context, RC, car, at, panel, press, prevented: () => prevented, ids, save, close: () => ids['garage-close'].click() };
 }
 
 test('the forecourt, the threshold, an overshoot and the side do not open it', () => {
@@ -66,6 +66,46 @@ test('the forecourt, the threshold, an overshoot and the side do not open it', (
   t.at(6, 2);                           /* overshot: the nose is past the back wall */
   assert.ok(!t.panel());
   t.at(-2, 2, 1, 3);                    /* alongside the bay, not in it */
+  assert.ok(!t.panel());
+});
+
+/* rolls him from one place to another, frame by frame, until something brakes him */
+function roll(t, from, to, speed) {
+  const step = Math.sign(to - from) * 0.2;
+  t.at(from, speed, 0.05);
+  for (let i = 1; i <= Math.round((to - from) / step); i++) {
+    const braked = Math.abs(t.car.speed) < Math.abs(speed);
+    t.at(from + i * step, braked ? t.car.speed : speed, 0.05);
+    if (braked) { t.at(from + i * step, t.car.speed); return; }
+  }
+}
+
+test('driving in from the forecourt opens it, nose or tail first, again after reversing out', () => {
+  for (const [heading, speed] of [[-Math.PI / 2, 4], [Math.PI / 2, -4]]) {
+    const t = town();
+    t.car.heading = heading;
+    for (let visit = 0; visit < 2; visit++) {
+      roll(t, -12, -2, speed);
+      assert.ok(t.panel(), 'visit ' + visit);
+      t.close();
+      roll(t, -2, -12, -speed);
+    }
+  }
+});
+
+test('stopping half way in spends nothing: pulling on into the marks opens it', () => {
+  const t = town();
+  roll(t, -12, -4, 4);
+  t.at(-4, 0);
+  assert.ok(!t.panel());
+  roll(t, -4, -2, 4);
+  assert.ok(t.panel());
+});
+
+test('through the marks too fast, braking inside them opens nothing', () => {
+  const t = town();
+  roll(t, -12, -1, 12);
+  t.at(-1, 0);
   assert.ok(!t.panel());
 });
 
@@ -293,4 +333,70 @@ test('the running gear is shown by where the workshop camera is, not the chase c
   calls.length = 0;
   t.RC.garage.update(0.05);
   assert.deepStrictEqual(calls, ['camera', 'gear']);
+});
+
+/* the workshop building itself, standing where the town has it */
+function withShell() {
+  const t = town();
+  ['building-parts', 'business-parts', 'town-garage'].forEach(name => vm.runInContext(
+    fs.readFileSync(path.join(__dirname, '..', 'js', 'models', name + '.js'), 'utf8'), t.context));
+  const shell = t.RC.models.buildings.townGarage(), at = t.RC.data.pois.garage.building;
+  shell.position.set(at.x, 0, at.z);
+  shell.rotation.y = -Math.PI / 2;
+  shell.updateMatrixWorld(true);
+  t.RC.core.scene.add(shell);
+  const front = t.RC.buildingParts.register(shell).faces.find(f => f.alongX && f.out > 0);
+  /* knock out the front wall between two places along it */
+  t.strike = (x0, x1) => t.RC.buildingParts.hit(shell, { x0, x1, z0: front.plane - 0.1, z1: front.plane + 0.1 });
+  t.mend = () => t.RC.buildingParts.mend(shell);
+  t.driveIn = () => { t.at(-9, 4); t.at(-2, 4); };
+  return t;
+}
+
+test('a broken office window leaves the workshop bay open', () => {
+  const t = withShell();
+  t.strike(-7.6, -7.2);
+  t.driveIn();
+  assert.ok(t.panel());
+});
+
+test('with a bay pier down it stays shut, and opens again once mended', () => {
+  for (const [x0, x1] of [[-5.9, -5.05], [-0.75, -0.05]]) {
+    const t = withShell();
+    t.strike(x0, x1);
+    t.driveIn();
+    assert.ok(!t.panel(), 'pier at ' + x0);
+    assert.strictEqual(t.car.speed, 4, 'nothing takes the car');
+    t.mend();
+    t.driveIn();
+    assert.ok(t.panel(), 'mended');
+  }
+});
+
+test('a pier knocked out while he is stopping gives the controls back', () => {
+  const t = withShell();
+  t.at(-9, 4);
+  t.RC.core.input.keys.KeyW = true;
+  t.at(-2.4, 4, 0.1);
+  t.strike(-5.9, -5.05);
+  t.at(-2.4, 2.8, 0.1);
+  assert.strictEqual(t.RC.core.input.keys.KeyW, true);
+  assert.strictEqual(t.car.speed, 2.8);
+  assert.ok(!t.panel());
+});
+
+test('the bay blown down shuts the open workshop and drops the tried colour', () => {
+  const t = withShell(), car = sedan(t);
+  let down = false;
+  t.RC.buildingDamage = { fallenAt: () => down };
+  t.driveIn();
+  car.click('garage-swatch-1');
+  down = true;
+  t.RC.garage.update(0.05);
+  assert.ok(!t.panel());
+  assert.deepStrictEqual([car.skin.color.getHex(), car.money()], [0x9e2a2b, 100]);
+  down = false;
+  t.at(-9, 0, 0.2);
+  t.driveIn();
+  assert.ok(t.panel(), 'rebuilt, a fresh drive in opens it');
 });

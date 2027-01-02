@@ -256,6 +256,8 @@ RC.models.workshopRunningGear = (function () {
     outlets(now.mesh).forEach(function (o) {
       var tipR = o.radius * e.tip;
       b.can('steel', tipR, e.tipLen, o.x, o.y, o.z - e.tipLen / 2 + 0.02, Math.PI / 2, 0, 18);
+      /* the dark of the pipe inside the tip's rim, or it reads as a plug */
+      b.put('black', new THREE.CircleGeometry(tipR * 0.82, 18), o.x, o.y, o.z + 0.021);
       if (level === 'race') {
         b.put('heat', new THREE.TorusGeometry(tipR, 0.008, 8, 20), o.x, o.y, o.z + 0.015);
       }

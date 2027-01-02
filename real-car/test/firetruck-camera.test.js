@@ -64,3 +64,18 @@ test('the real cab does not switch on the starter interior; other taken vehicles
   b.RC.camera.setMode('cockpit');
   assert.deepStrictEqual(b.visibility, [false, true], 'the ordinary foreign-car path is unchanged');
 });
+
+test('while the workshop holds the view, the driving camera leaves it alone', () => {
+  const b = boot(), state = { pos: new b.THREE.Vector3(10, 0, 20), heading: 0.4, speed: 0 };
+  let held = true;
+  b.RC.workshopCamera = { outside: () => held };
+  b.RC.camera.setMode('cockpit');
+  const camera = b.RC.camera.camera;
+  camera.position.set(1, 2, 3);                 /* where the workshop put it */
+  b.RC.camera.update(1 / 60, state);
+  assert.deepStrictEqual([...camera.position.toArray()], [1, 2, 3]);
+  assert.strictEqual(b.targets.length, 0, 'nothing is worked out to be thrown away');
+  held = false;
+  b.RC.camera.update(1 / 60, state);
+  assert.strictEqual(b.targets.length, 1, 'and the view is his again afterwards');
+});
