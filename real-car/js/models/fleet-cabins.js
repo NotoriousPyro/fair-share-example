@@ -12,6 +12,10 @@ RC.models.fleetCabins = (function () {
   'use strict';
 
   var cabins = new WeakMap();
+  var MIRROR_AHEAD = 0.70;  /* m before the eye: how big and high the mirror looks */
+  var MIRROR_ROOM = 0.27;   /* of a metre ahead: half the mirror and a margin */
+  var GLASS_GAP = 0.04;     /* m between the windscreen and the mirror */
+  var STALK = 0.09;         /* m, the length cockpit.js gives the stalk */
   var FAMILIES = {
     sedan: { scale: 0.90, y: 0, z: 0, wheel: 1 },
     hatch: { scale: 0.88, y: 0.02, z: 0.02, wheel: 0.95 },
@@ -156,6 +160,44 @@ RC.models.fleetCabins = (function () {
       equipment: equipment(kind) };
   }
 
+  /* How far aside, per metre ahead, the driver's view still holds the mirror:
+     an upright phone is narrow. */
+  function viewSide() {
+    var camera = RC.camera && RC.camera.camera;
+    return camera ? Math.tan(camera.fov * Math.PI / 360) * camera.aspect - MIRROR_ROOM : Infinity;
+  }
+
+  /* The mirror looks as if it hung in the middle of the car, MIRROR_AHEAD of
+     the eye, but no further aside than `side`. It is drawn nearer on that line
+     of sight, and smaller to match, so that it is inside the windscreen, and
+     its stalk runs up to the glass. */
+  function hangMirror(cabin, side) {
+    var model = cabin.model, mirror = model.getObjectByName('cockpit-mirror');
+    var stalk = model.getObjectByName('cockpit-mirror-stalk');
+    if (!mirror || !stalk) return;
+    var eye = cabin.fitted.anchors.eye, post = model.userData.screen.post;
+    var foot = post[0], head = post[1];
+    var rake = (head[2] - foot[2]) / (head[1] - foot[1]);
+    function glass(y) { return foot[2] + (y - foot[1]) * rake; }
+    var aside = Math.min(-eye.x, side * MIRROR_AHEAD);
+    var up = Math.min(0.22, head[1] - 0.08 - eye.y);
+    var near = (eye.z - GLASS_GAP - glass(eye.y)) / (MIRROR_AHEAD + up * rake);
+    var at = new THREE.Vector3(eye.x + aside * near, eye.y + up * near, eye.z - MIRROR_AHEAD * near);
+    var size = 0.75 * near;
+    var from = at.clone().setY(at.y + 0.04 * size);
+    var top = Math.max(from.y + 0.02, head[1] - 0.02);
+    var to = new THREE.Vector3(at.x, top, glass(top));
+    model.updateWorldMatrix(true, true);
+    [at, from, to].forEach(function (p) { mirror.parent.worldToLocal(model.localToWorld(p)); });
+    mirror.position.copy(at);
+    mirror.scale.setScalar(size);
+    var run = to.clone().sub(from);
+    stalk.position.copy(from).add(to).multiplyScalar(0.5);
+    stalk.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), run.clone().normalize());
+    stalk.scale.set(size, run.length() / STALK, size);
+    cabin.mirrorSide = side;
+  }
+
   function fit(root) {
     if (cabins.has(root)) return cabins.get(root);
     if (!root || root.name === 'fire-truck' || !RC.fittedCabin) return null;
@@ -177,17 +219,6 @@ RC.models.fleetCabins = (function () {
     eye.name = 'fleet-driver-eye';
     eye.position.set(fitted.anchors.eye.x, fitted.anchors.eye.y, fitted.anchors.eye.z);
     model.add(eye);
-    var mirror = model.getObjectByName('cockpit-mirror');
-    if (mirror) {
-      var from = mirror.position.clone();
-      var at = new THREE.Vector3(0, Math.min(fitted.anchors.eye.y + 0.22, screen.post[1][1] - 0.08),
-        fitted.anchors.eye.z - 0.70);
-      model.updateWorldMatrix(true, true);
-      mirror.position.copy(mirror.parent.worldToLocal(model.localToWorld(at)));
-      var stalk = model.getObjectByName('cockpit-mirror-stalk');
-      if (stalk && stalk.parent === mirror.parent) stalk.position.add(mirror.position.clone().sub(from));
-      mirror.scale.setScalar(0.75);
-    }
     var crew = (root.crew || []).map(function (one) {
       var state = { one: one, position: one.position.clone() };
       var at = root.crew.indexOf(one) === 1 ? fitted.anchors.passengerSeat : fitted.anchors.seat;
@@ -200,6 +231,7 @@ RC.models.fleetCabins = (function () {
       return state;
     });
     var cabin = { root: root, model: model, family: kind, fitted: fitted, eye: eye, crew: crew };
+    hangMirror(cabin, viewSide());
     cabins.set(root, cabin);
     return cabin;
   }
@@ -248,6 +280,8 @@ RC.models.fleetCabins = (function () {
     if (fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
     RC.fittedCabin.view(fitted, inside);
+    var side = inside ? viewSide() : cabin.mirrorSide;
+    if (side !== cabin.mirrorSide) hangMirror(cabin, side);
   }
 
   function dispose(root) {
