@@ -70,13 +70,64 @@ RC.roofDebris = (function () {
     return Math.abs(n.x) >= Math.abs(n.z) ? 1 : 2;
   }
 
+  var SLENDER = 0.5;            /* m: narrower two ways, it is a board or a bar */
+
+  /* the triangles in set ([{ t: first vertex, material }]) on their own */
+  function subset(geo, set) {
+    var part = new THREE.BufferGeometry();
+    Object.keys(geo.attributes).forEach(function (name) {
+      var a = geo.attributes[name], n = a.itemSize, array = new Float32Array(set.length * 3 * n);
+      set.forEach(function (tri, i) {
+        array.set(a.array.subarray(tri.t * n, (tri.t + 3) * n), i * 3 * n);
+      });
+      part.setAttribute(name, new THREE.BufferAttribute(array, n));
+    });
+    if (geo.groups.length) {
+      for (var from = 0, i = 1; i <= set.length; i++) {
+        if (i < set.length && set[i].material === set[from].material) continue;
+        part.addGroup(from * 3, (i - from) * 3, set[from].material);
+        from = i;
+      }
+    }
+    return part;
+  }
+
+  /* the pieces of a geometry that share no corner: trim and frames cut out of
+     one cell of a wall are no one thing */
+  function separate(geo) {
+    var p = geo.attributes.position, up = [], seen = new Map();
+    function find(i) { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }
+    for (var t = 0; t + 2 < p.count; t += 3) {
+      up[t / 3] = t / 3;
+      for (var k = t; k < t + 3; k++) {
+        var key = Math.round(p.getX(k) * 100) + ',' + Math.round(p.getY(k) * 100) + ',' + Math.round(p.getZ(k) * 100);
+        if (seen.has(key)) up[find(t / 3)] = find(seen.get(key));
+        else seen.set(key, t / 3);
+      }
+    }
+    var sets = new Map(), groups = geo.groups.length ? geo.groups : [{ start: 0, count: p.count, materialIndex: 0 }];
+    groups.forEach(function (g) {
+      for (var t = g.start; t + 2 < Math.min(p.count, g.start + g.count); t += 3) {
+        var root = find(t / 3);
+        if (!sets.has(root)) sets.set(root, []);
+        sets.get(root).push({ t: t, material: g.materialIndex });
+      }
+    });
+    if (sets.size < 2) return [geo];
+    var out = Array.from(sets.values(), function (set) { return subset(geo, set); });
+    geo.dispose();
+    return out;
+  }
+
   /* A panel with a gable and the slope over it cannot lie down as one: give
-     each way it faces a sheet of its own. Small things stay whole.
+     each way it faces a sheet of its own. Small things, boards and bars stay
+     whole: their faces apart are slivers with no thickness.
      place: the geometry in the building's own coordinates */
   function sheets(geo, place) {
     geo.computeBoundingBox();
     var size = geo.boundingBox.getSize(new THREE.Vector3());
-    if (Math.max(size.x, size.y, size.z) < 1.2) return [geo];
+    var dims = [size.x, size.y, size.z].sort(function (a, b) { return a - b; });
+    if (dims[2] < 1.2 || dims[1] < SLENDER) return [geo];
     var count = geo.attributes.position.count, sets = [[], [], []];
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: count, materialIndex: 0 }];
     groups.forEach(function (g) {
@@ -86,24 +137,7 @@ RC.roofDebris = (function () {
     });
     sets = sets.filter(function (set) { return set.length; });
     if (sets.length < 2) return [geo];
-    var out = sets.map(function (set) {
-      var part = new THREE.BufferGeometry();
-      Object.keys(geo.attributes).forEach(function (name) {
-        var a = geo.attributes[name], n = a.itemSize, array = new Float32Array(set.length * 3 * n);
-        set.forEach(function (tri, i) {
-          array.set(a.array.subarray(tri.t * n, (tri.t + 3) * n), i * 3 * n);
-        });
-        part.setAttribute(name, new THREE.BufferAttribute(array, n));
-      });
-      if (geo.groups.length) {
-        for (var from = 0, i = 1; i <= set.length; i++) {
-          if (i < set.length && set[i].material === set[from].material) continue;
-          part.addGroup(from * 3, (i - from) * 3, set[from].material);
-          from = i;
-        }
-      }
-      return part;
-    });
+    var out = sets.map(function (set) { return subset(geo, set); });
     geo.dispose();
     return out;
   }
@@ -155,35 +189,84 @@ RC.roofDebris = (function () {
     return out;
   }
 
-  /* parts ({ mesh, geo }) as lists that fall as one: each its own while there
-     are few, else neighbours together, so that a great hall draws no more
-     than a house. to: the building's inverse world matrix */
-  function* gather(parts, to) {
-    if (parts.length <= BUSY) return parts.map(function (p) { return [p]; });
-    var at = [], ways = [], place = new THREE.Matrix4();
-    for (var i = 0; i < parts.length; i++) {
-      var p = parts[i];
-      p.geo.computeBoundingBox();
-      at.push(p.geo.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(p.mesh.matrixWorld).applyMatrix4(to));
-      /* only like lies with like: a pile of floor and wall would stay standing */
-      place.multiplyMatrices(to, p.mesh.matrixWorld);
-      var tally = [0, 0, 0];
-      for (var t = 0; t + 2 < p.geo.attributes.position.count; t += 3) tally[lie(p.geo, t, place)]++;
-      /* and slopes only of one plane: two make a box of air that stands up */
-      var n = facing({ children: [{ geometry: p.geo, matrix: place }] });
-      ways.push(!n ? tally.indexOf(Math.max.apply(null, tally)) :
-        [Math.round(n.x * 4), Math.round(n.y * 4), Math.round(n.z * 4), Math.round(n.dot(at[i]) / 0.8)].join(':'));
+  var JOINED = 0.06;            /* m apart, parts still hold together */
+  var COSMETIC = 0.8;           /* m: shorter lumps may share their motion */
+  var SHARED = 0.5;             /* m of height within which they do */
+
+  /* a pile as the lumps of it that hang together (what one did not touch
+     would hang in the air once the other lies), small neighbours at one height
+     as one, so that scraps cost no body each; ones far apart would hang too */
+  function lumps(pile, to) {
+    var found = [];
+    pile.forEach(function (part) {
+      part.geo.computeBoundingBox();
+      var box = part.geo.boundingBox.clone().applyMatrix4(part.mesh.matrixWorld).applyMatrix4(to)
+        .expandByScalar(JOINED / 2);
+      var lump = { box: box.clone(), boxes: [box], parts: [part] };
+      found = found.filter(function (other) {
+        if (!other.box.intersectsBox(box) ||
+            !other.boxes.some(function (b) { return b.intersectsBox(box); })) return true;
+        lump.box.union(other.box);
+        lump.boxes = lump.boxes.concat(other.boxes);
+        lump.parts = other.parts.concat(lump.parts);
+        return false;
+      });
+      found.push(lump);
+    });
+    var out = [], small = new Map(), size = new THREE.Vector3();
+    found.forEach(function (lump) {
+      lump.box.getSize(size);
+      if (Math.max(size.x, size.y, size.z) >= COSMETIC) return out.push(lump.parts);
+      var at = lump.box.min;
+      var near = [Math.floor(at.x / PANEL), Math.floor(at.y / SHARED), Math.floor(at.z / PANEL)].join();
+      if (!small.has(near)) small.set(near, []);
+      small.get(near).push.apply(small.get(near), lump.parts);
+    });
+    return out.concat(Array.from(small.values()));
+  }
+
+  /* parts ({ mesh, geo }) as lists that fall as one: what touches together,
+     and while there are many only neighbours that face alike, so that a great
+     hall draws no more than a house. to: the building's inverse world matrix */
+  function* gather(whole, to) {
+    var parts = [];
+    for (var one of whole) {
+      for (var geo of separate(one.geo)) parts.push({ mesh: one.mesh, geo: geo });
       yield;
     }
-    for (var size = PANEL; ; size *= 1.4) {
-      var piles = new Map();
-      at.forEach(function (c, i) {
-        var key = [Math.floor(c.x / size), Math.floor(c.y / 2.7), Math.floor(c.z / size), ways[i]].join();
-        if (!piles.has(key)) piles.set(key, []);
-        piles.get(key).push(parts[i]);
-      });
-      if (piles.size <= BUSY || size > 40) return Array.from(piles.values());
+    var piles = new Map([['', parts]]);
+    if (parts.length > BUSY) {
+      var at = [], ways = [], place = new THREE.Matrix4();
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i];
+        p.geo.computeBoundingBox();
+        at.push(p.geo.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(p.mesh.matrixWorld).applyMatrix4(to));
+        /* only like lies with like: a pile of floor and wall would stay standing */
+        place.multiplyMatrices(to, p.mesh.matrixWorld);
+        var tally = [0, 0, 0];
+        for (var t = 0; t + 2 < p.geo.attributes.position.count; t += 3) tally[lie(p.geo, t, place)]++;
+        /* and slopes only of one plane: two make a box of air that stands up */
+        var n = facing({ children: [{ geometry: p.geo, matrix: place }] });
+        ways.push(!n ? tally.indexOf(Math.max.apply(null, tally)) :
+          [Math.round(n.x * 4), Math.round(n.y * 4), Math.round(n.z * 4), Math.round(n.dot(at[i]) / 0.8)].join(':'));
+        yield;
+      }
+      for (var size = PANEL; ; size *= 1.4) {
+        piles = new Map();
+        at.forEach(function (c, i) {
+          var key = [Math.floor(c.x / size), Math.floor(c.y / 2.7), Math.floor(c.z / size), ways[i]].join();
+          if (!piles.has(key)) piles.set(key, []);
+          piles.get(key).push(parts[i]);
+        });
+        if (piles.size <= BUSY || size > 40) break;
+      }
     }
+    var out = [];
+    for (var pile of piles.values()) {
+      out.push.apply(out, lumps(pile, to));
+      yield;
+    }
+    return out;
   }
 
   var up = null;
@@ -290,15 +373,19 @@ RC.roofDebris = (function () {
     return t >= s.over;
   }
 
-  /* One group per bay and storey, one mesh per material in it: what lies
-     still costs a few draws, and can still fall further with its bay. */
+  var LAYER = 1.2;              /* m of height that lies together */
+
+  /* One group per bay and height it lies at, one mesh per material in it: what
+     lies still costs a few draws, and can still fall further with its bay.
+     Merged with what is on the ground, a pile upstairs could not. */
   function batch(groups) {
     var piles = [];
     groups.forEach(function (g) {
+      var layer = Math.floor(g.position.y / LAYER);
       var pile = piles.find(function (p) {
-        return p.bay === g.supportBay && p.high === g.userData.high;
+        return p.bay === g.supportBay && p.high === g.userData.high && p.layer === layer;
       });
-      if (!pile) piles.push(pile = { bay: g.supportBay, high: g.userData.high, groups: [] });
+      if (!pile) piles.push(pile = { bay: g.supportBay, high: g.userData.high, layer: layer, groups: [] });
       pile.groups.push(g);
     });
     return piles.map(function (pile) {
