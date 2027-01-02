@@ -143,3 +143,42 @@ test('a hit house cuts the copy of its rooms that is shown, not the rooms out of
   for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
   assert.strictEqual(lining.geometry, whole, 'nobody sees these still');
 });
+
+test('a mesh changed while a cut is under way is cut again, and the rest is kept', () => {
+  const { RC, THREE, scene, solid } = town();
+  const house = solid('house', 0, { x: 10, z: 8, height: 6 });
+  house.userData.floorY = 0;
+  const wall = (width, z) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, 6).translate(0, 3, z), new THREE.MeshBasicMaterial());
+    house.add(mesh);
+    return mesh;
+  };
+  const first = wall(10, 3.9), second = wall(10, 4);
+  RC.car = { groundHeight: () => 0 };
+  RC.models.exposedRoom = { create: () => null };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {}, punch() {} };
+  RC.buildingParts = { hit: () => ({ boxes: [[-2, 2, 0, 3, 3, 5]], debris: [] }) };
+  RC.buildingParts.loads = () => [];
+  /* someone else makes the first wall anew once it is cut and the cut is at the second */
+  let reached = false, changed = false;
+  const watch = (mesh, then) => {
+    const update = mesh.updateWorldMatrix;
+    mesh.updateWorldMatrix = function (up, down) { then(); return update.call(this, up, down); };
+  };
+  watch(first, () => { reached = true; });
+  watch(second, () => {
+    if (!reached || changed) return;
+    changed = true;
+    first.geometry = new THREE.PlaneGeometry(12, 6).translate(0, 3, 3.9);
+  });
+  RC.buildingDamage.breach(house, { x0: -2, x1: 2, z0: 3.5, z1: 4.5 }, { x: 0, z: 4, nx: 0, nz: 1 }, { x: 0, z: -9 });
+  for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
+  assert.ok(changed, 'the wall was made anew during the cut');
+  house.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(0.1, 1.5, 20), new THREE.Vector3(0, 0, -1));
+  assert.strictEqual(ray.intersectObjects([first, second]).length, 0, 'both walls are open');
+  first.geometry.computeBoundingBox();
+  assert.ok(Math.abs(first.geometry.boundingBox.max.x - 6) < 0.01, 'the new wall was the one cut');
+});
