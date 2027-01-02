@@ -411,6 +411,7 @@ RC.models.residentialDetail = (function () {
       t.put(0.18, 0.18, 0.02, iron, 0.38, ridge + 2.14, 0);
     }
 
+    function first(mesh) { mesh.renderOrder = -1; }
     kit.merge(g);
     leaves.forEach(function (group) {
       kit.merge(group);
@@ -419,6 +420,10 @@ RC.models.residentialDetail = (function () {
     if (open && RC.models.barnFittings) {
       var inside = RC.models.barnFittings.build(t.near);
       g.add(inside.group);
+      /* Seen from inside, these cover the town behind the walls. Drawn
+         first, they spare the graphics card shading it under them. */
+      inside.group.children.forEach(first);
+      g.children.forEach(function (c) { if (c.material === planks) first(c); });
       if (t.near) g.userData.fittings = inside.data;
     }
     g.userData.size = { x: 20, z: 12, height: ridge };

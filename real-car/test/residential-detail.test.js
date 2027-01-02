@@ -81,3 +81,21 @@ test('the blue house keeps its tall chimney, above the ridge at every distance',
     assert.ok(new THREE.Box3().setFromObject(level.object).max.y > 11);
   }
 });
+
+test('the inside of the barn is drawn before the town behind its walls', () => {
+  /* with a canvas, as in a browser: the boards keep their own material */
+  const pen = new Proxy({}, { get: (_, key) => /create/.test(key) ?
+    () => ({ addColorStop() {}, data: new Uint8ClampedArray(4 * 512 * 512) }) :
+    key === 'getImageData' ? (x, y, w, h) => ({ data: new Uint8ClampedArray(4 * w * h) }) : () => ({ width: 0 }) });
+  const window = {};
+  const drawn = vm.createContext({ window, THREE, get RC() { return window.RC; },
+    document: { createElement: () => ({ getContext: () => pen }) } });
+  for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'nature.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), drawn);
+  }
+  const full = window.RC.models.nature.barn().levels[0].object;
+  const walls = full.children.filter(o => o.isMesh && o.renderOrder < 0);
+  assert.strictEqual(walls.length, 1, 'the boards lining the walls');
+  assert.ok(walls[0].material.map && walls[0].material.isMeshLambertMaterial);
+  assert.ok(full.getObjectByName('barn-fittings').children.every(o => o.renderOrder < 0));
+});
