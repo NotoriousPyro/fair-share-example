@@ -1484,7 +1484,9 @@ RC.buildingDamage = (function () {
     function visit(o) {
       if (!o.isMesh || o.isInstancedMesh || o === f.ruin) return;
       var rec = f.kept.get(o);
-      if (rec && rec.base !== o.geometry) { drop(f, o); rec = null; }
+      /* cut or struck since its copy was made: the copy stays up, bent as it
+         was, until a fresh one from what the mesh shows now is ready */
+      if (rec && rec.base !== o.geometry) { rec.base = o.geometry; rec.stale = true; }
       if (rec) { o.geometry = rec.geo; f.bent.push(rec); }
       if (!rec || rec.sag !== f.sag || rec.stale) later.push(o);
     }
@@ -3753,11 +3755,17 @@ RC.buildingDamage = (function () {
         f.notches = (f.notches || []).concat(f.exposed);
         f.opened = null;
       }
-      if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
+      if (f.wait > 0 && (f.wait -= dt) <= 0) {
+        /* a wave in flight only counts the loads here: warping would flatten
+           what is bent and start its bending over */
+        if (f.wave || f.notching) settle(f);
+        else straight(f.body, function () { settle(f); });
+      }
       if (f.creak > 0 && (f.creak -= dt) <= 0) straight(f.body, function () { give(f); });
       /* rooms finished, or made anew, since it was bent */
       if (f.bent && insideOf(f.body) !== f.rooted) straight(f.body, function () {});
       flex(f, dt);
+      if (f.todo.length) take(f, until);
       while (f.wave && performance.now() < until) {
         if (f.wave.next().done) {
           f.wave = null;
@@ -3767,7 +3775,6 @@ RC.buildingDamage = (function () {
       }
       if (f.cut && f.inside) cutInside(f);
       if (f.cutting && performance.now() < until) cutSome(f, until);
-      if (f.todo.length) take(f, until);
     });
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
