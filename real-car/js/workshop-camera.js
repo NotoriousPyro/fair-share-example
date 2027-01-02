@@ -117,5 +117,6 @@ RC.workshopCamera = (function () {
     camera.updateProjectionMatrix();
   }
 
-  return { update: update, release: release };
+  /* outside: it has the camera, whatever view he drives with */
+  return { update: update, release: release, outside: function () { return !!saved; } };
 })();

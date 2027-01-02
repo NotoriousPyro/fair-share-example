@@ -2198,7 +2198,8 @@ RC.player = (function () {
   function showDriver() {
     var own = state.car && state.car.kind === 'own';
     var mesh = state.car && (own ? RC.car.exposedCabin() : state.car.kind !== 'motorbike' && state.car.mesh);
-    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
+    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit' &&
+      !(RC.workshopCamera && RC.workshopCamera.outside());   /* the workshop looks in */
     var arm = RC.models.driveByArm;
     var shown = !!mesh && !inside && !!arm && !!rig;
     if (shown && !rig.seated) { releaseGrip(); clearCrouch(); }

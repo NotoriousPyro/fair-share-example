@@ -54,7 +54,9 @@ test('cockpit drive-in shows the whole car, closing restores the cockpit view', 
   t.drive('cockpit');                       /* exterior hidden, interior shown */
   assert.strictEqual(t.exterior.visible, false);
   const pose = t.camera.position.clone(), fov = t.camera.fov;
+  assert.ok(!t.RC.workshopCamera.outside());
   t.open();
+  assert.ok(t.RC.workshopCamera.outside(), 'so player.js seats him at the wheel');
   assert.strictEqual(t.exterior.visible, true, 'the bodywork is shown');
   assert.strictEqual(t.interior.visible, false, 'the bare shell is not');
   assert.strictEqual(t.plate.visible, true, 'plate, upgrades and damage ride with it');
