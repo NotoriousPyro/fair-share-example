@@ -13,7 +13,7 @@ function game(store) {
   } };
   window.window = window;
   const context = vm.createContext(window);
-  for (const file of ['save', 'tuning-parts']) {
+  for (const file of ['save', 'tuning-parts', 'tuning-turbo']) {
     loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
   }
   return window.RC;
@@ -31,16 +31,21 @@ test('each car keeps its own parts, refits them free and over a reload', () => {
   assert.match(parts.fit('own', 'turbo-stage-1').reason, /turbo conversion/);
   assert.strictEqual(parts.fit('7', 'tyres-race').reason, 'Not made for this car');
   assert.strictEqual(parts.fit('own', 'turbo-conversion').cost, 400);
+  /* cooling comes before even the first stage */
+  assert.match(parts.fit('own', 'turbo-stage-1').reason, /intercooler/);
+  assert.strictEqual(parts.fit('own', 'intercooler-sports').cost, 160);
   assert.strictEqual(parts.fit('own', 'turbo-stage-1').cost, 250);
   assert.strictEqual(parts.fit('7', 'tyres-sports').cost, 120);
   assert.strictEqual(parts.fitted('7').turbo, undefined);
   assert.strictEqual(parts.fitted('own').tyres, undefined);
 
-  /* without the conversion the stage comes off; both stay owned */
+  /* without the conversion the cooler and the stage come off; all stay owned */
   parts.remove('own', 'turbo');
   assert.strictEqual(parts.fitted('own').stage, undefined);
+  assert.strictEqual(parts.fitted('own').intercooler, undefined);
   const money = RC.save.wallet();
   assert.strictEqual(parts.fit('own', 'turbo-conversion').cost, 0);
+  assert.strictEqual(parts.fit('own', 'intercooler-sports').cost, 0);
   assert.strictEqual(parts.fit('own', 'turbo-stage-1').cost, 0);
   assert.strictEqual(RC.save.wallet(), money);
 
