@@ -28,7 +28,7 @@ RC.models.exhaustVapour = (function () {
   var WARM_TAU = 75;        /* s a cold engine takes to warm through */
   var COOL_TAU = 240;       /* s it takes to cool back down */
   var IDLE_EVERY = 0.5;     /* s between two idle pulses at rest */
-  var PLUME_EVERY = 0.055;  /* s between puffs of a start or blip plume */
+  var PLUME_EVERY = 0.09;  /* s between puffs of a start or blip plume */
   var PLUME_T = 0.36;       /* s a plume keeps coming */
   var BLIP_LOAD = 0.55, BLIP_FROM = 0.25, BLIP_REST = 0.9;
   var DRAG = 1.6, RISE = 0.5;    /* a wisp's slow-down and buoyancy */
@@ -118,11 +118,11 @@ RC.models.exhaustVapour = (function () {
       w.vz = dir.z * v + pz * side * 0.2;
       w.age = 0;
       w.life = big ? 2.1 + rand() * 0.8 : high ? 1.5 + rand() * 0.7 : 1.0 + rand() * 0.5;
-      w.s0 = m.radius * (big ? 5.0 : high ? 3.2 : 3.6) * (0.85 + rand() * 0.3);
-      w.a0 = strength * (big ? 0.26 : high ? 0.5 : 0.42);
-      w.r = 0.82 + (0.30 - 0.82) * dark + (rand() - 0.5) * 0.05;
-      w.g = 0.84 + (0.32 - 0.84) * dark + (rand() - 0.5) * 0.05;
-      w.b = 0.86 + (0.38 - 0.86) * dark + (rand() - 0.5) * 0.05;
+      w.s0 = m.radius * (big ? 4.0 : high ? 2.6 : 3.0) * (0.85 + rand() * 0.3);
+      w.a0 = strength * (big ? 0.18 : 0.34);
+      w.r = 0.66 + (0.26 - 0.66) * dark + (rand() - 0.5) * 0.05;
+      w.g = 0.68 + (0.28 - 0.68) * dark + (rand() - 0.5) * 0.05;
+      w.b = 0.71 + (0.33 - 0.71) * dark + (rand() - 0.5) * 0.05;
       w.seed = rand();
       w.turb = high ? 1 : 0;
       live.push(w);
@@ -229,7 +229,8 @@ RC.models.exhaustVapour = (function () {
   }
 
   function update(dt) {
-    if (!(dt > 0)) return;
+    /* paused, the wisps hang where they are and the engine has not stopped */
+    if (!(dt > 0) || RC.app && RC.app.getState() === 'pause') return;
     if (dt > 0.05) dt = 0.05;
     time += dt;
     var q = RC.effectsQuality, level = q ? q.particles : 2;
@@ -281,7 +282,7 @@ RC.models.exhaustVapour = (function () {
       while (plumeAcc >= PLUME_EVERY) {
         plumeAcc -= PLUME_EVERY;
         for (var j = 0; j < marks.length; j++) {
-          emit(marks[j], dense * plumePower * 1.7, 1.8, level, q);
+          emit(marks[j], dense * plumePower * 1.4, 1.8, level, q);
         }
       }
       if (plume <= 0) plumeAcc = 0;
