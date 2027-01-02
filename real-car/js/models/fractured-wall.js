@@ -817,5 +817,6 @@ RC.models.fracturedWall = (function () {
 
   return { restore: restoreBody, register: register, strike: strike, strikeSoon: strikeSoon, punch: punch, update: update, clear: clear, collapse: collapse,
     cut: cut,
+    clip: clip,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();
