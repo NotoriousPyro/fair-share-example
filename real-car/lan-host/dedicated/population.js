@@ -90,6 +90,15 @@ function town() {
   scene.updateMatrixWorld(true);
   scene.getObjectByName('world').matrixWorldAutoUpdate = false;
 
+  /* sheds and garages are in no list: only the built town has them all */
+  parentPort.postMessage([['outbuildings',
+    RC.buildingRegistry.near(new THREE.Vector3(), 5000)
+      .filter(entry => entry.body.userData.plan && entry.body.userData.plan.outbuilding)
+      .map(({ id, body }) => {
+        const at = body.getWorldPosition(new THREE.Vector3()), plan = body.userData.plan;
+        return [id, { x: at.x, z: at.z, half: Math.ceil(Math.hypot(plan.w, plan.d) / 2) }];
+      })]]);
+
   const here = new THREE.Vector3();
   const emit = (type, data, from) => (handlers.get(type) || []).forEach(fn => fn(data, from));
   let anchor = null, last = null, steps = 0;
@@ -198,10 +207,11 @@ function gameFiles(read) {
 
 /* walkers: id -> where each player is; send(type, data, id) to one of them;
    surveyed(home) for each home near a player, once (js/homes.js survey).
+   built([id, { x, z, half }]) once: the town's sheds and garages.
    sight(at, radius, done): done(ids) of the buildings a blast there gets at,
    or done() with no thread to ask.
    The thread starts with the first player. */
-function create({ read, walkers, send, surveyed = () => {}, log = () => {} }) {
+function create({ read, walkers, send, surveyed = () => {}, built = () => {}, log = () => {} }) {
   let thread = null, over = false, empty = true, asked = 0;
   const asking = new Map();      /* number -> done, not yet answered */
 
@@ -223,6 +233,7 @@ function create({ read, walkers, send, surveyed = () => {}, log = () => {} }) {
       if (over) return;
       batch.forEach(([type, data, to]) => {
         if (type === 'home') return surveyed(data);
+        if (type === 'outbuildings') return built(data);
         if (type !== 'sight') return send(type, data, to);
         asking.get(data.id)(data.ids);
         asking.delete(data.id);
