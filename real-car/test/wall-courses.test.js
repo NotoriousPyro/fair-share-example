@@ -97,7 +97,7 @@ function fracture(finish) {
   scene.add(inside, upper);
   RC.homes = { list: [{ shell: body, inside, upper: [upper] }] };
   RC.models.breachLining = { add: function* () { return null; } };
-  return { RC, body, bay, bayGeometry, cuts, split, wall: RC.models.fracturedWall };
+  return { RC, THREE, body, bay, bayGeometry, cuts, split, wall: RC.models.fracturedWall };
 }
 
 test('a strike above the bay breaks only upper boards and cuts the room at that height', () => {
@@ -120,6 +120,29 @@ test('a strike above the bay breaks only upper boards and cuts the room at that 
   const boxes = cuts.flat();
   assert.ok(boxes.length > 0, 'the upper room is cut');
   assert.ok(boxes.every(box => box[2] >= split - 1e-6), 'no interior hole is cut on the ground floor');
+});
+
+test('the same upper opening is cut in the close and far levels', () => {
+  const { RC, THREE, body, wall } = fracture('lap');
+  const lod = new THREE.LOD(), far = body.clone(true);
+  lod.name = 'house';
+  lod.userData = body.userData;
+  lod.addLevel(body, 0);
+  lod.addLevel(far, 100);
+  RC.core.scene.add(lod);
+  RC.homes.list[0].shell = lod;
+  assert.ok(wall.strike(lod, { x: 0, y: 5.55, z: 3, nx: 0, nz: 1 }, 30, false) > 0);
+  const fallen = Array.from(wall.pieces(lod).values()).filter(p => p.detached || p.removed);
+  function cutIn(root, piece) {
+    let cut = false;
+    root.traverse(mesh => {
+      if (mesh.isMesh && piece.spans.some(span => span.geo === mesh.geometry)) cut = true;
+    });
+    return cut;
+  }
+  const close = fallen.filter(piece => cutIn(body, piece));
+  assert.ok(close.length > 0, 'the close level loses the struck boards');
+  assert.ok(close.every(piece => cutIn(far, piece)), 'the far level loses the same boards, not a second set');
 });
 
 test('a vehicle punch keeps its original ground-only reach', () => {

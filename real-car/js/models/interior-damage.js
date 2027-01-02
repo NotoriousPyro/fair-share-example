@@ -199,11 +199,7 @@ RC.models.interiorDamage = (function () {
   }
 
   function timber(body) {
-    if (RC.models.wallCourses) return RC.models.wallCourses.timber(body);
-    var data = body.userData, finish = data.wallFinish;
-    if (finish) return finish === 'lap' || finish === 'batten';
-    if (data.construction) return data.construction.walls === 'timber';
-    return RC.buildingDamage && RC.buildingDamage.timber && RC.buildingDamage.timber(body);
+    return RC.models.wallCourses.timber(body);
   }
 
   /* Cracks and fallen plaster on the wall that is left; round the holes the

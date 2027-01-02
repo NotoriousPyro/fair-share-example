@@ -6,7 +6,7 @@ RC.models = RC.models || {};
 RC.models.wallCourses = (function () {
   'use strict';
 
-  var layouts = new Map(), depth = 0.14;
+  var layouts = new Map(), depth = 0.14, GROUND_COURSES = 1.65;
   var HOME_TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
 
   function timber(body, fallback) {
@@ -22,8 +22,8 @@ RC.models.wallCourses = (function () {
      residential finishes have real boards or brick courses up every floor. */
   function height(body) {
     var data = body.userData || {}, size = data.size || {};
-    if (body.name !== 'home' && body.name !== 'house' && !data.wallFinish) return 1.65;
-    return size.height || (data.floorY || 0) + (data.wallHeight || 0) || 1.65;
+    if (body.name !== 'home' && body.name !== 'house' && !data.wallFinish) return GROUND_COURSES;
+    return size.height || (data.floorY || 0) + (data.wallHeight || 0) || GROUND_COURSES;
   }
 
   /* Use the same bond pattern for equal spans. Alternating courses run
@@ -59,5 +59,5 @@ RC.models.wallCourses = (function () {
     return rows;
   }
 
-  return { timber: timber, height: height, courses: courses, depth: depth };
+  return { timber: timber, height: height, courses: courses, depth: depth, groundCourses: GROUND_COURSES };
 })();

@@ -200,10 +200,11 @@ RC.models.fracturedWall = (function () {
     wall.faces.forEach(function (f) { f.rows = courses(f.length, wall, !f.axis); });
     body.updateWorldMatrix(true, true);
     var inverse = body.matrixWorld.clone().invert();
-    var level = body.levels ? body.levels[0].object : body;
-    var meshes = [];
-    level.traverse(function (mesh) {
-      if (mesh.isMesh && !mesh.userData.ruin) meshes.push(mesh);
+    var levels = body.levels || [{ object: body }], meshes = [];
+    levels.forEach(function (level) {
+      level.object.traverse(function (mesh) {
+        if (mesh.isMesh && !mesh.userData.ruin) meshes.push(mesh);
+      });
     });
     for (var mesh of meshes) yield* partition(wall, mesh, inverse);
     var corners = [];
@@ -230,8 +231,9 @@ RC.models.fracturedWall = (function () {
     if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
   }
 
-  // Only nearby buildings need individual joints in their close LOD.
-  // Spread layout work across the approach, never defer an actual hit.
+  // Nearby buildings share each piece's spans through every LOD, so one
+  // detached board leaves the same hole at every distance. Spread layout
+  // work across the approach, never defer an actual hit.
   function advance(wall, until) {
     if (!wall.job) wall.job = prepare(wall);
     do {
@@ -500,7 +502,8 @@ RC.models.fracturedWall = (function () {
     RC.models.rubbleSupport.wake(wall, new THREE.Vector3((rect.x0 + rect.x1) / 2, mid,
       (rect.z0 + rect.z1) / 2), dir, speed);
     wall.pieces.forEach(function (p) {
-      var outside = bounded ? p.center.y < low || p.center.y > high : p.face.rows[p.row].y >= 1.65;
+      var outside = bounded ? p.center.y < low || p.center.y > high :
+        p.face.rows[p.row].y >= RC.models.wallCourses.groundCourses;
       if (p.detached || p.removed || outside ||
           p.center.x < rect.x0 || p.center.x > rect.x1 ||
           p.center.z < rect.z0 || p.center.z > rect.z1) return;

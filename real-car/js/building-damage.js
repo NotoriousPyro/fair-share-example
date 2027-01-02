@@ -62,7 +62,6 @@ RC.buildingDamage = (function () {
   var LARGE = { hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   /* one room to the roof: no floors to lay bare */
   var HOLLOW = { airportHangar: 1, barn: 1, silo: 1, outbuilding: 1 };
-  var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
   /* brick and stone between the windows, not a glass front */
   var SOLID = { bank: 1, home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1, hospital: 1,
     'airport-terminal': 1, airportHangar: 1, 'control-tower': 1, barn: 1, silo: 1, outbuilding: 1 };
@@ -485,9 +484,7 @@ RC.buildingDamage = (function () {
   /* concrete frame and floors: the large buildings with storeys in them */
   function framed(body) { return !!LARGE[body.name] && !HOLLOW[body.name]; }
   function isTimber(body) {
-    if (RC.models.wallCourses) return RC.models.wallCourses.timber(body);
-    return body.name === 'barn' || body.name === 'outbuilding' ||
-      body.name === 'home' && !!TIMBER[body.userData.kind];
+    return RC.models.wallCourses.timber(body);
   }
 
   /* for whoever owns what stands inside or against a building */
@@ -829,7 +826,7 @@ RC.buildingDamage = (function () {
         }
         var at = p.center;
         ground.forEach(function (w) {
-          if (at.y >= 1.65) return;   /* upper courses bear through their joints */
+          if (at.y >= RC.models.wallCourses.groundCourses) return;   /* upper courses bear through their joints */
           if (Math.abs(at.x - (w.ax + w.bx) / 2) > Math.abs(w.ax - w.bx) / 2 + 0.16 ||
               Math.abs(at.z - (w.az + w.bz) / 2) > Math.abs(w.az - w.bz) / 2 + 0.16) return;
           var course = w.courses[p.row] || (w.courses[p.row] = { total: 0, held: 0 });
@@ -1655,7 +1652,7 @@ RC.buildingDamage = (function () {
       f.notches.push(hole);
       wreck(f, hole, energy, normal.clone().multiplyScalar(-Math.min(6, Math.sqrt(energy / 8000))));
     }
-    if (RC.impactDebris) RC.impactDebris.emit(boarded(body) ? 'timber' : 'masonry',
+    if (RC.impactDebris) RC.impactDebris.emit(isTimber(body) ? 'timber' : 'masonry',
       point, normal, Math.min(28, 6 + Math.sqrt(energy / 1000)));
     straight(body, function () { blastFrame(body, point, radius + 1.6, energy, true); });
     changes++;
@@ -1663,9 +1660,6 @@ RC.buildingDamage = (function () {
 
   /* All is cut first, over as many frames as it takes, and put up at once:
      until then the building shows as it did, bend and all. */
-  /* of boards on studs, whatever it is held up by */
-  function boarded(body) { return isTimber(body); }
-
   /* ---- the members of a house wall (models/residential-parts.js) ---- */
 
   var DOOR = { w: 0.96, h: 2.16 };
@@ -1691,7 +1685,7 @@ RC.buildingDamage = (function () {
     return (f.structure = parts.register({ outline: plan.outline, windows: plan.windows,
       levels: data.windowLevels, floor: floor,
       storey: storey, top: street ? data.size.height : f.eaves || f.storeys * f.storey,
-      timber: boarded(body) || !!data.construction && data.construction.walls === 'timber',
+      timber: isTimber(body),
       door: plan.front && { x: plan.front.x, z: plan.front.z, w: door.w, h: door.h } }));
   }
 
@@ -2187,7 +2181,7 @@ RC.buildingDamage = (function () {
     if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
     var f = frameOf(body), broke = false;
     var at = body.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
-    var fractureHeight = RC.models.wallCourses ? RC.models.wallCourses.height(body) : 1.65;
+    var fractureHeight = RC.models.wallCourses.height(body);
     var facing = {};    /* each side turned to the blast: its nearest wall */
     f.walls.forEach(function (w) {
       if (!live(w)) return;
@@ -2196,7 +2190,8 @@ RC.buildingDamage = (function () {
       var x = w.ax + dx * t, z = w.az + dz * t;
       var d = Math.hypot(at.x - x, at.z - z, outside(at.y, w.level * f.storey, (w.level + 1) * f.storey));
       var side = w.nx + '/' + w.nz;
-      if ((!w.level || fractureHeight > 1.65) && d < Math.min(radius, BRICK_REACH) &&
+      if ((!w.level || fractureHeight > RC.models.wallCourses.groundCourses) &&
+          d < Math.min(radius, BRICK_REACH) &&
           (at.x - x) * w.nx + (at.z - z) * w.nz > 0 &&
           (!facing[side] || d < facing[side].d)) facing[side] = { w: w, t: t, d: d };
       var load = joules * (1 - d / radius) - SHRUG;
@@ -2571,7 +2566,7 @@ RC.buildingDamage = (function () {
 
   function edgeOf(body, was, left) {
     var edges = RC.models.fractureEdges;
-    return edges ? edges.between(was, left, boarded(body)) : null;
+    return edges ? edges.between(was, left, isTimber(body)) : null;
   }
 
   /* The thickness shown at the torn border of a wall that stays up. It hangs
