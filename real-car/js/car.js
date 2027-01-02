@@ -2216,7 +2216,7 @@ RC.car = (function () {
   /* The wheel nearest a hard blow is punctured, bent or torn off. */
   function damageWheel(carX, carZ, nx, nz, impact, veh, rearHit) {
     var car = veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels ? veh.mesh : drivenRoot();
-    if (!car) return;
+    if (!car || RC.cheats && RC.cheats.protectsVehicle(car)) return;
     var list = car === root ? wheels : car.userData.wheels;
     if (!list || list.length < 2) return;
     car.updateWorldMatrix(true, false);
@@ -2245,7 +2245,7 @@ RC.car = (function () {
      that side only comes loose: a car falls apart crash by crash. */
   /* car, heading and speed: of the car the panels are on, his or another */
   function damagePanels(set, car, heading, speed, nx, nz, impact, cx, cz) {
-    if (!set || impact < DENT_IMPACT) return;
+    if (!set || impact < DENT_IMPACT || RC.cheats && RC.cheats.protectsVehicle(car)) return;
     var sinH = Math.sin(heading), cosH = Math.cos(heading);
     var ahead = nx * sinH + nz * cosH, right = -nx * cosH + nz * sinH;
     var side = Math.abs(ahead) >= Math.abs(right) ? (ahead > 0 ? 'front' : 'rear') :
@@ -2603,6 +2603,8 @@ RC.car = (function () {
     if (!decalGeo && !partModels) return;
     /* the skin folds before anything moves off its mount */
     var bent = 0, self = drivenRoot();
+    var spared = RC.cheats && RC.cheats.protectsVehicle(self);
+    var otherSpared = !!(veh && RC.cheats && RC.cheats.protectsVehicle(veh.mesh));
     var set = impact >= SCUFF_IMPACT ? mountsOf(self) : panelsFor(self);
     if (RC.vehicleDamage && impact >= SCUFF_IMPACT) {
       var sx = cx - nx * CAR_RADIUS, sz = cz - nz * CAR_RADIUS;
@@ -2616,7 +2618,7 @@ RC.car = (function () {
     if ((impact >= SCUFF_IMPACT || vehImpact >= DENT_IMPACT) && dentMats.length) {
       var target = self === root ? exterior : self;
       /* a painted-on dent only where the skin could not fold */
-      if (target && impact >= SCUFF_IMPACT && !bent) {
+      if (target && impact >= SCUFF_IMPACT && !bent && !spared) {
         /* Normally offset the ray to miss the plate. With the bumper gone
            and hood up, only a narrow strip between the lamps remains. */
         var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
@@ -2637,7 +2639,7 @@ RC.car = (function () {
         }
       }
       /* painted and pressed marks only where its skin could not fold */
-      if (veh && veh.mesh && !folded && vehImpact >= DENT_IMPACT) {
+      if (veh && veh.mesh && !folded && vehImpact >= DENT_IMPACT && !otherSpared) {
         /* A rear contact follows the collision normal through the axle
            circle centre. The old half-metre plate offset missed corners. */
         var offset = rearSpeed == null ? 0.5 : 0;
@@ -3122,6 +3124,7 @@ RC.car = (function () {
   function damageHealth(root, amount, chain, at, blast, from) {
     /* another player's car: its own machine says when it breaks */
     if (!(amount > 0) || !root || root.userData.lanGhost) return;
+    if (RC.cheats && RC.cheats.protectsVehicle(root)) return;
     /* armour takes its own share, and shows where it was struck */
     if (root.userData.plate) amount = root.userData.plate(amount, at, blast, from);
     if (!(amount > 0)) return;
@@ -3273,7 +3276,8 @@ RC.car = (function () {
         continue;
       }
       if (e.state === 'burning') {
-        e.burnT -= dt;
+        /* protected, a fire burns on but comes no closer to the blast */
+        if (!(RC.cheats && RC.cheats.protectsVehicle(e.root))) e.burnT -= dt;
         if (e.burnT > 0) {
           if (e.fire) e.fire.spread = flameSpread(e.burnT);
           continue;
@@ -3830,6 +3834,7 @@ RC.car = (function () {
     sweepCruiser: sweepCruiser,
     wheelNodes: function (mesh) { return mesh === root ? wheels : mesh.userData.wheels; },
     puncture: function (mesh, index) {
+      if (RC.cheats && RC.cheats.protectsVehicle(mesh)) return false;
       var rig = wheelRig(mesh);
       if (!RC.models.wheelDamage.puncture(rig, index)) return false;
       if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);

@@ -225,11 +225,12 @@ function create(rules, now = Date.now) {
     from(session, player, n) { city.from(player, n); },
     blow(session, player, d, at) { city.blow(player, d, at); },
     bunker: city.bunker,
-    /* the owner's switches, for everybody: invincible, endless ammo, all weapons */
+    /* the owner's switches, for everybody: invincible, endless ammo, all weapons
+       and, optionally, no vehicle damage */
     cheats(session, player, d) {
-      if (!player.owner || !Array.isArray(d) || d.length !== 3 ||
+      if (!player.owner || !Array.isArray(d) || d.length !== 3 && d.length !== 4 ||
           !d.every(v => typeof v === 'boolean')) return;
-      cheats = [d[0], d[1], false];
+      cheats = [d[0], d[1], false, ...d.slice(3)];
       session.broadcast('cheats', d, player);
     },
     /* and the sky he has chosen, as js/lan/weather-choice.js sends it */

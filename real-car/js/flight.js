@@ -381,6 +381,7 @@ RC.flight = (function () {
      it moves and meets what is there. */
   function fly(c, dt) {
     var p = c.mesh.position, k = edge(c, held(), dt), floor = ground(p);
+    c.was = { at: p.clone(), yaw: c.yaw };
     var vy = c.kind === 'plane' ? RC.flightDynamics.fly(c, k, dt, floor) :
       RC.helicopterControls.fly(c, k, dt, hurt);
     p.x += (c.kind === 'plane' ? c.air.x : -Math.sin(c.yaw) * c.speed) * dt;
@@ -484,8 +485,31 @@ RC.flight = (function () {
     return body;
   }
 
+  /* Protected: what he flew into stops him and does him no harm. It still
+     breaks where a wing meets it. A hard landing just ends up level. */
+  function bump(c) {
+    var p = c.mesh.position, floor = ground(p), struck = !!c.struck;
+    gash(c, c.speed);
+    c.pitch = c.roll = c.climb = c.yawRate = c.driftX = c.driftZ = 0;
+    if (!struck && p.y <= floor) {
+      p.y = floor;
+      c.grounded = true;
+      return;
+    }
+    if (c.was) {
+      p.copy(c.was.at);
+      c.yaw = c.was.yaw;
+    }
+    c.speed = 0;
+    c.air = null;
+  }
+
   function crash(c) {
     if (!c || c !== flying || RC.app.getState() !== 'play') return false;
+    if (RC.cheats && RC.cheats.protectsVehicle(c.mesh)) {
+      bump(c);
+      return false;
+    }
     var at = c.mesh.position, d = c.mesh.userData.rotorDamage;
     wrecked = c;
     /* said once, while the pilot's seat is still taken */

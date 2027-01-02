@@ -194,7 +194,7 @@ RC.garage = (function () {
   function addDamage(n) {
     if (!(n > 0)) return;
     var d = drivenCar();
-    if (!d) return;
+    if (!d || RC.cheats && RC.cheats.protectsVehicle(d.own ? RC.car.mesh : d.mesh)) return;
     if (d.own) {
       g.damage = clamp(g.damage + n, 0, 100);
       persist();
