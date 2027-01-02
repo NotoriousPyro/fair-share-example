@@ -125,3 +125,19 @@ test('shadows wait longer even when more detail came back after them', () => {
   /* recovery alone never waits this long */
   assert.ok(waits[3] > 45, waits.join());
 });
+
+test('the resolution is given up only when the card is what is slow', () => {
+  const scale = card => {
+    const g = load();
+    g.RC.gpuTime = { ms: () => card };
+    g.q.init(0);
+    const clock = { now: 0 };
+    /* fewer pixels do help here, so that a trial of them is kept */
+    for (let i = 0; i < 1000; i++) drive(g.q, clock, 50 * g.q.effective.scale, 0.03);
+    assert.strictEqual(g.q.effective.shadows, 'off', 'the scene work is still shed');
+    return g.q.effective.scale;
+  };
+  assert.strictEqual(scale(6), 1, 'a card with time to spare keeps the picture sharp');
+  assert.ok(scale(40) < 1, 'a busy card gets fewer pixels');
+  assert.ok(scale(null) < 1, 'as does one nobody can time');
+});
