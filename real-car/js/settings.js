@@ -96,8 +96,9 @@ window.addEventListener('DOMContentLoaded', function () {
     range.step = 5;
     var scale = row('scale', 'Render scale', range);
     var effects = [['shadows', 'Shadows'], ['mirrors', 'Mirrors'], ['reflections', 'Reflections'],
-      ['spill', 'Light spill'], ['particles', 'Particles'], ['scenery', 'Scenery detail']].map(function (e) {
-      return row(e[0], e[1], select([['off', 'Off'], ['low', 'Low'], ['high', 'High']]));
+      ['spill', 'Light spill'], ['particles', 'Particles'], ['scenery', 'Scenery detail'], ['distance', 'Detail distance']].map(function (e) {
+      return row(e[0], e[1], select(e[0] === 'distance' ? [['off', 'Near'], ['low', 'Medium'], ['high', 'Far']] :
+        [['off', 'Off'], ['low', 'Low'], ['high', 'High']]));
     });
 
     function patch(name, value) {
@@ -126,7 +127,7 @@ window.addEventListener('DOMContentLoaded', function () {
         (live.scale < saved.scale ? ' · Auto uses ' + percent(live.scale) : '');
       effects.forEach(function (r) {
         r.control.value = saved[r.name];
-        r.now.textContent = live[r.name] === saved[r.name] ? '' : 'Auto uses ' + title(live[r.name]);
+        r.now.textContent = live[r.name] === saved[r.name] ? '' : 'Auto uses ' + r.control.querySelector('[value=' + live[r.name] + ']').textContent;
       });
       var fps = graphics.fps;
       rate.textContent = fps === null ? 'Frame rate: measuring…' :
