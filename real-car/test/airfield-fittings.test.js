@@ -138,6 +138,12 @@ test('a struck pane comes out of the visible glass, and clear puts it back', () 
   assert.strictEqual(triangles(mesh.geometry), before, 'clear puts the glass back');
   assert.strictEqual(cab[0].gone, false);
 
+  /* a new game puts everything back, and the same tower stands on */
+  fittings.clear(null);
+  fittings.struck(tower, win);
+  fittings.clear(tower);
+  assert.strictEqual(triangles(mesh.geometry), before, 'still restored after a reset of all');
+
   /* a flat pane: the terminal's west glass loses its quad */
   const terminal = RC.models.airport.terminal();
   const west = fittings.panes(terminal).filter(p => p.nz > 0.5)[0];

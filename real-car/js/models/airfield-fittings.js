@@ -244,7 +244,6 @@ RC.models.airfieldFittings = (function () {
         }
       });
     });
-    if (!body) shells.length = 0;
   }
 
   /* the tower's flights hang on the shaft wall: whether the wall near
