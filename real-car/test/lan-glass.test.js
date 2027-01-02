@@ -42,9 +42,9 @@ test('vehicleGlass.apply turns a body material see-through on the pane areas', (
   assert.strictEqual(m.userData.vehicleGlass, true, 'marked as done');
   assert.match(m.customProgramCacheKey(), /^vehicle-glass\|atlas\|road-car$/);
 
-  const shader = { fragmentShader: '#include <output_fragment>' };
+  const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <output_fragment>' };
   m.onBeforeCompile(shader);
-  assert.match(shader.fragmentShader, /^prior;\n/, 'the prior shader still runs');
+  assert.match(shader.fragmentShader, /\nprior;\n/, 'the prior shader still runs');
   assert.match(shader.fragmentShader, /gl_FragColor\.a \*= mix\(1\.0, 0\.45, /);
   assert.match(shader.fragmentShader, /vMapUv\.x >= 0\.328125/, 'atlas pane regions');
 
@@ -56,7 +56,7 @@ test('vehicleGlass.apply turns a body material see-through on the pane areas', (
   /* the packed player sedan: the shader already carries a `glass` factor */
   const p = { userData: {}, transparent: false, onBeforeCompile: null };
   vg.apply(p, 'position');
-  const sh2 = { fragmentShader: 'float glass = 1.0;\n#include <output_fragment>' };
+  const sh2 = { uniforms: {}, vertexShader: '', fragmentShader: 'float glass = 1.0;\n#include <output_fragment>' };
   p.onBeforeCompile(sh2);
   assert.match(sh2.fragmentShader, /gl_FragColor\.a \*= mix\(1\.0, 0\.45, glass\)/);
 });
