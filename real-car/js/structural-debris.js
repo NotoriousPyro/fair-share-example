@@ -13,7 +13,10 @@
  *   body(object, o) -> body   object falls from where it is. o: { v, w } its
  *                             speed and turning, { floor(x, z, y) } the height
  *                             of what is under a point (default: the ground);
- *                             up: which of its own ways a sheet ends facing
+ *                             up: which of its own ways a sheet ends facing.
+ *                             site: what stands about it, { around(b) ->
+ *                             [{ part, at, q, half, points }], bear(solid, energy),
+ *                             floor(point, energy, seen) -> it gave way }
  *   step(dt)                  moves all that is awake, once a frame
  *   settle(body, key, o)      key: the building it came from. o: { block }
  *                             the ground height, to block as it stands;
@@ -55,6 +58,8 @@ RC.structuralDebris = (function () {
   var BREAKS = 2;               /* times over one section parts; once where reduced */
   var OVERSIZED = 4.5;          /* m: longer, it breaks even in a crowd: such are few */
   var SAME_BLOW = 0.3;          /* s a new half is spared: it is still landing */
+  var HARD = 2;                 /* m/s: slower, a landing or a knock loads nothing */
+  var THROUGH = 0.6;            /* of its speed left, through a floor that gives */
 
   var awake = [];
   var piles = new Map();        /* cell -> top of what lies there */
@@ -139,7 +144,7 @@ RC.structuralDebris = (function () {
       floor: o.floor || ground, points: [], under: [], age: 0, still: 0, asleep: false, hit: 0, owed: 0,
       /* for js/models/structural-contact.js: what each vehicle was pushed and
          harmed by this one, and the sections it has been clear of */
-      pushed: new Map(), harmed: new Set(), apart: new Set(),
+      pushed: new Map(), harmed: new Set(), apart: new Set(), site: o.site || null, solids: [],
       /* for breaking it: which way was up, how often it has parted; of a
          half, the body it is part of, and of that one its halves */
       up0: o.up, breaks: o.breaks || 0, born: 0, whole: o.whole || null, halves: null
@@ -280,12 +285,15 @@ RC.structuralDebris = (function () {
     if (!whole.halves) whole.halves = [];
     else whole.halves.splice(whole.halves.indexOf(b), 1);
     parts.forEach(function (part) {
-      var half = body(part, { v: b.v, w: b.w, up: b.up0, floor: b.floor, breaks: b.breaks + 1, whole: whole });
+      var half = body(part, { v: b.v, w: b.w, up: b.up0, floor: b.floor, site: b.site, breaks: b.breaks + 1, whole: whole });
       half.v.add(vel.crossVectors(b.w, tmp.copy(half.at).sub(b.at)));
       half.age = half.born = b.age;
       half.owed = b.owed;
       half.cars = b.cars;
       half.near = b.near;
+      half.solids = b.solids;
+      /* the blow of the whole counts once */
+      half.harmed = b.harmed;
       whole.halves.push(half);
     });
     return true;
@@ -309,6 +317,12 @@ RC.structuralDebris = (function () {
       touching++;
       deepest = Math.max(deepest, depth);
       var blow = -vel.crossVectors(came.w, r).add(came.v).dot(n);
+      /* what catches it may not hold: then it falls on */
+      if (b.site && !b.light && blow > HARD &&
+          b.site.floor(tmp.copy(b.at).add(r), RC.structuralContact.energy(b, blow), b.harmed)) {
+        b.v.multiplyScalar(THROUGH);
+        return;
+      }
       if (blow > 0 && broke(b, blow)) return;
       vel.crossVectors(b.w, r).add(b.v);
       var into = vel.dot(n);
@@ -323,6 +337,16 @@ RC.structuralDebris = (function () {
     b.at.y += Math.min(deepest, 0.12) * 0.6;
     var met = contacts(b, lag);
     if (met.touching) touching++;
+    for (var s = 0; s < b.solids.length; s++) {
+      var solid = b.solids[s], speed = RC.structuralContact.standing(b, solid, solver);
+      if (speed === null) continue;
+      touching++;
+      if (speed <= HARD || b.harmed.has(solid.part)) continue;
+      b.harmed.add(solid.part);
+      b.hit = Math.max(b.hit, speed);
+      b.site.bear(solid, RC.structuralContact.energy(b, speed));
+      if (broke(b, speed)) return;
+    }
     var tipped = false;
     if (b.up && touching) {
       var out = vel.copy(b.up).applyQuaternion(b.q), under = facing(b);
@@ -428,6 +452,7 @@ RC.structuralDebris = (function () {
       b.owed = Math.min(b.owed + dt, MOST_TICKS * TICK);
       b.cars = contact ? contact.carsNear(b, cars, b.owed) : [];
       b.near = !contact || b.light ? [] : contact.piecesNear(b, heavy, b.owed);
+      b.solids = !contact || b.light || !b.site ? [] : b.site.around(b);
     });
     /* all a step at a time, so that they meet where and when they are */
     for (var moved = true; moved;) {
