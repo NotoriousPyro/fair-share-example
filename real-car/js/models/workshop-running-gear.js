@@ -415,6 +415,8 @@ RC.models.workshopRunningGear = (function () {
     now.groups.forEach(remove);
     now.groups = [];
     now.springs = [];
+    now.stood.forEach(function (s) { s.node.rotation.copy(s.was); });
+    now.stood = [];
     now.hidden.forEach(function (o) { o.visible = true; });
     now.hidden = [];
     clearFade();
@@ -470,11 +472,25 @@ RC.models.workshopRunningGear = (function () {
     }
     var family = RC.tuningParts && RC.tuningParts.family(slot);
     if (family && family.hardware && parts[slot]) {
-      var fitted = family.hardware(state.settings || {}, builder(material), now);
+      /* parts: the candidate map, so a family with levels knows which
+       * one to draw (js/parts/cage.js); older families ignore it */
+      var fitted = family.hardware(state.settings || {}, builder(material), now, parts);
       now.mesh.add(fitted);
       now.groups.push(fitted);
     }
+    if (family && family.stance && parts[slot]) {
+      var setup = RC.tuningChassis.of(parts, state.settings || {}).setup;
+      now.wheels.forEach(function (w) { stand(w.node, family.stance(setup, w)); });
+    }
     cutaway(cutawayOf(slot));
+  }
+
+  /* lean and turn a wheel, whatever angle it stopped spinning at */
+  function stand(node, stance) {
+    now.stood.push({ node: node, was: node.rotation.clone() });
+    node.rotation.reorder('ZYX');
+    node.rotation.z = stance.lean;
+    node.rotation.y += stance.turn;
   }
 
   function cutawayOf(slot) {
@@ -514,7 +530,7 @@ RC.models.workshopRunningGear = (function () {
     if (now && now.mesh !== car) close();
     if (!now) {
       now = { mesh: car, wheels: wheels(car), shell: shell(car), groups: [], springs: [],
-        hidden: [], faded: [], fadedWheel: null, fadeMode: null, key: null };
+        stood: [], hidden: [], faded: [], fadedWheel: null, fadeMode: null, key: null };
     }
     var parts = shown(state);
     var key = state.slot + '|' + (parts.tyres || '') + '|' + springKey(state, parts) + '|' +

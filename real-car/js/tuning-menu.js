@@ -109,7 +109,7 @@ RC.tuningMenu = (function () {
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
       grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / (chassis.turnIn * weight.turnIn),
-      front: chassis.front, rear: chassis.rear, roll: chassis.roll,
+      front: chassis.front, rear: chassis.rear, roll: chassis.roll, setup: chassis.setup,
       brake: perf.brake, fade: chassis.fade, bias: m.kind.bias + chassis.biasShift
     };
   }

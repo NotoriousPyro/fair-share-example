@@ -9,8 +9,12 @@
  *   turnIn        yaw inertia: under 1 turns in quicker
  *   front, rear   ride height, metres from stock
  *   spring, damping, roll   body springs, their damping, roll angle
+ *                 (a part family's flex() scales the roll, js/parts/)
  *   fade          how well the fitted pads and kits resist brake fade
  *                 on repeated stops (1 = stock, higher resists more)
+ *   setup         for the tyre solver: front anti-roll bar's share of both
+ *                 (0.5 even), camber and toe-in of [front, rear] axle in
+ *                 degrees, and the body's roll
  *   biasShift     front brake bias move from the car's own stock share,
  *                 unlocked by the race kit (0 = stock)
  * forCar(carId) is the same for a car as it is fitted; null is stock.
@@ -49,8 +53,24 @@ RC.tuningChassis = (function () {
       return kit ? Math.max(-0.08, Math.min(0.03, kit.height + (set[key] || 0))) : 0;
     }
     var front = height('frontHeight'), rear = height('rearHeight');
-    var spring = share('spring'), bars = share('antiRoll');
+    var spring = share('spring');
+    /* a kit brings both bars, and each is set from there */
+    function bar(key) { return kit ? kit.antiRoll * (set[key] || 1) : 1; }
+    var barFront = bar('antiRollFront'), barRear = bar('antiRollRear');
+    var bars = (barFront + barRear) / 2;
+    var roll = (1 + (front + rear) / 2 / CG_HEIGHT) / (0.4 * spring + 0.6 * bars);
+    var aligned = parts && parts.alignment ? settings || {} : {};
+    function angles(a, b) { return [aligned[a] || 0, aligned[b] || 0]; }
     var fade = (FADE[parts && parts.pads] || 1) * (FADE[parts && parts.brakes] || 1);
+    /* a braced shell rolls less: part families say their share of stock
+     * body roll (js/parts/cage.js); 1 is stock */
+    var flex = 1;
+    if (RC.tuningParts && RC.tuningParts.families) {
+      RC.tuningParts.families().forEach(function (f) {
+        if (f.flex) flex *= f.flex(parts || {}, settings || {});
+      });
+    }
+    roll *= flex;
     /* the balance moves only once the race kit is on and only as far as
        the setting was actually dialled */
     var biasShift = parts && parts.brakes === 'brakes-race' &&
@@ -69,7 +89,9 @@ RC.tuningChassis = (function () {
       rear: rear,
       spring: spring,
       damping: share('damping'),
-      roll: (1 + (front + rear) / 2 / CG_HEIGHT) / (0.4 * spring + 0.6 * bars),
+      roll: roll,
+      setup: { barShare: barFront / (barFront + barRear), roll: roll,
+        camber: angles('camberFront', 'camberRear'), toe: angles('toeFront', 'toeRear') },
       fade: fade,
       biasShift: biasShift
     };
