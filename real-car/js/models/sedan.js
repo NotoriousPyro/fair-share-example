@@ -1186,7 +1186,7 @@
     for (var i = 0; i < segs; i++) {
       var a = (i / segs) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
       pos.push(cx + c * rxOut, cy + s * ryOut, z, cx + c * rxIn, cy + s * ryIn, z);
-      uv.push(0.5 + c * rxOut / (2 * rxOut), 0.5 + s * ryOut / (2 * ryOut),
+      uv.push(0.5 + c / 2, 0.5 + s / 2,
         0.5 + c * rxIn / (2 * rxOut), 0.5 + s * ryIn / (2 * ryOut));
     }
     for (var i2 = 0; i2 < segs; i2++) {
@@ -1205,6 +1205,96 @@
   function barShape(w, h, d, x, y, z) {
     var g = new THREE.BoxGeometry(w, h, d);
     g.translate(x || 0, y || 0, z || 0);
+    return g;
+  }
+
+  /* the outline of a pocket: a rounded rectangle, half sizes a and b with
+     corner radius r, as a ring of points about (cx, cy) — the shape the body
+     sinks (starter-body.js setback), so a piece built to it fills its pocket
+     instead of floating in it. Every ring has the same number of points, so
+     rings loft into a dish. */
+  function rectRing(a, b, r, cx, cy) {
+    r = Math.max(0, Math.min(r, a, b));
+    var pts = [], corners = [[a - r, b - r, 0], [r - a, b - r, Math.PI / 2],
+      [r - a, r - b, Math.PI], [a - r, r - b, 1.5 * Math.PI]];
+    corners.forEach(function (corner, n) {
+      var ox = corner[0], oy = corner[1], from = corner[2];
+      for (var i = 0; i < 4; i++) {
+        var t = from + (i / 3) * Math.PI / 2;
+        pts.push([cx + ox + Math.cos(t) * r, cy + oy + Math.sin(t) * r]);
+      }
+      /* the straight edge to the next corner, endpoints excluded */
+      var next = corners[(n + 1) % 4];
+      var x0 = cx + ox + Math.cos(from + Math.PI / 2) * r,
+        y0 = cy + oy + Math.sin(from + Math.PI / 2) * r;
+      var x1 = cx + next[0] + Math.cos(next[2]) * r,
+        y1 = cy + next[1] + Math.sin(next[2]) * r;
+      for (var k = 1; k <= 2; k++) {
+        var f = k / 3;
+        pts.push([x0 + (x1 - x0) * f, y0 + (y1 - y0) * f]);
+      }
+    });
+    return pts;
+  }
+
+  /* a rounded-rectangle bowl or dome in a piece's own frame: rings lofted
+     from the rim outline (a0, b0, r0) at z0 to the far outline at z1,
+     closed by a centre vertex, uv mapped across the rim as dishShape does */
+  function rectDish(a0, b0, r0, z0, a1, b1, r1, z1, rings, cx, cy) {
+    cx = cx || 0; cy = cy || 0;
+    var pos = [], uv = [], idx = [], segs = 0;
+    for (var k = 0; k <= rings; k++) {
+      var t = k / rings, e = t * t * (3 - 2 * t);
+      var ring = rectRing(a0 + (a1 - a0) * e, b0 + (b1 - b0) * e,
+        r0 + (r1 - r0) * e, cx, cy);
+      segs = ring.length;
+      var z = z0 + (z1 - z0) * t;
+      ring.forEach(function (p) {
+        pos.push(p[0], p[1], z);
+        uv.push(0.5 + (p[0] - cx) / (2 * a0), 0.5 + (p[1] - cy) / (2 * b0));
+      });
+    }
+    var centre = pos.length / 3;
+    pos.push(cx, cy, z1);
+    uv.push(0.5, 0.5);
+    for (var k2 = 0; k2 < rings; k2++) {
+      for (var i2 = 0; i2 < segs; i2++) {
+        var a2 = k2 * segs + i2, b2 = k2 * segs + (i2 + 1) % segs;
+        idx.push(a2, a2 + segs, b2, b2, a2 + segs, b2 + segs);
+      }
+    }
+    for (var i3 = 0; i3 < segs; i3++) {
+      idx.push(rings * segs + i3, centre, rings * segs + (i3 + 1) % segs);
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  /* a flat rounded-rectangle annulus at height z: seals and rims that follow
+     a pocket's outline rather than an ellipse */
+  function rectBand(aOut, bOut, rOut, aIn, bIn, rIn, z, cx, cy) {
+    cx = cx || 0; cy = cy || 0;
+    var out = rectRing(aOut, bOut, rOut, cx, cy),
+      inn = rectRing(aIn, bIn, rIn, cx, cy), segs = out.length;
+    var pos = [], uv = [], idx = [];
+    for (var i = 0; i < segs; i++) {
+      pos.push(out[i][0], out[i][1], z, inn[i][0], inn[i][1], z);
+      uv.push(0.5 + (out[i][0] - cx) / (2 * aOut), 0.5 + (out[i][1] - cy) / (2 * bOut),
+        0.5 + (inn[i][0] - cx) / (2 * aOut), 0.5 + (inn[i][1] - cy) / (2 * bOut));
+    }
+    for (var i2 = 0; i2 < segs; i2++) {
+      var a0 = i2 * 2, b0 = ((i2 + 1) % segs) * 2;
+      idx.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1);
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
     return g;
   }
 
@@ -1323,56 +1413,63 @@
       var tag = side < 0 ? 'L' : 'R';
       var depth = pockets.lamp.depth;
       var m = frame(p, depth, pockets.lamp.sweep * side);
-      var bowlX = -side * 0.030;       /* the main bowl sits inboard */
-      /* the dark housing: the bowl lining the whole pocket, the divider
-         before the indicator section, and the perimeter seal round the mouth */
+      var a = pockets.lamp.w, b = pockets.lamp.h;   /* the pocket's own outline */
+      var bowlX = -side * 0.032;       /* the main bowl sits inboard */
+      /* the dark housing: a bowl lined to the pocket's rounded outline, the
+         divider before the indicator section, and a thin seal round the mouth */
       shaped(mergeShape([
-        dishShape(0.158, 0.056, 0, 0.100, 0.032, -depth + 0.004, 3, 20),
-        barShape(0.008, 0.096, 0.032, side * 0.084, 0, -0.014),
-        bandShape(0.162, 0.060, 0.150, 0.050, 0.002, 24)
+        rectDish(a + 0.012, b + 0.012, 0.036, 0, a * 0.55, b * 0.5, 0.020, -depth + 0.004, 3, 0, 0),
+        barShape(0.006, 0.100, 0.022, side * 0.105, 0, -0.009),
+        rectBand(a + 0.012, b + 0.012, 0.036, a + 0.005, b + 0.005, 0.032, 0.002, 0, 0)
       ]), shellDark, 'lamp-housing_' + tag, m);
       /* the silver reflector bowl behind the lens */
-      shaped(dishShape(0.100, 0.038, -0.006, 0.022, 0.009, -depth + 0.009, 3, 18, bowlX, 0),
+      shaped(rectDish(0.128, 0.046, 0.028, -0.005, 0.030, 0.012, 0.010, -depth + 0.009, 2, bowlX, 0),
         shellSilver, 'lamp-reflector_' + tag, m);
       /* the lens panel and the projector dome: one emissive mesh whose
          material the light switch drives */
       shaped(mergeShape([
-        dishShape(0.082, 0.032, -0.010, 0.020, 0.008, 0.001, 2, 18, bowlX, 0),
-        dishShape(0.020, 0.020, 0.000, 0.006, 0.006, 0.009, 2, 12, bowlX, 0)
+        rectDish(0.120, 0.040, 0.024, -0.007, 0.020, 0.008, 0.008, 0.000, 2, bowlX, 0),
+        dishShape(0.020, 0.020, 0.000, 0.006, 0.006, 0.005, 2, 12, bowlX, 0)
       ]), lensMaterial, 'headlight_' + tag, m);
       /* the projector bezel round the dome */
       shaped(bandShape(0.026, 0.026, 0.019, 0.019, 0.004, 16, bowlX, 0),
         chrome, 'lamp-bezel_' + tag, m);
       /* the clear cover over the whole lamp, domed a little */
-      shaped(dishShape(0.150, 0.050, 0.001, 0.040, 0.014, 0.006, 2, 20, -side * 0.010, 0),
+      shaped(rectDish(a + 0.008, b + 0.008, 0.034, 0.001, 0.060, 0.024, 0.015, 0.006, 2, 0, 0),
         coverGlass, 'lamp-cover_' + tag, m);
-      /* the amber indicator in its own section, outboard of the divider */
-      shaped(dishShape(0.026, 0.036, -0.004, 0.008, 0.012, 0.002, 2, 12, side * 0.115, 0),
+      /* the amber indicator: a strip inside the outline, outboard of the divider */
+      shaped(rectDish(0.016, 0.040, 0.008, -0.004, 0.010, 0.030, 0.005, 0.001, 1, side * 0.138, 0),
         amber, 'lamp-indicator_' + tag, m);
       return group.getObjectByName('headlight_' + tag);
     });
 
-    /* the grille: a dark cooling cavity recessed in its pocket, shaped
-       vertical bars merged into one mesh, and a rim round the opening */
+    /* the grille: a dark cooling cavity recessed in its pocket and shaped to
+       its rounded outline, vertical bars inside it, and a rim round the mouth */
     var g = at(0, probe.plateY + pockets.grille.y - pockets.plate.y);
     var gm = frame(g, pockets.grille.depth, 0);
-    shaped(dishShape(0.255, 0.050, 0, 0.245, 0.044, -pockets.grille.depth + 0.004, 2, 20),
-      shellBlack, 'grille', gm);
+    var ga = pockets.grille.w, gb = pockets.grille.h;
+    shaped(rectDish(ga - 0.008, gb - 0.005, 0.030, 0, ga - 0.020, gb - 0.011, 0.025,
+      -pockets.grille.depth + 0.004, 2, 0, 0), shellBlack, 'grille', gm);
     var bars = [];
-    for (var b = -3; b <= 3; b++) bars.push(barShape(0.011, 0.092, 0.014, b * 0.068, 0, -0.016));
+    for (var b = -3; b <= 3; b++) bars.push(barShape(0.011, 0.080, 0.014, b * 0.068, 0, -0.016));
     shaped(mergeShape(bars), shellSlat, 'grille-slat', gm);
-    shaped(bandShape(0.262, 0.054, 0.246, 0.044, 0.002, 24), shellSlat, 'grille-rim', gm);
+    shaped(rectBand(ga, gb + 0.002, 0.032, ga - 0.012, gb - 0.010, 0.026, 0.002, 0, 0),
+      chrome, 'grille-rim', gm);
 
-    /* the lower intake: a dark cavity with three bars merged into one mesh */
+    /* the lower intake: a dark cavity shaped to its pocket, bars that read
+       against it, and a thin rim round the opening */
     var intake = at(0, probe.plateY + pockets.intake.y - pockets.plate.y);
     var im = frame(intake, pockets.intake.depth, 0);
-    shaped(dishShape(0.440, 0.033, 0, 0.430, 0.028, -pockets.intake.depth + 0.004, 2, 24),
-      shellBlack, 'lower-intake', im);
+    var ia = pockets.intake.w, ib = pockets.intake.h;
+    shaped(rectDish(ia - 0.005, ib - 0.002, 0.020, 0, ia - 0.015, ib - 0.006, 0.018,
+      -pockets.intake.depth + 0.004, 2, 0, 0), shellBlack, 'lower-intake', im);
     var intakeBars = [];
     for (var s = -1; s <= 1; s++) {
-      intakeBars.push(barShape(0.840, 0.007, 0.010, 0, s * 0.017, -0.022));
+      intakeBars.push(barShape(0.880, 0.014, 0.012, 0, s * 0.019, -0.012));
     }
-    shaped(mergeShape(intakeBars), shellSlat, 'lower-intake-bars', im);
+    shaped(mergeShape(intakeBars), chrome, 'lower-intake-bars', im);
+    shaped(rectBand(ia, ib + 0.004, 0.022, ia - 0.010, ib - 0.006, 0.018, 0.002, 0, 0),
+      chrome, 'lower-intake-rim', im);
     /* the dark floor of the front plate's recess */
     var mount = { x: 0, y: probe.plateY, z: probe.plateFrontZ, nx: 0, nz: -1 };
     var floor = decal('mount', 0.47, 0.15, 6, 2, dark, 'plate-mount', mount, 0.002);
