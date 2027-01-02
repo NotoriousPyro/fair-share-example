@@ -244,6 +244,7 @@ RC.worldParts.placement = function (W) {
     if (isBuilding) {
       RC.sceneryQuality.add(obj, false);
       RC.blockBatches.add(obj);
+      RC.lotResources.add(obj);
     }
     if (p.model === 'nature.tree') RC.sceneryQuality.add(obj, true);
     if (p.model === 'buildings.home') {
