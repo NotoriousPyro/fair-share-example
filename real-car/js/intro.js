@@ -595,6 +595,21 @@
     scene = null;
   }
 
+  /* Everything but the lights: shaders are built for a number of lights, so
+     one hidden with the group it sits in, such as a headlight, makes the
+     first frame of the drive build shadow shaders it will never use. */
+  function hide(o) {
+    if (o.isLight) return;
+    if (o.children.some(holdsLight)) {
+      o.children.forEach(hide);
+      return;
+    }
+    hidden.push({ obj: o, visible: o.visible });
+    o.visible = false;
+  }
+
+  function holdsLight(o) { return o.isLight || o.children.some(holdsLight); }
+
   function start() {
     if (active) return;
     if (!RC.core || !RC.core.scene || typeof THREE === 'undefined') return;
@@ -610,15 +625,9 @@
       try { RC.app.setState('intro'); } catch (e) {}
     }
 
-    /* hide every non-light scene child (live world, car, traffic...) */
+    /* hide the live world, car, traffic... */
     hidden = [];
-    var kids = scene.children.slice();
-    for (var i = 0; i < kids.length; i++) {
-      var c = kids[i];
-      if (c.isLight) continue;
-      hidden.push({ obj: c, visible: c.visible });
-      c.visible = false;
-    }
+    scene.children.slice().forEach(hide);
 
     /* vignette camera swapped into the core render loop */
     var renderer = RC.core.renderer;
