@@ -471,6 +471,8 @@
     roadFinish(group, name);
     /* mirrors reach out over the body: they do not count for passing */
     group.userData.size.x = data.width;
+    /* what shows through the glass; the lorries have cabs of their own */
+    if (RC.models.sedanParts) RC.models.sedanParts.furnish(group);
     return group;
   }
 

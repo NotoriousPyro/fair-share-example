@@ -22,6 +22,23 @@ function game() {
   return context;
 }
 
+test('the glass of the car the camera sits in is drawn after all other glass', () => {
+  const context = game();
+  const { RC, THREE } = context;
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models/vehicle-glass.js'), 'utf8'), context);
+  const model = new THREE.Group(), skin = new THREE.MeshStandardMaterial();
+  RC.models.vehicleGlass.apply(skin, 'atlas');
+  const glazed = new THREE.Mesh(new THREE.BoxGeometry(), skin);
+  model.add(glazed);
+  const cabin = RC.fittedCabin.fit(model);
+  const others = () => model.children.filter(o => o !== glazed);
+  RC.fittedCabin.view(cabin, true);
+  assert.strictEqual(glazed.renderOrder, 1);
+  assert.ok(others().every(o => o.renderOrder === 0), 'only the glazed skin');
+  RC.fittedCabin.view(cabin, false);
+  assert.strictEqual(glazed.renderOrder, 0, 'sorted by distance again from outside');
+});
+
 test('no part of the dash comes out through the windscreen', () => {
   const { RC, THREE } = game();
   for (const model of Object.values(RC.assets.models)) model.tex = null;

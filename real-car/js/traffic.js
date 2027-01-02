@@ -3271,10 +3271,13 @@ RC.traffic = (function () {
     if (meshes.length !== kind.count) return;
     var e = { v: v, kind: kindId, parts: [] };
     for (var i = 0; i < meshes.length; i++) {
+      /* a glazed skin keeps its own draw: see-through things are drawn far
+         to near, and a batch has no one distance to be sorted by */
       var p = { mesh: meshes[i], mat: meshes[i].material,
-        visible: meshes[i].visible, batched: true,
+        visible: meshes[i].visible, batched: !meshes[i].material.userData.vehicleGlass,
         paint: meshes[i].name === 'body-paint' };
       e.parts.push(p);
+      if (!p.batched) continue;
       /* create the batch now so its program warms up behind the menu */
       var key = kindId + '|' + kind.key(p) + bodyKey(v);
       if (!vehicleBatches[key]) makeBatch(key, kindId, p.mesh);

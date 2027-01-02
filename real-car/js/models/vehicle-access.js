@@ -53,8 +53,22 @@ RC.models.vehicleAccess = (function () {
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    /* parked cars merge their meshes, and that reads uv */
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2));
     geo.computeVertexNormals();
     return shapes[key] = geo;
+  }
+
+  // The inner card of a road car's door that is not yet split off.
+  function card(car, side, hinge) {
+    var at = car.userData.grip || grips[car.name];
+    if (!at) return null;
+    var grip = new THREE.Vector3(0, at[0] - hinge[1], at[1] - hinge[2]);
+    var mesh = new THREE.Mesh(hardware(car.name, side, grip, 0.35 - hinge[1], true), finish);
+    mesh.name = 'door-lining';
+    mesh.position.fromArray(hinge);
+    mesh.userData.noDent = true;
+    return mesh;
   }
 
   // Called once by sedanParts, before the damage system measures the panels.
@@ -184,5 +198,5 @@ RC.models.vehicleAccess = (function () {
     return result;
   }
 
-  return { fit: fit, detail: detail, get: get };
+  return { card: card, fit: fit, detail: detail, get: get };
 })();
