@@ -251,16 +251,18 @@ test('a wall beside him brings the view in over the roof, looking the same way',
   assert.ok(g.camera.quaternion.angleTo(way) < 1e-6);
 });
 
-test('the view sits over his shoulder, and the hand stays while the view eases back', () => {
+test('the view stays out at his window, and the hand stays while the view eases back', () => {
   const g = game();
   g.fire('pointerdown', { button: 2, buttons: 2 });
   g.frames(10);
   const pose = g.RC.driveBy.pose();
   assert.ok(pose && pose.blend > 0.9, 'blended in');
   assert.ok(Math.abs(pose.turn) < 1e-9, 'the aim is along the nose at first');
-  const shoulder = new THREE.Vector3(-0.45, 1.01, 0);
-  assert.ok(g.camera.position.distanceTo(shoulder) < 1.2,
-    'over the shoulder, got ' + g.camera.position.distanceTo(shoulder));
+  const window = new THREE.Vector3(-0.8, 1.2, 0), shoulder = new THREE.Vector3(-0.45, 1.01, 0);
+  assert.ok(g.camera.position.x < shoulder.x - 0.05,
+    'out at the window, not inside the cabin behind the head, got x=' + g.camera.position.x.toFixed(2));
+  assert.ok(g.camera.position.distanceTo(window) < 1.0,
+    'at the window opening, got ' + g.camera.position.distanceTo(window).toFixed(2));
   g.fire('pointerup', { button: 2, buttons: 0 });
   g.frames(2);
   assert.ok(g.RC.driveBy.blend > 0 && g.RC.driveBy.blend < 1, 'easing back');
@@ -297,7 +299,13 @@ test('the driver window rolls down with the aim and shuts with it', () => {
   const down = calls[calls.length - 1];
   assert.strictEqual(down[0], -1, 'the driver side');
   assert.ok(down[1] > 0.9, 'rolled down with the aim, got ' + down[1]);
+  const steady = calls.length;
+  g.frames(10);
+  assert.strictEqual(calls.length, steady, 'no roll calls once the window is down');
   g.fire('pointerup', { button: 2, buttons: 0 });
   g.frames(10);
   assert.strictEqual(calls[calls.length - 1][1], 0, 'shut again');
+  const shut = calls.length;
+  g.frames(10);
+  assert.strictEqual(calls.length, shut, 'no roll calls once the window is shut');
 });

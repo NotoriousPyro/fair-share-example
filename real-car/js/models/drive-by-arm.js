@@ -99,8 +99,10 @@ RC.models.driveByArm = (function () {
       rig['knee' + side].rotation.set(-0.7, 0, 0);
     });
     if (steer !== null) {
-      /* the wheel hand keeps its fist; the gun hand closes on the grip */
-      if (out && rig.grip) rig.grip(1, 1);
+      /* the wheel hand keeps its wrap; the gun hand closes on the grip the
+         way the right hand does on foot (characters.js grip's third weight),
+         so the pistol sits in the fingers and not just off them */
+      if (out && rig.grip) rig.grip(1, 0, 1);
       else {
         if (rig.grip) rig.grip(0, 0);
         if (rig.fists) rig.fists(1, 1);

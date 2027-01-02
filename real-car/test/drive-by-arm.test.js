@@ -86,7 +86,7 @@ test('hips follow a sprung cabin that moves inside a taken car', () => {
 test('aiming leans the torso out of the window, fits the gun hand and kicks the arm', () => {
   const car = new THREE.Group(), f = figure();
   let gripped = null, fisted = null, reached = null;
-  f.rig.grip = (r, l) => { gripped = [r, l]; };
+  f.rig.grip = (r, l, full) => { gripped = [r, l, full ? 1 : 0]; };
   f.rig.fists = (l, r) => { fisted = [l, r]; };
   RC.models.characters = { reachGrip: (arm, elbow, palm, target, side, weight) => {
     reached = { target: target.clone(), side, weight };
@@ -97,7 +97,7 @@ test('aiming leans the torso out of the window, fits the gun hand and kicks the 
       { blend: 1, turn: 0.3, recoil: 0 }));
     assert.ok(f.rig.armR.parent.rotation.z > 0.2, 'the torso leans out of the window');
     assert.ok(Math.abs(f.rig.armR.parent.rotation.y - 0.3) < 1e-9, 'the shoulder turns after the aim');
-    assert.deepStrictEqual(gripped, [1, 1], 'both hands close on their grips');
+    assert.deepStrictEqual(gripped, [1, 0, 1], 'the wheel hand wraps, the gun hand closes on the grip');
     assert.strictEqual(fisted, null, 'no fist pose while gripping');
     assert.ok(reached, 'the gun hand is fitted with reachGrip');
     assert.strictEqual(reached.side, -1);
@@ -116,7 +116,7 @@ test('aiming leans the torso out of the window, fits the gun hand and kicks the 
     /* letting go: back to the wheel, the grip opens, the lean goes */
     RC.models.driveByArm.seat(f.root, f.rig, car, 0, null, null);
     assert.strictEqual(f.rig.armR.parent.rotation.z, 0, 'no lean at the wheel');
-    assert.deepStrictEqual(gripped, [0, 0], 'the grip opens');
+    assert.deepStrictEqual(gripped, [0, 0, 0], 'the grip opens');
     assert.deepStrictEqual(fisted, [1, 1], 'fists back on the wheel');
     /* the retract eases: half blended, the hand target is halfway out */
     reached = null;

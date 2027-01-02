@@ -54,7 +54,7 @@ RC.driveBy = (function () {
   var aimBtn = null, pressId = null, pressTimer = 0, committed = false, pressing = false;
   var touchAim = {}, wasMay = false, coarseMql = null;
   var recoil = 0, unseen = false;  /* a kick not drawn yet */
-  var glassCar = null;             /* the car whose window is rolled down */
+  var glassCar = null, rolled = 0;   /* the car whose window is rolled down, and to where */
 
   function usable() {
     var w = RC.weapons, list = [];
@@ -260,14 +260,25 @@ RC.driveBy = (function () {
     blend = Math.max(0, Math.min(1, blend + (on ? dt : -dt) / EASE));
     /* the driver's window rolls down with the aim and shuts with it; the
        car he left shuts at once, and a cracked pane stays put (the roll
-       itself refuses those) */
+       itself refuses those). Only while the window moves: once it is shut
+       the car is left alone, instead of walked every frame. */
     var vg = RC.models.vehicleGlass;
     if (vg && vg.roll) {
-      if (mesh && mesh !== glassCar) {
-        if (glassCar) vg.roll(glassCar, -1, 0);
-        glassCar = mesh;
+      if (blend > 0 || rolled > 0) {
+        if (mesh && mesh !== glassCar) {
+          if (glassCar) vg.roll(glassCar, -1, 0);
+          glassCar = mesh;
+          rolled = -1;
+        }
+        if (glassCar && blend !== rolled) {
+          vg.roll(glassCar, -1, blend);
+          rolled = blend;
+        }
+        if (!blend) { glassCar = null; rolled = 0; }
+      } else if (glassCar) {
+        glassCar = null;
+        rolled = 0;
       }
-      if (glassCar) vg.roll(glassCar, -1, blend);
     }
     cross(active);
     if (gun) gun.visible = false;
@@ -290,11 +301,13 @@ RC.driveBy = (function () {
     /* across the car, to his right, the view has to clear the roof */
     var h = RC.car.state.heading;
     var across = Math.max(0, dir.x * Math.cos(h) - dir.z * Math.sin(h));
-    /* over his own shoulder: the upper arm stays in frame, connected to the
-       hand on the gun out of the window, instead of entering from off screen */
-    var shoulder = points.shoulder || window_;
-    var eye = shoulder.clone().addScaledVector(dir, -0.5).addScaledVector(side, 0.16);
-    eye.y += 0.10 + 0.6 * across;
+    /* out at his own window, as on the road before: the eye a hand's width
+       behind the opening, so the gun hand out of it stays in view and the
+       road ahead is clear, while his own head, leaned out below the eye,
+       stays under the frame. The turned shoulder (js/models/drive-by-arm.js)
+       brings the upper arm into the frame from below, joined to the torso. */
+    var eye = window_.clone().addScaledVector(dir, -0.30).addScaledVector(side, 0.24);
+    eye.y += 0.3 + 0.7 * across;
     /* a wall beside him: in towards the window, and up over the roof */
     var free = RC.camera.freeShare(window_, eye, mesh, dt);
     if (free < 1) {
