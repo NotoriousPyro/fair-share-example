@@ -197,7 +197,7 @@ test('a dedicated city holds the job: the browser says what happens and is paid 
   errand.working = true;
   jobs.update(0.1);
   assert.deepStrictEqual(claims.splice(0), [['work']]);
-  said.working = 1;
+  said.working = true;
   errand.working = false;
   errand.level = 1;
   jobs.update(0.1);

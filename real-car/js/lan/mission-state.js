@@ -7,7 +7,7 @@
  *   shared()     true in a dedicated city
  *   state()      { quest: [id, picked, [x, z, heading, arrived] | null] | null,
  *                  job: { kind, phase, call, goal, name, place, fare, comfort,
- *                  left } | null }
+ *                  working, left } | null }
  *   claim([what, value])   tell the city; the same word again only after a while
  * } */
 window.RC = window.RC || {};

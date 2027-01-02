@@ -267,3 +267,44 @@ test('over real sockets the fifth player keeps the job through a reconnect', asy
   await until(() => fifth.lan.id && fifth.lanMissions.state().quest);
   assert.strictEqual(fifth.lanMissions.state().quest[0], 'cornerStoreRun');
 });
+
+/* the game's own js/jobs.js, told what the city says and telling it back */
+function browser(c, a, errand) {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const window = { RC: {
+    lan: { role: 'guest' }, app: { getState: () => 'play' }, arrest: { active: false },
+    lanMissions: { shared: () => true, state: () => a.now(), claim: word => a.say(...Array.from(word)) },
+    missionRules: R, save: { addWallet() {} }, core: { input: { keys: {} }, scene: { add() {} } },
+    missions: { busy: () => false, active: () => false, makeMarker: () => ({ position: { set() {} } }) },
+    player: { down: false, state: { mode: 'driving' }, touch: () => false },
+    car: { state: { pos: { x: 0, z: 0 } } }, police: { state: { wanted: 0 } }
+  } };
+  vm.createContext(Object.assign(window, { window, addEventListener() {},
+    document: { body: { appendChild() {} }, createElement: () => ({ style: {}, setAttribute() {} }) } }));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), window);
+  const jobs = window.RC.jobs;
+  const kind = { name: 'ambulance', update() {}, prompt: () => null, errand: () => errand,
+    end() { jobs.finish(kind); }, paid() {}, restore: () => false };
+  jobs.add(kind);
+  jobs.start(kind, { objective: () => '', target: () => null });
+  return seconds => {
+    for (let i = 0; i < seconds * 10; i++) { c.run(0.1); jobs.update(0.1); }
+  };
+}
+
+test('the browser and the city carry a call through to the pay', () => {
+  const c = city(), a = onCall(c, 2), errand = { working: false, level: 0, comfort: 1 };
+  const play = browser(c, a, errand);
+  a.at(CALL.stop, 'ambulance');
+  errand.working = true;                                  /* the cot goes out */
+  play(7);
+  Object.assign(errand, { working: false, level: 1 });    /* the patient is aboard */
+  play(1);
+  assert.strictEqual(a.now().job.phase, 1);
+  a.at(pois.hospital, 'ambulance');
+  errand.working = true;
+  play(4);
+  Object.assign(errand, { working: false, level: 2 });    /* and handed over */
+  play(1);
+  assert.strictEqual(a.paid().length, 1);
+});

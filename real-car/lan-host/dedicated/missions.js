@@ -42,7 +42,7 @@ function create(game, { walkers, driving }, now = Date.now) {
       quest: quest ? [quest.q.id, quest.picked, amb ?
         [amb.x, amb.z, amb.heading, amb.arrived] : null] : null,
       job: job ? { kind: job.kind, phase: job.phase, call: job.call, goal: job.goal, name: job.name,
-        place: job.place, fare: job.fare, comfort: job.comfort, left: Math.ceil(job.left - 0.001) } : null
+        place: job.place, fare: job.fare, comfort: job.comfort, working: !!job.working, left: Math.ceil(job.left - 0.001) } : null
     };
   }
 
