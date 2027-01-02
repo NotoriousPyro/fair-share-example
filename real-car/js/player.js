@@ -2243,7 +2243,9 @@ RC.player = (function () {
     showFigure(shown);
     if (!shown) return;
     if (rig.pistol) rig.pistol.visible = false;
-    if (!arm.seat(figure, rig, mesh, RC.car.state.steer, RC.driveBy && RC.driveBy.hand())) showFigure(false);
+    var db = RC.driveBy;
+    if (!arm.seat(figure, rig, mesh, RC.car.state.steer, db && db.hand(),
+      db && db.pose ? db.pose() : null)) showFigure(false);
     if (contactShadow) contactShadow.visible = false;
   }
 

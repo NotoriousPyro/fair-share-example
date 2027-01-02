@@ -872,7 +872,7 @@
         /* Fade heater wires before they alias in chase view. */
         'float detail = 1.0 - smoothstep(0.01, 0.034, fwidth(curve));',
         'pane *= 1.0 - 0.32 * rear * seal * detail * (1.0 - smoothstep(0.03, 0.13, wire));',
-        'float pillar = 1.0 - smoothstep(0.042, 0.055, abs(vBodyPos.z - 0.13));',
+        'float pillar = 1.0 - smoothstep(0.042, 0.055, abs(vBodyPos.z - ' + PILLAR_Z.toFixed(3) + '));',
         'float rearPost = abs(vBodyPos.z + 0.97 * vBodyPos.y - 1.23);',
         'pillar = max(pillar, (1.0 - smoothstep(0.06, 0.085, rearPost)) * (1.0 - seal));',
         'pane *= 1.0 - 0.88 * pillar;',
@@ -1486,6 +1486,7 @@
    * stand a straight painted post beside the windscreen. In the skin's
    * coordinates: */
   var BELT = 0.237;                /* foot of the windows */
+  var PILLAR_Z = 0.13;             /* the B-pillar, painted in playerGlass */
   var POST = [                     /* a windscreen post, foot and head */
     [0.65, 0.23, -0.9], [0.48, 0.61, -0.255]
   ];
@@ -1837,6 +1838,10 @@
   sedan.refineSharedLamps = refineSharedLamps;
   /* the painted windscreen post of each side, foot and head at +x */
   sedan.windscreenPost = { ends: POST, radius: POST_RADIUS };
+  /* where the side windows sit, for rolling one down (vehicle-glass.js):
+     the belt line under them, the B-pillar behind the front pane and the
+     windscreen post's foot ahead of it */
+  sedan.glassLine = { belt: BELT, pillar: PILLAR_Z, screen: POST[0][2] };
   sedan.fairFlanks = fairFlanks;
   /* the shaped nose: lenses, housings, grille, intake and plate mount */
   sedan.buildNose = buildNose;

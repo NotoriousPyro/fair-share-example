@@ -3,9 +3,11 @@
  * The rings of blast-effects.js leave the buildings to it.
  *
  * RC.warheadWave = { start(at, looks, age), update(dt), reset(), sweep(near),
- *                    state }
+ *                    blow(at, body), REACH, state }
  * looks: a LAN guest's share, what only shows; the harm comes from the host.
  * age: s since the blast, for a friend who joined after it.
+ * blow: [radius, joules] the front puts on that building, for a city that
+ * times the wave itself (lan-host/dedicated/).
  * Each blast keeps its own time, that of RC.warheadEffects.arrival. A frame
  * breaks what the fronts have reached, nearest first, for at most BUDGET; what
  * is left waits for the next one. state: one entry for each blast still at work. */
@@ -30,22 +32,37 @@ RC.warheadWave = (function () {
 
   var blasts = [], fires = [];
 
-  /* the buildings the front will reach, nearest first, each with the point of
-     it that faces the blast */
+  /* a building at the point of it that faces the blast */
+  function facing(at, entry) {
+    var nearest = null;
+    entry.solids.forEach(function (o) {
+      o.updateWorldMatrix(true, false);
+      var size = o.userData.size, p = o.worldToLocal(new THREE.Vector3(at.x, at.y, at.z));
+      p.set(Math.max(-size.x / 2, Math.min(size.x / 2, p.x)), 0,
+        Math.max(-size.z / 2, Math.min(size.z / 2, p.z)));
+      o.localToWorld(p);
+      var d = Math.hypot(p.x - at.x, p.z - at.z);
+      if (!nearest || d < nearest.d) nearest = { body: entry.body, x: p.x, z: p.z, d: d };
+    });
+    return nearest;
+  }
+
+  /* what the front puts on a wall d m out, the harder in the middle */
+  function force(d) {
+    var joules = d < WALLS ? JOULES * (1 + CORE * (1 - d / WALLS)) : 0;
+    return joules + CENTRE * Math.max(0, 1 - d / NEAR);
+  }
+
+  function blow(at, body) {
+    return [REACH, force(facing(at, RC.buildingRegistry.of(body)).d)];
+  }
+
+  /* the buildings the front will reach, nearest first */
   function streets(at) {
     var registry = RC.buildingRegistry, found = [];
     if (!registry) return found;
     registry.near(at, REACH).forEach(function (entry) {
-      var nearest = null;
-      entry.solids.forEach(function (o) {
-        o.updateWorldMatrix(true, false);
-        var size = o.userData.size, p = o.worldToLocal(new THREE.Vector3(at.x, at.y, at.z));
-        p.set(Math.max(-size.x / 2, Math.min(size.x / 2, p.x)), 0,
-          Math.max(-size.z / 2, Math.min(size.z / 2, p.z)));
-        o.localToWorld(p);
-        var d = Math.hypot(p.x - at.x, p.z - at.z);
-        if (!nearest || d < nearest.d) nearest = { body: entry.body, x: p.x, z: p.z, d: d };
-      });
+      var nearest = facing(at, entry);
       if (nearest.d < REACH) found.push(nearest);
     });
     return found.sort(function (a, b) { return a.d - b.d; });
@@ -72,11 +89,7 @@ RC.warheadWave = (function () {
      middle, and now and then it catches fire. */
   function strike(blast, b) {
     var at = blast.at;
-    if (!blast.looks) {
-      var joules = b.d < WALLS ? JOULES * (1 + CORE * (1 - b.d / WALLS)) : 0;
-      joules += CENTRE * Math.max(0, 1 - b.d / NEAR);
-      RC.buildingDamage.blast(at, REACH, joules, null, [b.body]);
-    }
+    if (!blast.looks) RC.buildingDamage.blast(at, REACH, force(b.d), null, [b.body]);
     if (blast.struck++ % 6 !== 1 || blast.lit >= FIRES) return;
     var ux = (at.x - b.x) / (b.d || 1), uz = (at.z - b.z) / (b.d || 1);
     if (burn(b.x + ux * 1.2, b.z + uz * 1.2)) blast.lit++;
@@ -224,7 +237,7 @@ RC.warheadWave = (function () {
     });
   }
 
-  return { start: start, update: update, reset: reset, sweep: sweep,
+  return { start: start, update: update, reset: reset, sweep: sweep, blow: blow, REACH: REACH,
     get state() {
       return blasts.map(function (b) { return { t: b.t, left: b.queue.length, struck: b.struck, over: b.over }; });
     } };
