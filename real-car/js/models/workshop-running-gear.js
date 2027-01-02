@@ -47,7 +47,7 @@ RC.models.workshopRunningGear = (function () {
   };
   /* what turns to glass for each slot, to show what is behind it */
   var CUTAWAY = { suspension: 'body+wheel', transmission: 'body+wheel', exhaust: 'body',
-    flywheel: 'body+wheel', clutch: 'body+wheel', pads: 'body+wheel', brakes: 'body+wheel' };
+    flywheel: 'body+wheel', clutch: 'body+wheel', differential: 'body+wheel', pads: 'body+wheel', brakes: 'body+wheel' };
 
   /* the disc and caliper a brake level hangs on one wheel: the disc as a
      share of the tyre radius and its width, the caliper's material, and

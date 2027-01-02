@@ -22,7 +22,7 @@ RC.workshopFocus = (function () {
     tyres: 'tyres', wheels: 'tyres', Chassis: 'tyres', suspension: 'suspension',
     pads: 'brakes', brakes: 'brakes',
     transmission: 'transmission', flywheel: 'bellhousing',
-    clutch: 'bellhousing', gearbox: 'transmission', paint: 'body', body: 'body' };
+    clutch: 'bellhousing', differential: 'differential', gearbox: 'transmission', paint: 'body', body: 'body' };
 
   function find(mesh, test) {
     var out = [];
@@ -93,6 +93,12 @@ RC.workshopFocus = (function () {
         frame, 0.1);
       /* a little ahead of the side, to see the faces of the discs */
       return view(bells || box(-0.02, 0.18, -0.2, 0.3, 0, 0.35), 70, 8, 34, true);
+    }
+    if (what === 'differential') {
+      var units = measure(find(mesh, function (n) { return n.name === 'workshop-differential'; }),
+        frame, 0);
+      /* from behind the axle's near end: into the carrier, past the plates */
+      return view(units || box(-0.36, -0.24, -0.15, 0.15, 0.1, 0.25), 148, 12, 32, true);
     }
     if (what === 'body') return view(box(-0.5, 0.5, -0.5, 0.5, 0, 1), 64, 12, 42);
     if (what === 'exhaust') {
