@@ -199,7 +199,8 @@ window.addEventListener('DOMContentLoaded', function () {
   cheatPanel.appendChild(cheatTitle);
   var cheatNote = document.createElement('p');
   cheatPanel.appendChild(cheatNote);
-  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo']].map(function (choice) {
+  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo'],
+    ['vehicleDamage', 'Vehicle damage']].map(function (choice) {
     var key = choice[0], text = choice[1];
     var control = button('cheat-' + key, text, function () {
       RC.cheats.set(key, !RC.cheats[key]);

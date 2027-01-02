@@ -256,6 +256,12 @@ RC.worldParts.placement = function (W) {
     if (obj.userData.outbuilding) RC.models.outbuildings.place(W.root, obj.userData.outbuilding, obj);
   }
 
+  /* a piece of ground, and the doors of the sheds drawn with it */
+  function withSheds(ground) {
+    W.root.add(ground);
+    ground.userData.sheds.forEach(function (s) { RC.models.outbuildings.place(W.root, s); });
+  }
+
   function each(jobs, list, fn) {
     list.forEach(function (item) { jobs.push(function () { fn(item); }); });
   }
@@ -267,9 +273,9 @@ RC.worldParts.placement = function (W) {
     if (RC.models) {
       each(jobs, (RC.data && RC.data.placements) || [], place);
       jobs.push(function () {
-        if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+        if (RC.outerSuburb && RC.models.outerSuburb) withSheds(RC.models.outerSuburb.grounds(RC.outerSuburb));
       });
-      jobs.push(function () { if (RC.outerSuburbYards) W.root.add(RC.outerSuburbYards.build()); });
+      jobs.push(function () { if (RC.outerSuburbYards) withSheds(RC.outerSuburbYards.build()); });
       if (RC.cityLots && RC.models.houseGardens) jobs.push.apply(jobs, gardenJobs());
     }
     return RC.placementWork.run(jobs);
@@ -320,8 +326,7 @@ RC.worldParts.placement = function (W) {
     }
     function gardens() {
       RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) {
-        W.root.add(g);
-        g.userData.sheds.forEach(function (s) { RC.models.outbuildings.place(W.root, s); });
+        withSheds(g);
       });
     }
     return [list, pools, gardens];

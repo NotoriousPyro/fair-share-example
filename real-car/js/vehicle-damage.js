@@ -157,6 +157,7 @@ RC.vehicleDamage = (function () {
 
   /* A star of cracks on the window nearest the blow, if one is there. */
   function crackGlass(vehicle, at, inward) {
+    if (RC.cheats && RC.cheats.protectsVehicle(vehicle)) return false;
     var into = new THREE.Vector3(inward.x, 0, inward.z).normalize();
     var side = new THREE.Vector3(into.z, 0, -into.x);
     var ray = new THREE.Raycaster();
@@ -194,7 +195,7 @@ RC.vehicleDamage = (function () {
   }
 
   function hit(vehicle, at, inward, speed) {
-    if (!vehicle || !RC.panelDeformation) return 0;
+    if (!vehicle || !RC.panelDeformation || RC.cheats && RC.cheats.protectsVehicle(vehicle)) return 0;
     vehicle.updateWorldMatrix(true, true);
     var toCar = vehicle.matrixWorld.clone().invert();
     var point = new THREE.Vector3(at.x, at.y, at.z);

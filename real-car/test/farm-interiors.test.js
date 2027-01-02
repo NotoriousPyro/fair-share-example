@@ -11,7 +11,11 @@ function farm() {
   const context = { THREE, performance: { now: () => context.time }, time: 0 };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'farm-interiors.js'), 'utf8'), context);
+  for (const file of ['models/farm-interiors.js', 'world/building-registry.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8'), context);
+  }
+  /* as building-damage.js, for the barn */
+  context.RC.buildingDamage = { covers: o => o === barn, bodyOf: o => o, fallen: () => false };
   const barn = new THREE.Group();
   barn.name = 'barn';
   barn.position.set(100, 0, 50);
@@ -76,7 +80,8 @@ test('the real barn and silo: fittings to climb by, doors and hatch to move', ()
   context.window = context.self = context;
   vm.createContext(context);
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js',
-    'js/models/barn-fittings.js', 'js/models/nature.js', 'js/models/farm-interiors.js'].forEach(file =>
+    'js/models/barn-fittings.js', 'js/models/nature.js', 'js/models/farm-interiors.js',
+    'js/world/building-registry.js'].forEach(file =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   const { RC, THREE: three } = context;
   const barn = RC.models.nature.barn(), silo = RC.models.nature.silo();
@@ -87,6 +92,7 @@ test('the real barn and silo: fittings to climb by, doors and hatch to move', ()
   const scene = new three.Scene();
   scene.add(world);
   RC.core = { scene };
+  RC.buildingDamage = { covers: o => o === barn || o === silo, bodyOf: o => o, fallen: () => false };
   const count = (body, name) => body.levels[0].object.children.filter(c => c.name === name).length;
   assert.strictEqual(count(barn, 'barn-door'), 4);
   assert.strictEqual(count(silo, 'silo-hatch'), 1);
