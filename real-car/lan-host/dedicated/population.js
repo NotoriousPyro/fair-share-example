@@ -187,6 +187,7 @@ function town(fighting) {
     if (type === 'warhead') return peers.length && fights.warhead(data);
     /* a player has got into that car: it is the town's no longer */
     if (type === 'taken') {
+      RC.lanTrafficEntry.driven(data);
       const list = RC.traffic.vehicles;
       for (let i = list.length - 1; i >= 0; i--) {
         if (list[i].net !== data) continue;
