@@ -113,6 +113,25 @@ test('two different firefighters, and a driver in a traffic car; a parked one is
   assert(truck.every(c => c.visible && c.children.length === 1));
 });
 
+test('a seated one is drawn with fewer triangles further off, and not at all far away', () => {
+  const RC = cabins();
+  RC.models.characters.pedestrian = () => {
+    const root = figure();
+    root.children[0].geometry = new THREE.SphereGeometry(0.4, 64, 48).translate(0, 0.9, 0);
+    return root;
+  };
+  const { crew } = fitted(RC, 'sedan');
+  RC.vehicleCabins.board({ crew });
+  const levels = crew[0].children[0].levels;
+  const triangles = (level) => {
+    let n = 0;
+    level.object.traverse(o => { if (o.isMesh) n += o.geometry.index.count / 3; });
+    return n;
+  };
+  assert(triangles(levels[1]) > 0 && triangles(levels[1]) < triangles(levels[0]) / 2);
+  assert.strictEqual(triangles(levels[2]), 0);
+});
+
 test('a seated one can be taken out as a rigged figure, once', () => {
   const RC = cabins();
   const { model, crew } = fitted(RC, 'ambulance');

@@ -13,14 +13,18 @@
  *                          world where he sat, and the seat stays empty
  *   vacate(seat)           gone for good, with nobody to put anywhere
  * }
- * Seats of one role and variant share one posed mesh, which is not drawn
- * from further than FAR metres. */
+ * Seats of one role and variant share their posed meshes: coarser from MID
+ * metres, not drawn from further than FAR. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.vehicleCrew = (function () {
   'use strict';
 
-  var FAR = 60;
+  /* metres: a coarser figure from MID, none from FAR */
+  var MID = 14, FAR = 60;
+  /* what is merged into one point of the coarser figure: a cube of this side
+     and a patch of the texture this part of it across */
+  var CELL = 0.065, PATCH = 1 / 8;
   var LOOKS = {
     paramedic: { coat: 0xd9e021, trousers: 0x1d2a44 },
     courier: { coat: 0x4a6072, trousers: 0x252a33 }
@@ -66,7 +70,8 @@ RC.models.vehicleCrew = (function () {
     meshes.forEach(function (o) {
       var geometry = o.geometry.clone();
       var from = o.geometry.getAttribute('position'), to = geometry.getAttribute('position');
-      if (o.isSkinnedMesh) {
+      var body = o.isSkinnedMesh;
+      if (body) {
         o.skeleton.update();
         for (var i = 0; i < from.count; i++) {
           o.applyBoneTransform(i, v.fromBufferAttribute(from, i));
@@ -81,9 +86,40 @@ RC.models.vehicleCrew = (function () {
       var mesh = new THREE.Mesh(geometry, o.material);
       mesh.name = 'cabin-crew';      /* a parked car leaves these out */
       mesh.receiveShadow = true;
+      mesh.userData.body = body;     /* not his helmet */
       out.add(mesh);
     });
     return out;
+  }
+
+  /* The same shape from fewer points: those close together on the body and
+     on the texture become the first of them. */
+  function coarse(geometry) {
+    var at = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+    var index = geometry.getIndex().array, kept = {}, to = [], out = [];
+    for (var i = 0; i < at.count; i++) {
+      var key = [Math.round(at.getX(i) / CELL), Math.round(at.getY(i) / CELL), Math.round(at.getZ(i) / CELL),
+        uv ? Math.round(uv.getX(i) / PATCH) : 0, uv ? Math.round(uv.getY(i) / PATCH) : 0].join();
+      if (kept[key] === undefined) kept[key] = i;
+      to.push(kept[key]);
+    }
+    for (var t = 0; t < index.length; t += 3) {
+      var a = to[index[t]], b = to[index[t + 1]], c = to[index[t + 2]];
+      if (a !== b && b !== c && a !== c) out.push(a, b, c);
+    }
+    var made = new THREE.BufferGeometry();
+    Object.keys(geometry.attributes).forEach(function (name) { made.setAttribute(name, geometry.attributes[name]); });
+    made.setIndex(out);
+    return made;
+  }
+
+  /* the posed figure for near, and the one for further off */
+  function levels(figure) {
+    var near = bake(figure), mid = near.clone();
+    mid.children.forEach(function (mesh) {
+      if (mesh.userData.body) mesh.geometry = coarse(mesh.geometry);
+    });
+    return { near: near, mid: mid };
   }
 
   function seat(role, variant, driving) {
@@ -101,10 +137,11 @@ RC.models.vehicleCrew = (function () {
     if (!posed[key]) {
       var made = person(who.role, who.variant, who.driving);
       if (!made) return;
-      posed[key] = bake(made.figure);
+      posed[key] = levels(made.figure);
     }
     var lod = new THREE.LOD();
-    lod.addLevel(posed[key].clone(), 0);     /* shares geometry and material */
+    lod.addLevel(posed[key].near.clone(), 0);     /* clones share geometry and material */
+    lod.addLevel(posed[key].mid.clone(), MID);
     lod.addLevel(new THREE.Object3D(), FAR);
     place.add(lod);
   }
