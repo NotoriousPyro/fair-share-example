@@ -145,13 +145,23 @@ RC.structuralParts = (function () {
     return geo;
   }
 
+  /* What building-damage.js folds away from a tinted mesh lies or turns in
+     the open from now on: the colours as painted, before any is sampled. */
+  function foldAway(home, section, box) {
+    var taken = RC.buildingDamage.fold(home, section, box);
+    if (taken) taken.meshes.forEach(function (m) {
+      if (m.tinted) RC.models.buildings.paintedColours(m.geometry);
+    });
+    return taken;
+  }
+
   function fling(obj, v, spin, rest) {
     loose.push({ obj: obj, v: v, spin: spin, rest: rest, t: 0 });
   }
 
   function breakPost(s, i, dir) {
     var home = s.home, post = s.posts[i];
-    var taken = RC.buildingDamage.fold(home, 'post' + i, post.box ||
+    var taken = foldAway(home, 'post' + i, post.box ||
       [post.x - post.r - 0.06, post.x + post.r + 0.06, post.y0 - 0.02, post.y1 + 0.02,
         post.z - post.r - 0.06, post.z + post.r + 0.06]);
     if (!taken) return false;
@@ -207,7 +217,7 @@ RC.structuralParts = (function () {
     });
     var fall = left === 0 || n > 2 && left <= 1;
     if (!s.span) {
-      var taken = RC.buildingDamage.fold(s.home, 'roof', s.roof);
+      var taken = foldAway(s.home, 'roof', s.roof);
       if (!taken) return;
       var b = s.roof, hinge = new THREE.Group();
       hinge.position.set((b[0] + b[1]) / 2, b[3], s.hinge);
