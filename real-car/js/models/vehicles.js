@@ -458,6 +458,9 @@
     group.userData.wheels = data.wheels;
     group.userData.headlights = data.headlights;
     group.userData.paint = data.paint;
+    group.userData.screen = data.screen;
+    group.userData.access = data.access;
+    group.userData.cabinKind = kind;
     if (data.bar) {
       var bar = addRoofBar(model, data.bar[0], data.bar[1], data.barHalf || 0.56);
       group.userData.lightbar = { red: bar.red, blue: bar.blue };

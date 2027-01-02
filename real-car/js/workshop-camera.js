@@ -21,6 +21,11 @@ RC.workshopCamera = (function () {
       RC.camera.getMode() === 'cockpit');
   }
 
+  function fitted(mesh) {
+    return !!(mesh && RC.models && (RC.models.firetruckCabin && RC.models.firetruckCabin.of(mesh) ||
+      RC.models.fleetCabins && RC.models.fleetCabins.of(mesh)));
+  }
+
   function px(id, side) {
     var node = document.getElementById(id);
     if (!node || !node.getBoundingClientRect || !node.getClientRects().length) return 0;
@@ -46,13 +51,16 @@ RC.workshopCamera = (function () {
     }
     if (handoff) {
       /* back to exactly the chosen driving view, whose mode this never
-         touches: cockpit hides the bodywork again, chase shows it, and a
-         taken car swaps with his own mesh as player.js enforces driving */
+         touches: cockpit hides an unfitted bodywork again, chase shows it,
+         and a fitted taken car keeps its own mesh as player.js enforces */
       var cockpit = inCockpit();
       if (handoff.own) {
         if (RC.car && typeof RC.car.setCockpitView === 'function') {
           RC.car.setCockpitView(cockpit);
         }
+      } else if (fitted(handoff.mesh)) {
+        handoff.mesh.visible = true;
+        if (handoff.car) handoff.car.visible = false;
       } else {
         handoff.mesh.visible = !cockpit;
         if (handoff.car) handoff.car.visible = cockpit;
