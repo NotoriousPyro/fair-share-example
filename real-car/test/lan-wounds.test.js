@@ -112,3 +112,15 @@ test('a friend who lost the connection gets his wounds and health back', () => {
   assert.strictEqual(back.RC.player.state.wounds.wounds[0].part, 'leg');
   assert.strictEqual(back.RC.satnavHealth.value, Math.round(health));
 });
+
+test('a guard a friend shoots stands, on the host, where the friend saw him', () => {
+  const g = game(), friend = g.join(2), struck = [];
+  const guard = (x, z, turn) => ({ n: 1, m: { root: { userData: {}, position: { x, y: 0, z }, rotation: { y: turn } } } });
+  const there = guard(-440, 430, 0.5), here = guard(-400, 400, 0);
+  friend.RC.armyBunker = { guards: [there] };
+  g.host.RC.armyBunker = { guards: [here] };
+  g.host.RC.weapons.strikeAt = root => struck.push(root);
+  assert.ok(friend.RC.lanWounds.guard(there.m.root, at, {}, 1));
+  assert.deepStrictEqual([here.m.root.position.x, here.m.root.position.z, here.m.root.rotation.y], [-440, 430, 0.5]);
+  assert.deepStrictEqual(struck, [here.m.root]);
+});

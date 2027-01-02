@@ -151,3 +151,49 @@ test('the warhead takes the town\u2019s own people and cars at once', async t =>
   assert.ok(close().length, 'the wrecks are shown');
   assert.deepStrictEqual([standing.length, whole.length], [0, 0]);
 });
+
+test('the city fells a bunker guard once, and a late arrival sees him lie', async t => {
+  const city = dedicated.create({ read, name: 'Test town', capacity: 4, log: line => t.diagnostic(line) });
+  let port;
+  const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  port = server.address().port;
+  t.after(() => { city.stop(); server.close(); server.closeAllConnections(); });
+
+  async function join() {
+    const socket = new WebSocket('ws://127.0.0.1:' + port + '/city', { headers: { origin: 'http://127.0.0.1:' + port } });
+    const falls = [], wounds = [];
+    let id;
+    socket.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.t === 'welcome') id = m.id;
+      if (m.t === 'fall') falls.push(m.d);
+      if (m.t === 'wounds' && m.d[0] === 2) wounds.push(m.d);
+    };
+    await new Promise(done => { socket.onopen = done; });
+    socket.send(JSON.stringify({ t: 'hello' }));
+    await until(() => id);
+    /* at the bunker */
+    Object.assign(city.snapshot.walkers.get(id), { x: -440, z: 445, m: 1 });
+    return { id, falls, wounds, send: (t, d) => socket.send(JSON.stringify({ t, d })) };
+  }
+
+  const shooter = await join(), friend = await join();
+  const blows = p => p.falls.filter(d => d[0] === 1 && d[1] === 0);
+  const posed = p => {
+    const parts = p.falls.filter(d => d[0] === 1 && d[1] === 1);
+    return parts.length && parts.length === parts[0][3];
+  };
+  /* guard 1, where the shooter sees him: a rifle bullet in the head */
+  const shot = [1, 0, 0, 1000, 2000, 0, 0, 1000, -44000, 43000, 500];
+  const firing = setInterval(() => shooter.send('guardhit', shot), 500);
+  t.after(() => clearInterval(firing));
+  await until(() => blows(friend).length && blows(shooter).length);
+  clearInterval(firing);
+  assert.deepStrictEqual(blows(friend)[0].slice(2, 5), [-44000, 43000, 500], 'where he was struck');
+  await until(() => friend.wounds.length && posed(friend), 30000);
+  assert.strictEqual(blows(friend).length, 1, 'he falls once');
+
+  const late = await join();
+  await until(() => blows(late).length && posed(late) && late.wounds.length);
+});
