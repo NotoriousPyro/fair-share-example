@@ -1304,6 +1304,9 @@
     var lod = buildingLOD('house', function (band) {
       return houseLevel(variant, heightM, band, look, bay);
     });
+    /* the house's own, not its levels': a porch is broken as one */
+    lod.userData.porch = lod.levels[0].object.userData.porch;
+    lod.levels.forEach(function (level) { delete level.object.userData.porch; });
     /* the furnished ground floor, for homes.js: needs models/interiors.js */
     var size = lod.userData.size;
     if (RC.models.interiors) {
@@ -1710,12 +1713,37 @@
      and what reaches the ground hugs the wall. */
   function houseEntry(g, w, front, style, base, floorH, fan) {
     var trim = mat(style.frameCss, 0.72), roof = mat(style.roof, 0.82), wall = mat(style.wall, 0.8);
+    var CLEAR = 0.1;                   /* m, past the shutters */
     var head = base + HOME_DOOR.h + 0.15, clear = (fan ? 2.52 + fan + 0.1 : head + 0.05);
     /* what stands on the ground either side of the door is solid */
     function jambs(near, far, out) {
       g.userData.jambs = [
         { x0: -far, x1: -near, z0: front, z1: front + out },
         { x0: near, x1: far, z0: front, z1: front + out }];
+    }
+    /* What can be broken of it, as models/structural-parts.js takes it: a
+       support for each side of the door, and what they hold up. span and
+       deep are a support's reach across and out from the wall; one that is
+       hung on the wall has no foot on the ground. canopy: [x0, x1, y0, y1,
+       z0, z1] of what comes down, onto its front edge. Nothing of the wall or
+       of the shutters on it goes with that or with a support on the ground:
+       both stand CLEAR of the wall, the canopy under a ledger that stays. */
+    function ledger(wide, high, material, y) {
+      g.add(box(wide, high, CLEAR - 0.01, material, 0, y, front + (CLEAR - 0.01) / 2));
+    }
+    function porch(supports, span, deep, y0, y1, made, canopy) {
+      var tip = 0.3, out = canopy[5] - front;
+      canopy = canopy.slice(0, 4).concat(front + CLEAR - 0.005, canopy[5]);
+      g.userData.porch = {
+        posts: supports.map(function (x) {
+          return { x: x, z: front + deep / 2, r: Math.max(span, deep) / 2, w: span, y0: y0, y1: y1,
+            brick: made === 'masonry', hung: y0 > 0,
+            box: [x - span / 2, x + span / 2, y0 - 0.02, y1 + 0.02,
+              y0 > 0 ? front - 0.01 : front + CLEAR - 0.005, front + deep] };
+        }),
+        roof: canopy, hinge: front, tip: tip,
+        sink: canopy[2] - out * Math.sin(tip) - 0.02
+      };
     }
     function brace(x, y, long) {
       var b = box(0.085, 0.09, long, trim, x, y, front + long * 0.5);
@@ -1725,47 +1753,59 @@
     if (style.entry === 'veranda') {
       /* a porch roof with its own gutter board, on deep brackets */
       var y = Math.max(clear, base + floorH - 0.12), wide = 3.9;
-      var slope = box(wide, 0.16, 1.36, roof, 0, y + 0.1, front + 0.62);
+      var slope = box(wide, 0.16, 1.36, roof, 0, y + 0.1, front + 0.8);
       slope.rotation.x = 0.24;
       g.add(slope);
-      g.add(box(wide, 0.22, 0.1, trim, 0, y - 0.16, front + 1.25));
-      g.add(box(wide - 0.1, 0.05, 1.2, trim, 0, y - 0.05, front + 0.62));
+      g.add(box(wide, 0.22, 0.1, trim, 0, y - 0.16, front + 1.35));
+      ledger(wide, 0.16, trim, y + 0.2);
+      g.add(box(wide - 0.1, 0.05, 1.2, trim, 0, y - 0.05, front + 0.72));
       [-1, 1].forEach(function (s) {
-        g.add(box(0.1, 0.22, 1.24, trim, s * (wide / 2 - 0.05), y - 0.16, front + 0.62));
+        g.add(box(0.1, 0.22, 1.24, trim, s * (wide / 2 - 0.05), y - 0.16, front + 0.73));
         [0.98, wide / 2 - 0.1].forEach(function (x) {
           brace(s * x, y - 0.42, 1.05);
           g.add(box(0.11, 0.8, 0.09, trim, s * x, y - 0.86, front + 0.045));
         });
       });
+      porch([-(wide / 2 - 0.1), -0.98, 0.98, wide / 2 - 0.1], 0.17, 1.06, y - 0.87, y - 0.01, 'timber',
+        [-wide / 2 - 0.05, wide / 2 + 0.05, y - 0.17, y + 0.45, front, front + 1.55]);
     } else if (style.entry === 'portico') {
       [-1, 1].forEach(function (s) {
-        g.add(box(0.26, clear, 0.22, trim, s * 0.98, 0, front + 0.11));
-        g.add(box(0.36, 0.22, 0.3, trim, s * 0.98, 0, front + 0.15));
+        g.add(box(0.26, clear, 0.22, trim, s * 0.98, 0, front + CLEAR + 0.11));
+        g.add(box(0.36, 0.22, 0.3, trim, s * 0.98, 0, front + CLEAR + 0.15));
       });
-      g.add(box(2.5, 0.26, 0.66, trim, 0, clear, front + 0.33));
-      var pediment = gableRoof(2.6, 0.7, 0.55, roof, false);
-      pediment.position.set(0, clear + 0.26, front + 0.34);
+      g.add(box(2.5, 0.26, 0.66, trim, 0, clear, front + CLEAR + 0.33));
+      ledger(2.5, 0.26, trim, clear);
+      var pediment = gableRoof(2.6, 0.22, 0.55, roof, false);
+      pediment.position.set(0, clear + 0.26, front + CLEAR + 0.41);
       g.add(pediment);
-      jambs(0.8, 1.16, 0.3);
-      g.add(prep(new THREE.Mesh(flat([new THREE.Vector3(-1.15, clear + 0.26, front + 0.67),
-        new THREE.Vector3(1.15, clear + 0.26, front + 0.67),
-        new THREE.Vector3(0, clear + 0.75, front + 0.67)], 1), trim)));
+      jambs(0.8, 1.16, 0.4);
+      porch([-0.98, 0.98], 0.38, 0.41, 0, clear, 'timber',
+        [-1.75, 1.75, clear - 0.04, clear + 1, front, front + 1.1]);
+      g.add(prep(new THREE.Mesh(flat([new THREE.Vector3(-1.15, clear + 0.26, front + 0.93),
+        new THREE.Vector3(1.15, clear + 0.26, front + 0.93),
+        new THREE.Vector3(0, clear + 0.75, front + 0.93)], 1), trim)));
     } else if (style.entry === 'deep') {
       /* cheeks and a slab: the door stands back in their shadow */
       [-1, 1].forEach(function (s) {
-        g.add(box(0.3, clear, 0.62, wall, s * 1.02, 0, front + 0.31));
-        g.add(box(0.36, 0.14, 0.7, trim, s * 1.02, 0, front + 0.33));
-        g.add(box(0.06, clear, 0.66, trim, s * 0.86, 0, front + 0.33));
+        g.add(box(0.3, clear, 0.62, wall, s * 1.02, 0, front + CLEAR + 0.31));
+        g.add(box(0.36, 0.14, 0.7, trim, s * 1.02, 0, front + CLEAR + 0.35));
+        g.add(box(0.06, clear, 0.66, trim, s * 0.86, 0, front + CLEAR + 0.33));
       });
-      g.add(box(2.5, 0.34, 0.8, wall, 0, clear, front + 0.4));
-      g.add(box(2.66, 0.1, 0.9, trim, 0, clear + 0.34, front + 0.43));
-      jambs(0.83, 1.2, 0.68);
+      g.add(box(2.5, 0.34, 0.8, wall, 0, clear, front + CLEAR + 0.4));
+      ledger(2.5, 0.34, wall, clear);
+      g.add(box(2.66, 0.1, 0.9, trim, 0, clear + 0.34, front + CLEAR + 0.45));
+      jambs(0.83, 1.2, 0.8);
+      porch([-1.02, 1.02], 0.4, 0.81, 0, clear, 'masonry',
+        [-1.4, 1.4, clear - 0.01, clear + 0.46, front, front + 1.02]);
     } else if (style.entry !== 'own') {
       var lift = (fan ? fan + 0.16 : 0) + 0.18;
-      var hood = box(1.7, 0.12, 0.74, roof, 0, 2.31 + lift, front + 0.35);
+      var hood = box(1.7, 0.12, 0.74, roof, 0, 2.31 + lift, front + CLEAR + 0.37);
       hood.rotation.x = 0.14;
       g.add(hood);
+      ledger(1.7, 0.12, roof, 2.31 + lift);
       [-1, 1].forEach(function (s) { brace(s * 0.61, 2.03 + lift, 0.69); });
+      porch([-0.61, 0.61], 0.17, 0.8, 1.79 + lift, 2.34 + lift, 'timber',
+        [-0.87, 0.87, 2.24 + lift, 2.5 + lift, front, front + 0.86]);
     }
   }
 
