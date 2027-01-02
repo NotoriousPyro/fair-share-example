@@ -9,7 +9,11 @@
  * Also shared: which buildings burn, which weapons lie taken, and the time of day. What a friend
  * earns in another's town is not written to his own save.
  *
- * RC.lanState = { init(), update(dt) } */
+ * RC.lanState = { init(), update(dt), pickUp(kind, i) }
+ *
+ * In a dedicated city a pickup is the server's to give: pickUp() asks for it,
+ * and the game hands it over (grant) only when the answer comes. kind 0 is
+ * a place of weapons.spots(), 1 one of extraWeapons.spots(). */
 window.RC = window.RC || {};
 RC.lanState = (function () {
   'use strict';
@@ -405,8 +409,10 @@ RC.lanState = (function () {
     if (elapsed < PERIOD) return;
     since += elapsed;
     elapsed = 0;
-    pickups();
-    longGuns();
+    if (!dedicated()) {            /* there the server keeps them */
+      pickups();
+      longGuns();
+    }
     if (RC.lan.role !== 'host') return;
     fires();
     RC.lan.peers.forEach(function (id) {
@@ -426,6 +432,22 @@ RC.lanState = (function () {
     }
   }
 
+  var ASKS = 200;                  /* ms before asking for the same one again */
+  var asked = {};
+
+  function dedicated() { return !!(RC.lan && RC.lan.id && RC.lan.dedicated); }
+
+  /* true: a dedicated city decides, so do not take it here */
+  function pickUp(kind, i) {
+    if (!dedicated()) return false;
+    var key = kind + ':' + i, now = performance.now();
+    if (!(now - asked[key] < ASKS)) {
+      asked[key] = now;
+      RC.lan.send('pickup', [kind, i]);
+    }
+    return true;
+  }
+
   function init() {
     window.addEventListener('rc:vehicle-destroyed', burnt);
     var lan = RC.lan;
@@ -440,6 +462,15 @@ RC.lanState = (function () {
     lan.define('again', { valid: function (d) { return d === 1 ? d : null; } });
     lan.define('from', { valid: function (d) { return Number.isSafeInteger(d) && d >= 0 ? d : null; } });
     lan.define('clock', { valid: function (d) { return typeof d === 'number' && d >= 0 && d < 1e8 ? d : null; } });
+    lan.define('pickup', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && (d[0] === 0 || d[0] === 1) &&
+        Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 60 ? d : null;
+    } });
+    lan.on('pickup', function (d) {
+      if (!lan.dedicated) return;
+      var owner = d[0] ? RC.extraWeapons : RC.weapons;
+      if (owner) owner.handOver(d[1]);
+    });
     lan.define('spots', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 60 && numbers(d, d.length) ? d : null;
     } });
@@ -512,5 +543,5 @@ RC.lanState = (function () {
   }
 
   /* blow: also what the dedicated server accepts (lan-host/dedicated/) */
-  return { init: init, retired: retired, update: update, blow: blow };
+  return { init: init, retired: retired, update: update, blow: blow, pickUp: pickUp };
 })();

@@ -52,6 +52,7 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
       snapshot.tick(session);
       world.city.tick(session, snapshot.walkers.values());
       world.watch(snapshot.walkers);
+      world.restock(session);
     }, snapshot.PERIOD),
     setInterval(() => { if (town) population.tick(); }, population.STEP),
     setInterval(() => {

@@ -36,28 +36,22 @@ function create(rules, now = Date.now) {
   /* s until each pickup is back, as the browsers know them */
   const timers = { spots: [], guns: [] };
   let counted = now();
+  const restocked = new Set();       /* kinds with one back, not yet told */
+  Object.keys(timers).forEach(type => { timers[type] = where.pickups[type].map(() => 0); });
+  const list = type => timers[type].map(Math.ceil);
   function count() {
     const dt = (now() - counted) / 1000;
     counted = now();
-    Object.values(timers).forEach(list => list.forEach((s, i) => { list[i] = Math.max(0, s - dt); }));
+    Object.entries(timers).forEach(([type, left]) => left.forEach((s, i) => {
+      if (!s) return;
+      left[i] = Math.max(0, s - dt);
+      if (!left[i]) restocked.add(type);
+    }));
   }
-  /* a browser lists every pickup; the city takes only one he stands by, and
-     says itself when it is back */
-  function pickup(type, session, player, d, at) {
-    const all = where.pickups[type];
-    if (!Array.isArray(d) || d.length !== all.length || !d.every(s => whole(s, 0, 3600))) return;
+  function restock(session) {
     count();
-    const list = timers[type];
-    let changed = false;
-    all.forEach((p, i) => {
-      if (!list[i]) list[i] = 0;
-      /* the stands and guns are on the ground, and the game wants him there */
-      if (!d[i] || list[i] || !where.near(at, p, p.reach) ||
-          p.height && !(Math.abs(at.y || 0) <= p.height)) return;
-      list[i] = p.wait;
-      changed = true;
-    });
-    if (changed) session.broadcast(type, list.map(Math.ceil), player);
+    restocked.forEach(type => session.broadcast(type, list(type)));
+    restocked.clear();
   }
   /* who is drilling the vault door, and since when */
   const cracking = new Map();
@@ -128,9 +122,8 @@ function create(rules, now = Date.now) {
       else alarms.delete(id);
     });
     count();
-    Object.keys(timers).forEach(type => {
-      if (timers[type].some(s => s)) session.send(player, type, timers[type].map(Math.ceil));
-    });
+    /* all of them: one who comes back may still hide what is there again */
+    Object.keys(timers).forEach(type => session.send(player, type, list(type)));
     looted.forEach(d => session.send(player, 'looted', d));
   }
   const actions = {
@@ -162,8 +155,20 @@ function create(rules, now = Date.now) {
       alarms.set(d[0], now());
       session.broadcast('alarm', [d[0], 0], player);
     },
-    spots(session, player, d, at) { pickup('spots', session, player, d, at); },
-    guns(session, player, d, at) { pickup('guns', session, player, d, at); },
+    /* a browser asks for one pickup, [kind, place]; the first in reach has it */
+    pickup(session, player, d, at) {
+      if (!Array.isArray(d) || d.length !== 2 || !whole(d[0], 0, 1) || !at) return;
+      const type = ['spots', 'guns'][d[0]], p = where.pickups[type][d[1]];
+      if (!p) return;
+      count();
+      /* taken already: his browser shows it lying there, so tell him again */
+      if (timers[type][d[1]]) return session.send(player, type, list(type));
+      /* the stands and guns are on the ground, and the game wants him there */
+      if (!where.near(at, p, p.reach) || p.height && !(Math.abs(at.y || 0) <= p.height)) return;
+      timers[type][d[1]] = p.wait;
+      session.send(player, 'pickup', d);
+      session.broadcast(type, list(type));
+    },
     claim(session, player, d, at) {
       if (!thing(d) || !where.valuable(d[0], d[1], at)) return;
       const key = d.join(':');
@@ -236,7 +241,7 @@ function create(rules, now = Date.now) {
     }
   };
 
-  return { seed, time, place, welcome, mend, watch, actions, city, CLOCK,
+  return { seed, time, place, welcome, mend, watch, restock, actions, city, CLOCK,
     surveyed: where.surveyed };
 }
 

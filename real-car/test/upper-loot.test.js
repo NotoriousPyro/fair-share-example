@@ -101,7 +101,7 @@ test('a city gives a thing to the first who asks and tells who comes later', asy
   assert.deepStrictEqual(sent, [[2, 'claim'], [-2, 'looted'], [3, 'looted']]);
   sent.length = 0;
   world.welcome(session, { id: 4 });
-  assert.deepStrictEqual(sent.filter(s => s[1] !== 'bunker'), [[4, 'clock'], [4, 'looted']]);
+  assert.deepStrictEqual(sent.filter(s => !/bunker|spots|guns/.test(s[1])), [[4, 'clock'], [4, 'looted']]);
 });
 
 test('what friends took is there again once back alone', () => {

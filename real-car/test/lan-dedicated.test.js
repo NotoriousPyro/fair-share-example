@@ -387,11 +387,11 @@ test('the city decides who gets loot, and a fresh neighbour stays broken', () =>
   world.actions.heist(session, { id: 9 }, [1, 0], drawer);
   world.actions.heist(session, { id: 12 }, [1, 0], drawer);
   assert.deepStrictEqual(last(), [[0, 'heist', [1, 9]], [12, 'heist', [1, 0]]]);
-  world.actions.guns(session, { id: 9 }, [0, 3000, 0], bank);   /* from afar */
+  world.actions.pickup(session, { id: 9 }, [1, 1], bank);   /* from afar */
   assert.deepStrictEqual(last(), []);
-  world.actions.guns(session, { id: 9 }, [0, 3000, 0], gun);
-  world.actions.guns(session, { id: 12 }, [0, 3000, 0], gun);
-  assert.deepStrictEqual(last(), [[0, 'guns', [0, 60, 0]]]);
+  world.actions.pickup(session, { id: 9 }, [1, 1], gun);
+  world.actions.pickup(session, { id: 12 }, [1, 1], gun);   /* at the same time */
+  assert.deepStrictEqual(last(), [[9, 'pickup', [1, 1]], [0, 'guns', [0, 60, 0]], [12, 'guns', [0, 60, 0]]]);
   world.actions.alarm(session, { id: 2 }, [blue, 0], house);
   last();
   now = 30000;                                  /* the timer runs with nobody there */
@@ -540,31 +540,28 @@ test('a valuable goes only to one beside it, in its room and on its floor', asyn
   }
 });
 
-test('a pickup is taken within its own reach, a stand or gun at its height', () => {
+test('a pickup is given within its own reach, a stand or gun at its height', () => {
   const { game, world, session, heard } = town();
   const pistol = game.data.tuning.weapons.pistol;
-  const ask = (type, all, i, at) => {
-    const list = Array(all).fill(0);
-    list[i] = 30;
-    world.actions[type](session, { id: 5 }, list, at);
-  };
-  const spots = world.welcome && pistol.pickups.length + 3, ammo = pistol.pickups[0];
+  const ask = (kind, i, at) => world.actions.pickup(session, { id: 5 }, [kind, i], at);
+  const ammo = pistol.pickups[0], first = pistol.pickups.length;
   const start = game.data.pois.start, way = start.headingVector;
   const len = Math.hypot(way.x, way.z), fx = way.x / len, fz = way.z / len;
   const stand = { x: start.x - fz * 6 + fx * 3, z: start.z + fx * 6 + fz * 3 };
   const gun = { x: places.GUNS[0][0], z: places.GUNS[0][1] };
   const by = (p, far, y = 0) => ({ x: p.x + far, y, z: p.z });
-  ask('spots', spots, 0, by(ammo, 5));
-  ask('spots', spots, pistol.pickups.length, by(stand, 2.2));
-  ask('spots', spots, pistol.pickups.length, by(stand, 0, 3));
-  ask('spots', spots, pistol.pickups.length, by(stand, 0, -3));
-  ask('guns', 3, 0, by(gun, 2.2));
-  ask('guns', 3, 0, by(gun, 0, 3));
+  ask(0, 0, by(ammo, 5));
+  ask(0, first, by(stand, 2.2));
+  ask(0, first, by(stand, 0, 3));
+  ask(0, first, by(stand, 0, -3));
+  ask(0, 99, by(stand, 0));
+  ask(1, 0, by(gun, 2.2));
+  ask(1, 0, by(gun, 0, 3));
   assert.deepStrictEqual(heard(), []);
-  ask('spots', spots, 0, by(ammo, 4));
-  ask('spots', spots, pistol.pickups.length, by(stand, 1.2, 0.3));
-  ask('guns', 3, 0, by(gun, 1.2));
-  assert.strictEqual(heard().length, 3);
+  ask(0, 0, by(ammo, 4));
+  ask(0, first, by(stand, 1.2, 0.3));
+  ask(1, 0, by(gun, 1.2));
+  assert.strictEqual(heard().filter(m => m[1] === 'pickup').length, 3);
 });
 
 test('an alarm heard of while it rings is heard ringing', () => {
