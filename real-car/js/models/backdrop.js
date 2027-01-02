@@ -349,5 +349,41 @@ RC.models.backdrop = (function () {
     return mesh;
   }
 
-  return { hillRidge: hillRidge, range: range };
+  /* Height of the high-country mesh at (x, z): the same lines, angles and
+     roll the mesh is built from, so the shared ground query can stand a
+     foot, a wheel or a low flight on the slope that is drawn instead of
+     letting it pass through. Cheap: two row evaluations and one lerp, no
+     raycast and no allocation. Inside the first row and beyond the last
+     the mesh lies on the flat ground, so the height is 0 there. */
+  function rangeHeight(x, z) {
+    var ax = Math.abs(x), az = Math.abs(z);
+    var r = Math.pow(ax * ax * ax * ax + az * az * az * az, 1 / SQUARENESS);
+    var last = RANGE_ROWS.length - 1;
+    if (!(r > RANGE_ROWS[0][0]) || r >= RANGE_ROWS[last][0]) return 0;
+    /* the pair of lines whose distances bracket this radius */
+    var i = 0;
+    while (i < last - 1 && RANGE_ROWS[i + 1][0] <= r) i++;
+    var at = i + (r - RANGE_ROWS[i][0]) / (RANGE_ROWS[i + 1][0] - RANGE_ROWS[i][0]);
+    /* the two mesh rows around it (RANGE_BETWEEN rows per line pair) */
+    var r0 = Math.floor(at * RANGE_BETWEEN) / RANGE_BETWEEN;
+    var r1 = Math.min(last, r0 + 1 / RANGE_BETWEEN);
+    /* the mesh row at this angle: same superellipse out as range() */
+    var a = Math.atan2(z, x), c = Math.cos(a), n = Math.sin(a);
+    var s = Math.pow(Math.pow(Math.abs(c), SQUARENESS) +
+      Math.pow(Math.abs(n), SQUARENESS), 1 / SQUARENESS);
+    function rowY(rowAt) {
+      var line = rangeLine(rowAt), out = line[0] / s;
+      var vx = c * out, vz = n * out;
+      var y = line[1] + line[2] * (0.7 * roll(vx, vz, 420, 1.3) +
+        0.45 * roll(vx, vz, 170, 4.2) + 0.25 * roll(vx, vz, 80, 2.6) +
+        0.12 * roll(vx, vz, 45, 0.9));
+      return { d: line[0], y: Math.max(0, y) };
+    }
+    var A = rowY(r0), B = rowY(r1);
+    if (!(B.d > A.d)) return A.y;
+    var f = (r - A.d) / (B.d - A.d);
+    return A.y + (B.y - A.y) * (f < 0 ? 0 : f > 1 ? 1 : f);
+  }
+
+  return { hillRidge: hillRidge, range: range, rangeHeight: rangeHeight };
 })();
