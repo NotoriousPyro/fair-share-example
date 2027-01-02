@@ -16,7 +16,7 @@ RC.workshopGearingChart = (function () {
   var NOW = '#6fc3ff', NEXT = '#ffc54d', KMH = 3.6;
   /* lower on a short screen, to leave room for the rows under it; still
      tall enough to read the trace and its labels */
-  var HEIGHT = 190, SHORT = 118, SHORT_SCREEN = 520;
+  var HEIGHT = 190, SHORT = 118, SHORT_SCREEN = 700;
   var pointed = null;          /* km/h he last pointed at */
 
   function kmhAt(box, gear, rpm, radius) {
