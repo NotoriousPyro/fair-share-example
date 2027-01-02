@@ -108,6 +108,35 @@ test('load makes it louder, fuel cut quieter, and it keeps turning', () => {
   }
 });
 
+test('nearby engines drop secondary detail without changing their firing', () => {
+  for (const name of ['everyday', 'muscle', 'pumper']) {
+    const motor = FAMILIES[name].motor;
+    const full = run(motor, { rpm: 3000, load: 0.7 }, 0.25, 128);
+    const simple = run(Object.assign({}, motor, { simple: true }), { rpm: 3000, load: 0.7 }, 0.25, 128);
+    assert.deepStrictEqual(Array.from(simple.engine.fired), Array.from(full.engine.fired), name + ' firing order');
+    assert.notDeepStrictEqual(Array.from(simple.outlet), Array.from(full.outlet), name + ' simplified runners');
+    assert.notDeepStrictEqual(Array.from(simple.block), Array.from(full.block), name + ' fewer resonances');
+    for (const bus of [simple.outlet, simple.intake, simple.block]) {
+      assert.ok(bus.every(v => Number.isFinite(v) && Math.abs(v) < 1), name + ' stays bounded');
+    }
+  }
+});
+
+test('a stationary nearby engine does not run its silent driveline', () => {
+  const game = load();
+  const create = game.RC.engineGears.create;
+  let runs = 0;
+  game.RC.engineGears.create = rate => {
+    const gears = create(rate);
+    return { tune: gears.tune, run: () => { runs++; return gears.run(); } };
+  };
+  const motor = Object.assign({}, game.RC.engineFamilies.FAMILIES.everyday.motor, { simple: true });
+  const engine = game.RC.engineCycle.create(RATE);
+  engine.receive({ spec: motor, controls: { rpm: 800, shaft: 0, ratio: 3, final: 4 } });
+  engine.render(...[0, 1, 2].map(() => new Float32Array(128)), 128);
+  assert.strictEqual(runs, 0);
+});
+
 test('a petrol engine coasting at speed is still heard about as much as idling', () => {
   for (const name of ['everyday', 'light']) {
     const motor = FAMILIES[name].motor;

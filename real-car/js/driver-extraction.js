@@ -8,6 +8,7 @@
  *   step(trip, dt, player) the player's part, before he climbs in: player =
  *                          { figure, rig, state, walk }. -> true until done
  *   update(dt)            every frame: those on their way out
+ *   watch(mesh, side)     they get out with no player of ours at the door
  *   clear()               a new round
  * }
  * Who is out runs off through RC.player.flee(). */
@@ -142,12 +143,27 @@ RC.driverExtraction = (function () {
     return trip.right.clone().multiplyScalar(side).addScaledVector(trip.back, 0.6).normalize();
   }
 
-  function pullDriver(trip) {
+  /* the driver leaves his seat, and whoever sits beside him follows */
+  function dragOut(trip, swing) {
     var job = trip.extract, out = away(trip, trip.out);
     var to = trip.stand.clone().addScaledVector(trip.right, trip.out * AWAY);
-    job.grabbed = true;
-    job.driver = leave(job.mesh, job.crew[0], to, out, trip.door);
+    job.driver = leave(job.mesh, job.crew[0], to, out, trip.door, swing);
     following.push({ trip: trip, wait: FOLLOW });
+  }
+
+  /* the same, with no player here to open the door (lan/vehicle-crew.js) */
+  function watch(mesh, side) {
+    var trip = mesh.crew && RC.vehicleEntry.opening(mesh, side, null);
+    if (!trip || mesh.crew[0].userData.gone) return;
+    trip.extract = { mesh: mesh, crew: mesh.crew };
+    dragOut(trip, !trip.door.missing);
+  }
+
+  function pullDriver(trip) {
+    var job = trip.extract;
+    job.grabbed = true;
+    dragOut(trip);
+    if (RC.lanVehicleCrew) RC.lanVehicleCrew.pulled(job.vehicle, trip.side);
     /* nobody drives it from now on, however the trip ends */
     job.vehicle.pulled = true;
     job.vehicle.speed = 0;
@@ -211,5 +227,5 @@ RC.driverExtraction = (function () {
     following = [];
   }
 
-  return { plan: plan, step: step, update: update, clear: clear };
+  return { plan: plan, step: step, update: update, watch: watch, clear: clear };
 })();

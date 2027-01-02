@@ -16,6 +16,8 @@
  *   heard(car)             what a passenger in it hears, for js/audio.js:
  *                          { rpm, speed, throttle, gear, surface,
  *                            grassFraction, driveline, engine } or null
+ *   read(car)              the same current driving numbers without the
+ *                          passenger's shift history or a surface lookup
  * An older friend sends seven or eight, without the turbo rotor or driveline.
  * } */
 window.RC = window.RC || {};
@@ -159,6 +161,18 @@ RC.lanTuning = (function () {
     return { surface: surfaceAt(mesh.position), grassFraction: wheels.length ? grass / wheels.length : undefined };
   }
 
+  /* Current engine numbers for another listener. Unlike heard(), this has
+     no shift history to disturb and does not inspect the car's surroundings. */
+  function read(c) {
+    var r = c && c.row;
+    if (!r || r.length < 13 + OLD || !r[6] || c.burnt) return null;
+    var boost = r[17] / 100, gear = r[18] >> 1;
+    return { rpm: r[16], speed: c.speed || 0, throttle: r[18] & 1, gear: gear,
+      driveline: unpackLine(r[21], c.mesh, !gear),
+      engine: { parts: unpack(r[15]), boost: boost,
+        rotor: r.length < 21 ? boost : r[20] / 100 } };
+  }
+
   function heard(c) {
     var r = c && c.row;
     if (!r || r.length < 13 + OLD || !r[6]) { seen = null; return null; }
@@ -181,5 +195,5 @@ RC.lanTuning = (function () {
         releases: seen.releases } };
   }
 
-  return { fields: fields, heights: heights, valid: valid, pose: pose, update: update, heard: heard };
+  return { fields: fields, heights: heights, valid: valid, pose: pose, update: update, heard: heard, read: read };
 })();

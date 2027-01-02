@@ -169,6 +169,12 @@ test('a passenger hears the friend\'s car, and nothing once nobody drives it', (
   heard = { rpm: 4000, speed: 20, gear: 4, throttle: 1 };
   RC.audio.engine(2000);                       /* his own car's revs do not count */
   assert.strictEqual(revs, 4000);
+  heard.rpm = 0;                               /* the friend stops the engine */
+  RC.audio.engine(2000);
+  assert.strictEqual(RC.audio.engineInfo(), null, 'zero transmitted revs is not an invented idle');
+  heard.rpm = 4000;
+  RC.audio.engine(2000);
+  assert.strictEqual(revs, 4000, 'the direct voice returns with the running engine');
   heard = null;                                /* the driver gets out */
   RC.audio.engine(2000);
   assert.strictEqual(RC.audio.engineInfo(), null);
