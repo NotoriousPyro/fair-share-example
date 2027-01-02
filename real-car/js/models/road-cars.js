@@ -740,9 +740,20 @@ RC.models.roadCars = (function () {
         }, 'under', [0, 0.3, a]);
       });
     });
-    trim.sheet(1, 1, function (i, j) {
-      return [(i ? 1 : -1) * 0.62, 0.2, j ? spec.rear - 0.1 : spec.front + 0.1];
-    }, 'under', [0, 1, 0]);
+    /* the underbody closure at the sill line. Where a fitted floor pan
+       already closes the cabin from below (spec.floorCut: the pan's reach
+       along z, wider than this plate across x), the plate is cut away over
+       it: met from inside, the plate would otherwise show as the floor
+       above the pan the soles rest on. */
+    var z0 = spec.front + 0.1, z1 = spec.rear - 0.1, cut = spec.floorCut;
+    var keep = cut ? [[z0, cut[0]], [cut[1], z1]] : [[z0, z1]];
+    keep.forEach(function (span) {
+      var a = Math.max(z0, span[0]), b = Math.min(z1, span[1]);
+      if (b - a < 0.02) return;
+      trim.sheet(1, 1, function (i, j) {
+        return [(i ? 1 : -1) * 0.62, 0.2, j ? b : a];
+      }, 'under', [0, 1, 0]);
+    });
   };
 
   /* A patch between the places s0 and s1 and the heights y0 and y1. s may
@@ -1088,8 +1099,15 @@ RC.models.roadCars = (function () {
    * inboard of the bulkhead and clear of the cargo shelves, while both
    * still roof the tyres. Every box starts 1 cm into the pan below it, so
    * no two faces are coplanar and no slit is left at a junction. */
+  /* the floor pan: width, height, depth and its middle. Its top (0.16)
+   * lies under the soles of the driver planted at the pedals anchor */
+  var VAN_PAN = [1.40, 0.04, 3.63, 0, 0.14, 0.365];
+  /* the pan's reach along z: the skin's underbody plate is cut away over
+     it (KINDS.van floorCut), because the pan already closes the cabin from
+     below and its top is the floor the soles rest on */
+  var VAN_PAN_Z = [VAN_PAN[5] - VAN_PAN[2] / 2, VAN_PAN[5] + VAN_PAN[2] / 2];
   function vanInterior(t) {
-    t.box([1.40, 0.04, 3.63], [0, 0.14, 0.365], 'under');            /* floor pan, top 0.16 */
+    t.box([VAN_PAN[0], VAN_PAN[1], VAN_PAN[2]], [VAN_PAN[3], VAN_PAN[4], VAN_PAN[5]], 'under'); /* floor pan, top 0.16 */
     BOTH.forEach(function (side) {
       t.box([0.13, 0.04, 2.18], [side * 0.765, 0.14, 0], 'under');   /* floor strip between the wheels */
       t.box([0.13, 0.04, 0.43], [side * 0.765, 0.14, 1.965], 'under'); /* floor strip behind the rear wheel */
@@ -1112,7 +1130,8 @@ RC.models.roadCars = (function () {
         sill: [[-2.3, 0.21], [-1.8, 0.2], [0, 0.2], [1.8, 0.23], [2.3, 0.29]],
         side: [[0.18, -0.05], [0.28, -0.012], [0.45, 0], [0.72, 0.006], [0.80, 0.014], [0.86, 0.002], [1, -0.03], [1.1, -0.05]],
         nose: [[0.18, -0.09], [0.3, -0.01], [0.45, 0], [0.55, -0.015], [0.7, -0.07], [0.8, -0.13], [0.95, -0.2]],
-        tail: [[0.2, -0.08], [0.34, 0], [0.52, 0.01], [0.58, -0.02], [0.8, -0.03], [1.05, -0.05]]
+        tail: [[0.2, -0.08], [0.34, 0], [0.52, 0.01], [0.58, -0.02], [0.8, -0.03], [1.05, -0.05]],
+        floorCut: VAN_PAN_Z
       },
       hood: [[-2.3, 0.815], [-1.9, 0.92], [-1.5, 1.01], [-1.1, 1.075]],
       deck: [[1.9, 1.04], [2.3, 1.03]],

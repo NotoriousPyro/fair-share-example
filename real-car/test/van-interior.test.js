@@ -54,6 +54,23 @@ function floorTop(body, THREE, x, z) {
   return up ? up.point.y : null;
 }
 
+/* the highest floor under a point as met from inside: every face counts,
+ * because from the seats the skin is met from behind (van() above). The
+ * first hit casting down is the highest surface, whatever way it faces */
+function highestFloor(body, THREE, x, z) {
+  const ray = new THREE.Raycaster(new THREE.Vector3(x, 0.45, z), new THREE.Vector3(0, -1, 0));
+  const hits = ray.intersectObject(body, false);
+  return hits.length ? hits[0].point.y : null;
+}
+
+/* the lowest face over a point, casting up from under the car: the floor
+ * still closes over the road */
+function lowestFloor(body, THREE, x, z) {
+  const ray = new THREE.Raycaster(new THREE.Vector3(x, -0.3, z), new THREE.Vector3(0, 1, 0));
+  const hits = ray.intersectObject(body, false);
+  return hits.length ? hits[0].point.y : null;
+}
+
 test('the floor closes the load space under the seats and the cargo bed', () => {
   const { RC, THREE } = game();
   const { body } = van(RC, THREE);
@@ -139,5 +156,51 @@ test('the driver planted at the pedals rests his shoes on the pan, not through i
     /* and the foot stays behind the front wheel house, ahead of whose face
        only the toes reach */
     assert.ok(ankle.z > -1.20, 'foot' + side + ' ankle at z ' + ankle.z.toFixed(3) + ' clear of the wheel house');
+  }
+});
+
+test('the floor met from inside under the feet is the pan, and it still closes from below', () => {
+  const { RC, THREE } = game();
+  const { root, body } = van(RC, THREE);       /* DoubleSide: met from inside */
+  RC.models.sedanParts.attachRoad(root);
+  RC.models.cabinOccupants.fit(root);
+  root.updateMatrixWorld(true);
+  /* the player figure, built and posed like player.js showDriver does */
+  const src = RC.models.characters.driver();
+  let mesh = null;
+  src.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+  assert.ok(mesh, 'the driver figure has a mesh');
+  const made = RC.models.characters.skin(mesh, 'driver');
+  made.pivot.position.y = -made.minY;
+  const figure = new THREE.Group();
+  figure.add(made.pivot);
+  figure.scale.setScalar(1.68 / ((made.size && made.size.height) || 1.8));
+  assert.ok(RC.models.driveByArm.seat(figure, made.rig, root, 0, null, null), 'the driver sits in the van');
+  root.updateMatrixWorld(true);
+  figure.updateMatrixWorld(true);
+  for (const side of ['L', 'R']) {
+    const ankle = root.worldToLocal(made.rig['foot' + side].getWorldPosition(new THREE.Vector3()));
+    const top = highestFloor(body, THREE, ankle.x, ankle.z);
+    assert.ok(top !== null, 'a floor under foot' + side);
+    /* the pan top (0.16) is the floor met there, not the skin's underbody
+       plate, which used to show above it and swallow the shoes */
+    assert.ok(top > 0.10 && top < 0.18,
+      'foot' + side + ' floor met from inside at ' + top.toFixed(3) + ': the pan top, not the underbody plate');
+    /* the sole line: the ankle stays a shoe above the floor met there */
+    assert.ok(ankle.y - top > 0.05 && ankle.y - top < 0.16,
+      'foot' + side + ' ankle at ' + ankle.y.toFixed(3) + ' over floor ' + top.toFixed(3));
+    /* and from below the floor still closes over the road */
+    const low = lowestFloor(body, THREE, ankle.x, ankle.z);
+    assert.ok(low !== null && low < 0.2,
+      'foot' + side + ' floor closes from below at ' + (low === null ? 'nothing' : low.toFixed(3)));
+  }
+  /* the same pan line runs under the rear seat */
+  for (const [x, z] of [[-0.4, 1.3], [0.4, 1.3], [0, 1.9]]) {
+    const top = highestFloor(body, THREE, x, z);
+    assert.ok(top !== null && top > 0.10 && top < 0.18,
+      'rear floor at ' + x + ',' + z + ' met from inside at ' + (top === null ? 'nothing' : top.toFixed(3)));
+    const low = lowestFloor(body, THREE, x, z);
+    assert.ok(low !== null && low < 0.2,
+      'rear floor at ' + x + ',' + z + ' closes from below at ' + (low === null ? 'nothing' : low.toFixed(3)));
   }
 });
