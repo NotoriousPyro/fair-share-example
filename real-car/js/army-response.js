@@ -86,7 +86,6 @@ RC.armyResponse = (function () {
     tank.update(0);
     RC.core.scene.add(tank.group);
     RC.car.addDynamicStatic(tank.group);
-    tank.group.userData.size = { x: tank.bounds.halfWidth * 2, z: tank.bounds.halfLength * 2 };
     units.push({ tank: tank, route: [], replan: 0, back: 0, stuck: 0, reload: 3, aim: null,
       warn: 0, gone: 0 });
   }

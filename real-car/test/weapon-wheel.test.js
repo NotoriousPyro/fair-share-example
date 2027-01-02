@@ -6,10 +6,10 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function wheel(carried, found) {
+function wheel(carried, found, extraWeapons) {
   const window = {};
   const RC = window.RC = { weapons: { ammoState: () => ({ mag: 7, reserve: 24 }),
-    carried: k => carried[k] || 0, found: k => !!found[k] } };
+    carried: k => carried[k] || 0, found: k => !!found[k] }, extraWeapons };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/weapon-wheel.js', 'utf8'), { window, RC });
   return window.RC.weaponWheel;
 }
@@ -26,6 +26,14 @@ test('never found and used up are told apart', () => {
   assert.match(w.describe('tnt').note, /^Empty/);
   assert.match(w.describe('launcher').note, /^Not found/);
   assert.ok(!w.describe('tnt').owned && !w.describe('launcher').owned);
+});
+
+test('a gun not found yet says where it lies, and how many rounds wait for it', () => {
+  const rounds = { rifle: 12, smg: 0 };
+  const w = wheel({}, {}, { GUNS: { rifle: { where: 'by the barn' }, smg: { where: 'in the shed' } },
+    ammo: id => ({ mag: 0, reserve: rounds[id] }) });
+  assert.strictEqual(w.describe('rifle').note, 'Not found: by the barn (12 rounds kept)');
+  assert.strictEqual(w.describe('smg').note, 'Not found: in the shed');
 });
 
 test('open, it takes the number keys for itself and leaves a held aim alone', () => {

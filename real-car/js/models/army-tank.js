@@ -553,6 +553,7 @@ RC.models.armyTank = (function () {
       });
     }
 
+    group.userData.size = { x: BOUNDS.halfWidth * 2, z: BOUNDS.halfLength * 2, height: BOUNDS.height };
     group.position.copy(state.pos);
     group.position.y = ground(state.pos.x, state.pos.z);
     update(0);

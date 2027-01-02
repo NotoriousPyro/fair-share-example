@@ -69,3 +69,16 @@ test('the elevation limits still hold at the player rate', () => {
   assert.ok(tank.barrel.rotation.x <= 0.35 + 1e-9, 'never above 0.35 rad');
   assert.ok(tank.barrel.rotation.x >= -0.14 - 1e-9, 'never below the deck floor');
 });
+
+test('its engine can be heard from the view behind it: the tank says how big it is', () => {
+  const context = boot(), THREE = context.THREE;
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/sounds/engine-perspective.js', 'utf8'), context);
+  const tank = context.RC.models.armyTank.create({ pos: new THREE.Vector3(0, 0, 0) });
+  const size = tank.group.userData.size;
+  assert.ok(size.x > 3 && size.z > 6 && size.height > 2, JSON.stringify(size));
+  const heard = context.RC.enginePerspective.from({ position: new THREE.Vector3(0, 5, 12) }, tank.group);
+  for (const name of ['outlet', 'intake', 'block']) {
+    assert.ok(heard.gain[name] > 0 && heard.hz[name] > 0, name + ' is ' + heard.gain[name]);
+  }
+  assert.strictEqual(heard.cabin, 0);
+});
