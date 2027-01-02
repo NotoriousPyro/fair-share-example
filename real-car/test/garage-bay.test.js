@@ -69,6 +69,14 @@ test('the forecourt, the threshold, an overshoot and the side do not open it', (
   assert.ok(!t.panel());
 });
 
+test('a car that is not his own is served too, once driven in', () => {
+  const t = town();
+  t.RC.player.state.car = { kind: 'parked', mesh: { userData: {} } };
+  t.at(-9, 4);
+  t.at(-2, 4);
+  assert.ok(t.panel());
+});
+
 test('parked across the bay, nothing takes the car', () => {
   const t = town();
   t.car.heading = 0;                   /* nose north, across the bay */

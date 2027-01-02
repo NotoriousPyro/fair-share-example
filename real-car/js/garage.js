@@ -3,7 +3,7 @@
  * RC.garage adds one service point just south of town (east of the road from
  * Central Ave, z=-22), next to the dealership lot at z=-66: the workshop of
  * js/models/town-garage.js with its yard, placed through
- * RC.data.placements. Driving his own car fully into the marked open bay
+ * RC.data.placements. Driving a car fully into the marked open bay
  * stops it and opens the panel by itself (driveIn below); there is no key
  * or button for it. On foot, as a passenger, next to or behind the
  * building, or with just the bumper over the threshold, nothing opens, and
@@ -981,18 +981,24 @@ RC.garage = (function () {
     return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
   }
 
-  /* His own car, all of it inside the marked bay and pointing along it
-     (either way, so reversing in counts), him at the wheel. openPanel
+  /* The car he is at the wheel of, own or not; a tank is no customer. */
+  function atWheel() {
+    var ps = RC.player && RC.player.state;
+    var car = ps && ps.mode === 'driving' && ps.car;
+    return car && car.mesh && car.kind !== 'tank' ? car.mesh : null;
+  }
+
+  /* That car, all of it inside the marked bay and pointing along it
+     (either way, so reversing in counts). openPanel
      guards on this with the rest check; the respray rules read inBay
      while the panel is open. */
   function bayFit() {
-    var ps = RC.player && RC.player.state, st = RC.car && RC.car.state;
-    if (!ps || ps.mode !== 'driving' || !st || !st.pos) return false;
-    if (!ps.car || ps.car.kind !== 'own' || ps.car.mesh !== RC.car.mesh) return false;
+    var mesh = atWheel(), st = RC.car && RC.car.state;
+    if (!mesh || !st || !st.pos) return false;
     if (RC.flight && RC.flight.active && RC.flight.active()) return false;
     var h = st.heading || 0, fx = -Math.sin(h), fz = -Math.cos(h);
     if (Math.abs(fx) < BAY_ALIGN) return false;         /* along the bay, not across */
-    var size = RC.car.mesh && RC.car.mesh.userData && RC.car.mesh.userData.size || CAR_SIZE;
+    var size = mesh.userData && mesh.userData.size || CAR_SIZE;
     var hl = (size.z || CAR_SIZE.z) / 2, hw = (size.x || CAR_SIZE.x) / 2;
     var rx = -fz, rz = fx;                               /* the car's side */
     for (var a = -1; a <= 1; a += 2) {
@@ -1164,12 +1170,12 @@ RC.garage = (function () {
   function driveIn(dt, st) {
     var ps = RC.player && RC.player.state;
     var driving = !!ps && ps.mode === 'driving';
-    var own = driving && !!ps.car && ps.car.kind === 'own' && ps.car.mesh === RC.car.mesh;
+    var mesh = atWheel();
     var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z;
     var inside = dx > BAY_RECT.x0 && dx < BAY_RECT.x1 && dz > BAY_RECT.z0 && dz < BAY_RECT.z1;
     /* pushed out of the bay, or the driver changed: cancel the stop and
        give the controls back */
-    if (bayStopping && (!own || !inside || ps.car.mesh !== bayMesh)) {
+    if (bayStopping && (!inside || mesh !== bayMesh)) {
       bayStopping = false;
       bayMesh = null;
       releaseControls();
@@ -1178,7 +1184,7 @@ RC.garage = (function () {
     if (bayArmed && !open && !bayStopping && bayFit() &&
         Math.abs(st.speed) * 3.6 <= BAY_KMH) {
       bayStopping = true;
-      bayMesh = ps.car.mesh;
+      bayMesh = mesh;
       letGo();
     }
     if (bayStopping || bayHeld) {
