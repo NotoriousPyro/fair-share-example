@@ -10,7 +10,9 @@
  * RC.models.workshopDrivetrain.update(dt, mesh, state)   every frame
  * RC.models.workshopDrivetrain.close()
  * The car's anatomy and the parts on trial come from
- * js/models/workshop-running-gear.js, which also owns the cutaway.
+ * js/models/workshop-running-gear.js, which also owns the cutaway; the
+ * case and the train inside it are drawn by
+ * js/models/workshop-gearbox-details.js.
  *
  * Which wheels drive is as in real life: a hatch pulls from the front,
  * a sedan, a coupe and a van push from the back.
@@ -134,33 +136,21 @@ RC.models.workshopDrivetrain = (function () {
     /* where it sits: a transaxle between the front wheels, otherwise in
        the middle tunnel, where the workshop camera looks */
     var zc = drive === 'front' ? frontZ + 0.32 : -0.08 * size.z;
-    var bottom = 0.13, top = bottom + dims.h * 0.8, mid = (bottom + top) / 2;
-    var w = dims.w, l = dims.l, h = top - bottom;
+    var bottom = 0.13, top = bottom + dims.h * 0.8;
+    var w = dims.w, l = dims.l;
 
-    /* the casing: floor, roof and both ends; the sides stay open so the
-       gears show through from either side of the car */
-    b.box(skin, w, 0.02, l, 0, bottom, zc);
-    b.box(skin, w, 0.02, l, 0, top, zc);
-    [-1, 1].forEach(function (s) {
-      b.box(skin, w, h, 0.02, 0, mid, zc + s * l / 2);
+    /* the shaped case and the train inside it (workshop-gearbox-details.js);
+       the shaft heights come back so the attachments meet them */
+    var box = RC.data.gearboxes[parts.transmission] || {};
+    var io = RC.models.workshopGearboxDetails.build(b, {
+      w: w, l: l, zc: zc, bottom: bottom, top: top, skin: skin,
+      ratios: ratios, cvt: !!box.cvt
     });
-    /* the shafts and one gear per ratio, first gear the biggest */
-    var n = ratios.length;
-    [-1, 1].forEach(function (s) {
-      b.can('steel', 0.012, l * 0.92, s * w * 0.18, mid, zc, Math.PI / 2, 0, 10);
-    });
-    for (var i = 0; i < n; i++) {
-      var r = Math.max(0.028, 0.085 - i * 0.007);
-      var gz = n > 1 ? zc - l * 0.34 + i * (l * 0.68 / (n - 1)) : zc;
-      b.can('steel', r, 0.026, (i % 2 ? 1 : -1) * w * 0.18, mid, gz, Math.PI / 2, 0, 20);
-    }
-    /* the final drive gear at the output end */
-    b.can('steel', 0.10, 0.03, w * 0.18, mid, zc + l * 0.38, Math.PI / 2, 0, 20);
 
     if (drive === 'rear') {
       /* the prop shaft back to the differential, and half shafts out */
       var back = zc + l / 2;
-      line.can('steel', 0.026, Math.max(0.05, rearZ - back), 0, mid, (back + rearZ) / 2,
+      line.can('steel', 0.026, Math.max(0.05, rearZ - back), 0, io.yOut, (back + rearZ) / 2,
         Math.PI / 2, 0, 12);
       line.can('cast', 0.085, 0.17, 0, radius * 0.85, rearZ, 0, Math.PI / 2, 16);
       wheels.forEach(function (wh) {
@@ -174,7 +164,7 @@ RC.models.workshopDrivetrain = (function () {
       wheels.forEach(function (wh) {
         if (wh.z !== frontZ) return;
         line.pipe('steel', 0.024, [
-          [Math.sign(wh.x) * w * 0.4, mid, zc],
+          [Math.sign(wh.x) * w * 0.4, io.yOut, zc],
           [wh.x * 0.6, radius * 0.9, (zc + frontZ) / 2],
           [wh.x * 0.82, radius * 0.85, frontZ]
         ]);
@@ -182,8 +172,8 @@ RC.models.workshopDrivetrain = (function () {
     }
 
     /* a car that drives itself through a CVT's belt has no clutch to show */
-    if (!(RC.data.gearboxes[parts.transmission] || {}).cvt) {
-      bellhousing(bell, state, parts, w, mid, zc - l / 2);
+    if (!box.cvt) {
+      bellhousing(bell, state, parts, w, io.yIn, zc - l / 2);
     }
 
     var g = new THREE.Group();
@@ -199,7 +189,8 @@ RC.models.workshopDrivetrain = (function () {
   function update(dt, mesh, state) {
     var car = state && state.mesh || mesh;
     if (!state || !state.open || !car || !SLOTS[state.slot] ||
-        !RC.models.workshopRunningGear || !RC.data.gearboxes) {
+        !RC.models.workshopRunningGear || !RC.models.workshopGearboxDetails ||
+        !RC.data.gearboxes) {
       if (now) close();
       return;
     }

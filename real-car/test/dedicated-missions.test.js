@@ -282,6 +282,7 @@ function browser(c, a, errand) {
   } };
   vm.createContext(Object.assign(window, { window, addEventListener() {},
     document: { body: { appendChild() {} }, createElement: () => ({ style: {}, setAttribute() {} }) } }));
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/interact-prompt.js'), 'utf8'), window);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), window);
   const jobs = window.RC.jobs;
   const kind = { name: 'ambulance', update() {}, prompt: () => null, errand: () => errand,
