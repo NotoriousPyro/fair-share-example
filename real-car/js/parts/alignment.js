@@ -48,12 +48,13 @@
   function lean(mesh, camber) {
     (mesh.userData.wheels || []).forEach(function (w) {
       var z = stance({ camber: camber, toe: [0, 0] }, w.position).lean;
-      /* models/wheel-damage.js adds a bent wheel's lean to this one */
+      /* a bent wheel (models/wheel-damage.js) leans on from this one */
       w.userData.camber = z;
-      if (w.rotation.z === z) return;
-      if (z && w.isObject3D && !w.userData.spin) ownSpin(w);
+      var shown = z + (w.userData.bent || 0);
+      if (w.rotation.z === shown) return;
+      if (shown && w.isObject3D && !w.userData.spin) ownSpin(w);
       w.rotation.order = 'YXZ';
-      w.rotation.z = z;
+      w.rotation.z = shown;
     });
   }
   /* the workshop stands the wheels at a setting he is trying: the road must
