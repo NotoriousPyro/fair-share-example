@@ -3744,8 +3744,9 @@ RC.car = (function () {
     if (!brake || throttle || handbrake) {
       reversing = shunted = false;
       stopHeld = 0;
-    } else if (rolling < 0 && !shunted) {
-      /* already backing: the press powers reverse at once, fresh or held */
+    } else if (rolling < 0 && !shunted && !(brakeHeld && hitLast)) {
+      /* already backing: the press powers reverse at once, fresh or held,
+         unless a crash during it threw the car back */
       reversing = true;
       stopHeld = 0;
     } else if (!brakeHeld) reversing = still;

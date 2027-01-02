@@ -118,4 +118,15 @@ assert.ok(oppose.state.speed > 1, 'then powers forward: ' + oppose.state.speed);
 const both = town();
 run(both, { steer: 0, throttle: 1, brake: 1 }, 1);
 assert.ok(Math.abs(both.state.speed) < 0.5, 'both pedals stay put: ' + both.state.speed);
+/* a crash that throws him back with the pedal down does not power reverse */
+const rebound = town();
+run(rebound, GAS, 2);
+run(rebound, PEDAL, 0.2);
+rebound.state.contact = true;
+rebound.state.speed = -2;
+run(rebound, PEDAL, 1 / 60);
+assert.equal(rebound.braking(), true, 'the rebound is braked');
+run(rebound, PEDAL, 3);
+assert.equal(rebound.state.speed, 0, 'and stays stopped');
+
 process.stdout.write('Reverse: quick out of a tight space, and follows the brake after a pause.\n');
