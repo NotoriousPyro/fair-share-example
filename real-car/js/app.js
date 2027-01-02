@@ -179,9 +179,7 @@ RC.app = (function () {
     makeChaseParts();
     var part = Object.create(RC.core.scene);
     part.traverse = function (visit) { chaseParts.traverse(visit); };
-    var compile = function () { RC.core.renderer.compile(part, RC.camera.camera); };
-    compile();
-    RC.emergencyLighting.eachCount(compile);
+    RC.core.renderer.compile(part, RC.camera.camera);
   }
 
   /* one mesh for each material and way of drawing it */
