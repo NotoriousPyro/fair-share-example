@@ -124,3 +124,26 @@ test('a protected plane keeps tangential air velocity and its bank in a glancing
   assert.ok(c.speed > 0, 'airspeed and pilot response remain');
   assert.ok(Math.abs(c.pitch) > 0.01 && Math.abs(c.roll) > 0.05, 'the bank is not forced level');
 });
+
+test('a helicopter body dents a building where it met it, not above its ground plan', () => {
+  const g = game('heli');
+  const hits = [];
+  let met = null;
+  g.RC.rotorStrike.handles = () => true;
+  g.RC.rotorStrike.update = () => {};
+  g.RC.buildingDamage = { covers: () => true, bodyOf: o => o, rotor: (obj, at) => hits.push({ obj, at }) };
+  g.RC.flightStructure = { contact: () => met };
+  const solid = g.wall(-2.4);
+  g.solids([solid]);
+  g.RC.core.input.keys.Space = true;
+  assert.ok(g.RC.flight.board('heli'));
+  g.rotorReady();
+  const fly = () => { for (let i = 0; i < 40; i++) g.RC.flight.update(0.05); };
+  fly();
+  assert.strictEqual(hits.length, 0, 'inside the ground plan but clear of the structure');
+  met = { point: new THREE.Vector3(0, 9, -2.4), normal: new THREE.Vector3(0, 0, 1), depth: 0.1 };
+  fly();
+  assert.strictEqual(hits.length, 1, 'one dent for one long contact');
+  assert.strictEqual(hits[0].obj, solid.obj);
+  assert.strictEqual(hits[0].at.y, 9);
+});

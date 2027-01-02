@@ -37,6 +37,7 @@ RC.flight = (function () {
   var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
   function wing(c) { return RC.flightDynamics.wing(c); }
+  var HELI_MASS = 2000;        /* kg, what a body strike carries into a wall */
   function v3(x, y, z) { return new THREE.Vector3(x || 0, y || 0, z || 0); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function toward(v, want, step) { return v < want ? Math.min(want, v + step) : Math.max(want, v - step); }
@@ -469,6 +470,10 @@ RC.flight = (function () {
     return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
   }
 
+  /* A helicopter meets such a building where its structure still stands,
+     not anywhere above its ground plan. */
+  function structural(c, s) { return c.kind === 'heli' && RC.rotorStrike.handles(s.obj); }
+
   /* A wing, nose or tail inside something that stands. */
   function strikes(c) {
     var p = c.mesh.position;
@@ -476,11 +481,19 @@ RC.flight = (function () {
     var solids = RC.car.solidsNear(p.x, p.z, 10);
     c.mesh.updateMatrixWorld();
     c.struck = null;
+    if (solids.some(meets)) return true;
+    function meets(s) {
+      if (!structural(c, s)) return false;
+      var hit = RC.flightStructure.contact(c.mesh, RC.buildingDamage.bodyOf(s.obj));
+      if (hit) c.struck = { solid: s, at: hit.point, normal: hit.normal, depth: hit.depth };
+      return !!hit;
+    }
     function hits(local, tip) {
       var at = c.mesh.localToWorld(local.clone());
       return solids.some(function (s) {
         if (s.aircraft && (s.aircraft === c.mesh || at.y < s.minY || at.y > s.maxY)) return false;
         if (tip && RC.rotorStrike.handles(s.obj)) return false;
+        if (!tip && structural(c, s)) return false;
         /* cars give way (js/aircraft-contact.js); the blades still strike them */
         if (!tip && c.kind === 'heli' && s.obj && s.obj.userData && s.obj.userData.wheels) return false;
         var inside = within(s, at);
@@ -501,6 +514,7 @@ RC.flight = (function () {
   function gash(c, speed) {
     var hit = c.struck;
     c.struck = null;
+    if (hit && hit.normal) dent(c, hit, speed);
     if (c.kind !== 'plane' || !hit || !hit.solid.obj || !RC.buildingDamage ||
         !RC.buildingDamage.covers(hit.solid.obj)) return null;
     var body = RC.buildingDamage.bodyOf(hit.solid.obj);
@@ -510,8 +524,15 @@ RC.flight = (function () {
     return body;
   }
 
+  /* A helicopter's body breaks the wall where it met it. */
+  function dent(c, hit, speed) {
+    var energy = 0.5 * HELI_MASS * (speed * speed + c.climb * c.climb);
+    RC.buildingDamage.rotor(hit.solid.obj, hit.at, hit.normal, energy);
+  }
+
   /* The nearest face of the solid at the point that struck it. */
   function contactNormal(hit) {
+    if (hit.normal) return { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z, depth: hit.depth };
     var s = hit.solid, at = hit.at, dx = at.x - s.x, dz = at.z - s.z;
     var x = dx * s.cos - dz * s.sin, z = dx * s.sin + dz * s.cos;
     var px = s.hx - Math.abs(x), pz = s.hz - Math.abs(z), depth, nx, ny = 0, nz;
