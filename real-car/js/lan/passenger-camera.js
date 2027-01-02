@@ -28,23 +28,23 @@ RC.lanPassengerCamera = (function () {
       y: w.y + (seat > 1 ? 0.7 : 0.62), z: w.z + (seat > 1 ? 0.85 : 0) };
   }
 
+  /* a rear passenger's lean: m inboard at most, m forward, and radians the
+     sightline turns for each metre of it */
+  var LEAN_MOST = 0.18, LEAN_AHEAD = 0.06, LEAN_TURN = 0.8;
+
   function eye(mesh, seat) {
     var occ = RC.models && RC.models.cabinOccupants;
     var at = occ && occ.eye(mesh, seat);
     var out = at || guessed(wheel(mesh), seat);
-    /* A rear passenger leans inboard to see past the front seat: the eye
-       moves toward the middle of the car by half its own offset from it
-       (never past the centre, so both front seats stay in view), a little
-       forward, and the sightline turns with him — the head follows the
-       lean, most of it at a natural walking-pace angle. A centre seat has
-       nobody to lean past and keeps its anchor exactly. Front seats keep
-       theirs. */
+    /* A rear passenger leans inboard to see past the front seat, never as
+       far as the middle, so both front seats stay in view; a little forward,
+       and turned the way of the lean. A centre seat has nobody to lean past. */
     if (seat > 1 && out && out.x) {
-      var middle = out.x > 0 ? 1 : -1;   /* which way the middle of the car is */
-      var lean = Math.min(0.18, Math.abs(out.x) / 2);
-      out.x -= middle * lean;
-      out.z -= 0.06;
-      out.yaw = (out.yaw || 0) - middle * lean * 0.8;
+      var outward = Math.sign(out.x);
+      var lean = Math.min(LEAN_MOST, Math.abs(out.x) / 2);
+      out.x -= outward * lean;
+      out.z -= LEAN_AHEAD;
+      out.yaw = (out.yaw || 0) - outward * lean * LEAN_TURN;
     }
     return out;
   }
