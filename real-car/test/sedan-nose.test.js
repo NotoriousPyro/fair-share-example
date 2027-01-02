@@ -14,7 +14,7 @@ window.document = { createElement: () => ({ width: 0, height: 0, getContext: () 
   clearRect() {}, fillRect() {}, beginPath() {}, rect() {}, roundRect() {}, fill() {},
   createLinearGradient: () => ({ addColorStop() {} })
 }) }) };
-for (const name of ['vendor/three.min', 'models/panel-deformation', 'models/starter-body', 'models/sedan']) {
+for (const name of ['vendor/three.min', 'models/panel-deformation', 'models/starter-body', 'models/starter-detail', 'models/sedan']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
 }
 const THREE = window.THREE;

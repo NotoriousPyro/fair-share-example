@@ -95,3 +95,46 @@ test('a distant shop wears its front only; the rest comes on approach and stays 
   assert.strictEqual(size(full), whole, 'a struck shop keeps what was struck');
   assert.ok(size(mid) > front);
 });
+
+test('sign faces are shared town-wide, and freeing a look spares them', () => {
+  const window = { RC: {} };
+  const ink = { fillRect() {}, fillText() {} };
+  vm.createContext(Object.assign(window, { window, console,
+    document: { createElement: () => ({ getContext: () => ink, style: {} }) } }));
+  for (const name of [...FRONTAGES, 'world/shop-plan', 'world/streaming', 'world/building-stream']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+  }
+  const { THREE, RC } = window;
+  RC.streaming.reach(100, 140, 0, 50);
+  const camera = new THREE.PerspectiveCamera();
+  function at(x) {
+    camera.position.set(x, 0, 0);
+    for (let i = 0; i < 6; i++) RC.streaming.update(camera);
+  }
+  const signed = g => {
+    const found = [];
+    g.traverse(o => { if (o.isMesh && o.material && !Array.isArray(o.material) && o.material.map) found.push(o); });
+    return found;
+  };
+  /* two frontages of one trade, a street apart */
+  const a = RC.models.buildings.frontage(0, 1, 2);
+  const b = RC.models.buildings.frontage(0, 1, 2);
+  b.position.set(300, 0, 0);
+  at(0);
+  const signsA = signed(a.levels[0].object);
+  assert.strictEqual(signsA.length, 1, 'a corner shop wears its two sign faces as one call');
+  const signMat = signsA[0].material;
+  const glassMat = a.levels[0].object.getObjectByName('window-glass').material;
+  let signFreed = 0, mapFreed = 0, glassFreed = 0;
+  const signDispose = signMat.dispose, mapDispose = signMat.map.dispose, glassDispose = glassMat.dispose;
+  signMat.dispose = function () { signFreed++; return signDispose.apply(this, arguments); };
+  signMat.map.dispose = function () { mapFreed++; return mapDispose.apply(this, arguments); };
+  glassMat.dispose = function () { glassFreed++; return glassDispose.apply(this, arguments); };
+  at(300);
+  const signsB = signed(b.levels[0].object);
+  assert.strictEqual(signsB.length, 1);
+  assert.strictEqual(signsB[0].material, signMat, 'one trade wears one sign material');
+  assert.strictEqual(signFreed, 0, 'freeing a look spares the shared sign');
+  assert.strictEqual(mapFreed, 0, 'and its lettering');
+  assert.strictEqual(glassFreed, 1, 'what is the look\'s own is freed');
+});

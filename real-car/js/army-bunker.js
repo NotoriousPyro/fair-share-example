@@ -77,6 +77,22 @@ RC.armyBunker = (function () {
 
   function inside(pos) { return !!roomAt(pos); }
 
+  /* For world/indoor-visibility.js: under the mound the town shows only
+     through the two outer doors. The porches stand open to the trenches, and
+     anything broken may have left a hole: there it is all drawn. */
+  function shelter(eye) {
+    var room = roomAt(eye);
+    if (!room || /porch/i.test(room.name) || !(eye.y > 0 && eye.y < room.h)) return null;
+    if (wreck.length || doors.front.broken || doors.back.broken) return null;
+    var openings = ['front', 'back'].filter(function (name) { return doors[name].share > 0; })
+      .map(function (name) {
+        var b = doors[name].part.box;
+        return new THREE.Box3(new THREE.Vector3(X + b.x - b.hx, 0, Z + b.z - b.hz),
+          new THREE.Vector3(X + b.x + b.hx, 2.4, Z + b.z + b.hz));
+      });
+    return { building: site, keep: [], openings: openings };
+  }
+
   /* ---- the site and what leads to it ---- */
 
   function init(scene) {
@@ -650,7 +666,7 @@ RC.armyBunker = (function () {
 
   var api = {
     setDoor: setDoor, openDoors: openDoors, onDoor: null,
-    init: init, update: update, reset: reset, action: action, inside: inside, lampsAt: lampsAt,
+    init: init, update: update, reset: reset, action: action, inside: inside, shelter: shelter, lampsAt: lampsAt,
     blast: blast, mend: mend, place: place, raiseAlarm: raiseAlarm, vault: vault,
     get found() { return !!saved().bunkerFound; },
     get alarm() { return alarm; },

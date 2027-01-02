@@ -176,6 +176,7 @@ RC.car = (function () {
   var updateLights = null;
   /* the car at the wheel and the sedan's own brake lamps */
   var atWheel = { brakeLamps: [] }, ownTails = [];
+  var signals = null;        /* his own car's other tail lamps (models/sedan.js) */
   var shadowGround = 0;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var driverPose = null;        /* cockpit driver: feet on the pedals, arms */
@@ -828,11 +829,17 @@ RC.car = (function () {
       return damage && damage.fallen(garage) && damage.fallenAt(garage, o.x, o.z) ? [] : null;
     }
     var stamp = body && body.userData.damageStamp;
-    if (!damage || !stamp || !damage.fallen(body)) return null;
+    if (!damage || !stamp) return null;
     if (level) return [];      /* the drawn levels share the building's own box */
     if (o.ruinStamp !== stamp) {
       o.ruinStamp = stamp;
-      var stands = damage.footprint(o.obj);    /* null: hurt, no bay down yet */
+      /* null while every ground wall stands: the whole box still stops the car */
+      var stands = damage.footprint(o.obj);
+      /* a shell a car can break answers for itself until it falls */
+      if (stands && !damage.fallen(body) && RC.vehicleBreach && RC.vehicleBreach.solids(o)) {
+        o.ruin = null;
+        return null;
+      }
       o.ruin = stands && stands.map(function (b) {
         var at = o.obj.localToWorld(new THREE.Vector3(b.x, 0, b.z));
         return { x: at.x, z: at.z, cos: o.cos, sin: o.sin, hx: b.hx, hz: b.hz,
@@ -2859,6 +2866,7 @@ RC.car = (function () {
       ownTails = sedan.userData.taillights || [];
       atWheel = { brakeLamps: ownTails };
       updateLights = sedan.userData.updateLights || null;
+      signals = sedan.userData.signals || null;
       if (updateLights) updateLights();
     } else if (window.console) {
       console.error('RC.car: RC.models.sedan is not loaded');
@@ -3886,6 +3894,9 @@ RC.car = (function () {
     if (mesh !== root && RC.models.firetruckCabin) {
       RC.models.firetruckCabin.update(mesh, -steerVis * rack.ratio, state);
     }
+    if (mesh !== root && RC.models.fleetCabins) {
+      RC.models.fleetCabins.update(mesh, -steerVis * rack.ratio, state);
+    }
     if (fitted) {
       if (fitted.wheel && wheelSpin) fitted.wheel.rotation.z = wheelSpin.rotation.z;
       if (fitted.pose && cockpit) fitted.pose(dt, !braking && !!(throttle || brake), braking);
@@ -3894,6 +3905,7 @@ RC.car = (function () {
     if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
     /* Reverse drive does not light the brake lamps. */
     lightBrakes(braking);
+    if (signals) signals(reversing);
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);

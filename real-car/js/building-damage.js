@@ -533,6 +533,7 @@ RC.buildingDamage = (function () {
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
   var SOUND = 1.5;              /* the same for any other building, at least */
   var SPARE = 3;                /* times what it carries whole, a wall can */
+  var BENDS = 0.32;             /* of what a wall can carry, before it bends */
   var STUDS = 2.5;              /* m/s: below, a wall between rooms holds */
   var GAP = 1.2;                /* m each way from the blow that it gives */
   var frames = new Map();       /* building -> its bays and walls */
@@ -664,6 +665,7 @@ RC.buildingDamage = (function () {
     shed(f);
     f.walls.concat(f.columns).forEach(function (w) { w.rest = w.force; });
     shed(f);
+    f.walls.forEach(function (w) { w.asBuilt = w.stress || 0; });
     frames.set(body, f);
     return f;
   }
@@ -876,6 +878,8 @@ RC.buildingDamage = (function () {
 
   function breakThrough(f, w) {
     changes++;
+    /* what is solid changed with it: the car and the walker look again */
+    f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     if (w.level) puncture(f, w);
     tell('rc:structure-damaged', { body: f.body, level: w.level, x0: Math.min(w.ax, w.bx), x1: Math.max(w.ax, w.bx),
       z0: Math.min(w.az, w.bz), z1: Math.max(w.az, w.bz) });
@@ -977,12 +981,31 @@ RC.buildingDamage = (function () {
     });
   }
 
+  /* A ground panel gone while the bay behind it still stands — a clear
+     span's cladding, which no collapse will take down — must be seen to go:
+     its box is cut out of whatever cladding is drawn across it, outer skin,
+     lining and door leaf, and the sections cut out come away as debris.
+     What remains hangs bent and stays solid. */
+  function panelHole(f, w) {
+    var hole = holeOf(w), y0 = w.level * f.storey;
+    var box = [hole.x0, hole.x1, y0, y0 + f.storey, hole.z0, hole.z1];
+    box.debris = true;
+    box.out = { x: w.nx, z: w.nz };
+    (f.notches = f.notches || []).push(box);
+    (f.exposed = f.exposed || []).push(box);
+  }
+
   function give(f) {
     var through = f.walls.filter(overloaded);
     through.forEach(function (w) {
       w.broken = true;
       breakThrough(f, w);
-      if (!w.level) burst(f, w);
+      /* a ground panel whose bay still stands leaves a hole to see through;
+         one whose bay comes down goes with the collapse, as before */
+      if (!w.level) {
+        if (f.span && held(f, w.bay, 0)) panelHole(f, w);
+        else burst(f, w);
+      }
     });
     f.columns.filter(crushed).forEach(function (c) { breakColumn(f, c); });
     /* rooms already open to view lose their side of it too */
@@ -1012,7 +1035,17 @@ RC.buildingDamage = (function () {
 
   /* How far each bay has given way, 0 to 1. */
   function sagOf(f) {
-    function worn(w) { return w.broken ? 1 : Math.min(1, Math.max(w.taken / w.holds, (w.stress || 0) - 0.32, 1 - (w.section == null ? 1 : w.section))); }
+    /* Only a load beyond what it carries whole bends a wall: many carry more
+       than BENDS as they were built. From there to giving way (1) it bends as
+       far as one that carries less. */
+    function overload(w) {
+      var from = Math.max(BENDS, w.asBuilt || 0);
+      return ((w.stress || 0) - from) / (1 - from) * (1 - BENDS);
+    }
+    function worn(w) {
+      return w.broken ? 1 : Math.min(1,
+        Math.max(w.taken / w.holds, overload(w), 1 - (w.section == null ? 1 : w.section)));
+    }
     var own = f.bays.map(function (b) {
       var walls = [];
       [b.walls].concat(b.upper).forEach(function (side) {
@@ -1957,6 +1990,9 @@ RC.buildingDamage = (function () {
     }
     body.traverse(collect);
     rooms.forEach(function (room) { room.traverse(collect); });
+    /* panels cut open while their bay stands come away as debris, once */
+    var debris = boxes.some(function (b) { return b.debris; });
+    if (debris) boxes.forEach(function (b) { b.debris = false; });
     for (var mesh of meshes) {
       mesh.updateWorldMatrix(true, false);
       var matrix = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
@@ -1970,8 +2006,8 @@ RC.buildingDamage = (function () {
       })) continue;
       var cut = yield* carve(base, matrix, boxes);
       if (!cut) continue;
-      cut.took.dispose();
-      torn.push({ mesh: mesh, from: base, geo: cut.keep,
+      if (!debris) cut.took.dispose();
+      torn.push({ mesh: mesh, from: base, geo: cut.keep, took: debris ? cut.took : null,
         bent: yield* bentCopy(f, cut.keep, matrix) });
     }
     var holes = boxes.filter(function (b) { return b.struck; });
@@ -1984,6 +2020,7 @@ RC.buildingDamage = (function () {
         if (unbent(body, mesh) !== t.from) {
           stale = true;
           t.geo.dispose();
+          if (t.took) t.took.dispose();
           if (t.bent) t.bent.geo.dispose();
           return;
         }
@@ -1997,6 +2034,7 @@ RC.buildingDamage = (function () {
         saved.bare = t.geo;
         mesh.geometry = t.geo;
         hangCut(f, mesh, t.geo, t.bent);
+        if (t.took) releaseDebris(f, mesh, t.took);
       });
       if (stale) {
         f.notches.push.apply(f.notches, boxes);
@@ -2007,6 +2045,38 @@ RC.buildingDamage = (function () {
       drawn.forEach(function (frame) { hang(f, frame); });
       dropPanes(body, holes);
     });
+  }
+
+  /* The sections cut out of a cladding mesh come away as local debris: they
+     fall out of the opening, settle where they land and block what they land
+     on, like any other fallen piece. Deterministic, as every game sees them. */
+  function releaseDebris(f, mesh, geo) {
+    if (!geo.attributes.position.count) { geo.dispose(); return; }
+    /* cut from a tinted mesh, it lies in the open: the colours as painted */
+    if (mesh.userData.undersideTint) RC.models.buildings.paintedColours(geo);
+    geo.computeBoundingBox();
+    var at = geo.boundingBox.getCenter(new THREE.Vector3());
+    geo.translate(-at.x, -at.y, -at.z);
+    var piece = new THREE.Group(), m = new THREE.Mesh(geo, mesh.material);
+    m.castShadow = m.receiveShadow = true;
+    piece.add(m);
+    piece.name = 'cladding';
+    piece.userData.high = true;        /* nothing to stand on while it flies */
+    piece.position.copy(at).applyMatrix4(mesh.matrixWorld);
+    piece.quaternion.setFromRotationMatrix(mesh.matrixWorld);
+    RC.core.scene.add(piece);
+    f.pieces.push(piece);
+    if (!RC.structuralDebris) return;
+    var odd = function (n) { var v = Math.sin(f.pieces.length * n) * 43758.5453; return v - Math.floor(v) - 0.5; };
+    var home = f.body.getWorldPosition(new THREE.Vector3());
+    var v = new THREE.Vector3(piece.position.x - home.x, 0, piece.position.z - home.z);
+    if (v.lengthSq() < 0.01) v.set(0, 0, 1);
+    v.normalize().multiplyScalar(1.5 + odd(12.9898)).setY(1 + odd(3.17));
+    v.x += odd(78.233); v.z += odd(39.42);
+    var flight = RC.structuralDebris.body(piece, { v: v,
+      w: new THREE.Vector3(odd(5.1) * 6, odd(9.7) * 4, odd(2.3) * 6),
+      floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
+    (f.loose || (f.loose = [])).push(flight);
   }
 
   /* The furniture of this home was moved: bent copies and the cut one of
@@ -2094,6 +2164,8 @@ RC.buildingDamage = (function () {
       if (w.taken >= w.holds) {
         w.broken = broke = true;
         breakThrough(f, w);
+        /* a ground panel whose bay still stands leaves a hole to see through */
+        if (!w.level && f.span && held(f, w.bay, 0)) panelHole(f, w);
       }
     });
     f.columns.forEach(function (c) {
@@ -3185,16 +3257,23 @@ RC.buildingDamage = (function () {
     return f && f.breaches || [];
   }
 
+  /* The opening a broken ground panel leaves: inset along the wall so the
+     panels beside it keep their edge, out through the wall's depth — deep
+     enough for the lining. Shared by the holes a walker may pass and the
+     notch that cuts the drawn cladding, so what is seen matches what is
+     passable. */
+  function holeOf(w) {
+    var x = w.nx ? 0.45 : -0.15, z = w.nz ? 0.45 : -0.15;
+    return { x0: Math.min(w.ax, w.bx) - x, x1: Math.max(w.ax, w.bx) + x,
+      z0: Math.min(w.az, w.bz) - z, z1: Math.max(w.az, w.bz) + z };
+  }
+
   function openings(obj) {
     var f = frames.get(obj);
     if (!f || !f.down && !f.walls.some(function (w) { return w.broken && !w.level; })) return null;
     if (f.open && f.open.version === changes) return f.open;
-    var holes = f.walls.filter(function (w) { return w.broken && !w.level; }).map(function (w) {
-      /* deep enough for the lining, short of the walls at either end */
-      var x = w.nx ? 0.45 : -0.15, z = w.nz ? 0.45 : -0.15;
-      return { x0: Math.min(w.ax, w.bx) - x, x1: Math.max(w.ax, w.bx) + x,
-        z0: Math.min(w.az, w.bz) - z, z1: Math.max(w.az, w.bz) + z };
-    }).concat(f.gaps || []);
+    var holes = f.walls.filter(function (w) { return w.broken && !w.level; }).map(holeOf)
+      .concat(f.gaps || []);
     var gone = f.bays.filter(function (b) { return b.fallen; }).map(function (b) {
       var r = reachOf(b, 0, 0);
       return { x0: r[0], x1: r[1], z0: r[4], z1: r[5] };
@@ -3236,6 +3315,25 @@ RC.buildingDamage = (function () {
   /* Once a ground wall is through, only the lengths still standing and the
      large rubble are solid: a way leads through the gap and across what is
      left of the rooms. */
+  /* The boxes less a gap torn through them: up to four pieces of each. */
+  function lessGap(list, g) {
+    var out = [];
+    list.forEach(function (b) {
+      var x0 = b.x - b.hx, x1 = b.x + b.hx, z0 = b.z - b.hz, z1 = b.z + b.hz;
+      if (x1 <= g.x0 || x0 >= g.x1 || z1 <= g.z0 || z0 >= g.z1) { out.push(b); return; }
+      function keep(ax0, ax1, az0, az1) {
+        if (ax1 - ax0 > 0.001 && az1 - az0 > 0.001)
+          out.push({ x: (ax0 + ax1) / 2, z: (az0 + az1) / 2,
+            hx: (ax1 - ax0) / 2, hz: (az1 - az0) / 2 });
+      }
+      keep(x0, g.x0, z0, z1);
+      keep(g.x1, x1, z0, z1);
+      keep(Math.max(x0, g.x0), Math.min(x1, g.x1), z0, g.z0);
+      keep(Math.max(x0, g.x0), Math.min(x1, g.x1), g.z1, z1);
+    });
+    return out;
+  }
+
   function footprint(obj) {
     var f = frames.get(obj);
     if (!f || !f.down && !f.walls.some(function (w) { return w.broken && !w.level; })) return null;
@@ -3253,6 +3351,8 @@ RC.buildingDamage = (function () {
       var big = b.fallen && b.settled && largeIn(b);
       if (big) list.push(Object.assign({}, big));
     });
+    /* gaps torn through the walls count too: the car passes where they are */
+    if (f.gaps) f.gaps.forEach(function (g) { list = lessGap(list, g); });
     return list;
   }
 
@@ -3544,7 +3644,7 @@ RC.buildingDamage = (function () {
     if (f.real) scrap(f.real);
     if (f.wave) f.wave.return();
     if (hangarOf(f.body)) hangarOf(f.body).draw(f.body);
-    if (f.hurt) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
+    f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
   }
 
   function rebuild() {

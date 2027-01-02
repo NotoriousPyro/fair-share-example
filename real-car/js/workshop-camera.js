@@ -21,6 +21,11 @@ RC.workshopCamera = (function () {
       RC.camera.getMode() === 'cockpit');
   }
 
+  function fitted(mesh) {
+    return !!(mesh && RC.models && (RC.models.firetruckCabin && RC.models.firetruckCabin.of(mesh) ||
+      RC.models.fleetCabins && RC.models.fleetCabins.of(mesh)));
+  }
+
   function px(id, side) {
     var node = document.getElementById(id);
     if (!node || !node.getBoundingClientRect || !node.getClientRects().length) return 0;
@@ -46,13 +51,16 @@ RC.workshopCamera = (function () {
     }
     if (handoff) {
       /* back to exactly the chosen driving view, whose mode this never
-         touches: cockpit hides the bodywork again, chase shows it, and a
-         taken car swaps with his own mesh as player.js enforces driving */
+         touches: cockpit hides an unfitted bodywork again, chase shows it,
+         and a fitted taken car keeps its own mesh as player.js enforces */
       var cockpit = inCockpit();
       if (handoff.own) {
         if (RC.car && typeof RC.car.setCockpitView === 'function') {
           RC.car.setCockpitView(cockpit);
         }
+      } else if (fitted(handoff.mesh)) {
+        handoff.mesh.visible = true;
+        if (handoff.car) handoff.car.visible = false;
       } else {
         handoff.mesh.visible = !cockpit;
         if (handoff.car) handoff.car.visible = cockpit;
@@ -245,14 +253,14 @@ RC.workshopCamera = (function () {
           2 * Math.atan(Math.max(0.56 / (open * camera.aspect), 0.31 / tall)) / RAD)) };
     } else {
       mesh.updateWorldMatrix(true, true);
-      var focus = RC.workshopFocus.of(mesh, state, function (node) {
-        var p = node.getWorldPosition(new THREE.Vector3()).sub(mesh.position);
+      var focus = RC.workshopFocus.of(mesh, state, function (node, world) {
+        var p = (world || node.getWorldPosition(new THREE.Vector3())).sub(mesh.position);
         return [p.x * fx + p.z * fz, p.x * sx + p.z * sz, p.y];
       });
       var mid = [0, 1, 2].map(function (k) { return (focus.min[k] + focus.max[k]) / 2; });
       var tan = Math.tan(focus.fov * RAD / 2);
       want = { f: mid[0], s: mid[1], u: mid[2], az: focus.az, el: focus.el, fov: focus.fov,
-        far: distance(focus, mid, tan * camera.aspect * open, tan * tall) };
+        far: distance(focus, mid, tan * camera.aspect * open, tan * tall), inside: focus.inside };
     }
     want.az += look.az;
     want.el = clamp(want.el + look.el, -2, 70);
@@ -263,6 +271,7 @@ RC.workshopCamera = (function () {
     if (!now || now.mesh !== mesh) now = Object.assign({ mesh: mesh, t: t }, want);
     var k = 1 - Math.exp(-EASE * clamp(t - now.t, 0, 0.1));
     now.t = t;
+    now.inside = !!want.inside;
     now.az += ((((want.az - now.az) % 360) + 540) % 360 - 180) * k;
     ['f', 's', 'u', 'el', 'far', 'fov'].forEach(function (key) {
       now[key] += (want[key] - now[key]) * k;
@@ -273,14 +282,19 @@ RC.workshopCamera = (function () {
     var from = point(now.f, now.s, now.u);
     var towards = point(now.f + back[0], now.s + back[1], now.u + back[2]).sub(from);
     var far = Math.min(now.far, room(from, towards, building));
-    /* and outside the car's own skin, whatever the walls say */
-    var out = 100, half = [size.z / 2 + 0.3, size.x / 2 + 0.3];
-    [now.f, now.s].forEach(function (c, i) {
-      if (Math.abs(back[i]) > 1e-6) out = Math.min(out, ((back[i] > 0 ? half[i] : -half[i]) - c) / back[i]);
-    });
-    var roof = (size.height || 1.45) + 0.25;
-    if (back[2] > 1e-6) out = Math.min(out, (roof - now.u) / back[2]);
-    far = Math.max(far, out, 0.5);
+    if (!now.inside) {
+      /* and outside the car's own skin, whatever the walls say */
+      var out = 100, half = [size.z / 2 + 0.3, size.x / 2 + 0.3];
+      [now.f, now.s].forEach(function (c, i) {
+        if (Math.abs(back[i]) > 1e-6) out = Math.min(out, ((back[i] > 0 ? half[i] : -half[i]) - c) / back[i]);
+      });
+      var roof = (size.height || 1.45) + 0.25;
+      if (back[2] > 1e-6) out = Math.min(out, (roof - now.u) / back[2]);
+      far = Math.max(far, out, 0.5);
+    } else {
+      /* the local cutaway leaves room between the panels for this view */
+      far = Math.max(far, 0.35);
+    }
     camera.position.copy(point(now.f + back[0] * far, now.s + back[1] * far, now.u + back[2] * far));
     camera.up.set(0, 1, 0);
     camera.lookAt(from);
@@ -297,5 +311,6 @@ RC.workshopCamera = (function () {
 
   /* outside: it has the camera, whatever view he drives with */
   return { update: update, release: release, turn: turn, zoom: zoom, refocus: refocus,
+    cutaway: function () { return !!(saved && now && now.inside); },
     outside: function () { return !!saved; } };
 })();
