@@ -1496,6 +1496,7 @@ RC.buildingDamage = (function () {
       .concat(result.fell.map(function (m) { return { m: m, v: null }; }))
       .filter(function (l) { return standing(f, l.m); });
     floorsGiveWay(f);
+    roofsGiveWay(f, push);
     /* the heavy members before the boards, when there are too many */
     loose.sort(function (a, b) { return (a.m.kind === 'board') - (b.m.kind === 'board'); });
     loose.slice(0, LOOSE).forEach(function (l, i) { cutLoose(f, s, [l.m], l.v, i); });
@@ -1555,6 +1556,77 @@ RC.buildingDamage = (function () {
       changes++;
       body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
     }
+  }
+
+  /* The roof sections of a house that have lost their eaves wall or ridge
+     end: each goes as one piece, with its drawn tilt, and the drawn roof is
+     cut only where they were. */
+  function roofsGiveWay(f, push) {
+    var body = f.body, data = body.userData, plan = data.plan;
+    var rafters = RC.models.residentialRafters, roof = RC.models.residentialRoof;
+    if (!rafters || !roof || !plan || !plan.outline) return;
+    if (body.name !== 'home' && body.name !== 'house') return;
+    if (!f.roof) {
+      var eavesY = (data.floorY || 0) + (data.wallHeight || f.storey);
+      var slope = roof.slope(body, roof.sampler(body, eavesY), eavesY);
+      f.roof = slope ? { slope: slope, sections: rafters.register({
+        outline: plan.outline, eaves: slope.eaves, rise: slope.rise, ridge: slope.ridge,
+        heightAt: slope.heightAt }) } : { sections: [] };
+    }
+    var structure = f.structure || structureOf(f);
+    if (!f.roof.sections.length || !structure) return;
+    var lost = rafters.fallen(f.roof.sections, structure);
+    /* the frame's own wall books count too: a wall that gave way carries
+       nothing, whether or not its members were the ones broken */
+    f.roof.sections.forEach(function (s) {
+      if (s.gone) return;
+      var wall = s.wall;
+      var gave = f.walls.some(function (w) {
+        if (!w.broken && w.taken < w.holds) return false;
+        var c = wall.axis === 'x' ? (w.ax + w.bx) / 2 : (w.az + w.bz) / 2;
+        var u0 = wall.axis === 'x' ? Math.min(w.az, w.bz) : Math.min(w.ax, w.bx);
+        var u1 = wall.axis === 'x' ? Math.max(w.az, w.bz) : Math.max(w.ax, w.bx);
+        return Math.abs(c - wall.at) < 0.6 && u1 > wall.from && u0 < wall.to;
+      });
+      if (gave) {
+        s.gone = true;
+        lost.push(s);
+      }
+    });
+    if (!lost.length) return;
+    if (!f.notches) f.notches = [];
+    if (!f.exposed) f.exposed = [];
+    var colour = data.roofColour || '#4d4845';
+    lost.forEach(function (section) {
+      var cut = roof.box(section, f.roof.slope);
+      f.notches.push(cut);
+      f.exposed.push(cut);
+      var geo = roof.debris(section, f.roof.slope, colour);
+      geo.computeBoundingBox();
+      var at = geo.boundingBox.getCenter(new THREE.Vector3());
+      geo.translate(-at.x, -at.y, -at.z);
+      var mesh = new THREE.Mesh(geo, RC.models.houseStructure.material());
+      mesh.castShadow = true;
+      var piece = new THREE.Group();
+      piece.add(mesh);
+      piece.name = 'member';
+      piece.userData.id = section.id;
+      piece.userData.high = true;        /* nothing to stand on while it flies */
+      piece.position.copy(body.localToWorld(at));
+      body.getWorldQuaternion(piece.quaternion);
+      RC.core.scene.add(piece);
+      f.pieces.push(piece);
+      if (RC.structuralDebris) {
+        var v = push ? push.clone() : new THREE.Vector3(
+          section.wall.axis === 'x' ? section.wall.out * 2 : 0, 1,
+          section.wall.axis === 'z' ? section.wall.out * 2 : 0)
+          .applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
+        RC.structuralDebris.body(piece, { v: v, w: new THREE.Vector3(1.5, 2.5, 1.5),
+          floor: function (x, z, y) { return floorUnder(f, x, z, y); } });
+      }
+    });
+    changes++;
+    body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
   }
 
   /* is the floor at (x, z), in the building's frame, gone from that storey? */
@@ -1823,6 +1895,7 @@ RC.buildingDamage = (function () {
         breakThrough(f, w);
       }
     });
+    roofsGiveWay(f, null);
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
@@ -3338,6 +3411,10 @@ RC.buildingDamage = (function () {
     /* a shop front is all window where one was struck: no wall to break */
     if (!down && speed >= PATCH_SPEED && !(glass && !SOLID[body.name])) {
       spot = breakWall(obj, contact, speed);
+    }
+    if (spot) {
+      roofsGiveWay(frameOf(body), new THREE.Vector3(contact.nx, 0, contact.nz)
+        .multiplyScalar(-Math.min(6, speed * 0.2)));
     }
     strain(body, contact, 0.5 * (mass || 1400) * speed * speed);
     if (!RC.impactDebris || speed < PATCH_SPEED) return;
