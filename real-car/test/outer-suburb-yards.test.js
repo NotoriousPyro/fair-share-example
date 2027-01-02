@@ -9,16 +9,20 @@ const THREE = require('../js/vendor/three.min.js');
 
 function load() {
   const RC = { data: { placements: [], parkedCars: [] }, cityLots: { suburb: {} } };
+  RC.models = {};
   const ctx = vm.createContext({ window: { RC }, RC, THREE });
-  for (const f of ['outer-suburb.js', 'outer-suburb-yards.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'world', f), 'utf8'), ctx);
+  for (const f of ['models/outbuilding-rooms.js', 'world/outer-suburb.js', 'world/outer-suburb-yards.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), ctx);
   }
   return RC;
 }
 
 test('fences, sheds and cars leave the lane, the houses and the front paths free', () => {
   const RC = load();
-  const solids = RC.outerSuburbYards.build().userData.solids;
+  const built = RC.outerSuburbYards.build().userData, solids = built.solids;
+  /* no closed shell: what stands like a building has its door and room */
+  assert(built.sheds.length > 0);
+  assert.strictEqual(solids.filter(s => s.hollow).length, built.sheds.length);
   const cars = RC.data.parkedCars.map(c => ({ x: c.x, z: c.z, hx: 2.3, hz: 2.3 }));
   assert.strictEqual(cars.length, 5);
   assert(solids.length > 50);

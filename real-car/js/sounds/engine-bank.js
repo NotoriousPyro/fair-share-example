@@ -7,7 +7,8 @@
  * load     fetches assets/audio/engines/<set>/loops.js once and decodes its
  *          WAVs; nothing waits for it.
  * buffers  { name: { buffer, hz } } once every loop of the set is decoded for
- *          this context, else null.
+ *          this context, else null. Asks for it, and again some time after
+ *          it failed.
  * player   starts any set of loops silent on dest. { set(hz, load, level, t),
  *          sources, nodes, weights }. Names: idle, low, mid, high pull; idle,
  *          low, coastLow, coastHigh are heard on the overrun. A layer on its
@@ -23,7 +24,8 @@ RC.engineBank = (function () {
   var COAST = ['idle', 'low', 'coastLow', 'coastHigh'];
   var OPEN = 11000, SHUT = 1600;   /* Hz, the muffler */
   var asked = {};           /* set: its script has been asked for */
-  var decoded = {};         /* set: { ac, loops, left } */
+  var decoded = {};         /* set: { ac, loops, left } or { ac, failed, retryAt } */
+  var RETRY = 5;            /* s before a failed set is tried again */
 
   /* a four-cylinder four-stroke fires twice a revolution */
   function firing(rpm) { return rpm / 30; }
@@ -34,18 +36,28 @@ RC.engineBank = (function () {
     return out.buffer;
   }
 
+  /* a set that would not load or decode: try again later, not every frame */
+  function fail(ac, set) {
+    decoded[set] = { ac: ac, failed: true, retryAt: ac.currentTime + RETRY };
+  }
+
   function decode(ac, set) {
     var packed = RC.engineLoops && RC.engineLoops[set];
-    if (!packed || decoded[set] && decoded[set].ac === ac) return;
+    if (!packed) return;
     var names = Object.keys(packed);
     var job = decoded[set] = { ac: ac, loops: {}, left: names.length };
+    /* a late answer for a job that has been replaced changes nothing */
+    function lost() { if (decoded[set] === job) fail(ac, set); }
     names.forEach(function (name) {
       /* one at a turn, so that no frame pays for all of them */
       setTimeout(function () {
-        ac.decodeAudioData(bytes(packed[name].wav), function (buffer) {
-          job.loops[name] = { buffer: buffer, hz: packed[name].hz };
-          job.left--;
-        }, function () {});
+        try {
+          var asks = ac.decodeAudioData(bytes(packed[name].wav), function (buffer) {
+            job.loops[name] = { buffer: buffer, hz: packed[name].hz };
+            job.left--;
+          }, lost);
+          if (asks && asks.catch) asks.catch(lost);
+        } catch (e) { lost(); }
       }, 0);
     });
   }
@@ -53,20 +65,28 @@ RC.engineBank = (function () {
   function load(ac, set) {
     set = set || 'stock';
     if (!ac || !ac.decodeAudioData) return;
+    var job = decoded[set];
+    if (job && job.ac === ac && !(job.failed && ac.currentTime >= job.retryAt)) return;
     if (RC.engineLoops && RC.engineLoops[set]) return decode(ac, set);
     if (asked[set] || typeof document === 'undefined' || !document.createElement) return;
     asked[set] = true;
     var script = document.createElement('script');
     script.src = 'assets/audio/engines/' + set + '/loops.js';
-    script.onload = function () { decode(ac, set); };
-    script.onerror = function () { asked[set] = false; script.remove(); };
+    function settled() {
+      asked[set] = false;
+      if (RC.engineLoops && RC.engineLoops[set]) return decode(ac, set);
+      script.remove();
+      fail(ac, set);
+    }
+    script.onload = script.onerror = settled;
     (document.head || document.body).appendChild(script);
   }
 
   function buffers(ac, set) {
-    var job = decoded[set || 'stock'];
-    if (!job || job.ac !== ac) { load(ac, set); return null; }
-    return job.left ? null : job.loops;
+    set = set || 'stock';
+    load(ac, set);
+    var job = decoded[set];
+    return job && job.ac === ac && !job.failed && !job.left ? job.loops : null;
   }
 
   function weights(hz, list) {

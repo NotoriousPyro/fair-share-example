@@ -23,6 +23,8 @@ RC.driveBy = (function () {
 
   var TURN = 0.0026, TILT = 0.0024, LOW = -0.6, HIGH = 0.5;
   var EASE = 0.2;                  /* s to the window and back */
+  var WALL_ROOM = 0.15;            /* of the way to the eye, kept off a wall */
+  var OVER_ROOF = 0.8;             /* m above the window that clears the roof */
 
   var held = false, active = false, blend = 0, yaw = 0, pitch = 0;
   var chosen = 'pistol', guns = {}, gun = null, reticle = null;
@@ -136,6 +138,14 @@ RC.driveBy = (function () {
     var across = Math.max(0, dir.x * Math.cos(h) - dir.z * Math.sin(h));
     var eye = window_.clone().addScaledVector(dir, -0.75).addScaledVector(side, 0.24);
     eye.y += 0.3 + 0.7 * across;
+    /* a wall beside him: in towards the window, and up over the roof */
+    var free = RC.camera.freeShare(window_, eye, mesh, dt);
+    if (free < 1) {
+      var share = Math.max(0, free - WALL_ROOM);
+      eye.x = window_.x + (eye.x - window_.x) * share;
+      eye.z = window_.z + (eye.z - window_.z) * share;
+      eye.y += (1 - share) * Math.max(0, OVER_ROOF - (eye.y - window_.y));
+    }
     var look = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4()
       .lookAt(eye, eye.clone().add(dir), new THREE.Vector3(0, 1, 0)));
     var k = blend * blend * (3 - 2 * blend);

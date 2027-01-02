@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
-const game = { console: { log: console.log, warn() {}, error() {} }, performance };
+const game = { console: { log: console.log, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
@@ -31,6 +31,24 @@ RC.furnitureImpact = { blast: (at, radius) => furniture.push(radius) };
 const any = () => new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 :
   k === 'data' ? new Uint8ClampedArray(1 << 20) : any(), apply: () => any(), set: () => true });
 game.document = { createElement: () => ({ getContext: any }) };
+
+/* what is seen is made ahead, so the menu can build its shaders */
+RC.blast.prepare();
+const ready = scene.children.filter(o => /^blast-/.test(o.name));
+assert.equal(ready.map(o => o.name).sort().join(), 'blast-lumps,blast-puffs,blast-puffs,blast-puffs');
+assert.ok(ready.find(o => o.name === 'blast-lumps').instanceColor, 'its colours are part of the shader');
+
+/* cover comes from the buildings, wherever they hang in the scene */
+const street = new THREE.Group();
+street.position.set(0, 0, 100);
+const cottage = RC.models.buildings.home('farmhouse');
+street.add(cottage);
+scene.add(street);
+assert.ok(!RC.blast.clear({ x: -30, y: 1, z: 100 }, { x: 30, y: 1, z: 100 }), 'a house is in the way');
+assert.ok(RC.blast.clear({ x: -30, y: 1, z: 130 }, { x: 30, y: 1, z: 130 }), 'nothing there');
+scene.remove(street);
+RC.blast.reset();
+console.log('Blast cover: nested houses shield, and the pictures are made ahead.');
 
 RC.blast.detonate({ x: 0, y: 1, z: 0 }, { kind: 'warhead' });
 for (let frame = 0; frame < 900; frame++) {
