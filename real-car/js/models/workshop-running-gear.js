@@ -38,7 +38,7 @@ RC.models.workshopRunningGear = (function () {
     /* nearly no tread: a slick with one centre groove */
     race: { rim: 0.76, rows: 0, cols: 0, depth: 0, wide: 1.16 }
   };
-  var SPRING = { stock: 'steel', 'suspension-sports': 'yellow', 'suspension-race': 'blue' };
+  var SPRING = { stock: 'steel', 'suspension-sports': 'yellow', 'suspension-race': 'red' };
   var EXHAUST = {
     stock: { tip: 1.0, tipLen: 0.07, pipe: 0.030, can: 0.055, canLen: 0.22 },
     sports: { tip: 1.3, tipLen: 0.11, pipe: 0.038, can: 0.085, canLen: 0.34 },
@@ -47,6 +47,12 @@ RC.models.workshopRunningGear = (function () {
   };
   /* what turns to glass for each slot, to show what is behind it */
   var CUTAWAY = { suspension: 'body+wheel', transmission: 'body+wheel', exhaust: 'body' };
+
+  /* how much of that glass is left to see: what stands in front of the
+     hardware is several panels deep */
+  var BODY_GLASS = 0.12, WHEEL_GLASS = 0.22;
+  /* the lamp under the car, on this hardware only: no daylight gets there */
+  var UNDER_LAMP = 2.4;
 
   var now = null;
 
@@ -161,7 +167,7 @@ RC.models.workshopRunningGear = (function () {
         merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
         /* Light only this visit's hardware, never the shared bay or paint. */
         var source = resolve(key), local = source.clone();
-        local.emissiveIntensity = (source.emissiveIntensity === undefined ? 1 : source.emissiveIntensity) * 1.35;
+        local.emissiveIntensity = (source.emissiveIntensity === undefined ? 1 : source.emissiveIntensity) * UNDER_LAMP;
         var mesh = new THREE.Mesh(merged, local);
         mesh.name = (meshPrefix || name) + '-' + key;
         mesh.userData.workshopHardware = true;
@@ -335,11 +341,11 @@ RC.models.workshopRunningGear = (function () {
     now.shell.traverse(function (o) {
       if (!o.isMesh || o.userData.workshopHardware || o.name === 'contact-shadow') return;
       if (underWheel(o)) return;
-      now.faded.push(glassify(o, 0.30));
+      now.faded.push(glassify(o, BODY_GLASS));
     });
     if (near) {
       near.spin.traverse(function (o) {
-        if (o.isMesh && !o.userData.workshopHardware) now.faded.push(glassify(o, 0.22));
+        if (o.isMesh && !o.userData.workshopHardware) now.faded.push(glassify(o, WHEEL_GLASS));
       });
     }
   }

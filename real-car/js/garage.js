@@ -775,7 +775,7 @@ RC.garage = (function () {
     modelStrip(car);
     kitButton(el.engine, id, 'engine', 'Engine');
     kitButton(el.handling, id, 'handling', 'Handling');
-    if (el.walletText) el.walletText.textContent = '$' + RC.save.wallet();
+    if (el.walletText) el.walletText.textContent = '$' + RC.save.wallet().toLocaleString('en-US');
     else el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
     refreshRespray();
     if (RC.workshopService) {
