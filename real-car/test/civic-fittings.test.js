@@ -142,6 +142,14 @@ test('a window left with too little wall comes away whole, its neighbour stays',
   for (let i = 0; i < 240; i++) RC.buildingDamage.update(1 / 30);
   assert.strictEqual(window.gone, true);
   assert.strictEqual(standing(), 0, 'nothing of it is left in the gap');
+  const fell = f.pieces.filter(p => p.name === 'cladding');
+  assert.ok(fell.length > 0, 'the frame comes down as debris');
+  /* the wall itself falls by its own rules: no second copy of it */
+  for (const piece of fell) {
+    const size = new THREE.Box3().setFromObject(piece.children[0]).getSize(new THREE.Vector3());
+    assert.ok(size.x < 0.4, 'only what stood proud of the wall: ' + size.x.toFixed(2));
+    assert.ok(size.z < z1 - z0 + 0.5, 'only this window: ' + size.z.toFixed(2));
+  }
   assert.strictEqual(next.gone, false, 'the next one stays');
   assert.strictEqual(fittings.unseated(body, f.cuts).length, 0, 'it falls once');
   fittings.clear(body);

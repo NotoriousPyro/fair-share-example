@@ -2047,8 +2047,9 @@ RC.buildingDamage = (function () {
     body.traverse(collect);
     rooms.forEach(function (room) { room.traverse(collect); });
     /* panels cut open while their bay stands come away as debris, once */
-    var debris = boxes.some(function (b) { return b.debris; });
-    if (debris) boxes.forEach(function (b) { b.debris = false; });
+    var falling = boxes.filter(function (b) { return b.debris; });
+    var rest = boxes.filter(function (b) { return !b.debris; });
+    falling.forEach(function (b) { b.debris = false; });
     for (var mesh of meshes) {
       mesh.updateWorldMatrix(true, false);
       var matrix = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
@@ -2060,11 +2061,17 @@ RC.buildingDamage = (function () {
         return bound.min.x < b[1] && bound.max.x > b[0] && bound.min.y < b[3] &&
           bound.max.y > b[2] && bound.min.z < b[5] && bound.max.z > b[4];
       })) continue;
-      var cut = yield* carve(base, matrix, boxes);
-      if (!cut) continue;
-      if (!debris) cut.took.dispose();
-      torn.push({ mesh: mesh, from: base, geo: cut.keep, took: debris ? cut.took : null,
-        bent: yield* bentCopy(f, cut.keep, matrix) });
+      /* only what lies in a box that comes away as debris falls as pieces */
+      var out = falling.length ? yield* carve(base, matrix, falling) : null;
+      var plain = rest.length ? yield* carve(out ? out.keep : base, matrix, rest) : null;
+      if (!out && !plain) continue;
+      if (plain) {
+        plain.took.dispose();
+        if (out) out.keep.dispose();
+      }
+      var keep = (plain || out).keep;
+      torn.push({ mesh: mesh, from: base, geo: keep, took: out && out.took,
+        bent: yield* bentCopy(f, keep, matrix) });
     }
     var holes = boxes.filter(function (b) { return b.struck; });
     var drawn = yield* framing(f);
