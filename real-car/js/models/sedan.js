@@ -1660,5 +1660,7 @@
   /* Shared with vehicles.js: the same refinement for traffic and parked
    * sedans, applied at build time so parked-car merging carries it. */
   sedan.refineSharedLamps = refineSharedLamps;
+  /* the painted windscreen post of each side, foot and head at +x */
+  sedan.windscreenPost = { ends: POST, radius: POST_RADIUS };
   sedan.fairFlanks = fairFlanks;
 }());

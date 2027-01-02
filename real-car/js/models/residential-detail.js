@@ -357,6 +357,7 @@ RC.models.residentialDetail = (function () {
       [-1, 1].forEach(function (s) {
         var u = s * 1.07, door = leaf('barn-door', nz), face = door.face;
         door.group.userData.slide = s * nz * 2.1;        /* metres along x */
+        door.group.userData.slideSide = nz;              /* which end wall */
         face.part(2.12, 4.0, 0.09, red, u, 2.06, 0.1);
         [0.18, 2.06, 3.95].forEach(function (y) { face.part(2.06, 0.17, 0.05, white, u, y, 0.17); });
         [-0.945, 0.945].forEach(function (k) { face.part(0.17, 3.94, 0.05, white, u + k, 2.06, 0.17); });
@@ -449,14 +450,34 @@ RC.models.residentialDetail = (function () {
     if (tex) tex.repeat.set(10, 6);       /* the cylinder's own map runs 0..1 */
     var concrete = paint('#b4b2aa', 0.9, tex);
     var steel = paint('#a9b1b5', 0.4), iron = paint('#50565a', 0.55), dark = paint('#23282b', 0.9);
-    t.mesh(new THREE.CylinderGeometry(4.96, 4.96, 18, sides, 1, true), concrete).position.y = 9;
-    t.mesh(new THREE.CylinderGeometry(5.15, 5.2, 0.45, sides), paint('#8d887e', 0.95)).position.y = 0.22;
+    /* far off it is a whole drum; nearer, the hatch is a hole in it with a
+       service room behind */
+    var HALF = 0.111, ROOM = 2.6;
+    function drum(r, y0, y1, material, gap) {
+      t.mesh(new THREE.CylinderGeometry(r, r, y1 - y0, sides, 1, true, gap ? Math.PI + HALF : 0,
+        gap ? Math.PI * 2 - HALF * 2 : Math.PI * 2), material).position.y = (y0 + y1) / 2;
+    }
+    if (t.far) drum(4.96, 0, 18, concrete);
+    else {
+      drum(4.96, 0, 2.1, concrete, true);
+      drum(4.96, 2.1, 18, concrete);
+      var lining = concrete.clone();
+      lining.side = THREE.BackSide;
+      drum(4.9, 0, 2.1, lining, true);
+      drum(4.9, 2.1, ROOM, lining);
+    }
+    t.mesh(new THREE.CylinderGeometry(5.15, 5.2, 0.14, sides), paint('#8d887e', 0.95)).position.y = 0.07;
     var dome = t.mesh(new THREE.SphereGeometry(5.02, sides, 10, 0, Math.PI * 2, 0, Math.PI / 2), steel);
     dome.position.y = 18;
     dome.scale.y = 0.96;
     ring(t, 5.02, 0.12, 18, iron, sides);
     if (!t.far) {
-      for (var y = 1.4; y < 17.5; y += 1.35) ring(t, 4.99, 0.035, y, iron, sides);     /* hoops */
+      for (var y = 1.4; y < 17.5; y += 1.35) {                                           /* hoops */
+        var hoopRing = ring(t, 4.99, 0.035, y, iron, sides);
+        if (y > 2.1) continue;
+        hoopRing.geometry = new THREE.TorusGeometry(4.99, 0.035, 4, sides, Math.PI * 2 - HALF * 2);
+        hoopRing.rotation.z = Math.PI * 1.5 + HALF;                                      /* open at the hatch */
+      }
       t.mesh(new THREE.CylinderGeometry(0.4, 0.5, 0.5, 10), iron).position.y = 22.9;
       for (var k = 0; k < 12; k++) {                                                  /* seams of the dome */
         var rib = t.mesh(new THREE.TorusGeometry(5.02, 0.03, 4, 12, Math.PI / 2), iron);
@@ -465,10 +486,40 @@ RC.models.residentialDetail = (function () {
         rib.rotation.y = k / 12 * Math.PI * 2;
       }
     }
-    var front = t.face(0, -1, 4.94);
-    front.part(1.3, 2.1, 0.16, iron, 0, 1.5, 0.06);
-    front.part(1.06, 1.86, 0.08, dark, 0, 1.46, 0.15);
-    front.part(0.12, 0.3, 0.08, steel, 0.35, 1.45, 0.22);
+    var front = t.face(0, -1, 4.94), hatch = null;
+    if (t.far) front.part(1.3, 2.1, 0.16, iron, 0, 1.05, 0.06);
+    else {
+      [-0.61, 0.61].forEach(function (u) { front.part(0.12, 2.16, 0.2, iron, u, 1.08, 0.02); });
+      front.part(1.34, 0.14, 0.2, iron, 0, 2.17, 0.02);
+      /* the leaf hangs on its hinge and swings out */
+      hatch = new THREE.Group();
+      hatch.name = 'silo-hatch';
+      hatch.position.set(0.55, 0, -5.04);
+      hatch.userData.swing = -1.9;
+      [[1.08, 1.9, 0.07, dark, -0.54, 0.14, 0], [0.9, 0.08, 0.04, iron, -0.54, 0.6, -0.05],
+        [0.9, 0.08, 0.04, iron, -0.54, 1.6, -0.05], [0.08, 0.3, 0.07, steel, -0.93, 1.0, -0.06]].forEach(function (p) {
+        hatch.add(kit.box(p[0], p[1], p[2], p[3], p[4], p[5], p[6]));
+      });
+      /* the service room: control cabinet, pipes, ladder, sacks and a lamp */
+      var lid = t.mesh(new THREE.CircleGeometry(4.9, sides), paint('#77746c', 0.95));
+      lid.rotation.x = Math.PI / 2;
+      lid.position.y = ROOM;
+      var cabinet = paint('#5b6a58', 0.6), sack = paint('#b39a6a', 0.95), lamp = paint('#fff2c4', 0.4);
+      lamp.emissive = new THREE.Color('#ffe6a0');
+      concrete.emissive = new THREE.Color('#15130f');
+      t.put(1.3, 1.6, 0.45, cabinet, -1.4, 0.14, 4.3);
+      [-1.7, -1.4, -1.1].forEach(function (x, i) { t.put(0.14, 0.14, 0.05, i ? steel : lamp, x, 1.3, 4.06); });
+      [0.5, 0.95].forEach(function (x) {
+        t.mesh(new THREE.CylinderGeometry(0.12, 0.12, ROOM, 10), steel).position.set(x, ROOM / 2, 4.6);
+        t.mesh(new THREE.TorusGeometry(0.2, 0.035, 6, 14), iron).position.set(x, 1.15, 4.42);
+      });
+      [-0.25, 0.25].forEach(function (z) { t.put(0.06, ROOM, 0.06, iron, 4.65, 0.14, z + 1); });
+      if (t.near) for (var r = 0.45; r < ROOM; r += 0.3) t.put(0.04, 0.04, 0.5, iron, 4.65, r, 1);
+      [[-3.6, 0.14, 1.2], [-3.75, 0.14, 0.4], [-3.65, 0.5, 0.8], [-3.5, 0.14, 2.0]].forEach(function (p) {
+        t.put(0.55, 0.36, 0.75, sack, p[0], p[1], p[2]);
+      });
+      t.put(0.9, 0.08, 0.3, lamp, 0, ROOM - 0.1, 0);
+    }
     /* the chute the silage comes down, with its hatches */
     var side = t.face(1, 0, 4.9);
     side.part(0.9, 17, 0.45, steel, 0, 9.3, 0.18);
@@ -488,6 +539,7 @@ RC.models.residentialDetail = (function () {
       lad.part(0.9, 0.5, 0.9, iron, 0, 18.6, -0.75);                  /* the roof hatch */
     }
     kit.merge(g);
+    if (hatch) { kit.merge(hatch); g.add(hatch); }
     g.userData.size = { x: 10, z: 10, height: 23 };
     g.userData.doorSide = '-z';
     return g;

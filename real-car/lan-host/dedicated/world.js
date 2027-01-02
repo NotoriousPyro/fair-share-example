@@ -22,6 +22,7 @@ function thing(d) {
 function create(rules, now = Date.now) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
+  const farmDoors = new Map();    /* the barn doors and silo hatches standing open */
   let cheats = null, weather = null, number = 0;
   /* gates standing open, fence pieces down, suburb railings laid over */
   const gates = new Map(), pieces = new Map(), rails = new Map();
@@ -67,6 +68,12 @@ function create(rules, now = Date.now) {
     return spot(n);
   }
 
+  /* what one who starts his own town over has to hear again */
+  function standing(session, player) {
+    enclosures(session, player);
+    farmDoors.forEach(d => session.send(player, 'farmdoor', d));
+  }
+
   /* extension points: what a newcomer hears, and what a player may change */
   function welcome(session, player) {
     session.send(player, 'clock', time());
@@ -74,7 +81,7 @@ function create(rules, now = Date.now) {
     things.forEach(t => session.send(player, 'spawn', t));
     if (cheats) session.send(player, 'cheats', cheats);
     if (weather) session.send(player, 'weather', weather);
-    enclosures(session, player);
+    standing(session, player);
     looted.forEach(d => session.send(player, 'looted', d));
   }
   const actions = {
@@ -95,6 +102,15 @@ function create(rules, now = Date.now) {
       doors.set(key, d);
       session.broadcast('leaf', d, player);
     },
+    /* as js/models/farm-interiors.js: building, door, open */
+    farmdoor(session, player, d) {
+      if (!Array.isArray(d) || d.length !== 3 || !whole(d[0], 0, 63) ||
+          !whole(d[1], 0, 1) || !whole(d[2], 0, 1)) return;
+      const key = d[0] + ':' + d[1];
+      if (d[2]) farmDoors.set(key, d);
+      else farmDoors.delete(key);
+      session.broadcast('farmdoor', d, player);
+    },
     garden(session, player, d, at) {
       if (!Array.isArray(d) || d.length !== 3 || !whole(d[0], 0, 3) || d[0] === 2 ||
           !whole(d[1], 0, 19999) || !whole(d[2], 0, 1)) return;
@@ -112,7 +128,7 @@ function create(rules, now = Date.now) {
       session.broadcast('garden', d, player);
     },
     /* one who started his own town over */
-    again(session, player) { enclosures(session, player); },
+    again(session, player) { standing(session, player); },
     /* the owner's switches, for everybody: invincible, endless ammo, all weapons */
     cheats(session, player, d) {
       if (!player.owner || !Array.isArray(d) || d.length !== 3 ||
