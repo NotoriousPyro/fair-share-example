@@ -23,7 +23,7 @@ RC.sceneryQuality = (function () {
   /* a mesh with less than this radius on the screen, in half screen heights,
      is about two pixels across at 720 lines */
   var SPECK = 0.0028;
-  var ball = new THREE.Sphere();
+  var ball;               /* made at the first look: this file loads without THREE */
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
   /* Where trees gain and lose their detail (js/world/streaming.js): on full
@@ -116,6 +116,7 @@ RC.sceneryQuality = (function () {
   function specks(camera) {
     if (reach > 1 || !camera.isPerspectiveCamera || !RC.core || !RC.core.scene) return;
     var scale = camera.projectionMatrix.elements[5];
+    ball = ball || new THREE.Sphere();
     RC.core.scene.traverseVisible(function (o) {
       if (!o.isMesh || o.isInstancedMesh || o.children.length || !o.frustumCulled || lit(o.material)) return;
       if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
