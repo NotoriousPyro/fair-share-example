@@ -31,7 +31,8 @@ test('the town is left out only while no opening is in view', () => {
   const window_ = new THREE.Box3(new THREE.Vector3(-1, 1, -6), new THREE.Vector3(1, 2, -6));
   RC.farm = { shelter: () => ({ building: barn, keep: [], openings: [window_] }) };
   let harmed = false;
-  RC.buildingDamage = { harmed: () => harmed };
+  let holes = null;
+  RC.buildingDamage = { harmed: () => harmed, sightHoles: () => holes };
   const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 500);
   camera.position.set(0, 1.5, 0);
   const things = { barn, street, post, bulb, car, smoke, yard };
@@ -48,7 +49,20 @@ test('the town is left out only while no opening is in view', () => {
   camera.rotation.y = Math.PI;
   assert.strictEqual(drawn(), 'barn,bulb,smoke,yard', 'a wall: lights, the yard and what is about stay');
   harmed = true;
-  assert.strictEqual(drawn(), all, 'a damaged barn may have holes');
+  assert.strictEqual(drawn(), all, 'nobody knows what the damage left');
+  /* in the barn's own frame: one hole ahead of whoever looks down -z */
+  barn.position.x = 2;
+  holes = [[-3, -1, 1, 2, -6, -6]];
+  assert.strictEqual(drawn(), 'barn,bulb,smoke,yard', 'facing an intact wall, the damage behind');
+  camera.rotation.y = 0;
+  holes = [[-3, -1, 1, 2, 6, 6]];
+  assert.strictEqual(drawn(), all, 'the window is in view');
+  RC.farm.shelter = () => ({ building: barn, keep: [], openings: [] });
+  assert.strictEqual(drawn(), 'barn,bulb,smoke,yard', 'the hole is behind');
+  camera.rotation.y = Math.PI;
+  assert.strictEqual(drawn(), all, 'the street shows through the breach');
+  RC.farm.shelter = () => ({ building: barn, keep: [], openings: [window_] });
+  barn.position.x = 0;
   harmed = false;
   RC.farm.shelter = () => ({ building: barn, keep: [], openings: [window_], shade: 5 });
   const next = things.next = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));

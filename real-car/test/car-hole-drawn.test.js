@@ -21,4 +21,12 @@ test('a car breach knocks the boards out of the wall it goes through', () => {
   const rect = { x0: 4, x1: 5, z0: 0, z1: 2 };
   RC.buildingDamage.breach(house, rect, { x: 5, z: 1, nx: 1, nz: 0 }, { x: -15, z: 0 });
   assert.deepStrictEqual(punched, [rect]);
+
+  /* and is seen through: as the car's gap, and as the boards gone */
+  const board = { detached: true, center: { x: 4.9, y: 1, z: 1 }, size: { x: 0.2, y: 0.4, z: 1 } };
+  RC.models.fracturedWall.pieces = () => [board, { center: board.center, size: board.size }];
+  RC.vehicleBreach = { gaps: () => [rect] };
+  const holes = JSON.parse(JSON.stringify(RC.buildingDamage.sightHoles(house)));
+  assert.strictEqual(holes.length, 2, 'a board still up hides what is behind it');
+  assert.deepStrictEqual(holes[1], [4, 5, 0, 2.16, 0, 2]);
 });
