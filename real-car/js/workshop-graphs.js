@@ -3,7 +3,8 @@
  * change is shown. Figures come from RC.tuningMenu.figures.
  *
  * RC.workshopGraphs = {
- *   compare(host, { system, slot, current, selected, condition })
+ *   mount(host)   draws into host what the visit (RC.workshop) has chosen
+ *   compare(host, { system, slot, current, selected, condition, wear })
  *   rows(system, slot, current, selected) -> [{ name, unit, from, to, change, better }]
  *   ranges(current, selected) -> { gain: [[rpm, rpm]], loss: [[rpm, rpm]] }
  *   chart(host, { id, title, x: { unit, ticks }, series: [{ points: [[x, y]] }, ...],
@@ -207,8 +208,12 @@ RC.workshopGraphs = (function () {
 
   function compare(host, o) {
     var a = o.current, b = o.selected;
+    /* damaged wheels change how it drives; dents and scratches do not */
+    if (o.wear) {
+      add(host, 'div', 'wg-note wg-down', 'Wheel damage: top speed, 0\u2013100 and grip are as it drives now');
+    }
     if (o.condition < 100) {
-      add(host, 'div', 'wg-note', 'Condition ' + o.condition + '%: figures are for the car repaired');
+      add(host, 'div', 'wg-note', 'Condition ' + o.condition + '%: dents and scratches do not slow the car');
     }
     table(host, rows(o.system, o.slot, a, b));
     if (o.system === 'Chassis') return;
@@ -227,5 +232,24 @@ RC.workshopGraphs = (function () {
     });
   }
 
-  return { compare: compare, rows: rows, ranges: ranges, chart: chart };
+  /* the comparison follows the visit (js/workshop-session.js) */
+  function render(host, state) {
+    var car = state.car, slot = state.slot;
+    host.textContent = '';
+    if (!state.open || !car || !slot || !state.base || !RC.tuningParts) return;
+    var category = RC.tuningParts.CATEGORIES.filter(function (c) { return c.id === slot; })[0];
+    if (!category || category.system !== state.system) return;
+    function figures(parts) {
+      return RC.tuningMenu.figures(car, state.base, parts, state.settings, state.wear);
+    }
+    compare(host, { system: state.system, slot: slot, current: figures(state.fitted),
+      selected: figures(state.proposed), condition: state.condition, wear: state.wear });
+  }
+
+  /* host: its place in the right slot, made once with the view */
+  function mount(host) {
+    return RC.workshop.subscribe(function (state) { render(host, state); });
+  }
+
+  return { mount: mount, compare: compare, rows: rows, ranges: ranges, chart: chart };
 })();

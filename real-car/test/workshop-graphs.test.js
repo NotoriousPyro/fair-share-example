@@ -25,6 +25,25 @@ test('race cams lose pull low down and gain it high up, and both are said', () =
   assert.ok(power.unit === 'kW' && power.change === power.to - power.from && power.better === 1);
 });
 
+test('damaged wheels change what it does now; dents alone do not, and that is said', () => {
+  const wear = { drive: 0.6, drag: 0, maxSpeed: 22, muFront: 0.5, muRear: 1 };
+  RC.models = { wheelDamage: { resistance: () => 0 } };
+  const sound = car({}), hurt = RC.tuningMenu.figures({ id: 'own' }, base, {}, {}, wear);
+  assert.ok(hurt.top < sound.top && hurt.top <= 22 * 3.6 && hurt.grip < sound.grip);
+  assert.ok(hurt.sprint === null, 'cannot reach 100 km/h');
+
+  const node = () => ({ children: [], appendChild(n) { this.children.push(n); },
+    getContext: () => new Proxy({}, { get: () => () => {} }), addEventListener() {},
+    set textContent(t) { this.text = t; }, get textContent() { return this.text || ''; } });
+  context.document = { createElement: node };
+  const said = n => n.textContent + ' ' + n.children.map(said).join(' ');
+  const host = node();
+  RC.workshopGraphs.compare(host, { system: 'Engine', slot: 'cams', current: sound, selected: sound,
+    condition: 50, wear: null });
+  assert.match(said(host), /50%: dents and scratches do not slow the car/);
+  assert.doesNotMatch(said(host), /Wheel damage|repaired/);
+});
+
 test('tyres are compared by grip, not by engine figures; less roll is better', () => {
   const rows = (slot, part) => RC.workshopGraphs.rows('Chassis', slot, car({}), car({ [slot]: part }));
   const tyres = rows('tyres', 'tyres-race');

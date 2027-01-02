@@ -102,6 +102,8 @@ RC.workshopCamera = (function () {
     var upright = w <= 700 && ht > w;
     var left = upright ? 0 : px('workshop-rail', 'left'), right = upright ? 0 : px('workshop-pane', 'right');
     var top = px(upright ? 'workshop-rail' : 'workshop-head', 'top'), bottom = px('workshop-tray', 'bottom');
+    /* narrow: the comparison opens over the choices, and the car goes above it */
+    if (w <= 700) bottom = Math.max(bottom, px('workshop-pane', 'bottom'));
     var open = Math.max(0.35, (w - left - right) / w);
     camera.position.copy(point(v));
     camera.up.set(0, 1, 0);

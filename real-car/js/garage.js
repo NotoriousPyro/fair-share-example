@@ -703,6 +703,8 @@ RC.garage = (function () {
     el.actions = box(tray, null, 'ws-actions');
     el.list = box(tray, 'tuning-list');
     el.setup = box(tray, 'workshop-setup');
+    el.graphs = box(pane, 'workshop-graphs');
+    if (RC.workshopGraphs) RC.workshopGraphs.mount(el.graphs);
     el.detail = box(pane, 'tuning-detail');
     el.extraPane = box(pane, 'workshop-compare-pane');
 
@@ -783,7 +785,11 @@ RC.garage = (function () {
         base: base,
         list: el.list, actions: el.actions, detail: el.detail,
         onChange: function () { applyUpgrades(); },
-        condition: function () { return 100 - Math.round(carDamage()); }
+        condition: function () { return 100 - Math.round(carDamage()); },
+        wear: function () {
+          var d = drivenCar(), wheels = RC.models.wheelDamage;
+          return d && wheels && wheels.effects(d.mesh) || null;
+        }
       });
     }
     refreshPanel();
@@ -824,7 +830,7 @@ RC.garage = (function () {
       'The police are looking for you: only a respray here.' : '';
     el.list.style.display = tuned(system) ? '' : 'none';
     el.actions.style.display = tuned(system) ? '' : 'none';
-    el.detail.style.display = tuned(system) ? '' : 'none';
+    el.graphs.style.display = el.detail.style.display = tuned(system) ? '' : 'none';
     el.setup.style.display = el.extraPane.style.display = extra ? '' : 'none';
     var compare = tuned(system) || !!(extra && extra.pane);
     el.compare.style.display = compare ? '' : 'none';

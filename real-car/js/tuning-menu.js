@@ -7,7 +7,7 @@
  *                 base: { maxSpeed, knots } the stock pull and top speed,
  *                 list, actions, detail: where the choices, what can be done
  *                 with the chosen one and the comparison go,
- *                 onChange, condition() -> 0..100 }
+ *                 onChange, condition() -> 0..100, wear() -> wheel damage }
  *   close(), refresh() (every frame: redraws only after a change), isOpen
  *   propose(fitted, slot, partId or null)  the slot map that would result
  *   figures(car, base, parts, settings)    what such a car does
@@ -74,7 +74,8 @@ RC.tuningMenu = (function () {
     return { kind: kind, kg: kg, scale: scale };
   }
 
-  function figures(car, base, parts, settings) {
+  /* wear: what damaged wheels do now (js/models/wheel-damage.js), or null */
+  function figures(car, base, parts, settings, wear) {
     var m = modelOf(car);
     var factors = RC.tuningEngine.curve(parts).map(function (p) { return [p.rpm, p.torque]; });
     var perf = RC.tuningParts.performance(null, parts);
@@ -93,11 +94,13 @@ RC.tuningMenu = (function () {
     var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') });
     var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
+    if (wear) cap = Math.min(cap, wear.maxSpeed);
     while (v < cap && t < 120) {
       var pull = RC.transmission.step(run, box, dt,
         { road: v, wheel: v, throttle: 1, radius: WHEEL_R });
-      var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull -
-        0.0009 * m.kind.drag * v * v - 0.14;
+      var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull *
+        (wear ? wear.drive : 1) - 0.0009 * m.kind.drag * v * v - 0.14;
+      if (wear) gain -= wear.drag + RC.models.wheelDamage.resistance(wear, v, 1, 1);
       if (gain < 0.005 && !run.shift) break;
       v += gain * dt;
       t += dt;
@@ -106,7 +109,8 @@ RC.tuningMenu = (function () {
     var top = Math.min(v, cap);
     return {
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
-      grip: chassis.grip, grass: chassis.grass, response: 1 / chassis.turnIn,
+      grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
+      grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / chassis.turnIn,
       front: chassis.front, rear: chassis.rear, roll: chassis.roll
     };
   }
@@ -207,12 +211,6 @@ RC.tuningMenu = (function () {
       var act = button(el.actions, 'tuning-act', label, off ? function () {} : run, 'ws-btn ws-go');
       act.disabled = off;
     }
-
-    if (RC.workshopGraphs) {
-      RC.workshopGraphs.compare(el.detail, { system: system, slot: slot,
-        current: figures(car, o.base, parts, settings), selected: figures(car, o.base, proposed, settings),
-        condition: o.condition ? o.condition() : 100 });
-    }
     if (system === 'Chassis') setup(car);
   }
 
@@ -240,7 +238,9 @@ RC.tuningMenu = (function () {
     var settings = {};
     RC.tuningParts.settings(car.id).forEach(function (s) { settings[s.key] = s.value; });
     RC.workshop.set({ car: car, mesh: car.mesh, slot: picked.slot, candidate: picked.id,
-      fitted: parts, proposed: propose(parts, picked.slot, picked.id), settings: settings });
+      fitted: parts, proposed: propose(parts, picked.slot, picked.id), settings: settings,
+      base: o.base, condition: o.condition ? o.condition() : 100,
+      wear: o.wear ? o.wear() : null });
   }
 
   function render() {
@@ -285,7 +285,8 @@ RC.tuningMenu = (function () {
   function stamp() {
     var car = o.car();
     return JSON.stringify([car.id, !!car.mesh, system, picked, RC.save.wallet(),
-      RC.tuningParts.fitted(car.id), RC.tuningParts.settings(car.id), o.condition && o.condition()]);
+      RC.tuningParts.fitted(car.id), RC.tuningParts.settings(car.id), o.condition && o.condition(),
+      o.wear && o.wear()]);
   }
 
   function refresh() {
