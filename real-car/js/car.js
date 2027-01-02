@@ -3564,7 +3564,11 @@ RC.car = (function () {
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) {
-        drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn * tuned * shifted;
+        /* a truck's engine is worked out from its own torque and mass */
+        var pull = box.accel ? box.accel(gearbox.rpm, box, gearbox.gear,
+            RC.transmission.rpm(box, gearbox.gear, wheelSpeed, tyreRadius), tyreRadius, mass) :
+          interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel;
+        drive = pull * pedalIn * tuned * shifted;
       }
       else if (reversing) drive = -back[1];
     }

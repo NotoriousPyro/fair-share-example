@@ -10,7 +10,7 @@ const vm = require('node:vm');
 function town() {
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
     apply: () => ink, set: () => true });
-  const context = { console, performance, document: { createElement: () => ({ getContext: () => ink }) } };
+  const context = { console, performance: { now: () => 0 }, document: { createElement: () => ({ getContext: () => ink }) } };
   context.window = context.self = context;
   vm.createContext(context);
   const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);

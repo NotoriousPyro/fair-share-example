@@ -160,8 +160,15 @@ RC.flight = (function () {
   var touch = {};
 
   function still() {
+    var keys = RC.core.input.keys;
+    Object.keys(keys).forEach(function (c) { keys[c] = false; });
+    letGoTouch();
+  }
+
+  /* Fingers only: a held key is still held after boarding, and says so itself
+     when it is let go (js/core.js). */
+  function letGoTouch() {
     var input = RC.core.input;
-    Object.keys(input.keys).forEach(function (c) { input.keys[c] = false; });
     ['left', 'right', 'gas', 'brake'].forEach(function (n) { input.touch[n] = false; });
     input.touch.stick = null;
     touch = {};
@@ -242,7 +249,7 @@ RC.flight = (function () {
         RC.player.state.mode !== 'foot' || RC.app.getState() !== 'play') return false;
     if (c.remote) return RC.lanAircraft.ride(c);
     build();
-    still();
+    letGoTouch();
     RC.audio.engine(0);
     flying = c;
     c.mesh.userData.playerPilot = true;
@@ -728,8 +735,17 @@ RC.flight = (function () {
     return Math.cos(c.yaw - c.homeYaw) > 0.5 && Math.hypot(p.x - c.home.x, p.z - c.home.z) < 60;
   }
 
+  /* on its skids: how far the rotor has come, then what lifts it */
+  function liftCue(c, damage, lifting) {
+    var ready = RC.helicopterControls.readiness(c);
+    var rotor = damage && (damage.lift < 1 || damage.yaw < 1) ? 'Damaged rotor' : 'Rotor';
+    if (ready >= 1) return lifting ? '' : rotor + ' ready \u00b7 hold ' + (byTouch() ? 'Up' : 'Space');
+    return rotor + ' ' + Math.floor(ready * 100) + '% \u00b7 ' +
+      (lifting ? 'lifts when ready, keep holding' : 'spinning up\u2026');
+  }
+
   /* what he has to know just now; how to fly is js/flight-guide.js's */
-  function hint(c) {
+  function hint(c, lifting) {
     var t = byTouch();
     if (c.kind === 'heli') {
       var damage = c.mesh.userData.rotorDamage;
@@ -739,7 +755,7 @@ RC.flight = (function () {
       if (damage && damage.failed) return 'Rotor broken · losing lift';
       if (damage && !c.grounded && damage.yaw < 1) return 'Tail rotor damaged · spinning \u00b7 get down gently';
       if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
-      return c.spin <= 0.9 && c.grounded ? 'Rotor spinning up\u2026' : '';
+      return c.grounded ? liftCue(c, damage, lifting) : '';
     }
     var w = wing(c);
     if (c.grounded && c.speed < 1) return c.mesh.userData.jet && acrossRunway(c) ? 'Turn left onto the runway first' : '';
@@ -775,7 +791,7 @@ RC.flight = (function () {
       (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '% \u00b7 flaps ' +
         ['up', 'half', 'full'][c.flaps || 0] : '');
     if (ui.values.textContent !== text) ui.values.textContent = text;
-    var tip = hint(c), warn = stalling(c) || warning(c);
+    var tip = hint(c, held().up), warn = stalling(c) || warning(c);
     ui.flaps.hidden = c.kind !== 'plane';
     if (ui.warn.textContent !== warn) ui.warn.textContent = warn;
     ui.warn.hidden = !warn;

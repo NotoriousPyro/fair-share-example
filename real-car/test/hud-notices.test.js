@@ -233,3 +233,27 @@ test("the dealer's line stays up beside its panel; other routine lines wait", ()
   assert.ok(dealer.classList.contains('hud-notice-aside'), 'and not under the panel');
   assert.ok(other.classList.contains('hud-notice-standby'));
 });
+
+test('the drive-by hint is a first-use tutorial in both wordings', () => {
+  const g = game(), notices = g.RC.hudNotices;
+  const el = g.add('shop-msg', '', '');
+  notices.flash('Hold right mouse to aim from the car, left click to fire', 1600, el);
+  notices.update();
+  assert.strictEqual(el.style.display, '');
+  assert.strictEqual(el.textContent, 'Hold right mouse to aim from the car, left click to fire');
+  g.now(5000);
+  notices.update();
+  assert.strictEqual(el.style.display, 'none', 'its lifetime is over');
+  notices.flash('Hold right mouse to aim from the car, left click to fire', 1600, el);
+  notices.update();
+  assert.strictEqual(el.style.display, 'none', 'the same tutorial does not nag again');
+  const phone = g.add('shop-msg', '', '');
+  notices.flash('Hold Aim to lean out, Fire to shoot, tap Aim to switch gun', 1600, phone);
+  notices.update();
+  assert.strictEqual(phone.style.display, '', 'the phone wording is its own tutorial');
+  g.now(9000);
+  notices.update();
+  notices.flash('Hold Aim to lean out, Fire to shoot, tap Aim to switch gun', 1600, phone);
+  notices.update();
+  assert.strictEqual(phone.style.display, 'none', 'the phone hint is first-use too');
+});

@@ -551,15 +551,15 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Handbrake', 'Hold the Handbrake button'));
     phoneSection.appendChild(controlRow('Horn', 'Horn button'));
     phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button. Moving: tap Exit to jump out, hold it to stop and step out'));
-    phoneSection.appendChild(controlRow('Camera', 'Camera button'));
-    phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
+    phoneSection.appendChild(controlRow('Camera', 'Camera button: cockpit or chase'));
+    phoneSection.appendChild(controlRow('Look around', 'Drag the road view to look around, pinch to zoom near or far'));
     phoneSection.appendChild(controlRow('Players', 'Pause, then Multiplayer, then Players, in a shared game'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
     phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold Fire for the SMG'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
-    phoneSection.appendChild(controlRow('Fire', 'Fire button'));
-    phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
+    phoneSection.appendChild(controlRow('Fire', 'Fire button: on foot, and from the car while aiming'));
+    phoneSection.appendChild(controlRow('Aim', 'Aim button: tap on foot; driving, hold to lean out and shoot, tap to switch gun'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button at the counter in the corner shop'));
     phoneSection.appendChild(controlRow('Steal', 'Take button, inside a house'));
@@ -576,23 +576,24 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
-    computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
+    computerSection.appendChild(controlRow('Camera', 'Z in a vehicle: cockpit or chase'));
     computerSection.appendChild(controlRow('View distance', 'V for near or far, the wheel or a pinch between'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot and driving, or drag'));
     computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT · 6 Shotgun · 7 SMG · 8 Rifle on foot. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold fire for the SMG; aim the rifle to use its scope'));
-    computerSection.appendChild(controlRow('Weapon wheel', 'Hold Q, move the mouse to one and let go. Middle or Esc: no change'));
-    computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
+    computerSection.appendChild(controlRow('Weapon wheel', 'Hold Q, move the mouse to one and let go. Driving: Q switches pistol and SMG. Middle or Esc: no change'));
+    computerSection.appendChild(controlRow('Punch / fire', 'Left click fires, on foot and from the car while aiming. Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
-    computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
+    computerSection.appendChild(controlRow('Aim', 'Hold right mouse: on foot to aim, driving to lean out of the window'));
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
     computerSection.appendChild(controlRow('Buy ammo', 'E at the counter in the corner shop'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
       'Esc gives the mouse back. ' +
-      'Driving, the view goes all the way round the car and comes back behind it after a moment.'));
+      'Driving, the view goes all the way round the car and comes back behind it after a moment. ' +
+      'With a pistol or SMG, hold the right mouse button to lean out and aim, left click fires, Q changes the gun.'));
     flyingRows(computerSection, false);
     scroll.appendChild(computerSection);
 
@@ -1545,6 +1546,10 @@ RC.hud = (function () {
       label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT', warhead: 'Warhead' }[heavy];
       value = String(w.carried(heavy));
     }
+    /* at the wheel, name the gun he leans out with (ammoState already
+       counts that gun's rounds through weapons.js inHand) */
+    var drive = RC.driveBy && RC.driveBy.active ? RC.driveBy.weapon() : null;
+    if (drive && !a.reloading) label = drive === 'smg' ? 'SMG' : 'Pistol';
     if (RC.cheats && RC.cheats.infiniteAmmo) value = '\u221e';
     if (label + value !== lastAmmo) {
       lastAmmo = label + value;

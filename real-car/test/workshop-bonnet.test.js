@@ -8,7 +8,7 @@ const path = require('node:path');
 function game() {
   const window = { RC: {} };
   const context = vm.createContext(Object.assign(window, { window, console }));
-  for (const file of ['js/vendor/three.min', 'js/models/workshop-engine', 'js/models/workshop-hood']) {
+  for (const file of ['js/vendor/three.min', 'js/models/workshop-engine', 'js/models/workshop-upgrades', 'js/models/workshop-hood']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file + '.js'), 'utf8')
       .replace(/^/, file.includes('vendor') ? 'var module, exports, define;\n' : ''), context);
   }

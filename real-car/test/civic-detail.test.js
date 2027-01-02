@@ -13,7 +13,7 @@ const vm = require('node:vm');
 function town(withDocument) {
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
     apply: () => ink, set: () => true });
-  const context = { console, performance };
+  const context = { console, performance: { now: () => 0 } };
   if (withDocument) {
     context.document = { createElement: () => ({ getContext: () => ink }) };
   }
