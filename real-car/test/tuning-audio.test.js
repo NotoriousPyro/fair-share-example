@@ -1,122 +1,109 @@
-/* node --test real-car/test/ — stock sounds as it did; fitted parts add
- * their layers, and a turbo whistles with its boost and lets it go. */
+/* node --test real-car/test/ — what is fitted is heard: the parts change the
+ * engine itself, and a turbo sings with its shaft and lets its pressure go
+ * once. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 
-function param() { return { value: 0, setTargetAtTime(v) { this.value = v; } }; }
-function node() { return { gain: param(), frequency: param(), playbackRate: param(), Q: param(), connect() {}, start() {} }; }
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
 function load() {
-  const window = { RC: {} };
-  const hisses = [];
-  const sound = name => ({ name, hz: 100, buffer: {} });
-  window.RC.engineBank = { buffers: () => Object.fromEntries(
-    ['spool', 'rush', 'flutter', 'breath', 'intake', 'exhaust'].map(n => [n, sound(n)])) };
-  for (const file of ['tuning-engine', 'sounds/induction', 'tuning-audio']) {
-    vm.runInNewContext(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), { window, RC: window.RC });
-  }
-  const RC = window.RC;
-  /* a breath is one played once: note which, rather than play it */
-  RC.induction.shot = (ac, sound, dest, rate, peak) => hisses.push({ sound: sound.name, rate, peak });
-  const ac = { currentTime: 0, createOscillator: node, createGain: node, createBiquadFilter: node,
-    createBufferSource: node };
-  const voice = { out: node(), lp: node(), eg: node(), sources: [], nodes: [] };
-  const run = (seconds, load, more) => {
-    for (let t = 0; t < seconds; t += 0.05) {
-      ac.currentTime += 0.05;
-      RC.tuningEngine.step(0.05, 4000, load, (more && more.gear) || 2);
-      RC.tuningAudio.drive(voice, Object.assign({ ac, noise: {}, rpm: 4000, f0: 140, load,
-        fade: 1, driving: true }, more));
-    }
-  };
-  return { RC, voice, run, hisses };
+  const game = { console, Math };
+  game.window = game;
+  vm.createContext(game);
+  ['tuning-engine', 'sounds/engine-geometry', 'sounds/engine-pipes', 'sounds/engine-resonance',
+    'sounds/engine-boost', 'sounds/engine-cycle', 'sounds/engine-families', 'sounds/engine-parts', 'tuning-audio']
+    .forEach(f => vm.runInContext(read('js/' + f + '.js'), game));
+  return game.RC;
 }
 
-const FAST = { turbo: 'turbo-conversion', stage: 'turbo-stage-2', exhaust: 'exhaust-race',
-  intake: 'intake-race' };
+const TURBO = { turbo: 'turbo-conversion', stage: 'turbo-stage-2' };
+const RATE = 24000;
+const rms = x => Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / x.length);
 
-test('a stock car gets no layers and its note is left alone', () => {
-  const { RC, voice, run, hisses } = load();
-  RC.tuningEngine.use({});
-  run(2, 1);
-  run(1, 0);
-  assert.strictEqual(voice.sources.length, 0);
-  assert.strictEqual(voice.lp.frequency.value, 0);
-  assert.strictEqual(hisses.length, 0);
+/* the drivetrain at 4000 rpm for a while; what the sound is told at the end */
+function drive(RC, clock, seconds, pedal, gear = 2, driving = true) {
+  let told;
+  for (let t = 0; t < seconds; t += 0.05) {
+    clock.t += 0.05;
+    RC.tuningEngine.step(0.05, 4000, pedal, gear);
+    told = RC.tuningAudio.turbo(RC.tuningEngine.state, { t: clock.t, rpm: 4000, load: pedal, driving });
+  }
+  return told;
+}
+
+test('one release for a lift or an upshift, and the shaft coasts on', () => {
+  const RC = load(), clock = { t: 0 };
+  RC.tuningEngine.use(TURBO);
+  const early = drive(RC, clock, 0.1, 1), full = drive(RC, clock, 3, 1);
+  assert.ok(full.boost > early.boost * 2 && full.rotor > early.rotor * 2, 'it spools');
+  const lifted = drive(RC, clock, 0.3, 0);
+  assert.strictEqual(lifted.vents - full.vents, 1);
+  assert.ok(lifted.vented > 0.3 && lifted.rotor > full.rotor * 0.6 && lifted.boost < full.boost / 3);
+  assert.strictEqual(drive(RC, clock, 1, 0).vents, lifted.vents, 'not again while off');
+  drive(RC, clock, 3, 1);
+  assert.strictEqual(drive(RC, clock, 1, 1, 3).vents, lifted.vents + 1, 'on the upshift');
 });
 
-test('a turbo spools up under load, hisses on lift-off and on a gear change', () => {
-  const { RC, voice, run, hisses } = load();
-  RC.tuningEngine.use(FAST);
-  run(0.1, 1);
-  const early = RC.tuningAudio.info();
-  run(3, 1);
-  const full = RC.tuningAudio.info();
-  assert.ok(full.boost > early.boost * 3 && full.whistle > early.whistle * 1.5, 'the whistle climbs');
-  assert.strictEqual(voice.lp.frequency.value, 0, 'the parts leave the engine note itself alone');
-  assert.strictEqual(voice.sources.length, 3);
-  run(0.3, 0);
-  assert.strictEqual(hisses.length, 1);
-  assert.ok(RC.tuningAudio.info().boost < full.boost / 3, 'the whistle drops back');
-  run(3, 1);
-  run(0.1, 1, { gear: 3 });
-  assert.strictEqual(hisses.length, 2, 'on the upshift');
-});
-
-test('a free exhaust has one path, the engine\'s own pulses', () => {
-  const { RC, voice, run } = load();
+test('no turbo on a car without one, nor on one nobody drives', () => {
+  const RC = load(), clock = { t: 0 };
   RC.tuningEngine.use({ exhaust: 'exhaust-race' });
-  run(2, 1);
-  run(1, 0);
-  assert.strictEqual(voice.sources.length, 0, 'no second exhaust beside it');
+  const stock = drive(RC, clock, 2, 1);
+  assert.deepStrictEqual([stock.rotor, stock.boost, stock.flow, stock.vents], [0, 0, 0, 0]);
+  RC.tuningEngine.use(TURBO);
+  drive(RC, clock, 2, 1);
+  const left = drive(RC, clock, 0.5, 0, 2, false);
+  assert.deepStrictEqual([left.rotor, left.boost, left.vents], [0, 0, 0]);
 });
 
-test('no whistle from a car nobody is driving, and none far off', () => {
-  const { RC, run, hisses } = load();
-  RC.tuningEngine.use(FAST);
-  run(3, 1, { driving: false });
-  assert.strictEqual(RC.tuningAudio.info().boost, 0);
-  run(3, 1, { fade: 0 });
-  run(0.3, 0, { fade: 0 });
-  assert.strictEqual(RC.tuningAudio.info().boost, 0);
-  assert.strictEqual(hisses.length, 0);
+test('the compressor is silent at rest, sings with the shaft and vents once', () => {
+  const RC = load(), boost = RC.engineBoost.create(RATE);
+  let seed = 1;
+  const noise = () => (seed = seed * 16807 % 2147483647) / 1073741823.5 - 1;
+  const play = (controls, seconds) => {
+    boost.tune(controls);
+    return Float32Array.from({ length: seconds * RATE }, () => boost.run(noise()));
+  };
+  const still = { rotor: 0, boost: 0, flow: 0, stage: 0, vents: 0, vented: 0 };
+  assert.strictEqual(rms(play(still, 1)), 0);
+  const singing = play(Object.assign({}, still, { rotor: 1, boost: 1, flow: 0.8 }), 1);
+  assert.ok(rms(singing) > 0.08 && singing.every(v => Math.abs(v) < 1));
+  play(still, 1);
+  const vent = play(Object.assign({}, still, { vents: 1, vented: 0.9 }), 1);
+  assert.ok(rms(vent.slice(0, RATE / 5)) > 0.03, 'heard');
+  assert.ok(rms(play(Object.assign({}, still, { vents: 1, vented: 0.9 }), 1)) < 0.001, 'and over');
 });
 
-test('back in a stock car the added layers fall silent', () => {
-  const { RC, run } = load();
-  RC.tuningEngine.use(FAST);
-  run(3, 1);
-  RC.tuningEngine.use({});
-  run(0.5, 1);
-  const info = RC.tuningAudio.info();
-  assert.deepStrictEqual([info.exhaust, info.intake, info.boost], [0, 0, 0]);
+test('fitted parts change the engine itself, and a stock car keeps its own', () => {
+  const RC = load(), motor = RC.engineFamilies.FAMILIES.everyday.motor;
+  assert.strictEqual(RC.engineParts.of(motor, { tyres: 'tyres-race' }), motor);
+  const hear = (parts, rpm) => {
+    const engine = RC.engineCycle.create(RATE);
+    engine.receive({ spec: RC.engineParts.of(motor, parts), controls: { rpm, load: 1 } });
+    const buses = [0, 1, 2].map(() => new Float32Array(RATE));
+    engine.render(...buses, RATE);
+    return buses;
+  };
+  const stock = hear({}, 3000);
+  for (const [part, bus] of [['exhaust', 0], ['intake', 1], ['cams', 0], ['manifold', 0], ['turbo', 0],
+    ['pistons', 2]]) {
+    const parts = { [part]: part === 'turbo' ? 'turbo-conversion' : part + '-race' };
+    assert.strictEqual(RC.engineParts.of(motor, parts), RC.engineParts.of(motor, { ...parts }), part);
+    const heard = hear(parts, 3000)[bus];
+    const differs = Float32Array.from(heard, (v, i) => v - stock[bus][i]);
+    /* pistons only firm up the knock of the block */
+    assert.ok(rms(differs) > (part === 'pistons' ? 0.02 : 0.08) * rms(stock[bus]), part);
+  }
+  assert.ok(rms(hear({ intake: 'intake-race' }, 3000)[1]) > 1.1 * rms(stock[1]), 'a freer intake breathes louder');
 });
 
-test('the whistle is the rotor\'s: it coasts on after the lift and is not the crank\'s', () => {
-  const { RC, run, hisses } = load();
-  RC.tuningEngine.use(FAST);
-  run(3, 1);
-  const pulling = RC.tuningAudio.info();
-  run(0.3, 0);
-  const lifted = RC.tuningAudio.info();
-  assert.ok(lifted.whistle > pulling.whistle * 0.8, 'still spinning');
-  assert.ok(lifted.rush < pulling.rush / 5, 'no air rushes with the throttle shut');
-  assert.deepStrictEqual(hisses.map(h => h.sound), ['flutter'], 'one breath');
-  run(0.3, 0);
-  assert.strictEqual(hisses.length, 1);
-});
-
-test('the recorded sounds are packed and the game loads them', () => {
-  const window = { RC: {} };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../assets/audio/induction/loops.js', 'utf8'), { window, RC: window.RC });
-  assert.deepStrictEqual(Object.keys(window.RC.engineLoops['../induction']).sort(),
-    ['breath', 'exhaust', 'flutter', 'intake', 'rush', 'spool']);
-  assert.match(fs.readFileSync(__dirname + '/../index.html', 'utf8'), /js\/sounds\/induction\.js/);
-});
-
-test('the game loads it', () => {
-  assert.match(fs.readFileSync(__dirname + '/../index.html', 'utf8'), /js\/tuning-audio\.js/);
+test('the game and the audio thread load it', () => {
+  const page = read('index.html');
+  for (const file of ['sounds/engine-boost.js', 'sounds/engine-parts.js', 'tuning-audio.js']) {
+    assert.ok(page.includes('js/' + file), file);
+  }
+  assert.ok(read('js/sounds/engine-acoustics.js').includes('js/sounds/engine-boost.js'));
 });
