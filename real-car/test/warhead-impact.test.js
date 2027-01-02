@@ -50,3 +50,22 @@ test('what is left of the blast spares the car of a new life, and nothing else',
   assert.ok(!impact.spares(since, { x: 60, z: 0 }));
   assert.ok(!impact.spares(impact.life, { x: 10, z: 0 }), 'a later blast counts');
 });
+
+test('passers-by die with it, the lying hurt too, and only once', () => {
+  const game = load({ invincible: true });
+  const source = fs.readFileSync(path.join(__dirname, '../js/pedestrians.js'), 'utf8')
+    .replace('function removeWalker(', 'window.walkers = walkers;\n  function removeWalker(');
+  vm.runInContext(source, game);
+  const walker = (x, down) => {
+    const w = { x, z: 0, down, shot: 0, root: { position: { y: 0 }, userData: { downed: down } } };
+    w.root.userData.onShot = () => { w.shot++; };
+    return w;
+  };
+  const standing = walker(40, false), lying = walker(50, true), far = walker(200, false);
+  game.walkers.push(standing, lying, far);
+  assert.equal(game.RC.warheadImpact.strike(at).struck.length, 2);
+  assert.deepEqual([standing.shot, lying.shot, far.shot], [1, 0, 0]);
+  assert.ok(standing.killed && lying.killed && !far.killed);
+  assert.equal(lying.root.userData.downed, false, 'no ambulance case');
+  assert.equal(game.RC.warheadImpact.strike(at).struck.length, 0, 'not a second time');
+});
