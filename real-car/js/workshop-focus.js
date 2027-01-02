@@ -87,7 +87,7 @@ RC.workshopFocus = (function () {
           var p = frame(n);
           if (!springAt || p[0] + p[1] > springAt[0] + springAt[1]) { chosen = n; springAt = p; }
         });
-        var springBox = chosen && measure([chosen], frame, 0.10);
+        var springBox = chosen && measure([chosen], frame, 0.02);
         if (springBox) return view(springBox, 52, 8, 32, true);
       }
       /* the front wheel on the camera's side */
