@@ -1189,7 +1189,7 @@ RC.hud = (function () {
     });
     if (showMarker) {
       var target = project(marker);
-      mapContext.fillStyle = '#ffd54a';
+      mapContext.fillStyle = '#b388ff';
       mapContext.strokeStyle = '#17202a';
       mapContext.lineWidth = Math.max(1, markerR * 0.3);
       mapContext.beginPath();
