@@ -1,5 +1,7 @@
 /* Real Car — js/models/structural-contact.js: what a falling section hits on
- * its way: vehicles on the move and other sections still falling.
+ * its way: vehicles on the move and other sections still falling. And what
+ * holds up a section that has come to rest, so that it falls on when that
+ * goes.
  *
  * RC.structuralContact = {
  *   vehicles() -> list        who can be hit this frame, where they end it
@@ -8,6 +10,14 @@
  *                             the frame that b is at, so that a slow frame
  *                             does not carry a car past what falls on it
  *   piece(a, b, solver) -> true when a lies in b; the two push each other
+ *   moving(speed)             too fast to come to rest on
+ *   sleep(b)                  b has come to rest; on b.on, where that names a
+ *                             vehicle's mesh (b.car: that vehicle then)
+ *   watching()                is anything at rest that could be disturbed?
+ *   stirred(vehicles) -> those whose vehicle has left, or that one drives into
+ *   over(b) -> those at rest above b
+ *   within(gone) -> those at rest where gone(x, y, z)
+ *   forget(b), clear()
  * }
  * a and b are bodies of js/structural-debris.js: { at, q, half, points, v, w }.
  * solver: { give(b, r, n) how far turning lets b yield at r along n,
@@ -19,10 +29,20 @@ RC.structuralContact = (function () {
   var DENSITY = 1800;           /* kg/m3 of masonry */
   var LIGHTEST = 5, HEAVIEST = 6000;   /* kg: a box is more air than a section */
   var BOUNCE = 0.18, GRIP = 0.7;
+  /* what only lies on paintwork, closing slower than LYING m/s, slips off it
+     as the car pulls away instead of riding along */
+  var LYING = 1, SLICK = 0.1;
   var SILL = 0.2;               /* m of a car's height that is open under it */
   var MOST_PUSH = 5;            /* m/s one section can change a vehicle's speed */
   var DENT = 2;                 /* m/s of change that shows on the bodywork */
   var MOST_OUT = 0.12;          /* m a section is moved out of another a step */
+  var MOVING = 0.3;             /* m/s: nothing comes to rest on a car faster */
+  var SHIFT = 0.1, TURN = 0.05; /* m, rad: a car gone this far holds no longer */
+  var CELL = 4;                 /* m, how finely what lies at rest is looked up */
+
+  var spots = new Map();        /* cell -> Set of what lies at rest there */
+  var lying = new Set();        /* all of it */
+  var held = new Set();         /* what of it lies on a vehicle */
 
   function massOf(b) {
     return Math.min(HEAVIEST, Math.max(LIGHTEST, 8 * b.half.x * b.half.y * b.half.z * DENSITY));
@@ -115,7 +135,7 @@ RC.structuralContact = (function () {
     var j = closing * (1 + BOUNCE) / ((1 + solver.give(b, r, n)) / mass + flat / v.mass);
     var slide = rel.addScaledVector(n, closing), sliding = slide.length();
     var impulse = n.clone().multiplyScalar(j);
-    if (sliding > 1e-4) impulse.addScaledVector(slide, -Math.min(GRIP * j, sliding * mass) / sliding);
+    if (sliding > 1e-4) impulse.addScaledVector(slide, -Math.min((closing < LYING ? SLICK : GRIP) * j, sliding * mass) / sliding);
     solver.push(b, r, impulse.clone().divideScalar(mass));
     var used = b.pushed.get(v.mesh) || 0;
     var back = new THREE.Vector3(-impulse.x / v.mass, 0, -impulse.z / v.mass).clampLength(0, MOST_PUSH - used);
@@ -154,5 +174,91 @@ RC.structuralContact = (function () {
     return true;
   }
 
-  return { vehicles: vehicles, vehicle: vehicle, piece: piece };
+  /* ---- what has come to rest ---- */
+
+  function cells(x, z, reach, use) {
+    for (var i = Math.floor((x - reach) / CELL); i <= Math.floor((x + reach) / CELL); i++) {
+      for (var j = Math.floor((z - reach) / CELL); j <= Math.floor((z + reach) / CELL); j++) use(i + ',' + j);
+    }
+  }
+
+  function sleep(b) {
+    b.spots = [];
+    cells(b.at.x, b.at.z, b.half.length(), function (key) {
+      if (!spots.has(key)) spots.set(key, new Set());
+      spots.get(key).add(b);
+      b.spots.push(key);
+    });
+    lying.add(b);
+    if (!b.on) return;
+    held.add(b);
+    b.onAt = { x: b.car.x, z: b.car.z, heading: b.car.heading };
+  }
+
+  function forget(b) {
+    (b.spots || []).forEach(function (key) {
+      var set = spots.get(key);
+      if (set && set.delete(b) && !set.size) spots.delete(key);
+    });
+    lying.delete(b);
+    held.delete(b);
+  }
+
+  /* taken out of the scene since: repaired, or merged into a heap */
+  function drawn(b) {
+    if (b.object.parent) return true;
+    forget(b);
+    return false;
+  }
+
+  function left(b, cars) {
+    var v = cars.find(function (car) { return car.mesh === b.on; });
+    if (!v) return true;
+    var turn = v.heading - b.onAt.heading;
+    return Math.hypot(v.x - b.onAt.x, v.z - b.onAt.z) > SHIFT ||
+      Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > TURN;
+  }
+
+  function moving(speed) { return speed > MOVING; }
+
+  /* only what is held, and what lies where a car is on the move */
+  function stirred(cars) {
+    var found = new Set();
+    held.forEach(function (b) { if (drawn(b) && left(b, cars)) found.add(b); });
+    cars.forEach(function (v) {
+      if (!moving(Math.hypot(v.vx, v.vz))) return;
+      cells(v.x, v.z, Math.hypot(v.hx, v.hz), function (key) {
+        (spots.get(key) || []).forEach(function (b) {
+          if (!found.has(b) && drawn(b) && touching(b, v, v.x, v.z)) found.add(b);
+        });
+      });
+    });
+    return Array.from(found);
+  }
+
+  function over(b) {
+    var found = new Set();
+    (b.spots || []).forEach(function (key) {
+      (spots.get(key) || []).forEach(function (o) {
+        if (o !== b && o.at.y > b.at.y && drawn(o) &&
+            Math.hypot(o.at.x - b.at.x, o.at.z - b.at.z) < o.half.length() + b.half.length()) found.add(o);
+      });
+    });
+    return Array.from(found);
+  }
+
+  /* asked only when a building loses more of itself */
+  function within(gone) {
+    return Array.from(lying).filter(function (b) { return drawn(b) && gone(b.at.x, b.at.y, b.at.z); });
+  }
+
+  function clear() {
+    spots.clear();
+    lying.clear();
+    held.clear();
+  }
+
+  return { vehicles: vehicles, vehicle: vehicle, piece: piece, moving: moving, sleep: sleep,
+    watching: function () { return lying.size > 0; }, stirred: stirred, over: over, within: within,
+    forget: forget, clear: clear };
 })();

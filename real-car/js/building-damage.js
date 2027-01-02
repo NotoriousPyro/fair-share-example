@@ -557,7 +557,6 @@ RC.buildingDamage = (function () {
   var ruins = [];               /* frames with something down */
   var damaged = new Set();      /* buildings harmed and not yet restored */
   var CLIMB = 0.65;             /* m: what stands higher is not walked on */
-  var CAR_TOP = 1.35;           /* m: what falls on a car lies about this high */
   var CELL = 0.2;               /* m, fineness of the ground over a ruin */
   var rubbleMaterial = null;
   var SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
@@ -1910,6 +1909,7 @@ RC.buildingDamage = (function () {
     if (hangarOf(body) || Math.abs(at.x) > size.x / 2 || Math.abs(at.z) > size.z / 2) return ground;
     var floor = f.structure && body.userData.floorY || 0;
     var level = Math.max(0, Math.floor((at.y - floor - 0.5) / f.storey));
+    while (level > 0 && floorGone(body, level, at.x, at.z)) level--;
     return Math.max(ground, body.position.y + floor + level * f.storey);
   }
 
@@ -2850,7 +2850,7 @@ RC.buildingDamage = (function () {
     });
     // A slab left on a floor in an earlier wave loses that perch too.
     f.pieces = f.pieces.filter(function (g) {
-      if (!g.userData.high || !bays.includes(g.supportBay)) return true;
+      if (!g.userData.high || g.userData.held || !bays.includes(g.supportBay)) return true;
       g.userData.high = level > 0;
       var heap = RC.roofDebris.piece(g, floor, 0.2);
       heap.tumble = 0;              /* what lies together falls as it lies */
@@ -2911,7 +2911,7 @@ RC.buildingDamage = (function () {
       }
     }
     f.pieces.forEach(function (g) {
-      if (g.userData.high) return;
+      if (g.userData.high || g.userData.held) return;
       g.updateMatrixWorld(true);
       g.children.forEach(function (m) {
         m.matrixWorld.multiplyMatrices(g.matrixWorld, m.matrix);
@@ -3554,7 +3554,7 @@ RC.buildingDamage = (function () {
 
   /* What a piece of a broken building comes down on at (x, z), y about its
      own height: the ground, a car, or the highest floor still up below it. */
-  function floorUnder(f, cars) {
+  function floorUnder(f) {
     var body = f.body, at = new THREE.Vector3();
     return function (x, z, y) {
       at.set(x, y, z);
@@ -3567,27 +3567,8 @@ RC.buildingDamage = (function () {
         for (var n = 1; n < bay.top && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
       }
       if (height === null) height = RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : root;
-      for (var i = 0; i < cars.length; i++) {
-        var c = cars[i], dx = x - c.x, dz = z - c.z;
-        if (Math.abs(dx * c.cos - dz * c.sin) < c.hx && Math.abs(dx * c.sin + dz * c.cos) < c.hz) {
-          height = Math.max(height, root + CAR_TOP);
-        }
-      }
       return height;
     };
-  }
-
-  /* the cars standing by a building, as it comes down */
-  function carsBy(body) {
-    var at = body.position, size = body.userData.size, reach = (size.x + size.z) / 2 + 4;
-    var list = RC.car && RC.car.solidsNear ? RC.car.solidsNear(at.x, at.z, reach).filter(function (o) {
-      return o.obj && o.obj.userData.wheels !== undefined;
-    }) : [];
-    var own = RC.car && RC.car.state;
-    if (own && own.pos && Math.hypot(own.pos.x - at.x, own.pos.z - at.z) < reach) {
-      list.push({ x: own.pos.x, z: own.pos.z, cos: Math.cos(own.heading), sin: Math.sin(own.heading), hx: 0.95, hz: 2.2 });
-    }
-    return list;
   }
 
   var SPIN_MOST = 0.6;          /* rad/s a sagging joint can have built up */
@@ -3617,14 +3598,16 @@ RC.buildingDamage = (function () {
     if (s.body) {
       if (s.body.asleep && !s.settled) {
         s.settled = true;
-        debris.settle(s.body, p.f.body);
+        /* one lying on a car blocks, and is stood on, once the car has left */
+        debris.settle(s.body, p.f.body, s.body.on && {
+          block: p.f.body.position.y, after: function () { p.f.heights = null; } });
       }
       return;
     }
     RC.roofDebris.step(s, Math.min(t, s.delay));
     if (t < s.delay) return;
     var going = RC.models.supportMotion.release(RC.roofDebris.step, s);
-    p.floor = p.floor || floorUnder(p.f, carsBy(p.f.body));
+    p.floor = p.floor || floorUnder(p.f);
     s.body = debris.body(s.g, { v: going.v, w: going.w, floor: p.floor, up: s.normal });
   }
 
@@ -3712,17 +3695,23 @@ RC.buildingDamage = (function () {
         }
         if (RC.audio && RC.audio.crash) RC.audio.crash(0.8);
       }
-      if (p.t < p.time || p.slabs.some(function (s) { return s.body && !s.settled; })) continue;
+      /* one a car has woken again is waited for, not merged where it is */
+      if (p.t < p.time || p.slabs.some(function (s) {
+        return s.body && !(s.settled && s.body.asleep);
+      })) continue;
       /* the sections lie on the heap */
       if (RC.structuralDebris) {
         RC.structuralDebris.block(p.f.body, p.slabs.map(function (s) { return s.g; })
-          .filter(function (g) { return !g.userData.high; }), p.f.body.position.y);
+          .filter(function (g) { return !g.userData.high && !g.userData.held; }), p.f.body.position.y);
       }
       land(p);
-      RC.roofDebris.batch(p.slabs.map(function (s) { return s.g; })).forEach(function (g) {
+      /* one on a car may yet fall further: it keeps its own mesh */
+      var slabs = p.slabs.map(function (s) { return s.g; });
+      RC.roofDebris.batch(slabs.filter(function (g) { return !g.userData.held; })).forEach(function (g) {
         RC.core.scene.add(g);
         p.f.pieces.push(g);
       });
+      slabs.forEach(function (g) { if (g.userData.held) p.f.pieces.push(g); });
       p.f.heights = null;       /* more to stand on */
       falling.splice(i, 1);
     }
