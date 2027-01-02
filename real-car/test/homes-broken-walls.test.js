@@ -15,8 +15,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 const loadScript = require('./helpers/load-script.js');
 
-/* the modules as the page loads them, plus a canvas stub for the bakers */
+/* the modules as the page loads them, plus a canvas stub for the bakers.
+ * One context for the whole file: the modules and the plans they cache are
+ * immutable fixtures. Every case empties the homes list and clears the
+ * module state before it builds its own houses, so no case sees another's.
+ */
+let shared = null;
 function boot() {
+  if (shared) return shared;
   const window = { RC: {} };
   const ctx2d = new Proxy(function () {}, {
     get: (t, k) => (k === 'canvas' ? { width: 4, height: 4 } : ctx2d),
@@ -40,7 +46,15 @@ function boot() {
     'shop-access', 'building-access', 'models/airport-rooms', 'homes']) {
     loadScript.run(fs.readFileSync(path.join(root, name + '.js'), 'utf8'), window, { filename: name });
   }
-  return window;
+  return shared = window;
+}
+
+/* a clean slate for each case: no homes, no opened walls, no half-built
+ * rooms and no frame budget left over from an earlier case */
+function fresh(window) {
+  window.RC.homes.list.length = 0;
+  window.RC.homes.clear();
+  delete window.RC.frameBudget;
 }
 
 /* the update loop's world around the homes, as app.js provides it */
@@ -80,6 +94,7 @@ function blast(window, shell, type) {
 
 test('a broken wall builds and shows its rooms, outside the two nearest views and in a pursuit', () => {
   const window = boot();
+  fresh(window);
   const RC = window.RC, THREE = window.THREE;
   /* the car is far off with two nearer houses; the camera looks at the
      blasted house, as a scene that holds the camera apart does */
@@ -133,6 +148,7 @@ test('a broken wall builds and shows its rooms, outside the two nearest views an
 
 test('a house made good before its rooms are built wants no rooms', () => {
   const window = boot();
+  fresh(window);
   const RC = window.RC, THREE = window.THREE;
   const { shell, home } = house(window, 0, 30);
   world(window, new THREE.Vector3(0, 0, -300), 5, new THREE.Vector3(0, 4, 34));
@@ -144,6 +160,7 @@ test('a house made good before its rooms are built wants no rooms', () => {
 
 test('a blast that opens a whole street builds the nearest, and drops none to build another', () => {
   const window = boot();
+  fresh(window);
   const RC = window.RC, THREE = window.THREE;
   const street = [0, 1, 2, 3, 4, 5, 6].map(i => house(window, i * 6, 30));
   world(window, new THREE.Vector3(0, 0, -300), 5, new THREE.Vector3(0, 4, 34));
