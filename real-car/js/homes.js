@@ -142,12 +142,20 @@ RC.homes = (function () {
     });
   }
 
+  /* Where a porch's supports are what stands beside the door, left then
+     right as the jambs are, one knocked away no longer stops him. */
+  function jambs(home) {
+    var parts = RC.structuralParts;
+    if (!home.shell.userData.porch || !parts) return home.jambs;
+    return home.jambs.filter(function (j, i) { return !parts.gone(home.shell, i); });
+  }
+
   /* what stands in the way, or in the way of the camera, on his floor. Once
      a floor is missing the stairs lead nowhere and stand as they are. */
   function obstacles(home) {
     var broken = ruin(home);
     var boxes = !home.inside ? home.walls : data(home).colliders;
-    boxes = boxes.concat(home.jambs);
+    boxes = boxes.concat(jambs(home));
     if (RC.vehicleBreach) RC.vehicleBreach.gaps(home).forEach(function (gap) { boxes = cutOut(boxes, gap); });
     if (home.inside && RC.models.interiorDamage) {
       RC.models.interiorDamage.cleared(home.shell).forEach(function (gap) { boxes = cutOut(boxes, gap); });
