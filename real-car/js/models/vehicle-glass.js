@@ -67,7 +67,6 @@ RC.models.vehicleGlass = (function () {
 
   /* ---- rolling the driver's window down ---- */
 
-  var rolled = new WeakMap();          /* geometry -> { orig, open } */
   var DROP = 0.34, TUCK = 0.035;       /* m the pane sinks and tucks inboard */
 
   /* the pane meshes of the packed sedan: their material carries the
@@ -97,34 +96,40 @@ RC.models.vehicleGlass = (function () {
      side moves - flank vertices above the belt line, between the
      windscreen post and the B-pillar, facing sideways - and they slide
      down and slightly inboard, into the door, so the opening shows the
-     cabin. Vertices are always written from the captured originals, so
-     any open value is idempotent and 0 restores the pane exactly. */
+     cabin. */
   function roll(mesh, side, open) {
     var line = RC.models.sedan && RC.models.sedan.glassLine;
     if (!mesh || !mesh.traverse || !line || (side !== -1 && side !== 1)) return;
     open = Math.max(0, Math.min(1, open || 0));
     if (open > 0 && cracked(mesh)) open = 0;
+    var key = side < 0 ? 'rolledLeft' : 'rolledRight';
     panes(mesh).forEach(function (pane) {
-      var geo = pane.geometry, pos = geo.attributes.position, nrm = geo.attributes.normal;
-      var entry = rolled.get(geo);
-      if (!entry) {
-        entry = { orig: Float32Array.from(pos.array), open: -1 };
-        rolled.set(geo, entry);
-      }
-      if (entry.open === open) return;
-      entry.open = open;
-      var orig = entry.orig, a = pos.array, n = nrm.array;
-      for (var i = 0; i < a.length; i += 3) {
-        var x = orig[i], y = orig[i + 1], z = orig[i + 2];
-        var mine = open > 0 && side * x > 0.52 && y > line.belt &&
-          z > line.screen && z < line.pillar && Math.abs(n[i]) > 0.6;
-        a[i] = mine ? x - side * TUCK * open : x;
-        a[i + 1] = mine ? y - DROP * open : y;
-        a[i + 2] = z;
-      }
+      var geo = pane.geometry, pos = geo.attributes.position, a = pos.array;
+      /* Which vertices are the window's, and how far down they are, travel
+         with the geometry: a dent's copy of it keeps both. */
+      var was = geo.userData[key] || { at: windowAt(geo, side, line), open: 0 };
+      if (was.open === open) return;
+      var by = open - was.open;
+      geo.userData = Object.assign({}, geo.userData);
+      geo.userData[key] = { at: was.at, open: open };
+      /* moved, never rewritten: dents in the skin about them stay */
+      was.at.forEach(function (i) {
+        a[i] -= side * TUCK * by;
+        a[i + 1] -= DROP * by;
+      });
       pos.needsUpdate = true;
       geo.computeBoundingSphere();
     });
+  }
+
+  /* where in the positions the window's vertices are, while it is shut */
+  function windowAt(geo, side, line) {
+    var a = geo.attributes.position.array, n = geo.attributes.normal.array, at = [];
+    for (var i = 0; i < a.length; i += 3) {
+      if (side * a[i] > 0.52 && a[i + 1] > line.belt && a[i + 2] > line.screen &&
+          a[i + 2] < line.pillar && Math.abs(n[i]) > 0.6) at.push(i);
+    }
+    return at;
   }
 
   return { apply: apply, roll: roll, SEEN: SEEN };

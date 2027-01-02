@@ -66,7 +66,7 @@ test('any open is idempotent and open 0 restores the pane exactly', () => {
   assert.deepStrictEqual(Array.from(p.geo.attributes.position.array), half, 'no drift');
   vg.roll(p.car, -1, 1);
   vg.roll(p.car, -1, 0);
-  assert.deepStrictEqual(Array.from(p.geo.attributes.position.array), orig, 'shut exactly');
+  p.geo.attributes.position.array.forEach((v, i) => assert.ok(Math.abs(v - orig[i]) < 1e-6, 'shut: ' + i));
 });
 
 test('the two sides roll independently', () => {
@@ -115,4 +115,20 @@ test('a car without cut panes does not roll and does not throw', () => {
   vg.roll(null, -1, 1);
   vg.roll(car, 0, 1);
   assert.ok(true);
+});
+
+test('a dent made after the window has moved stays through rolling and shutting', () => {
+  const vg = rig();
+  const p = pane([FRONT_L, SILL]);
+  vg.roll(p.car, -1, 1);
+  vg.roll(p.car, -1, 0);
+  /* as panel-deformation.js does: a copy of the skin, bent */
+  vg.roll(p.car, -1, 0.5);
+  p.mesh.geometry = p.geo.clone();
+  const a = p.mesh.geometry.attributes.position.array;
+  a[3] += 0.1;
+  vg.roll(p.car, -1, 1);
+  vg.roll(p.car, -1, 0);
+  assert.ok(Math.abs(a[3] - (SILL[0] + 0.1)) < 1e-6, 'the dent is still there: ' + a[3]);
+  assert.ok(Math.abs(a[1] - FRONT_L[1]) < 1e-6, 'and the window shut: ' + a[1]);
 });
