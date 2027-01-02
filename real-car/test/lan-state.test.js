@@ -69,7 +69,8 @@ function machine(role, id, wire) {
     daycycle: { time: () => game.time, setTime: (t) => { game.time = t; } },
     armyBunker: { site: { name: 'bunker' }, mend: () => { game.mends = (game.mends || 0) + 1; },
       /* the host leaves a roof open; another screen is told which */
-      blast: (p, r, j, open) => { done.push('bunker ' + p.x + ' ' + r); game.open = open; return [role === 'host' ? 3 : 4]; } },
+      blast: (p, r, j, open) => { done.push('bunker ' + p.x + ' ' + r); game.open = open; return [role === 'host' ? 3 : 4]; },
+      carHit: (at, normal, joules) => done.push('carHit ' + at.x + ' ' + joules) },
     extraWeapons: { spots: () => game.guns, takeSpots: (l) => l.forEach((v, i) => { if (v) game.guns[i] = v; }) },
     weapons: { spots: () => game.taken, takeSpots: (l) => l.forEach((v, i) => { if (v) game.taken[i] = v; }) }
   };
@@ -416,4 +417,43 @@ test('a mended bunker is mended for a friend, and not broken again for one who c
   guest.RC.buildingDamage.clear();          /* as one who comes anew */
   run();
   assert.deepStrictEqual(guest.done.filter(d => /^bunker [0-9]/.test(d)), []);
+});
+
+test('a car\'s blow on the bunker is the host\'s to say, and the same for everybody', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  guest.RC.armyBunker.carHit({ x: 3, y: 0.6, z: 0 }, { x: 1, z: 0 }, 50000);
+  run();
+  host.RC.armyBunker.carHit({ x: 4, y: 0.6, z: 0 }, { x: 0, z: 1 }, 60000);
+  run();
+  const blows = done => done.filter(d => d.startsWith('carHit'));
+  assert.deepStrictEqual(blows(host.done), ['carHit 3 50000', 'carHit 4 60000']);
+  assert.deepStrictEqual(blows(guest.done), blows(host.done));
+});
+
+test('a car\'s blow on the bunker is bounded and well formed', () => {
+  const { host } = pair();
+  const blow = host.RC.lanState.blow;
+  assert.ok(blow('bunkerHit', [1, 0.6, 2, 1, 0, 50000]));
+  assert.ok(!blow('bunkerHit', [1, 0.6, 2, 1, 0]), 'six numbers');
+  assert.ok(!blow('bunkerHit', [1, 0.6, 2, 1, 0, 900000]), 'no harder than a crash can be');
+  assert.ok(!blow('bunkerHit', [1, 0.6, 2, 9, 9, 50000]), 'a unit way, not a length');
+  assert.ok(!blow('bunkerHit', [1, 0.6, 2, 1, 0, 'hard']), 'numbers');
+});
+
+test('a mended bunker forgets the cars that hit it too', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  host.RC.armyBunker.carHit({ x: 3, y: 0.6, z: 0 }, { x: 1, z: 0 }, 50000);
+  run();
+  const had = guest.mends;
+  host.RC.buildingRestoration.restore(host.RC.armyBunker.site);
+  run();
+  assert.strictEqual(guest.mends, had + 1, 'mended for the friend');
+  guest.done.length = 0;
+  guest.RC.buildingDamage.clear();          /* as one who comes anew */
+  run();
+  assert.deepStrictEqual(guest.done.filter(d => /^carHit/.test(d)), [], 'not hit again');
 });

@@ -24,7 +24,7 @@ RC.lanState = (function () {
   var BUNKER = -1;                   /* for 'restore': not a building but the bunker */
   /* a blow on the bunker carries, as `only`, the roofs the host left open */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, column: 3, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, column: 3, rotor: 9, furniture: 5, bunker: 5, bunkerHit: 6, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -88,6 +88,11 @@ RC.lanState = (function () {
     }
     if (kind === 'furniture' || kind === 'bunker') {
       if (own[kind]) own[kind]({ x: d[0], y: d[1], z: d[2] }, d[3], d[4], only);
+      return;
+    }
+    if (kind === 'bunkerHit') {
+      /* a car against the bunker: [x, y, z, nx, nz, joules] */
+      if (own.bunkerHit) own.bunkerHit({ x: d[0], y: d[1], z: d[2] }, { x: d[3], z: d[4] }, d[5]);
       return;
     }
     if (kind === 'wave') {
@@ -271,11 +276,24 @@ RC.lanState = (function () {
         note(kind, d, kind === 'bunker' ? open : undefined);
       };
     });
+    /* a car against the bunker: the host says what the blow wore */
+    var army = RC.armyBunker;
+    if (army && army.carHit) {
+      own.bunkerHit = army.carHit;
+      army.carHit = function (at, normal, joules) {
+        var d = [at.x, at.y, at.z, normal.x, normal.z, joules];
+        if (forward('bunkerHit', d)) return;
+        own.bunkerHit(at, normal, joules);
+        note('bunkerHit', d);
+      };
+    }
   }
 
   /* one who comes later is not shown the blows on a bunker since mended */
   function mendedBunker() {
-    log.forEach(function (op, n) { if (op[0] === 'bunker') log[n] = ['skip', []]; });
+    log.forEach(function (op, n) {
+      if (op[0] === 'bunker' || op[0] === 'bunkerHit') log[n] = ['skip', []];
+    });
     note('restore', [BUNKER]);
   }
 
@@ -359,6 +377,8 @@ RC.lanState = (function () {
       !(kind === 'column' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 1024)) &&
       /* no bigger than the biggest bomb */
       !(/^(blast|furniture|bunker)$/.test(kind) && (d[3] > 520 || d[4] > 2200000)) &&
+      /* a car's blow on the bunker: no harder than a crash can be */
+      !(kind === 'bunkerHit' && (d[5] > 200000 || Math.hypot(d[3], d[4]) > 1.5)) &&
       /* no wider than an aeroplane's body tears */
       !(kind === 'rotor' && !(d[8] >= 0 && d[8] <= 4.5)) &&
       /* no wider than a long car sideways */
