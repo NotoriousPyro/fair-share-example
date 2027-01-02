@@ -39,6 +39,18 @@ RC.interiorColumns = (function () {
     b.scraps = [];
   }
 
+  /* what is under a falling length: in the hospital the floor still there
+     below it, else the ground */
+  function floorUnder(body) {
+    return function (x, z, y) {
+      var floors = RC.hospitalFloors, under = 0;
+      if (body.name !== 'hospital' || !floors) return under;
+      var at = body.worldToLocal(new THREE.Vector3(x, y, z));
+      floors.surfaces(at.x, at.z).forEach(function (s) { if (s <= at.y) under = Math.max(under, s); });
+      return body.position.y + under;
+    };
+  }
+
   /* a section that has just gone comes down in two lengths */
   function release(b, s) {
     var half = s.a.distanceTo(s.b) / 2;
@@ -51,7 +63,7 @@ RC.interiorColumns = (function () {
       RC.core.scene.add(m);
       b.scraps.push(m);
       if (RC.structuralDebris) RC.structuralDebris.body(m, { v: new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5),
-        w: new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5) });
+        w: new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5), floor: floorUnder(b.body) });
     });
   }
 

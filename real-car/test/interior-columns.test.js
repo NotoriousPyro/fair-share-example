@@ -14,6 +14,8 @@ test('a standing column is drawn and stops him; a broken one falls and lets him 
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(__dirname + '/../js/models/interior-columns.js', 'utf8'), context);
   const RC = context.RC;
+  const floors = [];
+  RC.structuralDebris = { body: (m, o) => floors.push(o.floor) };
   const body = new THREE.Group();
   body.name = 'hospital';
   body.position.set(100, 0, 50);
@@ -43,6 +45,9 @@ test('a standing column is drawn and stops him; a broken one falls and lets him 
   let upstairs = into();
   RC.interiorColumns.push(upstairs);
   assert.deepStrictEqual(upstairs, into(), 'the column on his floor is gone');
+  RC.hospitalFloors = { surfaces: () => [4, 8] };
+  assert.strictEqual(floors[0](106, 56, 6), 4, 'a length from upstairs lands on its floor');
+  assert.strictEqual(floors[0](106, 56, 2), 0);
   delete RC.hospitalFloors;
 
   standing = [false, false];
