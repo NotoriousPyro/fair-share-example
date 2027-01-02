@@ -5,9 +5,13 @@
  * before he reaches the street, and lets them go far behind him. A damaged
  * or collapsing house keeps what it has.
  *
- * RC.buildingStream = { add(building, kind, plan, lofts, panes), ensure(building) }
+ * RC.buildingStream = { add(building, kind, plan, lofts, panes),
+ *                       defer(building, detail), ensure(building) }
  * add     a placed house (models/buildings.js); its userData.rooms works at once
- * ensure  the rooms now, for a blow that cuts them */
+ * defer   any other building's detail (the shopfronts of models/city-frontages.js):
+ *         detail = { build() -> generator of it, attach(it), detach(), dispose(it),
+ *         far(shown) optional }
+ * ensure  the detail now and for good, for a blow that cuts it */
 window.RC = window.RC || {};
 RC.buildingStream = (function () {
   'use strict';
@@ -35,16 +39,37 @@ RC.buildingStream = (function () {
     return !!damage && (damage.harmed(building) || damage.fallen(building));
   }
 
-  function hang(record, mesh) {
-    record.mesh = mesh;
-    record.building.add(mesh);
-    mesh.updateMatrixWorld(true);
-    if (record.show) mesh.userData.show(record.show[0], record.show[1]);
-    record.stand.visible = false;
-  }
-
-  function* make(record) {
-    return record.mesh || (yield* RC.models.distantRooms.job(record.kind, record.plan, record.lofts));
+  function defer(building, detail) {
+    var worn = null, kept = false;
+    function* make() { return worn || (yield* detail.build()); }
+    function attach(made) {
+      if (worn) return;
+      worn = made;
+      detail.attach(made);
+    }
+    records.set(building, function () {
+      kept = true;
+      if (worn) return;
+      var work = make(), step;
+      do step = work.next(); while (!step.done);
+      attach(step.value);
+    });
+    RC.streaming.add({
+      /* it is set down after it is made */
+      get x() { return building.position.x; },
+      get z() { return building.position.z; },
+      build: make,
+      attach: attach,
+      detach: function () {
+        if (!worn || kept || harmed(building)) return;
+        detail.detach();
+        worn = null;
+      },
+      dispose: function (made) {
+        if (made !== worn) detail.dispose(made);      /* not the one still on */
+      },
+      far: detail.far || function () {}
+    });
   }
 
   function add(building, kind, plan, lofts, panes) {
@@ -52,40 +77,37 @@ RC.buildingStream = (function () {
     stand.name = 'pane-stand-in';
     stand.raycast = function () {};
     building.add(stand);
-    var record = { building: building, kind: kind, plan: plan, lofts: lofts, mesh: null, stand: stand, show: null };
-    records.set(building, record);
+    var mesh = null, show = null;
     building.userData.rooms = function (ground, upper) {
-      record.show = [ground, upper];
-      if (record.mesh) record.mesh.userData.show(ground, upper);
+      show = [ground, upper];
+      if (mesh) mesh.userData.show(ground, upper);
     };
-    RC.streaming.add({
-      /* it is set down after it is made */
-      get x() { return building.position.x; },
-      get z() { return building.position.z; },
-      build: function () { return make(record); },
-      attach: function (mesh) { if (!record.mesh) hang(record, mesh); },
+    defer(building, {
+      build: function () { return RC.models.distantRooms.job(kind, plan, lofts); },
+      attach: function (made) {
+        mesh = made;
+        building.add(mesh);
+        mesh.updateMatrixWorld(true);
+        if (show) mesh.userData.show(show[0], show[1]);
+        stand.visible = false;
+      },
       detach: function () {
-        if (!record.mesh || harmed(building)) return;
-        building.remove(record.mesh);
-        record.mesh = null;
+        building.remove(mesh);
+        mesh = null;
       },
-      dispose: function (mesh) {
-        if (record.mesh === mesh) return;        /* still on the house */
-        mesh.geometry.dispose();
+      dispose: function (made) {
+        made.geometry.dispose();
         /* a street house's shapes are its own */
-        if (/^street:/.test(record.kind)) RC.models.distantRooms.forget(record.kind);
+        if (/^street:/.test(kind)) RC.models.distantRooms.forget(kind);
       },
-      far: function () { record.stand.visible = !record.mesh; }
+      far: function () { stand.visible = !mesh; }
     });
   }
 
   function ensure(building) {
-    var record = records.get(building);
-    if (!record || record.mesh) return;
-    var work = make(record), step;
-    do step = work.next(); while (!step.done);
-    hang(record, step.value);
+    var now = records.get(building);
+    if (now) now();
   }
 
-  return { add: add, ensure: ensure };
+  return { add: add, defer: defer, ensure: ensure };
 })();

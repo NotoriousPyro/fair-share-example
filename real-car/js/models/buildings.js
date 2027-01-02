@@ -148,18 +148,24 @@
    * distances, switched automatically by the renderer from the camera
    * distance to the placed origin. userData is copied from the full
    * level, so placement code sees the same metadata as before. */
+  /* one level's geometry, in the materials of that distance */
+  function atBand(band, build) {
+    buildingBand = band;
+    var g = build(band);
+    neutralUndersides(g);
+    buildingBand = 'full';
+    return g;
+  }
+
   function buildingLOD(name, buildLevel) {
     var lod = new THREE.LOD();
     lod.name = name;
     var full = null;
     [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
-      buildingBand = level[0];
-      var g = buildLevel(level[0]);
-      neutralUndersides(g);
+      var g = atBand(level[0], buildLevel);
       if (level[0] === 'full') full = g;
       lod.addLevel(g, level[1]);
     });
-    buildingBand = 'full';
     for (var key in full.userData) {
       lod.userData[key] = full.userData[key];
     }
@@ -2565,7 +2571,7 @@
     /* for models/residential-detail.js */
     kit: { mat: mat, matte: matte, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
-      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
+      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, atBand: atBand, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
   };
 })();
