@@ -104,7 +104,8 @@ RC.tuningMenu = (function () {
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
       grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / chassis.turnIn,
-      front: chassis.front, rear: chassis.rear, roll: chassis.roll
+      front: chassis.front, rear: chassis.rear, roll: chassis.roll,
+      brake: perf.brake, fade: chassis.fade, bias: m.kind.bias + chassis.biasShift
     };
   }
 
@@ -231,18 +232,24 @@ RC.tuningMenu = (function () {
 
   function setup(car) {
     var list = RC.tuningParts.settings(car.id);
+    var open = list.filter(function (s) { return s.unlocked; });
     add(el.detail, 'b', 'ws-sub', 'Set-up');
-    if (!list[0].unlocked) {
-      add(el.detail, 'div', 'ws-caption', 'Fit a suspension kit to adjust ride height, springs and bars');
+    if (!open.length) {
+      add(el.detail, 'div', 'ws-caption',
+        'Fit a suspension kit to adjust ride height, springs and bars, or a race brake kit to adjust brake balance');
       return;
     }
-    list.forEach(function (s) {
+    /* the bias reads as this car's own front share, not the sedan's */
+    var kind = RC.vehicleHandling ?
+      RC.vehicleHandling.of(car.id === 'own' ? null : car.mesh) : { bias: 0.8 };
+    open.forEach(function (s) {
       var line = add(el.detail, 'div', 'ws-step');
       add(line, 'span', '', s.name);
       function step(way) { done(RC.tuningParts.set(car.id, s.key, s.value + way * s.step)); }
       button(line, 'tuning-less-' + s.key, '\u2212', function () { step(-1); });
-      add(line, 'span', 'ws-value', s.stock === 0 ?
-        Math.round(s.value * 1000) + ' mm' : Math.round(s.value * 100) + ' %');
+      var shown = s.unit === 'bias' ? Math.round((kind.bias + s.value - s.stock) * 100) + ' %' :
+        s.stock === 0 ? Math.round(s.value * 1000) + ' mm' : Math.round(s.value * 100) + ' %';
+      add(line, 'span', 'ws-value', shown);
       button(line, 'tuning-more-' + s.key, '+', function () { step(1); });
     });
   }

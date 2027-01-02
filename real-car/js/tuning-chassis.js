@@ -9,6 +9,10 @@
  *   turnIn        yaw inertia: under 1 turns in quicker
  *   front, rear   ride height, metres from stock
  *   spring, damping, roll   body springs, their damping, roll angle
+ *   fade          how well the fitted pads and kits resist brake fade
+ *                 on repeated stops (1 = stock, higher resists more)
+ *   biasShift     front brake bias move from the car's own stock share,
+ *                 unlocked by the race kit (0 = stock)
  * forCar(carId) is the same for a car as it is fitted; null is stock.
  * No DOM, no THREE. */
 window.RC = window.RC || {};
@@ -29,6 +33,13 @@ RC.tuningChassis = (function () {
   };
   var CG_HEIGHT = 0.55;
 
+  /* How well pads and kits shed brake heat on repeated stops: the loss a
+     hot brake loses (js/tyre-forces.js) divides by this. Stock is 1. */
+  var FADE = { 'pads-sports': 1.6, 'pads-race': 2.4, 'brakes-sports': 1.5, 'brakes-race': 2.2 };
+  /* the bias setting reads as the sedan's 0.8 stock share; the move it
+     makes is what every car applies around its own stock bias */
+  var BIAS_STOCK = 0.8;
+
   function of(parts, settings) {
     var tyre = TYRES[parts && parts.tyres] || { grip: 1, grass: 1, stiffness: 1, wet: 1, snow: 1 };
     var kit = KITS[parts && parts.suspension];
@@ -39,6 +50,11 @@ RC.tuningChassis = (function () {
     }
     var front = height('frontHeight'), rear = height('rearHeight');
     var spring = share('spring'), bars = share('antiRoll');
+    var fade = (FADE[parts && parts.pads] || 1) * (FADE[parts && parts.brakes] || 1);
+    /* the balance moves only once the race kit is on and only as far as
+       the setting was actually dialled */
+    var biasShift = parts && parts.brakes === 'brakes-race' &&
+      typeof (settings || {}).brakeBias === 'number' ? settings.brakeBias - BIAS_STOCK : 0;
     return {
       /* bars hold the tyres flat; stiff springs skip over rough ground */
       grip: tyre.grip * (1 + 0.04 * (bars - 1)),
@@ -53,7 +69,9 @@ RC.tuningChassis = (function () {
       rear: rear,
       spring: spring,
       damping: share('damping'),
-      roll: (1 + (front + rear) / 2 / CG_HEIGHT) / (0.4 * spring + 0.6 * bars)
+      roll: (1 + (front + rear) / 2 / CG_HEIGHT) / (0.4 * spring + 0.6 * bars),
+      fade: fade,
+      biasShift: biasShift
     };
   }
 
