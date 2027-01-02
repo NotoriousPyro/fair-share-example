@@ -193,6 +193,7 @@ test('a complete cage follows the posts, the roof and the door frames', () => {
     if (bar.part !== 'cage-doors') continue;
     for (const p of [bar.a, bar.b]) {
       assert.ok(p.z > ap.front && p.z < ap.back, 'door bar outside the frame z: ' + p.z.toFixed(2));
+      assert.ok(p.y <= b.beltY + 1e-9, 'door bar across the side window: ' + p.y.toFixed(2));
       assert.ok(p.y > ap.sill - 0.02 && p.y < ap.header + 0.02, 'door bar outside the frame y: ' + p.y.toFixed(2));
     }
   }

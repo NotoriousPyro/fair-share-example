@@ -1,7 +1,7 @@
 /* node --test real-car/test/cockpit-hud.test.js — the HUD speedometer stays
  * off for the whole cockpit view: the road-car camera mode alone decides,
- * not the cluster's frame-by-frame readability signal (T-700's fallback is
- * superseded), and chase restores the gauge at once. */
+ * not the cluster's frame-by-frame readability signal, and chase restores
+ * the gauge at once. */
 'use strict';
 const test = require('./helpers/test.js');
 const assert = require('node:assert');
