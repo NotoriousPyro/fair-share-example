@@ -22,7 +22,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -82,6 +82,14 @@ RC.lanState = (function () {
     }
     if (kind === 'furniture' || kind === 'bunker') {
       if (own[kind]) own[kind]({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
+      return;
+    }
+    if (kind === 'wave') {
+      /* the dedicated city's: its warhead's front has got to building d[3] */
+      var reached = bodyAt(d[3]), at = { x: d[0], y: d[1], z: d[2] };
+      if (!reached) return;
+      var force = RC.warheadWave.blow(at, reached);
+      own.blast(at, force[0], force[1], undefined, [reached]);
       return;
     }
     var body = solid(d[0]);
@@ -471,7 +479,7 @@ RC.lanState = (function () {
     lan.on('op', receive);
     lan.on('blow', function (m) {
       /* only the host sets one off */
-      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt' ||
+      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'wave' || m[0] === 'parked' || m[0] === 'burnt' ||
           m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip') return;
       var d = m[1];
       if (m[0] === 'blast') {
