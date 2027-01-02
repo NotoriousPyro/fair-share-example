@@ -146,6 +146,7 @@ test('through a window only what can be seen there, or throws its shadow there, 
   sun.target.position.set(0, -3, -30);      /* low, from the side */
   scene.add(sun);
   assert.deepStrictEqual(drawn(), [true, true, false, true, true], 'its shadow reaches into view');
+  scene.remove(sun);
   /* only its front is built, well to the side; the rest of it reaches into view */
   const shop = building(12, -10);
   shop.userData.size = { x: 30, z: 4, height: 4 };
