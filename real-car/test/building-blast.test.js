@@ -11,12 +11,12 @@ function town() {
   const context = { console, performance };
   context.window = context.self = context;
   vm.createContext(context);
-  ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/building-damage.js'].forEach(file =>
+  ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(file =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
   RC.core = { scene };
-  RC.models = { fracturedWall: { pieces: () => null, strike: () => null, clear() {} } };
+  RC.models.fracturedWall = { pieces: () => null, strike: () => null, clear() {} };
   function solid(name, x, size, parent = scene) {
     const o = new THREE.Group();
     o.name = name;

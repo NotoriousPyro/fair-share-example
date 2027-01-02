@@ -49,7 +49,7 @@ test('rafters stay under the roof when it sags', () => {
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
-    'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage']
+    'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']
     .forEach(name => vm.runInContext(read(name + '.js'), game));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
@@ -82,7 +82,7 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/structural-parts', 'models/fractured-wall', 'models/house-structure', 'models/exposed-room',
-    'models/house-stairs', 'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']
+    'models/house-stairs', 'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'models/support-motion', 'building-damage']
     .forEach(name => vm.runInContext(read(name + '.js'), game));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
@@ -108,7 +108,7 @@ test('glass never stretches: a pane whose frame splits falls out as shards', () 
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/structural-deformation',
     'models/house-structure', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
-    'rotor-strike', 'building-damage']
+    'rotor-strike', 'models/support-motion', 'building-damage']
     .forEach(name => vm.runInContext(read(name + '.js'), game));
   const { THREE: T, RC } = game;
   const panes = [];
@@ -126,6 +126,13 @@ test('glass never stretches: a pane whose frame splits falls out as shards', () 
   scene.add(house);
   RC.core = { scene };
   RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
+  /* the wall under every pane gives by half: more than a frame takes up */
+  const deformation = RC.models.structuralDeformation, attach = deformation.attachment;
+  deformation.attachment = (...args) => {
+    const delay = attach(...args);
+    args[5].set(1, 1.5, 1);
+    return delay;
+  };
   const size = house.userData.size;
   /* two heavy strikes upstairs, side by side */
   for (const along of [0.2 * size.x, 0.2 * size.x + 1.2]) {
