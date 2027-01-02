@@ -1078,7 +1078,7 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.overhang = { awning: 1.9 };
-    g.userData.construction = { walls: 'masonry', windows: 'shopfront' };
+    g.userData.construction = { walls: 'masonry', windows: 'shopfront', doors: 'timber' };
     g.userData.premises = {
       trade: 'CORNER SHOP',
       plan: plan,

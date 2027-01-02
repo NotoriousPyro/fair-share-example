@@ -480,16 +480,21 @@ RC.buildingDamage = (function () {
     strikeRailings(body, contact, speed);
     RC.models.fracturedWall.punch(body, rect, velocity, speed);
     /* the frames, bars and sills in the hole go too */
-    var fitted = RC.buildingParts ? RC.buildingParts.openings(body, rect) : [];
-    if (fitted.length) {
+    var broke = RC.buildingParts ? RC.buildingParts.hit(body, rect) : { boxes: [], debris: [] };
+    if (broke.boxes.length) {
       var f = frameOf(body);
-      f.notches = (f.notches || []).concat(fitted);
+      f.notches = (f.notches || []).concat(broke.boxes);
     }
     if (!RC.impactDebris) return;
     var point = { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.55, z: contact.z };
     var normal = { x: contact.nx, y: 0, z: contact.nz };
-    RC.impactDebris.emit(isTimber(body) ? 'timber' : 'masonry', point, normal, speed);
-    if (glass && glass.gone > 0) RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
+    /* what the broken parts are made of; the struck panes' glass is theirs */
+    var kinds = broke.debris.length ? broke.debris : [isTimber(body) ? 'timber' : 'masonry'];
+    var panes = glass && glass.gone > 0;
+    kinds.forEach(function (kind) {
+      if (kind !== 'glass' || !panes) RC.impactDebris.emit(kind, point, normal, speed);
+    });
+    if (panes) RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
   }
 
   /* ---- what holds it up ---- */

@@ -79,10 +79,30 @@ test('a shop gives at its window, where it was hit, and nowhere in its brick', (
 
 test('the hole takes the frames and sill of the windows it reaches, on a house or a shop', () => {
   const h = shop(), parts = h.RC.buildingParts;
-  const cut = parts.openings(h.shell, { x0: -2, x1: 0, z0: 2.7, z1: 3.3 });
-  assert.equal(cut.length, 1);
-  assert.deepEqual(Array.from(cut[0].slice(0, 2)), [-2, 0], 'only as wide as the hole');
-  assert.ok(cut[0][3] > 3.5, 'to over the head of a window 1 + 2.2 up, above the floor at 0.3');
-  assert.ok(cut[0][4] < 3 && cut[0][5] > 3, 'in and out of the wall');
-  assert.equal(parts.openings(h.shell, { x0: 3.4, x1: 3.9, z0: 2.7, z1: 3.3 }).length, 0, 'plain wall');
+  const cut = parts.hit(h.shell, { x0: -2, x1: 0, z0: 2.7, z1: 3.3 });
+  assert.equal(cut.boxes.length, 1);
+  assert.deepEqual(Array.from(cut.boxes[0].slice(0, 2)), [-2, 0], 'only as wide as the hole');
+  assert.ok(cut.boxes[0][3] > 3.5, 'to over the head of a window 1 + 2.2 up, above the floor at 0.3');
+  assert.ok(cut.boxes[0][4] < 3 && cut.boxes[0][5] > 3, 'in and out of the wall');
+  assert.deepEqual(Array.from(cut.debris), ['glass'], 'a shop window throws glass, not brick');
+  assert.equal(parts.hit(h.shell, { x0: 3.4, x1: 3.7, z0: 2.7, z1: 3.3 }).boxes.length, 0, 'plain wall');
+});
+
+test('a lintel stays while wall stands beside it, and comes down without it', () => {
+  const h = shop(), parts = h.RC.buildingParts;
+  const body = parts.register(h.shell);
+  const front = body.parts.filter(p => p.id.startsWith('f0/'));
+  const door = front.find(p => p.kind === 'door');
+  const lintel = front.find(p => p.kind === 'lintel' && p.u0 === door.u0);
+  assert.ok(body.parts.every(p => p.mass > 0 && p.shape.length === 6 && p.links.length));
+  const wallsAt = u => ({ x0: u - 0.01, x1: u + 0.01, z0: 2.7, z1: 3.3 });
+  parts.hit(h.shell, { x0: door.u1, x1: 3.7, z0: 2.7, z1: 3.3 });
+  assert.ok(parts.supported(h.shell).has(lintel.id), 'held from the other side');
+  const left = front.find(p => p.kind === 'wall' && Math.abs(p.u1 - door.u0) < 1e-9);
+  const broke = parts.hit(h.shell, { x0: left.u0, x1: left.u1, z0: 2.7, z1: 3.3 });
+  assert.ok(!parts.supported(h.shell).has(lintel.id));
+  assert.ok(broke.boxes.some(b => b[2] === lintel.shape[2]), 'and it is cut out');
+  assert.ok(parts.supported(h.shell).has('floor1'), 'the posts hold the floor over the rooms');
+  parts.mend(h.shell);
+  assert.ok(parts.supported(h.shell).has(lintel.id));
 });

@@ -22,7 +22,6 @@ RC.vehicleBreach = (function () {
   'use strict';
 
   var LEAST = 4;          /* m/s against the wall before anything gives */
-  var CORNER = 0.3;       /* m of each corner that carries the house */
   var THICK = 0.25;       /* m, the outer wall */
   var CEILING = 2.6;      /* m above the floor */
   var holes = new Map();  /* shell -> gaps */
@@ -37,13 +36,13 @@ RC.vehicleBreach = (function () {
   /* the building behind an obstacle, if any stretch of it can be broken */
   function breakable(obj) {
     var shell = obj && (obj.parent && obj.parent.isLOD ? obj.parent : obj);
-    var body = shell && RC.buildingParts.of(shell);
+    var body = shell && RC.buildingParts.register(shell);
     return body && body.faces.some(function (f) {
       return f.parts.some(function (p) { return RC.buildingParts.span(f, p.u0); });
     }) ? shell : null;
   }
 
-  function sides(shell) { return RC.buildingParts.of(shell).faces; }
+  function sides(shell) { return RC.buildingParts.register(shell).faces; }
 
   function rect(side, u0, u1, d0, d1) {
     var lo = Math.min(d0, d1), hi = Math.max(d0, d1);
@@ -160,10 +159,13 @@ RC.vehicleBreach = (function () {
     var drift = (side.alongX ? v.x : v.z) / into;
     var ahead = Math.abs((side.alongX ? middle.z : middle.x) - side.plane);
     var u = (side.alongX ? middle.x : middle.z) + drift * ahead;
-    var span = RC.buildingParts.span(side, Math.max(side.from, Math.min(side.to, u)));
+    /* the parts end at the corner posts, which carry the building and stay */
+    var first = side.parts[0], last = side.parts[side.parts.length - 1];
+    if (!first) return null;
+    var span = RC.buildingParts.span(side, Math.max(first.u0, Math.min(last.u1, u)));
     if (!span) return null;
-    var u0 = Math.max(side.from + CORNER, span.from, u - half);
-    var u1 = Math.min(side.to - CORNER, span.to, u + half);
+    var u0 = Math.max(span.from, u - half);
+    var u1 = Math.min(span.to, u + half);
     var list = holes.get(shell) || [];
     var fresh = u1 - u0 - covered(list, side, u0, u1);
     if (!(fresh > 0.04)) return null;
@@ -246,6 +248,7 @@ RC.vehicleBreach = (function () {
     clear: function (only) {
       if (only) holes.delete(only);
       else holes.clear();
+      RC.buildingParts.mend(only);
       changes++;
     } };
   return api;
