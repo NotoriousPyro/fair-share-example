@@ -33,6 +33,7 @@ function load(lanRole, introSeen = true) {
   context.window = context;
   vm.createContext(context);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/mission-rules.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/interact-prompt.js'), 'utf8'), context);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/missions.js'), 'utf8'), context);
   return context;
 }
@@ -110,6 +111,7 @@ test('joining takes a job line, its button and its marker off the screen', () =>
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/interact-prompt.js'), 'utf8'), ctx);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
   const jobs = ctx.RC.jobs;
   const kind = { update() {}, end() {}, press() {}, prompt: () => ({ text: 'take the fare', button: 'Fare' }) };
@@ -155,7 +157,7 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  for (const f of ['vendor/three.min.js', 'data/pois.js', 'data/missions.js', 'mission-rules.js', 'missions.js']) {
+  for (const f of ['vendor/three.min.js', 'data/pois.js', 'data/missions.js', 'mission-rules.js', 'interact-prompt.js', 'missions.js']) {
     loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), ctx);
   }
   const THREE = ctx.THREE;
@@ -238,6 +240,7 @@ test('a dedicated city holds the job: the browser says what happens and is paid 
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/interact-prompt.js'), 'utf8'), ctx);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
   const jobs = ctx.RC.jobs;
   const errand = { working: false, level: 0, comfort: 1 };

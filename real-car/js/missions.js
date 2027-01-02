@@ -101,7 +101,8 @@ RC.missions = (function () {
   var escortArrived = false; /* ambulance reached the clinic endpoint */
   var dismissedPoi = null; /* re-arm after leaving the marker */
   var lastArrowKey = null; /* last HUD arrow target, to avoid reset spam */
-  var interactHeld = false, interactPressed = false; /* the interact key edge */
+  var interactPressed = RC.interactPrompt.watch(function () { return appState() === 'play'; });
+  var giverLine = RC.interactPrompt.line('giver-line');
 
   function data() {
     return (RC.data && RC.data.missions) || null;
@@ -173,21 +174,6 @@ RC.missions = (function () {
     return Math.abs(carState.speed || 0) * 3.6;
   }
 
-  function interactCode() {
-    var keys = RC.data && RC.data.inputMap && RC.data.inputMap.keys;
-    return (keys && keys.interact && keys.interact[0]) || 'KeyE';
-  }
-
-  /* the interact key pressed since the last frame */
-  function interactEdge() {
-    var keys = RC.core && RC.core.input && RC.core.input.keys;
-    var down = !!(keys && keys[interactCode()]);
-    var edge = interactPressed || (down && !interactHeld);
-    interactHeld = down;
-    interactPressed = false;
-    return edge;
-  }
-
   /* ---------- giver offers ---------- */
 
   /* the quest whose giver is here and offering, or null: inside the
@@ -234,29 +220,10 @@ RC.missions = (function () {
     return offerHere() ? { text: 'hear the job offer', button: 'Offer' } : null;
   }
 
-  /* the desktop line that says the interact key opens the card; on a
-     phone the action button says it instead */
-  var giverLine = null;
+  /* the line that says the interact key opens the card */
   function showGiverLine() {
-    if (typeof document === 'undefined' || !document.body) return;
     var p = prompt();
-    var text = '';
-    if (p) {
-      var touch = RC.player && typeof RC.player.touch === 'function' && RC.player.touch();
-      var keysPlay = document.body.classList && document.body.classList.contains('keys-play');
-      text = touch && !keysPlay ?
-        p.text.charAt(0).toUpperCase() + p.text.slice(1) : 'Press E: ' + p.text;
-    }
-    if (!giverLine) {
-      if (!text) return;
-      giverLine = document.createElement('div');
-      giverLine.className = 'shop-msg burglary-msg';
-      giverLine.id = 'giver-line';
-      giverLine.setAttribute('role', 'status');
-      document.body.appendChild(giverLine);
-    }
-    if (giverLine.textContent !== text) giverLine.textContent = text;
-    giverLine.style.display = text ? '' : 'none';
+    giverLine(p ? RC.interactPrompt.words(p) : '');
   }
 
   /* What can be looked up on a map, and how each stands. The jobs are
@@ -940,12 +907,6 @@ RC.missions = (function () {
   function init(sc) {
     scene = sc || null;
     buildCard();
-    window.addEventListener('keydown', function (e) {
-      /* a tap between two frames counts; a key held in a menu does not */
-      if (e.repeat || e.code !== interactCode()) return;
-      if (appState() === 'play') interactPressed = true;
-      else interactHeld = true;
-    });
   }
 
   function startRound() {
@@ -978,7 +939,7 @@ RC.missions = (function () {
     if (!scene || !carState) return;
     var st = appState();
     if (st !== 'play') return;
-    var interact = interactEdge();
+    var interact = interactPressed();
     showGiverLine();
     var isSolo = solo();
     if (isSolo !== wasSolo) {
