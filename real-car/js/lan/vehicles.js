@@ -43,11 +43,18 @@ RC.lanVehicleSeats = function () {
     return occupants;
   }
 
+  /* what a claim is measured against, aimed afresh as the car moves */
+  function point(id, position) {
+    var vehicle = vehicles.get(id);
+    if (vehicle) vehicle.mesh = { position: position };
+  }
+
   return {
     register: register,
     claim: claim,
     release: release,
     remove: remove,
+    point: point,
     seat: function (player) { return riders.get(player) || null; },
     driver: function (id) {
       var vehicle = vehicles.get(id);
@@ -333,7 +340,8 @@ RC.lanVehicles = (function () {
       if (!old || !old.row[6]) {
         var at = new THREE.Vector3(x, r[3] / 100, z);
         said[driver].seatAt = at;
-        seats.register(driver, { position: at }, 4);
+        /* a borrowed car is already registered under its own number */
+        if (!seats.register(driver, { position: at }, 4)) seats.point(driver, at);
         seats.claim(driver, driver, 0, { x: x, y: r[3] / 100, z: z });
       }
       said[driver].seatAt.set(x, r[3] / 100, z);
@@ -396,8 +404,9 @@ RC.lanVehicles = (function () {
       if (cars[driver]) { cars[key] = cars[driver]; delete cars[driver]; }
       lan().send('gone', [0, driver, row[2], row[4]]);
       lan().send('drive', [key].concat(row));
-      seats.register(key, cars[key] ? cars[key].mesh :
-        { position: { x: row[2] / 100, y: row[3] / 100, z: row[4] / 100 } }, 4);
+      /* claims are measured against the row, which every machine follows;
+         the copy here may still stand where it was first drawn */
+      seats.register(key, { position: { x: row[2] / 100, y: row[3] / 100, z: row[4] / 100 } }, 4);
       if (!seats.claim(id, key, 0, { x: w.x, y: row[3] / 100, z: w.z })) return;
       riders.push([id, key, 0]);
       return publishSeats();
