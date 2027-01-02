@@ -589,7 +589,15 @@ RC.buildingDamage = (function () {
   function frameOf(body) {
     var f = frames.get(body);
     if (f) return f;
-    var plan = body.userData.plan, size = body.userData.size;
+    f = readied.get(body) || builtFrame(body);
+    readied.delete(body);
+    frames.set(body, f);
+    return f;
+  }
+
+  /* a building's bays, walls and columns as built, before any blow */
+  function builtFrame(body) {
+    var f, plan = body.userData.plan, size = body.userData.size;
     /* the generator's own frame, when it registered one
        (js/models/civic-structure.js, js/models/airfield-structure.js):
        actual floor elevations, footprint and column lines, not guesses */
@@ -696,8 +704,37 @@ RC.buildingDamage = (function () {
     f.walls.concat(f.columns).forEach(function (w) { w.rest = w.force; });
     shed(f);
     f.walls.forEach(function (w) { w.asBuilt = w.stress || 0; });
-    frames.set(body, f);
     return f;
+  }
+
+  /* Working out a house's frame, members and roof is a good part of its first
+     blow, and none of it depends on the blow: it is done beforehand for the
+     houses about the eye, a step a frame. */
+  var READY_REACH = 40;
+  var readied = new WeakMap(), readying = null;
+
+  function* ready(body) {
+    var f = builtFrame(body);
+    yield;
+    structureOf(f);
+    yield;
+    roofOf(f);
+    if (!frames.has(body)) readied.set(body, f);
+  }
+
+  function readyNearby() {
+    var eye = RC.camera && RC.camera.camera && RC.camera.camera.position;
+    if (!readying) {
+      if (!eye || !RC.buildingRegistry) return;
+      var next = RC.buildingRegistry.near(eye, READY_REACH).find(function (entry) {
+        var body = entry.body;
+        return /^(home|house)$/.test(body.name) && body.userData.size &&
+          !frames.has(body) && !readied.has(body);
+      });
+      if (!next) return;
+      readying = ready(next.body);
+    }
+    if (readying.next().done) readying = null;
   }
 
   /* The inner columns of a framed building: one a storey where its column
@@ -1908,6 +1945,20 @@ RC.buildingDamage = (function () {
     }
   }
 
+  /* a house's roof as rafters carry it, worked out once */
+  function roofOf(f) {
+    var body = f.body, data = body.userData, plan = data.plan;
+    var rafters = RC.models.residentialRafters, roof = RC.models.residentialRoof;
+    if (f.roof || !rafters || !roof || !plan || !plan.outline) return;
+    /* the wall top is the eaves: size.height is authored as exactly that */
+    var eavesY = data.size && data.size.height ? data.size.height :
+      (data.floorY || 0) + (data.wallHeight || f.storey);
+    var slope = roof.slope(body, roof.sampler(body, eavesY), eavesY);
+    f.roof = slope ? { slope: slope, sections: rafters.register({
+      outline: plan.outline, eaves: slope.eaves, high: slope.high,
+      heightAt: slope.heightAt }) } : { sections: [] };
+  }
+
   /* The roof sections of a house that have lost their eaves wall or ridge
      end: each goes as one piece, with its drawn tilt, and the drawn roof is
      cut only where they were. */
@@ -1918,15 +1969,7 @@ RC.buildingDamage = (function () {
     var rafters = RC.models.residentialRafters, roof = RC.models.residentialRoof;
     if (!rafters || !roof || !plan || !plan.outline) return;
     if (body.name !== 'home' && body.name !== 'house') return;
-    if (!f.roof) {
-      /* the wall top is the eaves: size.height is authored as exactly that */
-      var eavesY = data.size && data.size.height ? data.size.height :
-        (data.floorY || 0) + (data.wallHeight || f.storey);
-      var slope = roof.slope(body, roof.sampler(body, eavesY), eavesY);
-      f.roof = slope ? { slope: slope, sections: rafters.register({
-        outline: plan.outline, eaves: slope.eaves, high: slope.high,
-        heightAt: slope.heightAt }) } : { sections: [] };
-    }
+    roofOf(f);
     var structure = f.structure || structureOf(f);
     if (!f.roof.sections.length || !structure) return;
     var lost = rafters.fallen(f.roof.sections, structure);
@@ -3885,6 +3928,7 @@ RC.buildingDamage = (function () {
     if (RC.buildingRestoration) RC.buildingRestoration.update(dt);
     if (RC.interiorColumns) RC.interiorColumns.update();
     warmUp();
+    readyNearby();
     thin();
     RC.rotorStrike.update(dt);
     var busy = [];
