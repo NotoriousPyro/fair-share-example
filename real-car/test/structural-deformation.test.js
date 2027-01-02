@@ -215,7 +215,7 @@ test('exposed rooms stop at the storeys and upper walls that still stand', () =>
 function integration() {
   const game = context(['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces',
     'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/rubble-support', 'models/fractured-wall',
-    'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']);
+    'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage']);
   const { RC, THREE } = game;
   RC.models.brokenPane = { create: () => {
     const pane = new THREE.Group();

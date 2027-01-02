@@ -106,3 +106,12 @@ test('a lintel stays while wall stands beside it, and comes down without it', ()
   parts.mend(h.shell);
   assert.ok(parts.supported(h.shell).has(lintel.id));
 });
+
+test('what the walls carry comes from the parts the building is made of', () => {
+  const h = shop(), parts = h.RC.buildingParts, body = parts.register(h.shell);
+  const loads = parts.loads(h.shell);
+  const floor = body.parts.find(p => p.kind === 'floor');
+  const round = body.faces.reduce((n, f) => n + f.to - f.from, 0);
+  assert.ok(Math.abs(loads.wall * round + floor.mass - body.parts.reduce((n, p) => n + p.mass, 0)) < 1e-6);
+  assert.ok(loads.floor > 0);
+});

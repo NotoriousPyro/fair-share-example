@@ -20,6 +20,7 @@
  *         is solid; anchored parts stand on the ground, the others on the
  *         parts they link to, never on a window or door; u0..u1 is its
  *         stretch of a side
+ * .loads(shell)       { floor: kg/m2, wall: kg/m } by its parts, or null
  * .span(face, u)      { from, to, holds }: the stretch about u that one car
  *                     can break, holds in J per metre; null where none can
  * .hit(shell, rect)   breaks what of the ground floor rect reaches into ->
@@ -231,6 +232,21 @@ RC.buildingParts = (function () {
     return { boxes: boxes, debris: Array.from(debris) };
   }
 
+  /* what frameOf loads the walls with: kg on a square metre of floor, and on
+     a metre of outer wall one storey high; null if it did not opt in */
+  function loads(shell) {
+    var body = register(shell);
+    if (!body) return null;
+    var wall = 0, floor = null;
+    body.parts.forEach(function (p) {
+      if (p.kind === 'floor') floor = p;
+      else wall += p.mass;
+    });
+    var s = floor.shape;
+    return { floor: floor.mass / ((s[1] - s[0]) * (s[5] - s[4])),
+      wall: wall / body.faces.reduce(function (n, f) { return n + f.to - f.from; }, 0) };
+  }
+
   function supported(shell) {
     var body = register(shell), state = damage.get(shell);
     return body ? reached(body, state ? state.gone : new Set()) : new Set();
@@ -241,5 +257,5 @@ RC.buildingParts = (function () {
     else damage.clear();
   }
 
-  return { register: register, span: span, hit: hit, supported: supported, mend: mend };
+  return { register: register, span: span, hit: hit, loads: loads, supported: supported, mend: mend };
 })();
