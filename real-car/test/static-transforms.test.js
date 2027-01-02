@@ -81,3 +81,30 @@ test('what is built later is taken in, and one with sums of its own keeps them',
   assert.strictEqual(hands.poseKnown, null);
   assert.strictEqual(turns, 2);
 });
+
+test('a level of detail that is not shown rests, and is where it belongs when shown', () => {
+  const scene = new THREE.Scene(), building = new THREE.LOD(), camera = new THREE.PerspectiveCamera();
+  const near = new THREE.Group(), far = new THREE.Group(), door = new THREE.Object3D();
+  near.add(door);
+  building.addLevel(near, 0);
+  building.addLevel(far, 100);
+  scene.add(building);
+  RC.staticTransforms.adopt(scene);
+  const draw = z => { camera.position.z = z; camera.updateMatrixWorld(); scene.updateMatrixWorld(); building.update(camera); };
+  const where = () => new THREE.Vector3().setFromMatrixPosition(door.matrixWorld).toArray();
+  draw(500);
+  door.position.x = 2;
+  draw(500);
+  assert.deepStrictEqual(where(), [0, 0, 0], 'not visited while it is not shown');
+  building.position.y = 3;
+  draw(500);
+  assert.deepStrictEqual(where(), [2, 3, 0], 'a moved building takes it along');
+  door.position.x = 4;
+  RC.buildingDamage = { harmed: b => b === building };
+  draw(500);
+  assert.deepStrictEqual(where(), [4, 3, 0], 'a damaged building is kept up to date');
+  delete RC.buildingDamage;
+  door.position.x = 5;
+  draw(10);
+  assert.deepStrictEqual(where(), [5, 3, 0], 'brought up to date as it is shown');
+});
