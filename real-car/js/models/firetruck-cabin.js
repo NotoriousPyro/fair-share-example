@@ -30,7 +30,16 @@ RC.models.firetruckCabin = (function () {
     dash.name = 'cockpit-dashboard';
     dash.scale.x = 0.90;
     dash.position.set(-0.298, -0.25, packed ? 0.32 : -0.24);
-    wheel.position.set(-0.27, -0.045, 0.27);
+    wheel.position.set(-0.27, packed ? -0.06 : -0.045, packed ? 0.07 : 0.27);
+    if (packed) {
+      /* Raise only the binnacle into the 20–30° band below the eye;
+         the full dash body stays behind the packed windscreen. */
+      var cluster = dash.getObjectByName('cockpit-cluster');
+      if (cluster) {
+        cluster.position.y = 0.18;
+        cluster.position.z = -0.30;
+      }
+    }
     seat.position.x = -0.27;
     passenger.position.x = 0.83;
     frame.scale.set(1.15, packed ? 1 : 0.95, packed ? 0.68 : 1);
@@ -38,7 +47,6 @@ RC.models.firetruckCabin = (function () {
     group.add(dash, wheel, seat, passenger, frame);
 
     var dark = c.upholstery(0x20262d, 4, false), trim = c.upholstery(0x4b535d, 3, false);
-    var glass = new THREE.MeshStandardMaterial({ color: 0x9fc4e8, metalness: 0.55, roughness: 0.16 });
     function box(parent, name, w, h, d, material, x, y, z) {
       var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
       mesh.name = name;
@@ -80,15 +88,6 @@ RC.models.firetruckCabin = (function () {
     });
     group.add(warning);
 
-    [-1, 1].forEach(function (side) {
-      var mirror = new THREE.Group();
-      mirror.name = side < 0 ? 'firetruck-mirror-left' : 'firetruck-mirror-right';
-      mirror.position.set(side * 0.92, 0.93, -0.72);
-      box(mirror, 'mirror-housing', 0.16, 0.22, 0.06, dark, 0, 0, 0);
-      box(mirror, 'mirror-glass', 0.13, 0.18, 0.008, glass, 0, 0, 0.034);
-      group.add(mirror);
-      if (c.weld) c.weld(mirror);
-    });
     if (c.weld) { c.weld(radio); c.weld(warning); }
 
     var eye = new THREE.Object3D();

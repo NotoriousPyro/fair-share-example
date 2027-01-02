@@ -65,8 +65,8 @@ test('the working cab fits the real seat, door frame and controls once', () => {
   assert.strictEqual(chassis.getObjectByName('cab-interior').visible, false, 'no duplicate basic cab');
   assert.ok(root.getObjectByName('firetruck-radio'));
   assert.ok(root.getObjectByName('firetruck-warning-controls'));
-  assert.ok(root.getObjectByName('firetruck-mirror-left'));
-  assert.ok(root.getObjectByName('firetruck-mirror-right'));
+  assert.strictEqual(root.getObjectByName('firetruck-mirror-left'), undefined, 'no added mirror blocks the driver');
+  assert.strictEqual(root.getObjectByName('firetruck-mirror-right'), undefined);
   assert.ok(root.getObjectByName('firetruck-footwell'));
   const floorPan = root.getObjectByName('floor-pan');
   assert.strictEqual(floorPan.position.y, 0.02);
@@ -82,8 +82,12 @@ test('the working cab fits the real seat, door frame and controls once', () => {
   const frame = root.getObjectByName('cockpit-frame');
   assert.ok(Math.abs(dash.position.x + 0.298) < 1e-6);
   assert.strictEqual(dash.scale.x, 0.90);
+  assert.strictEqual(dash.scale.z, 1, 'the proven dash body keeps its depth');
   assert.strictEqual(dash.position.y, -0.25);
+  assert.strictEqual(dash.position.z, 0.32);
   assert.ok(Math.abs(wheel.position.x + 0.27) < 1e-6);
+  assert.strictEqual(wheel.position.y, -0.06);
+  assert.strictEqual(wheel.position.z, 0.07, 'the wheel sits forward of the raised cluster');
   assert.ok(Math.abs(frame.scale.z - 0.68) < 1e-6, 'the roof frame fits the packed cab');
   assert.strictEqual(frame.userData.bare, true, 'the real glass and pillars stay visible');
   cabin.group.traverse(o => {
@@ -163,7 +167,7 @@ function realBoot() {
   const ctx = new Proxy({}, { get: (target, key) => key in target ? target[key] :
     key in drawing ? drawing[key] : () => drawing });
   const RC = { models: {}, core: { weak: true } };
-  const context = { window: { RC }, RC, THREE, console, atob, Image: function () {},
+  const context = { window: { RC, innerHeight: 1200 }, RC, THREE, console, atob, Image: function () {},
     setTimeout: () => 0, document: { createElement: () => ({ getContext: () => ctx }) } };
   vm.createContext(context);
   for (const name of ['cockpit', 'firetruck-cabin']) {
@@ -186,7 +190,46 @@ test('the real cockpit factories stay inside the packed and primitive shells', (
     const halfWidth = packed ? 1.09 : 1.075, nose = packed ? -3.20 : -3.73;
     assert.ok(bounds.min.x >= -halfWidth - 1e-6 && bounds.max.x <= halfWidth + 1e-6,
       'dashboard width ' + bounds.min.x + '..' + bounds.max.x);
-    assert.ok(bounds.max.y < 1.60, 'dashboard top ' + bounds.max.y);
+    assert.ok(bounds.max.y < eye.y - 0.05, 'dashboard top ' + bounds.max.y + ' stays below the eye');
     assert.ok(bounds.min.z >= nose - 1e-6, 'dashboard nose ' + bounds.min.z + ' vs ' + nose);
+    const cluster = root.getObjectByName('cockpit-cluster');
+    assert.ok(cluster, 'the instrument binnacle has its own anchor');
+    assert.strictEqual(cluster.position.y, packed ? 0.18 : 0);
+    assert.strictEqual(cluster.position.z, packed ? -0.30 : 0, 'the primitive cluster stays put');
+    const panel = root.getObjectByName('cockpit-speed-panel');
+    assert.ok(panel, 'the live speed panel survives welding');
+    const localEye = cabin.group.worldToLocal(cabin.eye.getWorldPosition(new THREE.Vector3()));
+    const localPanel = cabin.group.worldToLocal(panel.getWorldPosition(new THREE.Vector3()));
+    const angle = Math.atan2(localEye.y - localPanel.y, localEye.z - localPanel.z) * 180 / Math.PI;
+    assert.ok(angle >= 20 && angle <= 30, 'cluster is ' + angle.toFixed(1) + '° below the eye');
+    const camera = new THREE.PerspectiveCamera(62, 900 / 550, 0.05, 100);
+    const worldEye = cabin.eye.getWorldPosition(new THREE.Vector3());
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(cabin.eye.getWorldQuaternion(new THREE.Quaternion()));
+    camera.position.copy(worldEye);
+    camera.lookAt(worldEye.clone().add(forward));
+    camera.updateMatrixWorld(true);
+    const projected = panel.getWorldPosition(new THREE.Vector3()).project(camera);
+    assert.ok(Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && projected.z > -1 && projected.z < 1,
+      'cluster projects on screen at ' + projected.toArray());
   }
+});
+
+test('the speed panel is not readable off screen or behind the camera', () => {
+  const RC = realBoot(), dash = RC.models.cockpit.dashboard(), root = new THREE.Group();
+  root.add(dash);
+  root.position.set(0.28, -0.965, -0.328);
+  const camera = new THREE.PerspectiveCamera(62, 900 / 550, 0.05, 100);
+  camera.lookAt(0, 0, -1);
+  camera.updateMatrixWorld(true);
+  RC.camera = { camera, getMode: () => 'cockpit',
+    look: () => ({ aiming: false, yaw: 0, pitch: 0 }) };
+  root.updateMatrixWorld(true);
+  assert.strictEqual(RC.models.cockpit.digitalSpeedVisible, true, 'centred panel is readable');
+  root.position.x = 1.38;
+  root.updateMatrixWorld(true);
+  assert.strictEqual(RC.models.cockpit.digitalSpeedVisible, false, 'off-screen panel needs the HUD fallback');
+  root.position.x = 0.28;
+  root.position.z = 1;
+  root.updateMatrixWorld(true);
+  assert.strictEqual(RC.models.cockpit.digitalSpeedVisible, false, 'a panel behind the camera is not readable');
 });
