@@ -1,13 +1,14 @@
 /* Real Car — tuning audio: what fitted parts do to the sound of the car.
- * A freer exhaust opens the engine note and burbles under it, most on the
- * overrun; a freer intake adds the roar of the air drawn in under load; a
+ * A freer exhaust is all engine-layers.js's, in the pulses themselves. A
+ * freer intake adds the roar of the air drawn in under load, on top of the
+ * plain breathing every engine has there; a
  * turbo whistles as high as its rotor turns, rushes with the air it moves
  * and lets its pressure go in one breath when the throttle shuts on it. A
  * stock car sounds as before. The sounds are js/sounds/induction.js's.
  *
  * RC.tuningAudio = { drive(voice, now), info() }
  * drive   js/audio.js, each frame, after it has set its own engine voice.
- *         now = { ac, rpm, f0, load, fade, gain, cutoff, driving, engine };
+ *         now = { ac, rpm, f0, load, fade, driving, engine };
  *         engine stands in for RC.tuningEngine.state.
  *         The layers hang on that voice, so they fade, pause, mute and
  *         stop with it.
@@ -36,7 +37,6 @@ RC.tuningAudio = (function () {
     }
     return {
       sounds: sounds,
-      exhaust: layer('exhaust', 'lowpass', 900, 0.7),
       intake: layer('intake', 'lowpass', 1800, 0.7),
       spool: layer('spool', 'highpass', 500, 0.7),
       rush: layer('rush', 'bandpass', 2000, 0.8)
@@ -62,15 +62,9 @@ RC.tuningAudio = (function () {
     var parts = engine && engine.parts || {};
     var exhaust = level(parts.exhaust), intake = Math.max(level(parts.intake), level(parts.filter));
     var turbo = !!parts.turbo;
-    var tuned = exhaust || intake || turbo;
+    var tuned = intake || turbo;
     var t = now.ac.currentTime;
     if (!tuned && !v.tuned) { seen = last = null; return; }
-
-    /* on top of the stock note, which audio.js has just set */
-    if (exhaust) {
-      v.lp.frequency.setTargetAtTime(Math.min(6000, now.cutoff * (1 + 0.22 * exhaust)), t, 0.06);
-      v.eg.gain.setTargetAtTime(Math.max(now.gain * (1 + 0.15 * exhaust), 0.0001), t, 0.05);
-    }
 
     if (!v.tuned) {
       var sounds = RC.induction && RC.induction.buffers(now.ac);
@@ -83,10 +77,6 @@ RC.tuningAudio = (function () {
       layer.source.playbackRate.setTargetAtTime(Math.max(0.3, Math.min(3, hz / layer.hz)), t, 0.06);
     }
 
-    play(l.exhaust, now.f0 / 2);
-    set(l.exhaust.filter.frequency, 500 + 450 * exhaust, t, 0.06);
-    /* shut, it pops and burbles; pulling, it drones under the engine */
-    set(l.exhaust.gain.gain, exhaust * (0.04 * now.load + (0.02 + 0.06 * r) * (1 - now.load)) * now.fade, t, 0.06);
     play(l.intake, now.f0);
     set(l.intake.filter.frequency, 1100 + 2600 * r, t, 0.06);
     set(l.intake.gain.gain, intake * now.load * (0.018 + 0.03 * r) * now.fade, t, 0.07);

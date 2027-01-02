@@ -13,7 +13,8 @@
  *   opts.remote the seat of the friend who set it off
  * RC.blast.witness(at, age) -> a LAN guest's share of the host's warhead
  * RC.blast.clear(from, to) -> true with no building between the two points
- * RC.blast.update(dt), RC.blast.reset() */
+ * RC.blast.update(dt), RC.blast.reset()
+ * RC.blast.prepare() -> makes what is seen, ahead of the first blast */
 window.RC = window.RC || {};
 RC.blast = (function () {
   'use strict';
@@ -44,24 +45,30 @@ RC.blast = (function () {
     walls = [];
     walls.stamp = stamp;
     if (!damage) return walls;
-    scene.updateMatrixWorld();
-    scene.traverse(function (o) {
-      if (!damage.covers(o) || !o.userData.size) return;
-      /* a house's levels of detail are the house, not others in its way */
-      for (var up = o.parent; up; up = up.parent) if (damage.covers(up)) return;
-      var size = o.userData.size;
-      var boxes = damage.footprint(o) || [{ x: 0, z: 0, hx: size.x / 2, hz: size.z / 2 }];
-      var at = o.getWorldPosition(new THREE.Vector3());
-      var turn = new THREE.Euler().setFromQuaternion(o.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
-      var cos = Math.cos(turn), sin = Math.sin(turn);
-      var parts = boxes.map(function (b) {
-        return { body: o, x: at.x + b.x * cos + b.z * sin, z: at.z - b.x * sin + b.z * cos,
-          ox: b.x, oz: b.z, cos: cos, sin: sin, hx: b.hx, hz: b.hz,
-          base: at.y, tall: size.height || 5 };
-      });
-      parts.forEach(function (part) { part.parts = parts; walls.push(part); });
-    });
+    /* Only down to the buildings: what is inside one is that building (its
+       levels of detail too), and only their own places are brought up to
+       date, not every matrix of the town at each crack in a wall. */
+    (function visit(o) {
+      if (!damage.covers(o)) return o.children.forEach(visit);
+      if (o.userData.size) stand(o, damage);
+    })(scene);
     return walls;
+  }
+
+  function stand(o, damage) {
+    o.updateWorldMatrix(true, false);
+    var size = o.userData.size;
+    var boxes = damage.footprint(o) || [{ x: 0, z: 0, hx: size.x / 2, hz: size.z / 2 }];
+    var at = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+    var turn = new THREE.Euler().setFromRotationMatrix(
+      new THREE.Matrix4().extractRotation(o.matrixWorld), 'YXZ').y;
+    var cos = Math.cos(turn), sin = Math.sin(turn);
+    var parts = boxes.map(function (b) {
+      return { body: o, x: at.x + b.x * cos + b.z * sin, z: at.z - b.x * sin + b.z * cos,
+        ox: b.x, oz: b.z, cos: cos, sin: sin, hx: b.hx, hz: b.hz,
+        base: at.y, tall: size.height || 5 };
+    });
+    parts.forEach(function (part) { part.parts = parts; walls.push(part); });
   }
 
   function local(box, p) {
@@ -105,7 +112,12 @@ RC.blast = (function () {
 
   /* skip: the building being asked about, which does not cover itself. */
   function clear(from, to, skip) {
+    var x0 = Math.min(from.x, to.x), x1 = Math.max(from.x, to.x);
+    var z0 = Math.min(from.z, to.z), z1 = Math.max(from.z, to.z);
     return !buildings().some(function (box) {
+      /* most of the town is nowhere near the way */
+      var r = box.hx + box.hz;
+      if (box.x + r < x0 || box.x - r > x1 || box.z + r < z0 || box.z - r > z1) return false;
       return box.body !== skip && crosses(box, from, to);
     });
   }
@@ -313,7 +325,7 @@ RC.blast = (function () {
     return built;
   }
 
-  /* made for the first puff of smoke: with particles off there is none */
+  /* made ahead by prepare(), or else for the first puff of smoke */
   function smoke() {
     var b = build();
     if (!b.smoke) {
@@ -324,6 +336,14 @@ RC.blast = (function () {
       RC.core.scene.add(b.smoke.mesh);
     }
     return b.smoke;
+  }
+
+  /* Everything a first blast would otherwise make in the middle of play:
+     the meshes and their pictures, in the scene before the menu builds its
+     shaders. */
+  function prepare() {
+    build().lumps.mesh.setColorAt(0, new THREE.Color());  /* part of its shader */
+    smoke();
   }
 
   function scorch(x, z, size) {
@@ -681,5 +701,5 @@ RC.blast = (function () {
     built.scorches = [];
   }
 
-  return { detonate: detonate, witness: witness, clear: clear, update: update, reset: reset, sweep: sweep };
+  return { prepare: prepare, detonate: detonate, witness: witness, clear: clear, update: update, reset: reset, sweep: sweep };
 })();

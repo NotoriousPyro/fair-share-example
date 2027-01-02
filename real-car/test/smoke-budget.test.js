@@ -19,7 +19,7 @@ function town() {
   const document = { createElement: () => ({ style: {} }), body: { appendChild() {} } };
   const context = { window: { RC }, RC, THREE, document };
   vm.createContext(context);
-  ['smoke-budget.js', 'effects-quality.js', 'warhead-effects.js'].forEach(f =>
+  ['smoke-budget.js', 'effects-quality.js', 'smoke-lighting.js', 'warhead-effects.js'].forEach(f =>
     vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context));
   const smoke = () => RC.core.scene.children.find(o => o.name === 'warhead-cloud').geometry.instanceCount;
   camera.position.set(60, 2, 0);
@@ -60,4 +60,18 @@ test('over the limit, the newest smoke is the smoke that shows', () => {
   const view = t.RC.smokeBudget.allot(2, 200 / 520 / 100, t.camera);
   const fits = view.newest([1, 2, 3, 4], () => [0, 30, 0, 1]);
   assert.strictEqual(fits.join(), '0,0,1,1');
+});
+
+test('Ultra lights the cloud deeper, and any lower setting drops that by the next frame', () => {
+  const t = town(), cloud = t.RC.core.scene.children.find(o => o.name === 'warhead-cloud');
+  const drawn = () => {
+    cloud.onBeforeRender(null, null, t.camera);
+    return cloud.material.uniforms.depth.value;
+  };
+  t.RC.graphicsQuality.settings = { mode: 'ultra' };
+  assert.strictEqual(drawn(), 2);
+  t.RC.graphicsQuality.settings = { mode: 'manual' };
+  assert.strictEqual(drawn(), 1);
+  t.set('low');
+  assert.strictEqual(drawn(), 0);
 });

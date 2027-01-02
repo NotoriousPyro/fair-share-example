@@ -93,16 +93,16 @@ test('family homes repaint instead of changing kind, and the suburb is left alon
   assert.strictEqual(worn.p.dress, undefined, 'and gets no dress');
 });
 
-test('dress adds bays, awnings and a garage without blocking the door', () => {
+test('dress adds awnings and a garage without blocking the door', () => {
   const RC = base();
-  const obj = RC.models.buildings.house(1, 6);
+  const obj = RC.models.buildings.house(1, 6, null, 1);
   const size = Object.assign({}, obj.userData.size);
   const glass = (() => { let m = null; obj.traverse(o => { if (!m && o.name === 'window-glass') m = o.material; }); return m; })();
   assert.ok(glass && glass.transparent, 'the house has transparent window glass');
   const front = size.z / 2;
   const before = new Set();
   obj.traverse(o => { if (o.isMesh) before.add(o); });
-  const p = { dress: { bay: true, awning: true, garage: true, flats: false, terrace: false },
+  const p = { dress: { bay: 1, awning: true, garage: true, flats: false, terrace: false },
     lot: { id: '0,0', drive: { x0: size.x / 2 + 0.2, x1: size.x / 2 + 5.4, z0: -size.z / 2, z1: 12 } },
     x: 0, z: 0 };
   RC.models.neighbourhoodHouses.dress(obj, p);
@@ -114,7 +114,7 @@ test('dress adds bays, awnings and a garage without blocking the door', () => {
   /* the door slab and its step stay clear: nothing NEW in front of the door */
   obj.updateMatrixWorld(true);
   const doorX = obj.userData.plan ? obj.userData.plan.front.x : 0;
-  let blocked = null, bayGlass = false, garageX = null, added = 0;
+  let blocked = null, garageX = null, added = 0;
   obj.traverse(o => {
     if (!o.isMesh || before.has(o)) return;
     added++;
@@ -125,14 +125,48 @@ test('dress adds bays, awnings and a garage without blocking the door', () => {
         bb.max.x > doorX - 0.75 && bb.min.x < doorX + 0.75) {
       if (!blocked) blocked = [bb.min.x, bb.max.x, bb.min.y, bb.max.y, bb.min.z, bb.max.z];
     }
-    /* proud of the bay's walls, or it shows as a blank box */
-    if (o.material === glass && bb.max.z > front + obj.userData.overhang.bay - 0.01) bayGlass = true;
     if (bb.min.x > size.x / 2 && bb.min.z < 0) garageX = [bb.min.x, bb.max.x];
   });
-  assert.ok(added > 4, 'the dress added its parts: ' + added);
+  assert.ok(added > 2, 'the dress added its parts: ' + added);
   assert.strictEqual(blocked, null, 'nothing new stands in the doorway: ' + JSON.stringify(blocked));
-  assert.ok(bayGlass, 'the bay glazes in the house\'s own glass');
   assert.ok(garageX && garageX[0] >= size.x / 2, 'the garage hangs off the drive side');
+});
+
+/* the front-facing panes of one ground-floor window: [middle x, z] of each */
+function frontPanes(house, x0, x1) {
+  const glass = house.levels[0].object.getObjectByName('window-glass').geometry.attributes.position;
+  const found = [];
+  for (let i = 0; i < glass.count; i += 6) {
+    const six = [0, 1, 2, 3, 4, 5].map(k => new THREE.Vector3().fromBufferAttribute(glass, i + k));
+    const box = new THREE.Box3().setFromPoints(six), mid = box.getCenter(new THREE.Vector3());
+    if (box.max.z - box.min.z < 0.01 && mid.x > x0 && mid.x < x1 && mid.y < 2.5 && mid.z > 3) {
+      found.push(mid.z);
+    }
+  }
+  return found;
+}
+
+test('a bay is the window itself: one clear pane, standing out from its opening', () => {
+  const RC = base();
+  for (const build of [bay => RC.models.buildings.house(1, 6, null, bay),
+    bay => RC.models.buildings.home('cottage', 0, bay)]) {
+    const plain = build(0), fitted = build(1);
+    const wall = plain.userData.size.z / 2;
+    const x0 = 1, x1 = plain.userData.size.x / 2;
+    const before = frontPanes(plain, x0, x1), after = frontPanes(fitted, x0, x1);
+    assert.ok(before.length && before.every(z => z < wall), 'a window in the wall');
+    const out = after.filter(z => z > wall);
+    assert.strictEqual(out.length, 1, 'one pane stands out: ' + after);
+    assert.ok(out[0] > wall + 0.3);
+    assert.strictEqual(after.length, before.length, 'and none is left behind it: ' + after);
+    assert.strictEqual(fitted.userData.bay, 1);
+    assert.ok(fitted.userData.overhang.bay > 0.3, 'the bay is listed');
+  }
+});
+
+test('where a porch is in the way the window stays as it was', () => {
+  const RC = base();
+  assert.strictEqual(RC.models.buildings.home('bungalow', 0, 1).userData.bay, undefined);
 });
 
 test('a terrace unit wears party stubs and eaves that run past the corners', () => {

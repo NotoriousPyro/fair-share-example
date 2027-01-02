@@ -250,6 +250,7 @@ RC.models.outerSuburb = (function () {
     rails = [];
     root.name = 'outer-suburb';
     var out = batch(), solids = root.userData.solids = [];
+    root.userData.sheds = [];
     suburb.lanes.forEach(function (l) {
       var wide = l.x1 - l.x0, deep = l.z1 - l.z0, across = wide < deep;
       out.box('earth', wide + (across ? 3 : 0), 0.03, deep + (across ? 0 : 3),
@@ -264,10 +265,10 @@ RC.models.outerSuburb = (function () {
         var q = at(lx, lz);
         out.box(name, w, h, d, q.x, y, q.z, p.rotationY, 0, rz);
       }
-      function solid(lx0, lx1, lz0, lz1) {
+      function solid(lx0, lx1, lz0, lz1, hollow) {
         var a = at(lx0, lz0), b = at(lx1, lz1);
         solids.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2,
-          hx: Math.abs(b.x - a.x) / 2, hz: Math.abs(b.z - a.z) / 2 });
+          hx: Math.abs(b.x - a.x) / 2, hz: Math.abs(b.z - a.z) / 2, hollow: !!hollow });
       }
       /* the front path, from the door out to the road */
       var end = p.z === 123 ? 13.5 : 7.5;
@@ -305,10 +306,16 @@ RC.models.outerSuburb = (function () {
       /* a shed or a lean-to behind, of what was to hand */
       if (!flats && p.worn > 0.3) {
         var x = (r() < 0.5 ? -1 : 1) * 2.4, wall = r() < 0.5 ? 'wood' : 'sheet';
-        put(wall, 3, 2.1, 2.4, x, 1.05, -5.25);
-        put(wall === 'wood' ? 'sheet' : 'felt', 3.3, 0.08, 2.7, x, 2.18, -5.25, 0.06);
-        put('felt', 0.9, 1.7, 0.04, x + 0.4, 0.85, -6.47);
-        solid(x - 1.5, x + 1.5, -6.45, -4.05);
+        /* one he can walk into (models/outbuilding-rooms.js), its door away
+           from the house; its boxes are named by material, the floor is felt */
+        var q = at(x, -5.25), roof = wall === 'wood' ? 'sheet' : 'felt';
+        var shed = RC.models.outbuildings.spec('shed', q.x, q.z, p.rotationY + Math.PI, 3, 2.4,
+          { door: '#3f3a33', trim: '#463a2c' });
+        RC.models.outbuildings.walls(shed.plan, wall, wall, roof).forEach(function (b) {
+          put(typeof b[0] === 'string' ? b[0] : 'felt', b[1], b[2], b[3], x - b[4], b[5] + b[2] / 2, -5.25 - b[6]);
+        });
+        root.userData.sheds.push(shed);
+        solid(x - 1.5, x + 1.5, -6.45, -4.05, true);
       }
     });
     /* out to the fields the grass runs rough */

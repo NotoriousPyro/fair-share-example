@@ -1,5 +1,6 @@
 /* Graphics preferences are ceilings in Auto and exact choices in Manual.
-   Only preferences persist. A slow scene never overwrites the user's choices. */
+   A profile (js/graphics-profiles.js) is exact too, and keeps the player's
+   changes to it apart from those. Only preferences persist. A slow scene never overwrites the user's choices. */
 window.RC = window.RC || {};
 RC.graphicsQuality = (function () {
   'use strict';
@@ -19,6 +20,7 @@ RC.graphicsQuality = (function () {
     [0.7,  0, 0, 0, 0, 0, 0, 0],
     [0.5,  0, 0, 0, 0, 0, 0, 0]
   ];
+  var profiles = RC.graphicsProfiles || {};
   var listeners = [], level = 0, startLevel = 0, preset = null;
   var settings = defaults(), effective, fps = null;
   var last = null, elapsed = 0, frames = 0, slow = 0, fast = 0, recovery = 8, probing = false;
@@ -30,21 +32,51 @@ RC.graphicsQuality = (function () {
       reflections: 'high', spill: 'high', particles: 'high', scenery: 'high', distance: 'high' };
   }
 
-  function merge(patch) {
+  function choose(into, patch) {
     if (!patch) return;
-    if (patch.mode === 'manual' || patch.mode === 'auto') settings.mode = patch.mode;
-    if (Number.isFinite(patch.scale)) settings.scale = Math.max(0.5, Math.min(1, patch.scale));
+    if (Number.isFinite(patch.scale)) into.scale = Math.max(0.5, Math.min(1, patch.scale));
     names.forEach(function (name) {
-      if (values.indexOf(patch[name]) >= 0) settings[name] = patch[name];
+      if (values.indexOf(patch[name]) >= 0) into[name] = patch[name];
     });
   }
 
-  function apply() {
-    var row = steps[settings.mode === 'manual' ? 0 : level];
-    effective = { mode: settings.mode, scale: Math.min(settings.scale, row[0]) };
-    names.forEach(function (name, i) {
-      effective[name] = values[Math.min(values.indexOf(settings[name]), row[i + 1])];
+  function isMode(mode) {
+    return mode === 'auto' || mode === 'manual' || Object.prototype.hasOwnProperty.call(profiles, mode);
+  }
+
+  function merge(saved) {
+    if (!saved) return;
+    if (isMode(saved.mode)) settings.mode = saved.mode;
+    choose(settings, saved);
+    Object.keys(profiles).forEach(function (name) {
+      if (!saved[name]) return;
+      settings[name] = {};
+      choose(settings[name], saved[name]);
     });
+  }
+
+  /* what the page shows as chosen, in the mode that is on */
+  function chosen() {
+    var profile = profiles[settings.mode];
+    if (!profile) return settings;
+    var view = Object.assign(defaults(), profile, settings[settings.mode]);
+    view.mode = settings.mode;
+    return view;
+  }
+
+  function apply() {
+    var want = chosen(), row = steps[want.mode === 'auto' ? level : 0];
+    effective = { mode: want.mode, scale: Math.min(want.scale, row[0]) };
+    names.forEach(function (name, i) {
+      effective[name] = values[Math.min(values.indexOf(want[name]), row[i + 1])];
+    });
+    /* what Ultra has above High, each with the feature it refines, which
+       keeps its off, low and high for everything else */
+    var ultra = want.mode === 'ultra';
+    effective.longRange = ultra && effective.distance === 'high' && effective.scenery === 'high';
+    effective.fineTextures = ultra && effective.scenery === 'high';
+    effective.fineShadows = ultra && effective.shadows === 'high';
+    effective.nativeClarity = ultra;
     listeners.forEach(function (fn) { fn(effective); });
   }
 
@@ -82,7 +114,9 @@ RC.graphicsQuality = (function () {
 
   function set(patch) {
     preset = null;
-    merge(patch);
+    if (isMode(patch.mode)) settings.mode = patch.mode;
+    var mode = settings.mode;
+    choose(profiles[mode] ? settings[mode] || (settings[mode] = {}) : settings, patch);
     try { window.localStorage.setItem(key, JSON.stringify(settings)); } catch (e) {}
     restart();
   }
@@ -91,7 +125,8 @@ RC.graphicsQuality = (function () {
     level = startLevel;
     recovery = 8;
     probing = false;
-    set(defaults());
+    settings = defaults();
+    set({});
   }
 
   function sample(now, active) {
@@ -168,7 +203,7 @@ RC.graphicsQuality = (function () {
       listeners.push(fn);
       if (effective) fn(effective);
     },
-    get settings() { return settings; },
+    get settings() { return chosen(); },
     get effective() { return effective; },
     get fps() { return fps; },
     get preset() { return preset; },

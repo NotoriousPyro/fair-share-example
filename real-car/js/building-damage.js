@@ -188,6 +188,7 @@ RC.buildingDamage = (function () {
   /* A blow on the porch, short of the wall: the railing, or the brick of
      the pier it stands between. */
   function hurt(body) {
+    if (RC.buildingStream) RC.buildingStream.ensure(body);   /* whole, before it breaks */
     if (!RC.buildingRestoration) return;
     damaged.add(body);
     RC.buildingRestoration.touch(body);
@@ -451,8 +452,13 @@ RC.buildingDamage = (function () {
   function wallChanged(body, mesh, geo) {
     // A repeated impact invalidates any bend made from the old index.
     fines.delete(geo);
-    var frame = frames.get(body);
-    if (frame) drop(frame, mesh);
+    var f = frames.get(body), rec = f && f.kept.get(mesh);
+    if (!rec) return;
+    if (!f.sag) return drop(f, mesh);
+    /* the old bent copy stays up until one of the struck wall is ready */
+    rec.stale = true;
+    if (f.todo[f.todo.length - 1] === mesh) f.bending = null;
+    else f.todo.push(mesh);
   }
 
   function breakWall(obj, contact, speed) {
@@ -479,11 +485,22 @@ RC.buildingDamage = (function () {
     var glass = strikeWindows(body, contact, speed);
     strikeRailings(body, contact, speed);
     RC.models.fracturedWall.punch(body, rect, velocity, speed);
+    /* the frames, bars and sills in the hole go too */
+    var broke = RC.buildingParts ? RC.buildingParts.hit(body, rect) : { boxes: [], debris: [] };
+    if (broke.boxes.length) {
+      var f = frameOf(body);
+      f.notches = (f.notches || []).concat(broke.boxes);
+    }
     if (!RC.impactDebris) return;
     var point = { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.55, z: contact.z };
     var normal = { x: contact.nx, y: 0, z: contact.nz };
-    RC.impactDebris.emit('timber', point, normal, speed);
-    if (glass && glass.gone > 0) RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
+    /* what the broken parts are made of; the struck panes' glass is theirs */
+    var kinds = broke.debris.length ? broke.debris : [isTimber(body) ? 'timber' : 'masonry'];
+    var panes = glass && glass.gone > 0;
+    kinds.forEach(function (kind) {
+      if (kind !== 'glass' || !panes) RC.impactDebris.emit(kind, point, normal, speed);
+    });
+    if (panes) RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
   }
 
   /* ---- what holds it up ---- */
@@ -1040,30 +1057,106 @@ RC.buildingDamage = (function () {
     return rec;
   }
 
+  /* how far along a point is, k into the spring, that answers after delay */
+  function answered(k, delay) {
+    var u = k < 1 ? Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay))) : 1;
+    return u * u * (3 - 2 * u);
+  }
+
   function shape(rec, k) {
     var a = rec.geo.attributes.position.array;
     for (var i = 0; i < a.length; i += 3) {
-      var u = k;
-      if (rec.delays && k < 1) {
-        var delay = rec.delays[i / 3];
-        u = Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay)));
-      }
-      var ease = u * u * (3 - 2 * u);
+      var ease = answered(k, rec.delays ? rec.delays[i / 3] : 0);
       for (var c = 0; c < 3; c++) a[i + c] = rec.from[i + c] + (rec.to[i + c] - rec.from[i + c]) * ease;
     }
     rec.geo.attributes.position.needsUpdate = true;
   }
 
+  /* A shape just cut from a sagging building, ready to hang as it does; null
+     where nothing sags. The sag is held (shaping()) from here until it is up. */
+  function* bentCopy(f, geo, matrix) {
+    return f.sag ? yield* posed(f, (yield* fine(geo)).clone(), matrix) : null;
+  }
+
+  /* `geo` is what the mesh is about to show; warp() then shows it bent. */
+  function hangCut(f, mesh, geo, t) {
+    if (!t) return;
+    t.geo.computeBoundingSphere();
+    t.geo.computeBoundingBox();
+    t.geo.boundingBox.expandByScalar(1);
+    t.geo.boundingSphere.radius += 1;
+    t.base = geo;
+    t.moving = true;
+    shape(t, f.spring == null ? 1 : f.spring);
+    f.kept.set(mesh, t);
+  }
+
+  /* While shapes are being made to fit the present sag, what comes meanwhile
+     waits: they would be stale, and might never catch up. */
+  function shaping(f) { return !!(f.posing || f.notching || f.cutting) || restruck(f); }
+  function restruck(f) { return Array.from(f.kept.values()).some(function (r) { return r.stale; }); }
+
+  /* the bent copy of a mesh struck since it was made, swapped for the old */
+  function* remake(f, mesh, old) {
+    mesh.updateWorldMatrix(true, false);
+    var matrix = new THREE.Matrix4().copy(f.body.matrixWorld).invert().multiply(mesh.matrixWorld);
+    var t = yield* bentCopy(f, old.base, matrix);
+    hangCut(f, mesh, old.base, t);
+    var at = f.bent ? f.bent.indexOf(old) : -1;
+    if (at >= 0) f.bent.splice(at, 1);
+    old.geo.dispose();
+    return t;
+  }
+
+  /* For a shape not yet in the scene: where its points were drawn when the
+     present sag began (`from`), where that sag takes them (`to`), and when.
+     What is cut is cut true; shape() then draws it as far bent as the rest.
+     f.hung is the sags that led there, each with how far its spring had got
+     when the next one came. */
+  function* posed(f, geo, matrix) {
+    var array = geo.attributes.position.array, back = new THREE.Matrix4().copy(matrix).invert();
+    var count = array.length / 3, q = new THREE.Vector3(), p = new THREE.Vector3();
+    var t = { geo: geo, back: back, rest: new Float32Array(array.length), own: new Float32Array(array),
+      from: new Float32Array(array), to: new Float32Array(array), delays: new Float32Array(count) };
+    for (var i = 0; i < count; i++) {
+      if (i % 512 === 0) yield;
+      p.fromArray(t.own, i * 3).applyMatrix4(matrix).toArray(t.rest, i * 3);
+    }
+    /* one sag at a time: the field remembers the last it was asked about */
+    var sags = f.hung.concat({ sag: f.sag, at: 0 });
+    t.sag = f.sag;
+    for (var s = 0; s < sags.length; s++) {
+      var last = s === sags.length - 1;
+      for (var n = 0; n < count; n++) {
+        if (n % 512 === 0) yield;
+        var x = t.rest[n * 3], y = t.rest[n * 3 + 1], z = t.rest[n * 3 + 2];
+        moved(f, sags[s].sag, x, y, z, q);
+        var delay = q.delay || 0, ease = last ? 0 : answered(sags[s].at, delay);
+        if (last) t.delays[n] = delay;
+        if (Math.abs(q.x - x) + Math.abs(q.y - y) + Math.abs(q.z - z) > 0.003) q.applyMatrix4(back);
+        else q.fromArray(t.own, n * 3);
+        if (last) q.toArray(t.to, n * 3);
+        else for (var c = 0; c < 3; c++) {
+          t.from[n * 3 + c] += (q.getComponent(c) - t.from[n * 3 + c]) * ease;
+        }
+      }
+    }
+    return t;
+  }
+
+
   function take(f, until) {
     while (f.todo.length && performance.now() < until) {
       var mesh = f.todo[f.todo.length - 1];
-      if (!f.bending) f.bending = bend(f, mesh);
+      var rec = f.kept.get(mesh);
+      if (!f.bending) f.bending = rec && rec.stale ? remake(f, mesh, rec) : bend(f, mesh);
       var step = f.bending.next();
       if (!step.done) continue;
       f.todo.pop();
       f.bending = null;
       mesh.geometry = step.value.geo;
       if (f.bent.indexOf(step.value) < 0) f.bent.push(step.value);
+      if (rec && rec.stale && !restruck(f)) return straight(f.body, function () {});
     }
   }
 
@@ -1071,25 +1164,45 @@ RC.buildingDamage = (function () {
     var delay = item.sagDelay || 0;
     var u = Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay)));
     var ease = u >= 1 ? 1 : 1 - Math.exp(-5 * u) * Math.cos(11 * u);
-    item.mesh.position.copy(item.sagFrom).lerp(item.sagTo, ease);
-    if (item.sagTurn && item.sagTurnTo) item.mesh.quaternion.copy(item.sagTurn).slerp(item.sagTurnTo, ease);
-    if (item.sagScale && item.sagScaleTo) item.mesh.scale.copy(item.sagScale).lerp(item.sagScaleTo, ease);
+    var was = item.sagWas;        /* where it hung when this sag began */
+    item.mesh.position.copy(was ? was.position : item.sagFrom).lerp(item.sagTo, ease);
+    if (item.sagTurn && item.sagTurnTo) {
+      item.mesh.quaternion.copy(was ? was.turn : item.sagTurn).slerp(item.sagTurnTo, ease);
+    }
+    if (item.sagScale && item.sagScaleTo) {
+      item.mesh.scale.copy(was ? was.scale : item.sagScale).lerp(item.sagScaleTo, ease);
+    }
   }
 
   /* Bend it to how worn it is now, springing there from how it was. Walls
      already bent follow at once; rooms, and a building not yet bent, take a
      few meshes each frame. */
   function warp(f) {
+    var hung = panes.filter(function (p) { return p.sagFrom && buildingOf(p.obj || p.body) === f.body; })
+      .map(function (p) {
+        return { item: p, position: p.mesh.position.clone(), turn: p.mesh.quaternion.clone(),
+          scale: p.mesh.scale.clone() };
+      });
     unwarp(f);
-    var sag = sagOf(f);
+    /* what has given way stays given: losing a part, and its weight, never
+       lifts the rest */
+    var sag = sagOf(f).map(function (v, n) { return Math.max(v, f.sag ? f.sag[n] : 0); });
     if (!sag.some(function (v) { return v > 0.05; })) return;
     var gone = f.walls.filter(function (w) { return w.broken; }).length;
-    if (!f.sag || gone !== f.gone || sag.some(function (v, n) { return Math.abs(v - f.sag[n]) > 0.01; })) {
+    var waits = shaping(f);
+    if (waits && !f.sag) return;
+    if (!waits && (!f.sag || gone !== f.gone || sag.some(function (v, n) { return Math.abs(v - f.sag[n]) > 0.01; }))) {
+      /* A finished spring leaves nothing of those before it, and one that
+         had not started moved nothing. */
+      if (!f.sag || f.spring >= 1) f.hung = [];
+      if (f.sag && f.spring > 0) f.hung = f.hung.concat({ sag: f.sag, at: f.spring });
+      hung.forEach(function (h) { h.item.sagWas = h; });
       f.sag = sag;
       f.gone = gone;
       f.spring = 0;
       f.kept.forEach(function (rec) { rec.moving = false; });
     }
+    sag = f.sag;        /* its table is worked out already */
     f.bent = [];
     var body = f.body, later = [];
     body.updateWorldMatrix(true, true);
@@ -1098,7 +1211,7 @@ RC.buildingDamage = (function () {
       var rec = f.kept.get(o);
       if (rec && rec.base !== o.geometry) { drop(f, o); rec = null; }
       if (rec) { o.geometry = rec.geo; f.bent.push(rec); }
-      if (!rec || rec.sag !== f.sag) later.push(o);
+      if (!rec || rec.sag !== f.sag || rec.stale) later.push(o);
     }
     body.traverse(visit);
     f.rooted = insideOf(body);
@@ -1276,8 +1389,10 @@ RC.buildingDamage = (function () {
     changes++;
   }
 
+  /* All is cut first, over as many frames as it takes, and put up at once:
+     until then the building shows as it did, bend and all. */
   function* notch(f, boxes) {
-    var body = f.body, meshes = [], inside = insideOf(body);
+    var body = f.body, meshes = [], inside = insideOf(body), torn = [];
     var inv = body.matrixWorld.clone().invert();
     function collect(o) {
       if (o.isMesh && !o.isInstancedMesh && !o.userData.ruin && o !== f.ruin) meshes.push(o);
@@ -1298,16 +1413,33 @@ RC.buildingDamage = (function () {
       var cut = yield* carve(base, matrix, boxes);
       if (!cut) continue;
       cut.took.dispose();
-      var saved = f.saved.find(function (s) { return s.mesh === mesh; });
-      drop(f, mesh);
-      if (!saved) f.saved.push(saved = { mesh: mesh, was: mesh.geometry });
-      else {
-        mesh.geometry.dispose();
-        if (saved.bare !== mesh.geometry) saved.bare.dispose();
-      }
-      saved.bare = cut.keep;
-      mesh.geometry = cut.keep;
+      torn.push({ mesh: mesh, from: base, geo: cut.keep,
+        bent: yield* bentCopy(f, cut.keep, matrix) });
     }
+    straight(body, function () {
+      var stale = false;
+      torn.forEach(function (t) {
+        var mesh = t.mesh;
+        /* cut or made anew by someone else meanwhile: do it over */
+        if (unbent(body, mesh) !== t.from) {
+          stale = true;
+          t.geo.dispose();
+          if (t.bent) t.bent.geo.dispose();
+          return;
+        }
+        var saved = f.saved.find(function (s) { return s.mesh === mesh; });
+        drop(f, mesh);
+        if (!saved) f.saved.push(saved = { mesh: mesh, was: mesh.geometry });
+        else {
+          mesh.geometry.dispose();
+          if (saved.bare !== mesh.geometry) saved.bare.dispose();
+        }
+        saved.bare = t.geo;
+        mesh.geometry = t.geo;
+        hangCut(f, mesh, t.geo, t.bent);
+      });
+      if (stale) f.notches.push.apply(f.notches, boxes);
+    });
   }
 
   /* The furniture of this home was moved: bent copies and the cut one of
@@ -1786,7 +1918,44 @@ RC.buildingDamage = (function () {
       }
       if (!LARGE[body.name]) RC.roofDebris.timbers(b, floors).forEach(function (geo) { roofs.push({ mesh: wooden, geo: geo }); });
     });
-    unwarp(f);
+    var deformation = RC.models.structuralDeformation;
+    var record = { f: f, walls: walls };
+    /* All that takes frames comes first, while the building still stands as
+       it was drawn: the break below is made in one. */
+    walls.updateMatrixWorld(true);
+    if (deformation) yield* deformation.prepareCrumple(record);
+    var bentRoofs = [], bentWalls = [], bentKept = [];
+    /* Held to this sag while it is cut, over many frames: what comes meanwhile
+       is taken up after the break, or the cutting might never catch up. */
+    f.posing = true;
+    try {
+      if (f.bent) {
+        for (var slab of roofs) {
+          bentRoofs.push(yield* posed(f, slab.geo,
+            new THREE.Matrix4().multiplyMatrices(toBody, slab.mesh.matrixWorld)));
+        }
+        for (var crumpled of record.crumpleMeshes || []) {
+          var shut = yield* posed(f, crumpled.mesh.geometry,
+            new THREE.Matrix4().multiplyMatrices(toBody, crumpled.mesh.matrixWorld));
+          shut.rec = crumpled;
+          bentWalls.push(shut);
+        }
+        for (var kept of replacements) {
+          var hung = yield* bentCopy(f, kept.geo,
+            new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
+          hung.cut = kept;
+          bentKept.push(hung);
+        }
+      }
+    } finally {
+      f.posing = false;
+    }
+    var at = f.spring == null ? 1 : f.spring;        /* shape() eases it */
+    bentRoofs.forEach(function (t) { shape(t, at); });
+    bentWalls.forEach(function (t) {
+      shape(t, at);
+      t.rec.base.set(t.geo.attributes.position.array);
+    });
     replacements.forEach(function (r) {
       var mesh = r.mesh, prev = r.saved;
       drop(f, mesh);
@@ -1797,6 +1966,15 @@ RC.buildingDamage = (function () {
       prev.bare = r.bare;
       mesh.geometry = r.geo;
     });
+    /* what stays up goes on hanging as it hung */
+    bentKept.forEach(function (t) {
+      hangCut(f, t.cut.mesh, t.cut.geo, t);
+      t.cut.mesh.geometry = t.geo;
+    });
+    if (f.bent) {
+      f.bent = Array.from(f.kept.values());
+      f.bending = null;
+    }
     var standingTops = bays.map(function (b) { return b.top; });
     bays.forEach(function (b) {
       b.drop = (b.top - level) * f.storey;
@@ -1833,7 +2011,6 @@ RC.buildingDamage = (function () {
     }, 0);
     var floor = ground + (level ? low : body.userData.floorY || 0);
     var drift = out.clone().applyQuaternion(turn);
-    var deformation = RC.models.structuralDeformation;
     /* Read the joints as they were immediately before this section let go. */
     bays.forEach(function (b, i) { b.top = standingTops[i]; });
     var slabs = RC.roofDebris.gather(roofs, toBody).map(function (parts) {
@@ -1853,7 +2030,6 @@ RC.buildingDamage = (function () {
       g.supportBay = bays.find(function (b) {
         return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1;
       }) || bays[0];
-      g.position.y += moved(f, f.sag, at.x, at.y, at.z, new THREE.Vector3()).y - at.y;
       var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
       var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
       var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
@@ -1891,19 +2067,15 @@ RC.buildingDamage = (function () {
     var distance = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
     var crumple = Math.sqrt(Math.max(distance, f.storey) / 4.905);
     var tip = new THREE.Vector3(out.z, 0, -out.x).applyQuaternion(turn);
-    var record = { f: f, slabs: slabs, walls: walls, t: 0, bays: bays, level: level,
+    Object.assign(record, { slabs: slabs, t: 0, bays: bays, level: level,
       crumple: crumple, time: slabs.reduce(function (most, p) { return Math.max(most, p.over); }, crumple),
-      tip: tip, turn: turn.clone(), dusted: false, ready: false,
+      tip: tip, turn: turn.clone(), dusted: false, ready: true,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
-      out: out.clone().applyQuaternion(turn) };
-    slabs.forEach(function (s) { s.g.visible = false; });
-    walls.visible = false;
-    falling.push(record);
-    if (deformation) yield* deformation.prepareCrumple(record);
-    slabs.forEach(function (s) { RC.core.scene.add(s.g); s.g.visible = true; });
+      out: out.clone().applyQuaternion(turn) });
+    if (deformation) deformation.crumple(record, 0);
+    slabs.forEach(function (s) { RC.core.scene.add(s.g); });
     RC.core.scene.add(walls);
-    walls.visible = true;
-    record.ready = true;
+    falling.push(record);
     f.eaves = eaves;
     buildRuin(f);
     tidy(f);
@@ -2201,17 +2373,27 @@ RC.buildingDamage = (function () {
     f.inside.updateMatrixWorld(true);
     /* The simple upper rooms remain behind the surviving windows. */
     f.inside.children[0].traverse(function (o) { if (o.isMesh) list.push(o); });
-    f.cutting = { group: group, list: list, at: 0, boxes: boxes,
+    f.cutting = { group: group, list: list, at: 0, boxes: boxes, made: [],
       back: new THREE.Matrix4().copy(f.inside.matrixWorld).invert() };
+  }
+
+  /* one mesh of the rooms, as built and not as bent, cut and hung */
+  function* roomMesh(f, o, back, boxes) {
+    var rec = f.kept.get(o), geo = rec ? rec.base : o.geometry;
+    var cut = yield* carve(geo, new THREE.Matrix4().multiplyMatrices(back, o.matrixWorld), boxes);
+    if (cut) cut.took.dispose();
+    var mesh = new THREE.Mesh(cut ? cut.keep : geo.clone(), o.material);
+    mesh.userData.source = o;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.multiplyMatrices(back, o.matrixWorld);
+    var toBody = new THREE.Matrix4().copy(f.body.matrixWorld).invert().multiply(o.matrixWorld);
+    return { mesh: mesh, bent: yield* bentCopy(f, mesh.geometry, toBody) };
   }
 
   function cutSome(f, until) {
     var c = f.cutting;
     while (c.at < c.list.length) {
-      var o = c.list[c.at], rec = f.kept.get(o);
-      var geo = rec ? rec.base : o.geometry;     /* as built, not as bent */
-      var matrix = new THREE.Matrix4().multiplyMatrices(c.back, o.matrixWorld);
-      if (!c.job) c.job = carve(geo, matrix, c.boxes);
+      if (!c.job) c.job = roomMesh(f, c.list[c.at], c.back, c.boxes);
       var step = c.job.next();
       if (!step.done) {
         if (performance.now() >= until) return;
@@ -2219,13 +2401,8 @@ RC.buildingDamage = (function () {
       }
       c.job = null;
       c.at++;
-      var cut = step.value;
-      if (cut) cut.took.dispose();
-      var mesh = new THREE.Mesh(cut ? cut.keep : geo.clone(), o.material);
-      mesh.userData.source = o;
-      mesh.matrixAutoUpdate = false;
-      mesh.matrix.copy(matrix);
-      c.group.add(mesh);
+      c.made.push(step.value);
+      c.group.add(step.value.mesh);
       if (performance.now() >= until) return;
     }
     f.cutting = null;
@@ -2235,6 +2412,7 @@ RC.buildingDamage = (function () {
         scrap(f.real);
       }
       f.real = c.group;
+      c.made.forEach(function (m) { hangCut(f, m.mesh, m.mesh.geometry, m.bent); });
       f.body.parent.add(f.real);
       f.real.updateMatrixWorld(true);
     });
@@ -2256,7 +2434,9 @@ RC.buildingDamage = (function () {
           var shift = p.along.clone().multiplyScalar(halves[0] * p.w / 4);
           p.mesh.scale.x = 0.5;
           p.mesh.position.add(shift);
-          if (p.sagFrom) p.sagFrom.add(shift);
+          /* every end of the pane's spring is the half's from now on */
+          [p.sagFrom, p.sagTo, p.sagWas && p.sagWas.position].forEach(function (v) { if (v) v.add(shift); });
+          [p.sagScale, p.sagScaleTo, p.sagWas && p.sagWas.scale].forEach(function (v) { if (v) v.x *= 0.5; });
         }
         return true;
       }
@@ -2604,9 +2784,15 @@ RC.buildingDamage = (function () {
         f.notching = notch(f, f.notches.splice(0));
       }
       while (f.notching && performance.now() < until) {
-        if (f.notching.next().done) f.notching = null;
+        if (f.notching.next().done) {
+          f.notching = null;
+          straight(f.body, function () {});      /* what waited for it */
+        }
       }
-      if (f.notching) return;
+      if (f.notching) {
+        flex(f, dt);                               /* the wall goes on moving */
+        return;
+      }
       if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
       if (f.creak > 0 && (f.creak -= dt) <= 0) straight(f.body, function () { give(f); });
       /* rooms finished, or made anew, since it was bent */

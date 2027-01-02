@@ -483,7 +483,7 @@
     shader.vertexShader = 'varying vec3 vLampPos;\n' +
       shader.vertexShader.replace('#include <begin_vertex>',
         '#include <begin_vertex>\n\tvLampPos = position;');
-    shader.fragmentShader = 'varying vec3 vLampPos;\n' +
+    shader.fragmentShader = 'uniform float uPaintFill;\nvarying vec3 vLampPos;\n' +
       /* signed distance to the lamp outline, metres, negative inside */
       'float lampDist() {\n' +
       '\tvec2 q = abs(vec2(abs(vLampPos.x) - 0.655, vLampPos.y - 0.05)) - vec2(0.135, 0.06);\n' +
@@ -514,7 +514,13 @@
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), lampBezel);\n' +
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.02, 0.03), lampLens);')
         .replace('#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= lampLens;');
+          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= lampLens;\n' +
+          /* The drive-in bay's fill light, driven through uPaintFill by
+             js/workshop-lighting.js: the paint's own colour, weighted to
+             dark paint, never on the lenses (their emissive and the brake
+             signal own those fragments). */
+          '\tfloat fillLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));\n' +
+          '\ttotalEmissiveRadiance += diffuseColor.rgb * (clamp(0.7 - 0.4 * fillLum, 0.3, 0.7) * uPaintFill) * (1.0 - lampLens);');
   }
 
   function rasterUVTriangle(mask, TS, flipY, a, b, c) {
@@ -761,8 +767,19 @@
       m.material.dispose();
       m.material = parts.paint.material;
     });
-    parts.paint.material.emissive.setRGB(1, 0.021, 0.021);
-    parts.paint.material.onBeforeCompile = shaderFn;   /* the same shape on the body around it */
+    var paint = parts.paint.material;
+    paint.emissive.setRGB(1, 0.021, 0.021);
+    /* The same shape on the body around it. The bay's fill rides a uniform
+       (js/workshop-lighting.js), never this material's emissive, which the
+       lamps and the brake signal own; the handle hangs on the material and
+       is re-attached at every compile. The cache key keeps the shader
+       shape's distinction, as the bare onBeforeCompile source did. */
+    var fill = paint.userData.paintFill = { value: 0 };
+    paint.onBeforeCompile = function (shader, renderer) {
+      shaderFn(shader, renderer);
+      shader.uniforms.uPaintFill = fill;
+    };
+    paint.customProgramCacheKey = function () { return 'sedanLamp:' + shaderFn.toString(); };
   }
 
   /* Waits for the async jpeg colormap, then runs done(tex). Gives up
@@ -1660,5 +1677,7 @@
   /* Shared with vehicles.js: the same refinement for traffic and parked
    * sedans, applied at build time so parked-car merging carries it. */
   sedan.refineSharedLamps = refineSharedLamps;
+  /* the painted windscreen post of each side, foot and head at +x */
+  sedan.windscreenPost = { ends: POST, radius: POST_RADIUS };
   sedan.fairFlanks = fairFlanks;
 }());

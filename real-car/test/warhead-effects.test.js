@@ -23,6 +23,7 @@ function load(daylight) {
     vm.runInContext(fs.readFileSync(__dirname + '/../js/daycycle.js', 'utf8'), context);
     window.RC.daycycle.update(0.01);
   }
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/smoke-lighting.js', 'utf8'), context);
   vm.runInContext(fs.readFileSync(__dirname + '/../js/warhead-effects.js', 'utf8'), context);
   return window.RC;
 }
@@ -71,4 +72,19 @@ test('the cloud climbs slowly, long after the wave has passed, and still stands'
   fx.start({ x: 0, z: 0 });
   for (let i = 0; i < 900; i++) fx.update(0.1);
   assert.ok(fx.state, 'there after a minute and a half');
+});
+
+test('what flies out is flecks, and they come to lie on the ground', () => {
+  const RC = load(), fx = RC.warheadEffects;
+  fx.start({ x: 0, z: 0 });
+  for (let i = 0; i < 120; i++) fx.update(0.1);
+  const debris = RC.core.scene.children.find(o => o.name === 'warhead-debris');
+  const m = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), size = new THREE.Vector3();
+  assert.ok(debris.count > 20);
+  for (let i = 0; i < debris.count; i++) {
+    debris.getMatrixAt(i, m);
+    m.decompose(at, q, size);
+    assert.ok(size.x <= 0.5, 'a piece ' + size.x + ' m long');
+    assert.ok(at.y < 0.1, 'in the air at ' + at.y);
+  }
 });

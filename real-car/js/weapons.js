@@ -1601,6 +1601,32 @@ RC.weapons = (function () {
     pickupsBuilt = true;
   }
 
+  /* a dedicated city gives these out and restocks them (lan/state.js) */
+  function cityStocks() { return !!(RC.lan && RC.lan.id && RC.lan.dedicated); }
+
+  function takeAmmo(p) {
+    var d = ammoData() || {};
+    addReserve(typeof d.pickupAmount === 'number' ? d.pickupAmount : 12);
+    p.active = false;
+    p.mesh.visible = false;
+    p.timer = typeof d.pickupRespawnSec === 'number' ? d.pickupRespawnSec : 60;
+  }
+
+  function takeStand(s) {
+    var k = HEAVY[s.kind];
+    carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
+    found[s.kind] = true;
+    s.wait = 60;
+    s.mesh.visible = false;
+    clickSound();
+  }
+
+  /* the city's answer to RC.lanState.pickUp: place i of spots() is his */
+  function grantSpot(i) {
+    if (pickups[i]) takeAmmo(pickups[i]);
+    else if (stands[i - pickups.length]) takeStand(stands[i - pickups.length]);
+  }
+
   function updatePickups(dt, pp) {
     var d = ammoData() || {};
     var radius = typeof d.pickupRadius === 'number' ? d.pickupRadius : 4;
@@ -1612,12 +1638,9 @@ RC.weapons = (function () {
         if (!pp || !ammo || ammo.reserve >= cap) continue;
         var dx = p.x - pp.x, dz = p.z - pp.z;
         if (dx * dx + dz * dz <= radius * radius) {
-          addReserve(typeof d.pickupAmount === 'number' ? d.pickupAmount : 12);
-          p.active = false;
-          p.mesh.visible = false;
-          p.timer = typeof d.pickupRespawnSec === 'number' ? d.pickupRespawnSec : 60;
+          if (!(RC.lanState && RC.lanState.pickUp(0, i))) takeAmmo(p);
         }
-      } else {
+      } else if (!cityStocks()) {
         p.timer -= dt;
         if (p.timer <= 0) {
           p.active = true;
@@ -2044,8 +2067,9 @@ RC.weapons = (function () {
       }
     }
     var ps = RC.player.state;
-    stands.forEach(function (s) {
+    stands.forEach(function (s, i) {
       if (s.wait > 0) {
+        if (cityStocks()) return;
         s.wait -= dt;
         if (s.wait <= 0) s.mesh.visible = true;
         return;
@@ -2054,11 +2078,7 @@ RC.weapons = (function () {
       if (ps.mode !== 'foot' || RC.player.down || carried[s.kind] >= k.cap ||
           Math.abs(ps.pos.y - s.mesh.position.y) > 1.5 ||
           Math.hypot(ps.pos.x - s.mesh.position.x, ps.pos.z - s.mesh.position.z) > 1.3) return;
-      carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
-      found[s.kind] = true;
-      s.wait = 60;
-      s.mesh.visible = false;
-      clickSound();
+      if (!(RC.lanState && RC.lanState.pickUp(0, pickups.length + i))) takeStand(s);
     });
     if (stands.length && RC.launcherGuide) RC.launcherGuide.update(dt, stands[0].mesh, carried.launcher);
   }
@@ -2654,11 +2674,17 @@ RC.weapons = (function () {
       return pickups.map(function (p) { return p.active ? 0 : p.timer; })
         .concat(stands.map(function (s) { return Math.max(0, s.wait || 0); }));
     },
+    handOver: grantSpot,
     takeSpots: function (left) {
       if (!pickupsBuilt || !stands.length || left.length !== pickups.length + stands.length) return;
       left.forEach(function (wait, i) {
         var p = pickups[i], s = stands[i - pickups.length];
-        if (wait <= 0) return;
+        if (wait <= 0) {
+          if (!cityStocks()) return;
+          if (p) { p.active = p.mesh.visible = true; p.timer = 0; }
+          else if (s) { s.wait = 0; s.mesh.visible = true; }
+          return;
+        }
         if (p && p.active) {
           p.active = p.mesh.visible = false;
           p.timer = wait;

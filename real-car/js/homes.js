@@ -20,6 +20,7 @@
  *                    an open doorway lets the view through
  *   update()         once a frame, for nearby rooms and the hint line
  *   clear()          back to nobody indoors, at every round start
+ *   survey(home)     where its doors and valuables are, for a server
  * }
  *
  * The house stays standing while he is inside: its walls and panes face
@@ -165,6 +166,45 @@ RC.homes = (function () {
     } catch (e) { /* a broken sound never blocks a door */ }
   }
 
+  /* the makers of a home's floors: the ground floor a step at a time */
+  function groundJob(home) {
+    var plan = home.shell.userData.plan;
+    var premises = home.commercial && home.shell.userData.premises;
+    return premises && premises.build ? [premises.build(0)].values() :
+      premises ? RC.shopInteriors.prepare(premises) :
+      plan && plan.furnish ? plan.furnish() : RC.models.interiors.prepare(home.kind);
+  }
+
+  function upperFloor(home, k) {
+    var premises = home.commercial && home.shell.userData.premises;
+    return premises ?
+      (premises.build || RC.models.shopUpperFloors.build.bind(null, premises))(k) :
+      RC.models.upperRooms.build(home.shell.userData.plan, k);
+  }
+
+  /* Where a home's doors and valuables are, as plain numbers, for the
+     dedicated server, which shows no rooms: its floors are made, measured
+     and dropped. All but `at`, the home's place, is in the home's own x, z
+     and heights over it. */
+  function survey(home) {
+    var job = groundJob(home), step;
+    do step = job.next(); while (!step.done && !(step.value && step.value !== true));
+    var floors = [step.value], st = stairsOf(home);
+    for (var k = 1; st && k < st.levels.length; k++) floors.push(upperFloor(home, k));
+    var at = home.shell.getWorldPosition(new THREE.Vector3());
+    return { id: home.id, at: { x: at.x, y: at.y, z: at.z, rotationY: home.shell.rotation.y },
+      front: { x: home.front.x, z: home.front.z },
+      floors: floors.map(function (floor) {
+        var u = floor.userData;
+        return { y: u.floorY,
+          rooms: (u.rooms || []).map(function (r) { return { x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 }; }),
+          doors: u.doors.map(RC.interiorDoors.segments),
+          valuables: (u.valuables || []).map(function (v) {
+            return { x: v.object.position.x, z: v.object.position.z };
+          }) };
+      }) };
+  }
+
   /* Advance one nearby house per frame. Discard unfinished geometry only
      when switching houses. Completed rooms keep their lighting jobs. */
   function prepare(home) {
@@ -175,13 +215,7 @@ RC.homes = (function () {
     }
     preparing = home;
     if (!home.inside && !home.job) release(home);
-    if (!home.job) {
-      var plan = home.shell.userData.plan;
-      var premises = home.commercial && home.shell.userData.premises;
-      home.job = premises && premises.build ? [premises.build(0)].values() :
-        premises ? RC.shopInteriors.prepare(premises) :
-        plan && plan.furnish ? plan.furnish() : RC.models.interiors.prepare(home.kind);
-    }
+    if (!home.job) home.job = groundJob(home);
     var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
     do {
       var step = home.job.next();
@@ -262,6 +296,7 @@ RC.homes = (function () {
   /* The inner face of the leaf, from the hinge, as it hangs at an angle. */
   function leafDistance(home, angle, x, z) {
     var o = door(home).opening;
+    if (o.slide) return Infinity;   /* a sliding door has no swinging leaf */
     var hx = o.x - LEAF / 2, hz = o.z - 0.08, ux = Math.cos(angle), uz = -Math.sin(angle);
     var t = Math.max(0, Math.min(LEAF, (x - hx) * ux + (z - hz) * uz));
     return Math.hypot(x - hx - ux * t, z - hz - uz * t);
@@ -544,10 +579,7 @@ RC.homes = (function () {
     if (home.upper && home.upper.length === st.levels.length) return;
     if (!home.upper) home.upper = [null];
     while (home.upper.length < st.levels.length) {
-      var premises = home.commercial && home.shell.userData.premises;
-      var made = premises ?
-        (premises.build || RC.models.shopUpperFloors.build.bind(null, premises))(home.upper.length) :
-        RC.models.upperRooms.build(home.shell.userData.plan, home.upper.length);
+      var made = upperFloor(home, home.upper.length);
       made.fittings = fittings(made);
       home.inside.add(made);
       made.updateMatrixWorld(true);
@@ -987,7 +1019,7 @@ RC.homes = (function () {
     /* does move() look after this house, or is it just a solid ruin? */
     open: function (shell) { return list.some(function (h) { return h.shell === shell && !shut(h); }); },
     remoteStep: remoteStep, aside: aside,
-    add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
+    add: add, survey: survey, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
     data: data, level: level, looted: looted, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
     upstairs: function () { return !!active && upstairs(active); },
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,

@@ -783,6 +783,10 @@ RC.models.cockpit = (function () {
       var spoke = rounded(0.15, 0.036, 0.018, 0.008, grips, s * 0.125, 0.012, 0);
       spoke.rotation.z = s * 0.12;
       spoke.add(rounded(0.09, 0.009, 0.006, 0.003, spokeMat, -s * 0.01, -0.01, 0.009));
+      /* thumb switches */
+      [-0.014, 0.014].forEach(function (x) {
+        spoke.add(rounded(0.02, 0.013, 0.008, 0.004, pad, s * -0.028 + x, 0.008, 0.01));
+      });
       spin.add(spoke);
     });
     [-0.017, 0.017].forEach(function (x) {
@@ -957,7 +961,9 @@ RC.models.cockpit = (function () {
      bulkhead, C-pillars and header closing the back, and the cabin floor
      pan under both seats. Windshield base at z = -1.38, about 1.4 m from
      the eye. */
-  function frame() {
+  /* bare: only what hangs from the roof, for a car whose own body closes the
+     cabin (models/fitted-cabin.js) */
+  function frame(bare) {
     var g = new THREE.Group();
     g.name = 'cockpit-frame';
 
@@ -1006,14 +1012,16 @@ RC.models.cockpit = (function () {
     cloth.color.setHex(0x55505f);
     cloth.emissive.setHex(0x726e78);
     cloth.emissiveIntensity = 0.3;
-    g.add(box(1.72, 0.05, 1.71, cloth, 0, 1.55, 0.13));
-    g.add(rounded(1.66, 0.06, 0.3, 0.03, trim, 0, 1.52, -0.86));
+    if (!bare) {
+      g.add(box(1.72, 0.05, 1.71, cloth, 0, 1.55, 0.13));
+      g.add(rounded(1.66, 0.06, 0.3, 0.03, trim, 0, 1.52, -0.86));
+    }
     /* sun visors folded up, and the cabin lamp between them */
-    [-0.42, 0.42].forEach(function (x) {
+    (bare ? [] : [-0.42, 0.42]).forEach(function (x) {
       g.add(rounded(0.46, 0.026, 0.17, 0.012, cloth, x, 1.485, -0.83));
       g.add(rounded(0.4, 0.012, 0.012, 0.005, trim, x, 1.475, -0.93));
     });
-    g.add(rounded(0.11, 0.022, 0.08, 0.01, lambert(0xd9dde0, 0x55554e, 0.6), 0, 1.485, -0.9));
+    if (!bare) g.add(rounded(0.11, 0.022, 0.08, 0.01, lambert(0xd9dde0, 0x55554e, 0.6), 0, 1.485, -0.9));
 
     /* rear-view mirror hanging from the header */
     var stalkGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.09, 8);
@@ -1026,6 +1034,13 @@ RC.models.cockpit = (function () {
     g.add(mirror);
     mirror.add(rounded(0.285, 0.098, 0.032, 0.015, lambert(0x17191d), 0, 0, -0.002));
     mirror.add(mirrorGlass(g));
+
+    if (bare) {
+      /* the windscreen ring and roof slab are the car's own */
+      g.remove(ws);
+      weld(g);
+      return g;
+    }
 
     /* door cards close the cabin sides below the window line: inner face
        at x +/-0.795, from the floor pan top (y 0.04) to the sill

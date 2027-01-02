@@ -194,7 +194,7 @@ RC.garage = (function () {
   function addDamage(n) {
     if (!(n > 0)) return;
     var d = drivenCar();
-    if (!d) return;
+    if (!d || RC.cheats && RC.cheats.protectsVehicle(d.own ? RC.car.mesh : d.mesh)) return;
     if (d.own) {
       g.damage = clamp(g.damage + n, 0, 100);
       persist();
@@ -1045,6 +1045,7 @@ RC.garage = (function () {
     }
     if (RC.tuningMenu) RC.tuningMenu.close();
     if (RC.workshopCamera) RC.workshopCamera.release();
+    if (RC.workshopLighting) RC.workshopLighting.close();
     RC.workshop.reset();
   }
 
@@ -1274,6 +1275,7 @@ RC.garage = (function () {
     renderHint();
     if (open) {
       if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
+      if (RC.workshopLighting) RC.workshopLighting.update(drivenCar());
       refreshPanel();
       bonnet(dt);
       frame();
