@@ -4,7 +4,7 @@
  * built, or in which order. The places are kept in a grid, so that whoever
  * needs the buildings about a point looks at those only.
  *
- * RC.buildingRegistry = { id(x, z), idOf(obj), find(id), of(body), near(point,
+ * RC.buildingRegistry = { id(x, z), at(id), idOf(obj), find(id), of(body), near(point,
  *                         radius), catalogue(), clear() }
  * id         of what stands at x, z
  * idOf       of a building, or of a solid or level of detail of one; -1 if
@@ -39,6 +39,11 @@ RC.buildingRegistry = (function () {
 
   function id(x, z) {
     return (Math.round(x * CELL) + OFF) * SPAN + Math.round(z * CELL) + OFF;
+  }
+
+  /* where what has that number stands */
+  function at(n) {
+    return { x: (Math.floor(n / SPAN) - OFF) / CELL, z: (n % SPAN - OFF) / CELL };
   }
 
   function catalogue() {
@@ -123,5 +128,5 @@ RC.buildingRegistry = (function () {
 
   function clear() { index = null; }
 
-  return { id: id, idOf: idOf, find: find, of: of, near: near, catalogue: catalogue, clear: clear };
+  return { id: id, at: at, idOf: idOf, find: find, of: of, near: near, catalogue: catalogue, clear: clear };
 })();

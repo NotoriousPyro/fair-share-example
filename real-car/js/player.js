@@ -421,7 +421,7 @@ RC.player = (function () {
       if (o.obj && o.obj.userData.wheels !== undefined) vehicle(o.obj);
       /* a swimming pool stops cars; he walks into it. A shed's walls are
          RC.homes' business: it has a way in */
-      else if (!o.obj && !o.key && !(o.door && (o.door.swim || o.door.hollow))) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
+      else if (!o.obj && !o.key && !(o.door && o.door.swim)) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
     });
     if (ownStanding) vehicle(RC.car.mesh);
     props.forEach(function (p) { vehicle(p.mesh); });

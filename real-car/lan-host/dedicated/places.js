@@ -16,6 +16,16 @@ function out(p, lx, lz) {
   return { x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c };
 }
 
+/* m from an estate house's middle: as far as its yard and shed reach */
+const YARD = 20;
+
+/* Sheds and garages are in no list: the town puts them on a house's plot. */
+function plot(rules, x, z) {
+  return rules.cityLots.parcels.some(l =>
+    x >= l.bounds.x0 && x <= l.bounds.x1 && z >= l.bounds.z0 && z <= l.bounds.z1) ||
+    rules.outerSuburb.homes.some(h => Math.hypot(x - h.x, z - h.z) <= YARD);
+}
+
 /* the other way round: the world's x, z as the building's own */
 function into(p, at) {
   const r = p.rotationY || 0, c = Math.cos(r), s = Math.sin(r), x = at.x - p.x, z = at.z - p.z;
@@ -61,8 +71,7 @@ function create(rules) {
     const p = named.get(x + ',' + z);
     if (p) return p;
     /* sheds and garages are named by where they stand on a plot */
-    return /^(shed|garage)$/.test(m[1]) && rules.cityLots.parcels.some(l =>
-      x >= l.bounds.x0 && x <= l.bounds.x1 && z >= l.bounds.z0 && z <= l.bounds.z1) ? { x, z } : null;
+    return /^(shed|garage)$/.test(m[1]) && plot(rules, x, z) ? { x, z } : null;
   }
 
   const indoors = (id, at) => {
@@ -138,4 +147,4 @@ function create(rules) {
   return { building, indoors, surveyed, door, valuable, loot, atVault, pickups: { spots, guns }, garden, near };
 }
 
-module.exports = { create, out, BANK, DOOR, TILL, GUNS };
+module.exports = { create, plot, out, BANK, DOOR, TILL, GUNS };

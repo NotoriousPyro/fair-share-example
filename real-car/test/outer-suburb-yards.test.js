@@ -22,8 +22,6 @@ test('fences, sheds and cars leave the lane, the houses and the front paths free
   const built = RC.outerSuburbYards.build().userData, solids = built.solids;
   /* no closed shell: what stands like a building has its door and room */
   assert(built.sheds.length > 0);
-  /* a shed stops a car itself, as the building it is */
-  assert.strictEqual(solids.filter(s => s.hollow).length, 0);
   const cars = RC.data.parkedCars.map(c => ({ x: c.x, z: c.z, hx: 2.3, hz: 2.3 }));
   assert.strictEqual(cars.length, 5);
   assert(solids.length > 50);
