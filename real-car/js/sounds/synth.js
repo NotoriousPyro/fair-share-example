@@ -40,7 +40,9 @@
  *                         the doc; intensity 0..1 (default 0.5), 100 ms
  *                         retrigger cooldown, at most 3 voices, total
  *                         under 0.9 s. Light contacts stay restrained.
- *   skid()              -> handle { set(active, speedKmh, slip), stop() } —
+ *   skid()              -> handle { set(active, speedKmh, slip, surface),
+ *                          stop() }; surface 0..1 is how much of it the
+ *                          ground lets squeal (1 when left out) —
  *                         one continuous filtered-noise loop; gain follows
  *                         the doc's speed/slip formula (cap 0.11), attack
  *                         ~0.06 s, release ~0.18 s after the trigger has
@@ -682,18 +684,20 @@
       var src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
       var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.9;
       var g = ctx.createGain(); g.gain.value = 0.0001;
-      src.connect(bp); bp.connect(g); g.connect(master);
+      var ground = ctx.createGain();      /* how much the surface lets it squeal */
+      src.connect(bp); bp.connect(g); g.connect(ground); ground.connect(master);
       src.start();
-      return { src: src, bp: bp, g: g };
+      return { src: src, bp: bp, g: g, ground: ground };
     }
 
     return {
-      set: function (active, speedKmh, slip) {
+      set: function (active, speedKmh, slip, surface) {
         if (!ctx) return;
         if (!h.n) { h.n = build(); skidVoices.push(h.n); }   /* lazy: handle may predate the unlock */
         var n = h.n, t = ctx.currentTime;
         var sp = Math.max(0, speedKmh || 0), sl = Math.max(0, slip || 0);
         n.bp.frequency.setTargetAtTime(900 + 900 * clamp(sp / 120, 0, 1), t, 0.05);
+        n.ground.gain.setTargetAtTime(surface === undefined ? 1 : surface, t, 0.12);
         var on = active && sp > 12 && sl > 0.25;
         if (on) {
           h.lastActive = t;

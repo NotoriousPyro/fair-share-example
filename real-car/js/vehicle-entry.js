@@ -139,7 +139,8 @@ RC.vehicleEntry = (function () {
     var d = t.door, s = t.side;
     figure.visible = rig.body.visible = true;
     if (rig.pistol) rig.pistol.visible = false;
-    var open = ease(k, 0.11, 0.31) * (1 - ease(k, 0.77, 0.96));
+    /* the door already stands open after somebody was pulled out of it */
+    var open = (t.extract ? 1 : ease(k, 0.11, 0.31)) * (1 - ease(k, 0.77, 0.96));
     d.swing(open * (t.open || 0));
     var sit = ease(k, 0.44, 0.8);
     var duck = ease(k, 0.33, 0.51) * (1 - ease(k, 0.6, 0.82));
@@ -313,6 +314,11 @@ RC.vehicleEntry = (function () {
       figure.position.copy(next);
       figure.rotation.set(0, state.heading, 0);
       walk.step(dt, next.x, next.y, next.z, state.heading, RC.car.groundHeight);
+      return;
+    }
+    if (t.extract && !t.extracted) {
+      t.extracted = !RC.driverExtraction.step(t, dt, { figure: figure, rig: rig, state: state, walk: walk });
+      if (t.extracted) t.approach = t.age;
       return;
     }
     if (t.path) state.pos.copy(t.stand).setY(0);
