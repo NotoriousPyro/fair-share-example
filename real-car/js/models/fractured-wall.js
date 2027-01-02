@@ -82,14 +82,6 @@ RC.models.fracturedWall = (function () {
         p.hi[a] = Math.max(p.hi[a], poly[j][a]);
       }
     }
-    /* Depth axis and centre here, not in a later pass: a storey can fall
-       while preparation is still partitioning, and collapse(), release()
-       and expose() read p.center of every piece that exists. */
-    var k = 2 - face.axis, dir = face.nx || face.nz;
-    p.lo[k] = face.plane - (dir > 0 ? depth : 0);
-    p.hi[k] = p.lo[k] + depth;
-    p.center = new THREE.Vector3().fromArray(p.lo).lerp(new THREE.Vector3().fromArray(p.hi), 0.5);
-    p.size = new THREE.Vector3().fromArray(p.hi).sub(new THREE.Vector3().fromArray(p.lo));
     return p;
   }
 
@@ -220,8 +212,11 @@ RC.models.fracturedWall = (function () {
     var steps = 0;
     for (var p of wall.pieces.values()) {
       if (++steps % 64 === 0) yield;
-      /* centre and size were set in piece() as each piece was made */
-      var f = p.face;
+      var f = p.face, k = 2 - f.axis, dir = f.nx || f.nz;
+      p.lo[k] = f.plane - (dir > 0 ? depth : 0);
+      p.hi[k] = p.lo[k] + depth;
+      p.center = new THREE.Vector3().fromArray(p.lo).lerp(new THREE.Vector3().fromArray(p.hi), 0.5);
+      p.size = new THREE.Vector3().fromArray(p.hi).sub(new THREE.Vector3().fromArray(p.lo));
       if (p.col <= 1 || p.col >= f.rows[p.row].edges.length - 3) corners.push(p);
     }
     for (var p of wall.pieces.values()) {
@@ -676,6 +671,9 @@ RC.models.fracturedWall = (function () {
     var wall = walls.get(body);
     if (!wall) return;
     land(wall);                   /* what was struck first falls as struck */
+    /* half jointed, its pieces have no centres and the flat wall still
+       stands where they would fall from: finish it first, as a hit does */
+    if (wall.job) advance(wall, Infinity);
     if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed) return;

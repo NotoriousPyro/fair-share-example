@@ -103,9 +103,8 @@ test('loose wall pieces use oriented support, discard cut slivers and wake on a 
 });
 
 test('a storey falling while the wall is still being prepared does not crash', () => {
-  /* Mock the clock so advance() gets only a few generator steps: the
-     preparation is interrupted mid-partitioning, and collapse() then runs
-     on a wall whose pieces may not all have centres yet. */
+  /* the clock lets the preparation take only a few steps before the
+     storey falls */
   let calls = 0;
   const clock = { now: () => (++calls > 8 ? 10000 : 0) };
   const RC = { core: { scene: new THREE.Scene() },
@@ -127,12 +126,11 @@ test('a storey falling while the wall is still being prepared does not crash', (
   wall.register(body, false);
   /* one update: advance() runs a few generator steps, then the clock jumps */
   wall.update(1 / 60);
+  wall.collapse(body, () => true);
   const pieces = Array.from(wall.pieces(body).values());
-  /* collapse() must not crash on pieces whatever state preparation reached */
-  assert.doesNotThrow(() => wall.collapse(body, () => true),
-    'collapse on a half-prepared wall');
-  /* every piece that exists has a centre, whenever it was created */
-  pieces.forEach(p => assert.ok(p.center && isFinite(p.center.x),
-    'piece ' + p.id + ' has a centre'));
+  assert.ok(pieces.length > 0);
+  /* a piece without its stretch of the drawn wall would fall while the
+     flat wall stayed */
+  assert.deepStrictEqual(pieces.filter(p => !p.removed || !p.spans.length).map(p => p.id), []);
   wall.clear();
 });
