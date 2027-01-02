@@ -118,3 +118,10 @@ test('old ownership and its historical price stay intact', () => {
   assert.strictEqual(l.shop.hint(), null, 'an owned car is not on offer');
   assert.ok(!l.signs.includes('$150'), 'no sign for a sold car: ' + l.signs.join(','));
 });
+
+test('built ahead of a new game: once only, and a car put back on sale has its price', () => {
+  const l = lot(200, [{ id: 'sedan-green', model: 'sedan', rotationY: 0, x: 0, z: 0 }]);
+  assert.ok(l.shop.build() && l.shop.build());
+  assert.strictEqual(l.signs.length, 7, 'one board each, built once');
+  assert.ok(l.signs.includes('$22,325'));
+});
