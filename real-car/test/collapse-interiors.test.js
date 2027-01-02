@@ -17,7 +17,7 @@ function load() {
       try { yield; yield; } finally { closed++; }
       const keep = new THREE.BoxGeometry(), dispose = keep.dispose.bind(keep);
       keep.dispose = () => { disposed++; dispose(); };
-      return { keep, took: new THREE.BoxGeometry() };
+      return { keep, took: null };
     },
     *bent() { return null; },
     hang() {}, drop() {},

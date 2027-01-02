@@ -2437,7 +2437,7 @@ RC.buildingDamage = (function () {
      the very lists of `geo`, which the graphics card already has, and
      carries the pieces left of the others as keep.edges (or null).
      Nothing is made of what was taken. */
-  function* carve(geo, matrix, boxes, share) {
+  function* carve(geo, matrix, boxes, share, dropTaken) {
     var names = Object.keys(geo.attributes), index = geo.index, pos = geo.attributes.position;
     var count = index ? index.count : pos.count;
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: count, materialIndex: 0 }];
@@ -2467,6 +2467,13 @@ RC.buildingDamage = (function () {
       }
       return false;
     }
+    function holds(box, n) {
+      for (var axis = 0; axis < 3; axis++) {
+        var x = placed[n * 3 + axis];
+        if (x < box[axis * 2] || x > box[axis * 2 + 1]) return false;
+      }
+      return true;
+    }
     function vertex(k) {
       var p = [placed[k * 3], placed[k * 3 + 1], placed[k * 3 + 2]];
       names.forEach(function (name) {
@@ -2489,6 +2496,12 @@ RC.buildingDamage = (function () {
         if (i === j || j === k || k === i) continue;
         /* untouched: by number, not copied out */
         if (!meets(i, j, k)) { keep.data.push(i, j, k); continue; }
+        /* and one wholly inside a box goes by number too, uncut */
+        if (boxes.some(function (box) { return holds(box, i) && holds(box, j) && holds(box, k); })) {
+          took.data.push(i, j, k);
+          any = true;
+          continue;
+        }
         var polys = [[vertex(i), vertex(j), vertex(k)]];
         boxes.forEach(function (box) {
           var rest = [];
@@ -2560,7 +2573,7 @@ RC.buildingDamage = (function () {
       return out;
     }
     if (share) return { keep: yield* shared(), took: null };
-    return { keep: yield* build(keep), took: yield* build(took) };
+    return { keep: yield* build(keep), took: dropTaken ? null : yield* build(took) };
   }
 
   /* A roof is drawn from outside only. Opened up, it needs its underside, lit as
@@ -2877,7 +2890,11 @@ RC.buildingDamage = (function () {
        might never catch up. */
     var slabs = [], bricks;
     f.posing = true;
+    var inside = f.inside || insideOf(body), rooms = null;
     try {
+      /* the rooms the break will show are cut while the house still stands,
+         so that both appear together */
+      if (inside) rooms = yield* roomCopies().prepare(f, inside, goneFromRooms(f, bays, level));
       if (f.bent) {
         for (var section of sections) {
           bentSections.push(yield* posed(f, section.geo,
@@ -3036,6 +3053,10 @@ RC.buildingDamage = (function () {
     falling.push(record);
     f.eaves = eaves;
     buildRuin(f);
+    if (rooms) {
+      roomCopies().publish(f, rooms);
+      f.cut = false;                 /* openRooms() asked for what is up now */
+    }
     tidy(f);
     body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
     changes++;
@@ -3323,12 +3344,20 @@ RC.buildingDamage = (function () {
       carve: carve, bent: bentCopy, hang: hangCut, drop: drop, publish: straight }));
   }
 
-  /* what of the rooms is gone with the bays that are down */
+  /* what of the rooms is gone with the bays that are down, and with those
+     `coming` down to `level` storeys */
+  function goneFromRooms(f, coming, level) {
+    var boxes = [];
+    f.bays.forEach(function (b) {
+      var top = coming.indexOf(b) < 0 ? b.top : level;
+      if (top < f.storeys) boxes.push(reachOf(b, top ? top * f.storey : SKIRT, 40));
+    });
+    return boxes.concat(f.cuts || []);
+  }
+
   function cutInside(f) {
     f.cut = false;
-    roomCopies().request(f, f.bays.filter(function (b) { return b.top < f.storeys; })
-      .map(function (b) { return reachOf(b, b.top ? b.top * f.storey : SKIRT, 40); })
-      .concat(f.cuts || []));
+    roomCopies().request(f, goneFromRooms(f, [], 0));
   }
 
   /* rooms made anew since the ruin was opened: theirs are the ones to copy */

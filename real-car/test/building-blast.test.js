@@ -182,3 +182,31 @@ test('a mesh changed while a cut is under way is cut again, and the rest is kept
   first.geometry.computeBoundingBox();
   assert.ok(Math.abs(first.geometry.boundingBox.max.x - 6) < 0.01, 'the new wall was the one cut');
 });
+
+test('the rooms a house breaks open on are there with the break, not frames later', () => {
+  const { context, RC, THREE, scene, solid } = town();
+  ['collapse-interiors', 'roof-debris'].forEach(name =>
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/models', name + '.js'), 'utf8'), context));
+  /* a frame is over after one step of the work */
+  let now = 0;
+  context.performance = { now: () => now += 100 };
+  const house = solid('house', 0, { x: 10, z: 8, height: 6 });
+  house.userData.floorY = 0;
+  house.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 6).translate(0, 3, 4), new THREE.MeshBasicMaterial()));
+  const inside = new THREE.Group(), floor = new THREE.Group();
+  for (let i = 0; i < 20; i++) {
+    floor.add(new THREE.Mesh(new THREE.BoxGeometry().translate(0, 1, 0), new THREE.MeshBasicMaterial()));
+  }
+  inside.add(floor);
+  scene.add(inside);
+  RC.homes = { list: [{ shell: house, inside, upper: [] }] };
+  RC.car = { groundHeight: () => 0 };
+  RC.models.exposedRoom = { create: () => null };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {} };
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.5, 5), 12, 3000000);
+  for (let i = 0; i < 20000 && !RC.buildingDamage.fallen(house); i++) RC.buildingDamage.update(0.05);
+  assert.ok(RC.buildingDamage.fallen(house));
+  assert.ok(RC.buildingDamage.indoors(house), 'shown in the step that brings the house down');
+});
