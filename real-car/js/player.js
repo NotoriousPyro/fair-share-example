@@ -1650,6 +1650,8 @@ RC.player = (function () {
       /* a friend's empty car, taken over the LAN: he drives it, and
          js/lan/vehicles.js reports the row for his seat */
       var lmesh = c.mesh;
+      /* his machine says when it breaks now, and tells the others */
+      lmesh.userData.lanGhost = null;
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: lmesh.position.x, y: 0, z: lmesh.position.z }, lmesh.rotation.y);
