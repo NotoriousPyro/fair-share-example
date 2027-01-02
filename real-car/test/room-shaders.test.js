@@ -30,7 +30,7 @@ test('what joins the town later gets its shader for every number of lamps', () =
     }
   };
   const RC = { core: { renderer, scene }, camera: { camera: null },
-    emergencyLighting: { eachCount(fn) { [0, 2].forEach(n => { const was = lamps; lamps = n; fn(); lamps = was; }); } } };
+    emergencyLighting: { count: 2, withCount(n, fn) { const was = lamps; lamps = n; fn(); lamps = was; } } };
   const window = { RC, addEventListener() {} };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/app.js', 'utf8'),
     { window, RC, THREE, performance, document: { readyState: 'loading' } });

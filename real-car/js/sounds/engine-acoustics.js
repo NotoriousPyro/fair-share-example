@@ -14,8 +14,8 @@ window.RC = window.RC || {};
 RC.engineAcoustics = (function () {
   'use strict';
 
-  var FILES = ['js/sounds/engine-geometry.js', 'js/sounds/engine-cycle.js',
-    'js/sounds/engine-worklet.js'];
+  var FILES = ['js/sounds/engine-geometry.js', 'js/sounds/engine-pipes.js',
+    'js/sounds/engine-resonance.js', 'js/sounds/engine-cycle.js', 'js/sounds/engine-worklet.js'];
   var BUSES = ['outlet', 'intake', 'block'];
   var LEVEL = { outlet: 4.8, intake: 2.7, block: 1.5 };
   var asked = null;                 /* { ac, state: null | 'worklet' | 'buffer' } */
