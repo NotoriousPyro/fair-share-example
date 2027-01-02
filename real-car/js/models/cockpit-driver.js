@@ -10,7 +10,7 @@
  *                              under his arms
  *   driver.userData.update(dt, gas, brake);               every frame
  *
- * outfit — { trunk, sleeve, legs, shoe, sole } colours, so the body wears
+ * outfit — { trunk, legs, shoe, sole } colours, so the body wears
  * what the driver wears outside (js/lan/world.js jackets him by seat);
  * without it he keeps the plain grey shirt.
  *
@@ -30,7 +30,7 @@ RC.models.cockpitDriver = function (shirt, floor, outfit) {
     return new THREE.MeshStandardMaterial({ color: color, roughness: rough || 0.9,
       emissive: color, emissiveIntensity: 0.16 });
   }
-  var sleeve = shirt || cloth(outfit.sleeve === undefined ? 0x8d939c : outfit.sleeve);
+  var sleeve = shirt || cloth(0x8d939c);
   var trunk = outfit.trunk === undefined ? sleeve : cloth(outfit.trunk);
   var jeans = cloth(outfit.legs === undefined ? 0x2e3d55 : outfit.legs);
   var shoe = cloth(outfit.shoe === undefined ? 0x2a1d15 : outfit.shoe, 0.5);

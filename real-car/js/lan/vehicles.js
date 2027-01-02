@@ -447,7 +447,8 @@ RC.lanVehicles = (function () {
      his alone, and leaves his own car and saved choice as they are. Into the
      seat the eye is carried through the door instead of snapped */
   function toggleView() {
-    if (riding === null) return;
+    /* on the way out through the door the key waits: the carry ends the ride */
+    if (riding === null || carry && carry.done) return;
     var seated = RC.camera.getMode() !== 'cockpit';
     RC.camera.setMode(seated ? 'cockpit' : 'chase', true);
     if (seated) {

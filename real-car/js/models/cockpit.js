@@ -49,6 +49,7 @@ RC.models.cockpit = (function () {
      feet and pedals) is raised, so that in the starter car none of it hangs
      out under the door sills */
   var FOOTWELL = 0.12;
+  var SLEEVE = 0xe8e2d6;   /* his jacket's cream sleeves, as seen from outside */
   var DIAL_R = 0.065;
   var panel, steering, coveredUntil = 0;
 
@@ -662,7 +663,7 @@ RC.models.cockpit = (function () {
     };
     var skin = skinMaterial(0xa86e55);
     var nail = new THREE.MeshStandardMaterial({ color: 0xbd857a, roughness: 0.3, emissive: 0x33221e });
-    var shirt = upholstery(0x8d939c, 2, false);
+    var shirt = upholstery(SLEEVE, 2, false);
     var seam = upholstery(0x6f757e, 2, true);
     var steel = alloy();
     var strap = lambert(0x17181b);
@@ -1137,9 +1138,9 @@ RC.models.cockpit = (function () {
       if (RC.lan && RC.lan.id && RC.lanWorld && RC.lanWorld.colour) {
         team = new THREE.Color(RC.lanWorld.colour(RC.lan.id)).getHex();
       }
-      return RC.models.cockpitDriver(upholstery(0x8d939c, 2, false), FOOTWELL, {
+      return RC.models.cockpitDriver(upholstery(SLEEVE, 2, false), FOOTWELL, {
         trunk: team === null ? 0x7d3a3f : team,
-        sleeve: 0xe8e2d6, legs: 0x1c1c20, shoe: 0xd8d2c4, sole: 0x9a9484 });
+        legs: 0x1c1c20, shoe: 0xd8d2c4, sole: 0x9a9484 });
     }
   };
 })();
