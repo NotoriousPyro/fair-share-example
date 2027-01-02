@@ -294,15 +294,19 @@ RC.roofDebris = (function () {
     return t >= s.over;
   }
 
-  /* One group per bay and storey, one mesh per material in it: what lies
-     still costs a few draws, and can still fall further with its bay. */
+  var LAYER = 1.2;              /* m of height that lies together */
+
+  /* One group per bay and height it lies at, one mesh per material in it: what
+     lies still costs a few draws, and can still fall further with its bay.
+     Merged with what is on the ground, a pile upstairs could not. */
   function batch(groups) {
     var piles = [];
     groups.forEach(function (g) {
+      var layer = Math.floor(g.position.y / LAYER);
       var pile = piles.find(function (p) {
-        return p.bay === g.supportBay && p.high === g.userData.high;
+        return p.bay === g.supportBay && p.high === g.userData.high && p.layer === layer;
       });
-      if (!pile) piles.push(pile = { bay: g.supportBay, high: g.userData.high, groups: [] });
+      if (!pile) piles.push(pile = { bay: g.supportBay, high: g.userData.high, layer: layer, groups: [] });
       pile.groups.push(g);
     });
     return piles.map(function (pile) {

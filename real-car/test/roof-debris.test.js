@@ -24,3 +24,19 @@ test('a long board or trim bar falls as one solid, not as its faces', () => {
 test('a panel deep both ways still parts into the ways it faces', () => {
   assert.ok(debris.sheets(box(2, 1.4, 1.8), new THREE.Matrix4()).length > 1);
 });
+
+test('what lies upstairs is not merged with what lies on the ground', () => {
+  const bay = {};
+  const lying = y => {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(box(1, 0.1, 1), new THREE.MeshBasicMaterial()));
+    g.position.y = y;
+    g.supportBay = bay;
+    g.userData.high = true;
+    return g;
+  };
+  const heights = debris.batch([lying(0.1), lying(0.4), lying(3.2)])
+    .map(pile => new THREE.Box3().setFromObject(pile).min.y);
+  assert.strictEqual(heights.length, 2);
+  assert.ok(Math.max(...heights) > 3, 'the upper pile can still fall on its own');
+});
