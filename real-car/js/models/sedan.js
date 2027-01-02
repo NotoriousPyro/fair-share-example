@@ -1050,6 +1050,30 @@
    * behind the surface, where the body hides it. The shell is identical for
    * every instance, so the projected geometry is cached per size. */
   var decalCache = {};
+  /* only the triangles of `mesh` that reach into `box` (world), sharing its
+     corners: a ray that stays in the box hits the same, without testing the
+     whole shell */
+  function within(mesh, box) {
+    var pos = mesh.geometry.attributes.position, index = mesh.geometry.index;
+    var count = index ? index.count : pos.count, keep = [];
+    var tri = new THREE.Box3(), corner = new THREE.Vector3();
+    for (var i = 0; i < count; i += 3) {
+      tri.makeEmpty();
+      for (var k = i; k < i + 3; k++) {
+        tri.expandByPoint(corner.fromBufferAttribute(pos, index ? index.getX(k) : k)
+          .applyMatrix4(mesh.matrixWorld));
+      }
+      if (!tri.intersectsBox(box)) continue;
+      for (var j = i; j < i + 3; j++) keep.push(index ? index.getX(j) : j);
+    }
+    var part = new THREE.BufferGeometry();
+    part.setAttribute('position', pos);
+    part.setIndex(keep);
+    var out = new THREE.Mesh(part, mesh.material);
+    out.matrixWorld.copy(mesh.matrixWorld);
+    return out;
+  }
+
   function conformPlane(key, w, h, segW, segH, cx, cy, cz, nx, nz, out, model, sig, sweep) {
     var cacheKey = sig + '|' + key;
     var cached = decalCache[cacheKey];
@@ -1065,13 +1089,22 @@
     model.traverse(function (o) {
       if (!target && o.isMesh && o.name === 'body-paint') target = o;
     });
+    /* where each corner lies flat, and the space its ray crosses */
+    var flat = [], reach = new THREE.Box3();
     for (var i = 0; i < pos.count; i++) {
       v.set(cx, cy, cz)
         .addScaledVector(right, pos.getX(i))
         .addScaledVector(up, pos.getY(i) + (sweep || 0) * pos.getX(i));
+      flat.push(v.clone());
+      reach.expandByPoint(v.clone().addScaledVector(n, 0.6));
+      reach.expandByPoint(v.clone().addScaledVector(n, -0.6));
+    }
+    var shell = target && !target.children.length ? within(target, reach.expandByScalar(0.01)) : target || model;
+    for (i = 0; i < pos.count; i++) {
+      v.copy(flat[i]);
       ray.set(v.clone().addScaledVector(n, 0.6), dir);
       ray.far = 1.2;
-      var hits = ray.intersectObject(target || model, true);
+      var hits = ray.intersectObject(shell, true);
       if (hits.length) {
         v.copy(hits[0].point).addScaledVector(n, out);
       } else {
