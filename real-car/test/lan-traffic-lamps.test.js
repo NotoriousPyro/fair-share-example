@@ -32,7 +32,7 @@ function end(role, traffic, send) {
 }
 
 /* the guest's real traffic.js, with no scene and a car of four bare wheels */
-function guestTraffic() {
+function guestTraffic(code = source('traffic.js')) {
   const lamp = { emissive: {}, emissiveIntensity: 1, userData: {}, dispose() {} };
   const mesh = new THREE.Group();
   const tail = new THREE.Mesh(new THREE.BufferGeometry(), lamp);
@@ -47,8 +47,8 @@ function guestTraffic() {
   mesh.userData.wheels = wheels;
   const RC = { data: { tuning: {} }, models: { wheelDamage: { visual() {} },
     vehicles: { sedan: () => mesh } } };
-  vm.runInNewContext(source('traffic.js'), { window: { RC }, RC, THREE, console });
-  return { traffic: RC.traffic, lamp, wheels };
+  vm.runInNewContext(code, { window: { RC }, RC, THREE, console });
+  return { traffic: RC.traffic, lamp, wheels, mesh };
 }
 
 test('the guest is shown the host car braking, signalling and steering', () => {
@@ -80,4 +80,17 @@ test('the guest is shown the host car braking, signalling and steering', () => {
   assert.strictEqual(shown[0].signal, null);
   assert.strictEqual(seen.lamp.emissiveIntensity, 1);
   assert.ok(Math.abs(seen.wheels[0].rotation.y) < 0.01);
+});
+
+test('a host car sent to guests still turns its own front wheels', () => {
+  const host = guestTraffic(source('traffic.js').replace('gapBehind: gapBehind,',
+    'spinWheels: spinWheels, gapBehind: gapBehind,'));
+  /* netId() in population.js has numbered it */
+  const car = { net: 7, mesh: host.mesh, speed: 5, fx: 0, fz: -1 };
+  for (let i = 0; i < 30; i++) {
+    const h = i * 0.02;
+    Object.assign(car, { fx: -Math.sin(h), fz: -Math.cos(h) });
+    host.traffic.spinWheels(car, 1 / 60);
+  }
+  assert.ok(host.wheels[0].rotation.y > 0.05, String(host.wheels[0].rotation.y));
 });
