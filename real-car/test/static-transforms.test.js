@@ -99,10 +99,26 @@ test('a level of detail that is not shown rests, and is where it belongs when sh
   building.position.y = 3;
   draw(500);
   assert.deepStrictEqual(where(), [2, 3, 0], 'a moved building takes it along');
+  /* damaged, the hidden level wakes for the damage and then rests between
+     mutations: an unchanged tree is not walked again */
   door.position.x = 4;
   RC.buildingDamage = { harmed: b => b === building };
   draw(500);
-  assert.deepStrictEqual(where(), [4, 3, 0], 'a damaged building is kept up to date');
+  assert.deepStrictEqual(where(), [4, 3, 0], 'the damage itself wakes the level');
+  door.position.x = 6;
+  draw(500);
+  draw(500);
+  assert.deepStrictEqual(where(), [4, 3, 0], 'unchanged, it rests between mutations');
+  /* an immediate query is correct through the damage all the same */
+  door.updateWorldMatrix(true, false);
+  assert.deepStrictEqual(where(), [6, 3, 0], 'asked at once, it is where it was put');
+  door.position.x = 7;
+  draw(500);
+  assert.deepStrictEqual(where(), [6, 3, 0], 'still resting until something moves');
+  /* a mutation of the building wakes the level again */
+  building.userData.damageStamp = 1;
+  draw(500);
+  assert.deepStrictEqual(where(), [7, 3, 0], 'a moved damage stamp wakes it');
   delete RC.buildingDamage;
   door.position.x = 5;
   draw(10);
