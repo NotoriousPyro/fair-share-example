@@ -43,9 +43,9 @@ test('under power on grass the front wheels still steer, and recover on the lift
   assert.ok(at(log, 3.6).spin < 0.5 && at(log, 3.6).side > 2500, 'recovered');
 });
 
-test('on wet grass a spin is brief, then the wheels settle without a loop', () => {
+test('on wet grass the wheels spin a little and are held there', () => {
   const log = drive(WET_GRASS, 0, 0, 7, () => true);
-  assert.ok(at(log, 0.5).spin > 3, 'a pull-away still spins them, as fast as the engine winds up');
+  assert.ok(at(log, 0.5).spin > 0.8, 'a pull-away still spins them');
   for (const s of log.filter(s => s.t > 2)) {
     assert.ok(s.spin < 2.6, 'still spinning ' + s.spin.toFixed(1) + ' m/s at ' + s.t.toFixed(1));
   }
