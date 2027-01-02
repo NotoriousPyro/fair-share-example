@@ -135,6 +135,27 @@ test('a storey falling while the wall is still being prepared does not crash', (
   wall.clear();
 });
 
+test('jointing a wall the car comes up to takes its time from the frame budget', () => {
+  const asked = [];
+  const RC = { core: { scene: new THREE.Scene() },
+    car: { state: { pos: new THREE.Vector3() } },
+    buildingDamage: { wallChanged() {} },
+    frameBudget: { run(most) { asked.push(most); } } };
+  const window = { RC };
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
+    { window, RC, THREE, performance }));
+  const body = new THREE.Group();
+  body.userData.size = { x: 8, z: 6, height: 6 };
+  body.add(new THREE.Mesh(new THREE.PlaneGeometry(8, 6, 8, 8).translate(0, 3, 3),
+    new THREE.MeshStandardMaterial()));
+  RC.core.scene.add(body);
+  RC.models.fracturedWall.register(body, false);
+  RC.models.fracturedWall.update(1 / 60);
+  assert.deepStrictEqual(asked, [2]);
+  RC.models.fracturedWall.clear();
+});
+
 test('a long frame step still falls bricks the right distance', () => {
   const RC = { core: { scene: new THREE.Scene() },
     car: { state: { pos: new THREE.Vector3() } },
@@ -163,4 +184,32 @@ test('a long frame step still falls bricks the right distance', () => {
   });
   assert.ok(fell > 0, 'some pieces fell in the long step');
   wall.clear();
+});
+
+test('where physics is reduced neighbours go as one, and every piece still falls and lands', () => {
+  let reduced = true;
+  const RC = { core: { scene: new THREE.Scene() }, car: { state: { pos: new THREE.Vector3() } },
+    physicsDetail: { reduced: () => reduced } };
+  const window = { RC };
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
+    { window, RC, THREE, performance }));
+  const rubble = RC.models.rubbleSupport, support = rubble.support;
+  let asked = new Set();
+  rubble.support = (wall, p) => { asked.add(p); return support(wall, p); };
+  const wall = RC.models.fracturedWall, body = new THREE.Group();
+  body.userData.size = { x: 8, z: 6 };
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(new THREE.PlaneGeometry(8, 3).translate(0, 3.5, 3), new THREE.MeshStandardMaterial()));
+  const made = wall.cut(body, group, 2, false)();
+  for (let i = 0; i < 10; i++) wall.update(0.05);
+  assert.ok(asked.size < made / 3, asked.size + ' of ' + made + ' simulated');
+  reduced = false;                     /* a change of setting leaves the fall as it is */
+  for (let i = 0; i < 160; i++) wall.update(0.05);
+  const batch = RC.core.scene.children[0], m = new THREE.Matrix4(), at = new THREE.Vector3();
+  for (let i = 0; i < batch.count; i++) {
+    batch.getMatrixAt(i, m);
+    at.setFromMatrixPosition(m);
+    assert.ok(at.y > 0 && at.y < 1.5, 'a piece at ' + at.y.toFixed(2) + ' m');
+  }
 });
