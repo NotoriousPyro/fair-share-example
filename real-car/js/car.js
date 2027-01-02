@@ -173,6 +173,7 @@ RC.car = (function () {
   var interior = null;
   var wheelSpin = null;
   var wheels = [];
+  var ownSedan = null;
   var updateLights = null;
   /* the car at the wheel and the sedan's own brake lamps */
   var atWheel = { brakeLamps: [] }, ownTails = [];
@@ -2875,7 +2876,7 @@ RC.car = (function () {
     exterior.name = 'car-exterior';
     bodyTilt.add(exterior);
     if (RC.models && RC.models.sedan) {
-      var sedan = RC.models.sedan({ headlightPool: true });
+      var sedan = ownSedan = RC.models.sedan({ headlightPool: true });
       exterior.add(sedan);
       if (RC.carLod) RC.carLod.attachOwn(sedan, root);
       sedanSize = sedan.userData.size;
@@ -3719,6 +3720,11 @@ RC.car = (function () {
      * (js/models/chassis-bracing.js, js/parts/cage.js) */
     if (RC.models.chassisBracing && RC.tuningParts) {
       RC.models.chassisBracing.sync(mesh, mesh === root ? 'own' : RC.tuningParts.current());
+    }
+    /* the camber of his alignment, on the wheels (js/parts/alignment.js) */
+    if (RC.alignment && RC.tuningParts) {
+      RC.alignment.show(mesh === root ? ownSedan : mesh,
+        mesh === root ? 'own' : RC.tuningParts.current());
     }
     if (mesh !== tyreCar) {
       resetTyres(mesh);
