@@ -159,6 +159,7 @@ RC.core = (function () {
     api.quality = (RC.graphicsQuality.preset ? RC.graphicsQuality.preset + ' (URL override)' : detail.mode) +
       ', scale ' + detail.scale + ', shadows ' + detail.shadows;
     sharpen();
+    if (RC.ultraLighting) RC.ultraLighting.apply(detail);
   }
 
   /* Ultra filters every surface's picture as finely as the card can, so roads
@@ -328,6 +329,7 @@ RC.core = (function () {
       RC.app && RC.app.getState() === 'play');
     if (draw !== false && renderer && scene && RC.camera && RC.camera.camera) {
       if (RC.graphicsQuality.effective.shadows === 'low' && ++shadowFrame % 3 === 0) sun.shadow.needsUpdate = true;
+      if (RC.ultraLighting) RC.ultraLighting.update();
       renderer.render(scene, RC.camera.camera);
     }
     if (renderer) keepShaders(renderer.info.programs);
