@@ -43,6 +43,19 @@ RC.models.vehicleGlass = (function () {
       '(vMapUv.x < 0.5 && vMapUv.y <= 0.46875 && vMapUv.y > 0.34375) ? 1.0 : 0.0)';
   }
 
+  var windows = new WeakMap();     /* material -> the uniforms of its window */
+
+  /* nothing is cut while shut: no height is above SHUT */
+  function windowOf(material) {
+    var uniforms = windows.get(material);
+    if (!uniforms) windows.set(material, uniforms = {
+      rollCut: { value: [SHUT, SHUT] },       /* left, right */
+      rollEdge: { value: [0, 0, 0, 0] },      /* |x| from, front z at y, y, rake */
+      rollEnd: { value: [0, 0] }              /* back z, top y */
+    });
+    return uniforms;
+  }
+
   function apply(material, kind) {
     if (!material || material.userData.vehicleGlass) return material;
     material.transparent = true;
@@ -50,15 +63,11 @@ RC.models.vehicleGlass = (function () {
     material.userData.vehicleGlassKind = kind;
     var prior = material.onBeforeCompile;
     var pane = kind === 'atlas' ? atlasPane() : 'glass';
-    /* nothing is cut while shut: no height is above these */
-    var window_ = material.userData.window = {
-      rollCut: { value: [SHUT, SHUT] },       /* left, right */
-      rollEdge: { value: [0, 0, 0, 0] },      /* |x| from, front z at y, rake */
-      rollEnd: { value: [0, 0] }              /* back z, top y */
-    };
     material.onBeforeCompile = function (shader, renderer) {
+      /* `this` is the material compiled: a copy of a car's skin (parked and
+         shared draws) has a window of its own */
       if (prior) prior.call(material, shader, renderer);
-      Object.assign(shader.uniforms, window_);
+      Object.assign(shader.uniforms, windowOf(this));
       shader.vertexShader = 'varying vec3 vRollAt;\n' + shader.vertexShader.replace(
         '#include <begin_vertex>', '#include <begin_vertex>\nvRollAt = position;');
       shader.fragmentShader = 'varying vec3 vRollAt;\nuniform vec2 rollCut;\n' +
@@ -107,10 +116,10 @@ RC.models.vehicleGlass = (function () {
     open = Math.max(0, Math.min(1, open || 0));
     if (open > 0 && cracked(mesh)) open = 0;
     mesh.traverse(function (o) {
-      var window_ = o.isMesh && o.material && o.material.userData.window;
-      if (!window_) return;
+      if (!o.isMesh || !o.material || !o.material.userData.vehicleGlass) return;
       var at = frame(mesh, o.material.userData.vehicleGlassKind);
       if (!at) return;
+      var window_ = windowOf(o.material);
       window_.rollEdge.value = [at.x, at.front, at.frontAt, at.rake];
       window_.rollEnd.value = [at.back, at.top];
       window_.rollCut.value[side < 0 ? 0 : 1] = open ? at.top - open * (at.top - at.belt) : SHUT;

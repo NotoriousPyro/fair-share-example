@@ -60,6 +60,21 @@ test('the glass is cut by the shader; the geometry and other cars stay', () => {
   assert.ok(b.cut()[1] > 100, 'another car keeps its window');
 });
 
+test('a copy of a car skin rolls its own window', () => {
+  const vg = rig();
+  const a = car(vg, 'atlas'), copy = new THREE.MeshStandardMaterial();
+  const original = a.group.children[0].material;
+  Object.assign(copy.userData, { vehicleGlass: true, vehicleGlassKind: 'atlas' });
+  /* as models/vehicle-cabins.js hands a copy the original's shader */
+  const shader = { uniforms: {}, vertexShader: '', fragmentShader: '' };
+  original.onBeforeCompile.call(copy, shader);
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(new THREE.BoxGeometry(), copy));
+  vg.roll(group, -1, 1);
+  assert.ok(shader.uniforms.rollCut.value[0] < 1, 'the copy is down');
+  assert.ok(a.cut()[0] > 100, 'the original stays shut');
+});
+
 test('a cracked pane stays shut, but a dent decal does not stop the roll', () => {
   const vg = rig();
   const c = car(vg, 'position');
