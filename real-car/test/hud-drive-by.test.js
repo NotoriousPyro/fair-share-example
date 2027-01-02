@@ -36,7 +36,8 @@ function node(tag) {
       contains(n) { return classes.has(n); },
       toggle(n, f) { const on = f === undefined ? !classes.has(n) : !!f; if (on) classes.add(n); else classes.delete(n); return on; }
     },
-    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {},
+    setAttribute(k, v) { if (k === 'class') String(v).split(/\s+/).filter(Boolean).forEach(n => classes.add(n)); },
+    getAttribute() { return null; }, removeAttribute() {},
     appendChild(c) { c.parentNode = e; e.children.push(c); return c; },
     get firstChild() { return e.children[0] || null; },
     insertBefore(c, ref) { c.parentNode = e; const i = ref ? e.children.indexOf(ref) : 0; e.children.splice(i < 0 ? 0 : i, 0, c); return c; },
@@ -77,7 +78,7 @@ function game(options) {
     app: { getState: () => 'play' },
     player: { state: { mode: 'driving', pos: { x: 0, z: 0 } } },
     car: { state: { pos: { x: 0, z: 0 }, speed: 0, rpm: 800, gear: 1 } },
-    camera: { getMode: () => 'chase', cancelDrag() {}, setMode() {} },
+    camera: { getMode: () => options.mode ? options.mode() : 'chase', cancelDrag() {}, setMode() {} },
     combatInput: { unarmed: false },
     cheats: { infiniteAmmo: false },
     driveBy: options.driveBy === undefined ? null : options.driveBy,
@@ -186,6 +187,29 @@ test('the guide explains aiming from the car on the computer and the phone', () 
     'the phone look row names drag and pinch');
   assert.ok(/Fire: Fire button: on foot, and from the car while aiming/.test(phone),
     'the phone Fire row names shooting from the car');
+});
+
+function findByClass(root, name) {
+  if ((root.className || '').split(/\s+/).indexOf(name) >= 0) return root;
+  for (const c of root.children || []) {
+    const f = findByClass(c, name);
+    if (f) return f;
+  }
+  return null;
+}
+
+test('the speedometer is off for the whole cockpit view and back in chase', () => {
+  let mode = 'chase';
+  const g = game({ mode: () => mode });
+  const speedo = findByClass(g.body, 'speedo');
+  const off = () => speedo.classList.contains('in-cockpit');
+  for (const [view, hidden] of [['chase', false], ['cockpit', true], ['cockpit', true], ['chase', false]]) {
+    mode = view;
+    g.RC.hud.update(g.RC.car.state);
+    assert.strictEqual(off(), hidden, view);
+  }
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'style.css'), 'utf8');
+  assert.ok(/\.speedo\.in-cockpit\s*\{[^}]*display:\s*none/.test(css), 'style.css hides it');
 });
 
 /* the action button by id, walking the built DOM */

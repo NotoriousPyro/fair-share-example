@@ -57,7 +57,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 .speedo-face { fill: rgba(4, 15, 26, 0.94); stroke: #88afc4; stroke-width: 2; }
 .speedo.compact .speedo-face { r: 51px; }
-.speedo.compact .speedo-scale, .speedo.in-cluster { display: none; }
+.speedo.compact .speedo-scale, .speedo.in-cockpit { display: none; }
 .speedo.compact { width: 100px; height: 100px; }
 .speedo:not(.compact) .speed { transform: translateY(5px); }
 .speedo:not(.compact) .unit { transform: translateY(10px); }
