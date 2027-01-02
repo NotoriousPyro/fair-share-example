@@ -144,3 +144,170 @@ test('a late piece lies flat on the heap', () => {
   assert(Math.abs(box.min.y - 1) < 1e-6 && Math.abs(box.max.y - 1.3) < 1e-6, 'flat, on the floor');
   assert(Math.abs((box.min.x + box.max.x) / 2 - 10) < 1e-6 && Math.abs((box.min.z + box.max.z) / 2 - 20) < 1e-6);
 });
+
+/* the fault these pin: every fall re-clipped the whole shell, a room
+   arriving mid-fall re-clipped it again, and every frame undid and redid
+   the swap — each a stall against the frame's cutting share */
+function clipSpy() {
+  const clip = RC.models.fracturedWall.clip;
+  const spy = { clips: 0 };
+  RC.models.fracturedWall.clip = function () { spy.clips++; return clip.apply(this, arguments); };
+  spy.restore = () => { RC.models.fracturedWall.clip = clip; };
+  return spy;
+}
+
+test('a second fall of the same shell only places the sections it kept', () => {
+  const f = house();
+  const spy = clipSpy();
+  try {
+    collapse.sink(f, 1);
+    const first = spy.clips;
+    assert.ok(first > 0, 'the first fall clips the triangles');
+    collapse.end(f);
+    collapse.sink(f, 1);
+    assert.strictEqual(spy.clips, first, 'the second fall clips nothing: ' + spy.clips + ' vs ' + first);
+    collapse.end(f);
+  } finally { spy.restore(); }
+});
+
+test('a room arriving mid-fall costs only its own triangles', () => {
+  const f = house();
+  const spy = clipSpy();
+  try {
+    collapse.sink(f, 1);
+    const first = spy.clips;
+    const room = new THREE.Mesh(new THREE.BoxGeometry(2, 2.5, 2).translate(0, 7, 0), f.walls.material);
+    f.body.add(room);
+    collapse.sink(f, 1);
+    const added = spy.clips - first;
+    assert.ok(added > 0, 'the room is cut');
+    assert.ok(added < first, 'the shell is not clipped again: ' + added + ' vs ' + first);
+    collapse.end(f);
+  } finally { spy.restore(); }
+});
+
+test('a fall that changes nothing only poses, and does not swap the shell again', () => {
+  const f = house();
+  collapse.sink(f, 1);
+  const s = f.sinking, hidden = s.hidden;
+  let writes = 0, mask = f.walls.layers.mask;
+  Object.defineProperty(f.walls.layers, 'mask', {
+    get: () => mask, set: v => { writes++; mask = v; }, configurable: true
+  });
+  collapse.sink(f, 0.1);
+  collapse.sink(f, 0.1);
+  assert.strictEqual(writes, 0, 'the layer swap is not redone: ' + writes + ' writes');
+  assert.strictEqual(f.sinking.hidden, hidden, 'the hidden list is not rebuilt');
+  collapse.end(f);
+});
+
+test('sections prepared ahead of a fall cost nothing when it comes', () => {
+  const f = house();
+  const spy = clipSpy();
+  try {
+    collapse.prepare(f.body, f.storey);
+    collapse.work(performance.now() + 1000);
+    const prepared = spy.clips;
+    assert.ok(prepared > 0, 'preparing clips the triangles once');
+    collapse.sink(f, 1);
+    assert.strictEqual(spy.clips, prepared, 'the fall itself clips nothing');
+    collapse.end(f);
+  } finally { spy.restore(); }
+});
+
+test('a shell too big for one frame is cut across frames, and falls meanwhile', () => {
+  const f = house();
+  const extra = new THREE.Mesh(new THREE.BoxGeometry(10, 9, 8).translate(0, 4.5, 0), f.walls.material);
+  f.near.add(extra);
+  /* no time left this frame: one mesh is still cut (progress is guaranteed),
+     the rest stands drawn */
+  assert.strictEqual(collapse.sink(f, 1, [], true, performance.now()), true);
+  assert.strictEqual(f.sinking.heap.todo.length, 1, 'one mesh still to cut');
+  assert.ok(!drawn(f.walls) && drawn(extra), 'the cut mesh is off the camera, the rest stands');
+  /* the next frame, with time: the cut finishes and the fall goes on */
+  collapse.sink(f, 10, [], true, performance.now() + 1000);
+  assert.strictEqual(f.sinking.heap.todo.length, 0, 'all cut');
+  assert.ok(!drawn(f.walls) && !drawn(extra), 'the cut shell is off the camera');
+  assert.ok(highest(f.body) < 4, 'nothing left standing: ' + highest(f.body));
+  collapse.end(f);
+  assert.ok(drawn(f.walls) && drawn(extra), 'and back as it was');
+});
+
+/* every corner of the cut sections, as one sorted list of numbers */
+function sectionSignature(f) {
+  const nums = [];
+  f.body.traverseVisible(o => {
+    if (!o.isMesh || !o.userData.heapPart) return;
+    const at = o.geometry.attributes.position;
+    for (let i = 0; i < at.count; i++) {
+      nums.push(+at.getX(i).toFixed(3), +at.getY(i).toFixed(3), +at.getZ(i).toFixed(3));
+    }
+  });
+  nums.sort((a, b) => a - b);
+  return nums.join(',');
+}
+
+test('a geometry swapped between slices starts its division over', () => {
+  const heavy = () => new THREE.BoxGeometry(10, 9, 8, 40, 40, 4).translate(0, 4.5, 0);
+  const plain = () => new THREE.BoxGeometry(10, 9, 8).translate(0, 4.5, 0);
+  /* one slice of a heavy wall, then the mesh is re-cut while it sinks
+     (a notch does this): the new geometry is much smaller, so a division
+     resumed from the old cursor would keep the old triangles */
+  const f = house();
+  f.walls.geometry = heavy();
+  collapse.sink(f, 1, [], true, performance.now());
+  assert.ok(f.sinking.heap.items, 'the first slice stopped mid-division');
+  f.walls.geometry = plain();
+  for (let i = 0; i < 50 && f.sinking.heap.items; i++) {
+    collapse.sink(f, 1, [], true, performance.now() + 1000);
+  }
+  assert.ok(!f.sinking.heap.items, 'the division finished');
+  /* a house cut from scratch with the same new geometry comes out the same */
+  const g = house();
+  g.walls.geometry = plain();
+  collapse.sink(g, 1, [], true, performance.now() + 1000);
+  assert.ok(sectionSignature(g).length > 0, 'the control has cut sections');
+  assert.strictEqual(sectionSignature(f), sectionSignature(g),
+    'the swapped shell keeps triangles of the old geometry');
+  collapse.end(f);
+  collapse.end(g);
+});
+
+test('kept sections are released when their source geometry is disposed', () => {
+  const f = house();
+  collapse.sink(f, 1);
+  const geo = f.walls.geometry;
+  let disposed = 0;
+  const disp = THREE.BufferGeometry.prototype.dispose;
+  THREE.BufferGeometry.prototype.dispose = function () { disposed++; return disp.call(this); };
+  try {
+    geo.dispose();
+  } finally { THREE.BufferGeometry.prototype.dispose = disp; }
+  assert.ok(disposed > 1, 'the source and its kept sections are disposed: ' + disposed);
+  /* and a fall after that cuts again rather than using released sections */
+  const g = house();
+  g.walls.geometry = geo;
+  const spy = clipSpy();
+  try {
+    collapse.sink(g, 1);
+    assert.ok(spy.clips > 0, 'cut again after the release');
+  } finally { spy.restore(); }
+  collapse.end(f);
+  collapse.end(g);
+});
+
+test('the same model placed elsewhere uses the sections already cut', () => {
+  const f = house(), g = house();
+  g.walls.geometry = f.walls.geometry;
+  g.body.position.set(137.3, 0.4, 91.9);
+  g.body.rotation.y = 0.7;
+  const spy = clipSpy();
+  try {
+    collapse.sink(f, 1);
+    const first = spy.clips;
+    collapse.sink(g, 1);
+    assert.strictEqual(spy.clips, first, 'the second house clips nothing: ' + spy.clips + ' vs ' + first);
+  } finally { spy.restore(); }
+  collapse.end(f);
+  collapse.end(g);
+});

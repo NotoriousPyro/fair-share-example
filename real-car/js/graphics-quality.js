@@ -6,6 +6,7 @@ RC.graphicsQuality = (function () {
   'use strict';
 
   var key = 'real-car-graphics-v1', budget = 1000 / 45;
+  var CARD_BUSY = 0.5;   /* share of a frame: less, and the frame waits for other work */
   var names = ['shadows', 'mirrors', 'reflections', 'spill', 'particles', 'scenery', 'distance'];
   var values = ['off', 'low', 'high'];
   // Scale, then maximum detail in the order above. Trim extra passes first.
@@ -197,6 +198,9 @@ RC.graphicsQuality = (function () {
       /* two steps at once then, but never straight into the resolution */
       if (heavy && steps[next][0] === 1 && steps[next + 1][0] === 1) next++;
       if (steps[next][0] < 1) {
+        /* fewer pixels only help a card that is what the frame waits for */
+        var card = RC.gpuTime ? RC.gpuTime.ms() : null;
+        if (card !== null && card < mean * CARD_BUSY) return;
         // Skip scales already excluded by the user. Retry a failed cut
         // only after sustained recovery or a substantially heavier scene.
         while (next < steps.length && steps[next][0] >= effective.scale) next++;

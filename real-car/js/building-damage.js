@@ -719,6 +719,11 @@ RC.buildingDamage = (function () {
     structureOf(f);
     yield;
     roofOf(f);
+    yield;
+    /* the warhead sections too, cut ahead of any impact in bounded chunks */
+    if (RC.models.warheadCollapse && RC.models.warheadCollapse.prepare) {
+      RC.models.warheadCollapse.prepare(body, f.storey);
+    }
     if (!frames.has(body)) readied.set(body, f);
   }
 
@@ -1645,19 +1650,21 @@ RC.buildingDamage = (function () {
   var CUT_SLICE = 6;            /* ms a frame for cutting razed shells up */
 
   /* a razed building's standing shell, on its way down */
-  function shell(step, f, dt, mayCut) {
+  function shell(step, f, dt, mayCut, until) {
     var collapse = RC.models.warheadCollapse;
-    return !!collapse && collapse[step](f, dt, step === 'sink' ? furnishedRooms(f.body) : null, mayCut);
+    return !!collapse && collapse[step](f, dt, step === 'sink' ? furnishedRooms(f.body) : null, mayCut, until);
   }
 
   /* Every razed shell goes on down. Cutting one up takes time, so a frame
-     cuts one, and more only while its share lasts. */
+     cuts one, and more only while its share lasts; the sections prepared
+     ahead of impacts (readyNearby) are cut in the same share. */
   function sinkShells(dt) {
     function work(until) {
-      var cut = false;
+      var cut = false, collapse = RC.models.warheadCollapse;
       frames.forEach(function (f) {
-        if (f.razed && f.wave && shell('sink', f, dt, !cut || performance.now() < until)) cut = true;
+        if (f.razed && f.wave && shell('sink', f, dt, !cut || performance.now() < until, until)) cut = true;
       });
+      if (collapse && collapse.work) collapse.work(until);
     }
     if (RC.frameBudget) RC.frameBudget.run(CUT_SLICE, work);
     else work(performance.now() + CUT_SLICE);

@@ -295,6 +295,7 @@ RC.core = (function () {
     renderer.domElement.addEventListener('webglcontextrestored', function () {
       if (RC.graphicsLost) RC.graphicsLost.hide();
       if (sun && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+      if (RC.gpuTime) RC.gpuTime.clear();
       if (RC.graphicsQuality && RC.graphicsQuality.refresh) RC.graphicsQuality.refresh();
     });
 
@@ -374,6 +375,11 @@ RC.core = (function () {
   /* s: the most of one frame that what keeps to the clock makes up for; as
      long as falling debris follows (structural-debris.js) */
   var MOST_ELAPSED = 0.25;
+  function drawView() {
+    if (RC.indoorVisibility) RC.indoorVisibility.render(renderer, scene, RC.camera.camera);
+    else renderer.render(scene, RC.camera.camera);
+  }
+
   function frame(now) {
     /* re-register first: one exception in update must not stop the whole loop */
     requestAnimationFrame(frame);
@@ -393,8 +399,8 @@ RC.core = (function () {
     if (draw !== false && renderer && scene && RC.camera && RC.camera.camera) {
       if (RC.graphicsQuality.effective.shadows === 'low' && ++shadowFrame % 3 === 0) sun.shadow.needsUpdate = true;
       if (RC.ultraLighting) RC.ultraLighting.update();
-      if (RC.indoorVisibility) RC.indoorVisibility.render(renderer, scene, RC.camera.camera);
-      else renderer.render(scene, RC.camera.camera);
+      if (RC.gpuTime) RC.gpuTime.measure(renderer.getContext(), drawView);
+      else drawView();
     }
     if (renderer) keepShaders(renderer.info.programs);
     if (RC.frameBudget) RC.frameBudget.end();

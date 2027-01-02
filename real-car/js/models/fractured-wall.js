@@ -9,6 +9,9 @@ RC.models.fracturedWall = (function () {
 
   var walls = new WeakMap(), nearby = [], active = [], due = [];
   var SLICE = 4;                /* ms a frame for jointing a wall that was struck */
+  var GROUP = 6;                /* pieces that go as one where physics is reduced */
+  var REACH = 0.5;              /* m above it that a follower looks for its support */
+  var AHEAD = 2;                /* and for one the car is coming up to */
   var cube, material, depth = RC.models.wallCourses.depth;
   var pose = new THREE.Object3D(), tint = new THREE.Color();
   var EPS = 0.0001;
@@ -263,6 +266,7 @@ RC.models.fracturedWall = (function () {
       wall.batch = null;
     }
     wall.meshes.length = wall.moving.length = 0;
+    wall.lead = null;
     wall.settled.clear();
     wall.pieces.clear();
     wall.faces = null;
@@ -412,7 +416,7 @@ RC.models.fracturedWall = (function () {
     }
     p.velocity.y = 0.45 + wobble * 0.7;
     p.spin = new THREE.Vector3(n.nz * 5, wobble * 6, -n.nx * 5);
-    wall.moving.push(p);
+    launch(wall, p);
   }
 
   /* ready to be broken: whole in the shape it will keep, and jointed */
@@ -580,6 +584,8 @@ RC.models.fracturedWall = (function () {
       for (var i = wall.moving.length - 1; i >= 0; i--) {
         var p = wall.moving[i], v = p.velocity, r = p.rotation;
         if (p.wait > 0) { p.wait -= h; continue; }   /* what is under it goes first */
+        p.going = true;
+        var led = p.group && p.group.length;
         v.y -= 9.81 * h;
         p.position.addScaledVector(v, h);
         r.x += p.spin.x * h; r.y += p.spin.y * h; r.z += p.spin.z * h;
@@ -615,13 +621,19 @@ RC.models.fracturedWall = (function () {
                 p.spin.set(0, 0, 0);
                 rubble.insert(wall, p);
                 wall.moving.splice(i, 1);
+                if (led) follow(wall, p);
+                settle(wall, p);
+                led = 0;
               } else if (rest.slide) {
                 v.x += rest.slide.x; v.z += rest.slide.z;
               }
             }
           }
         }
-        if (j === count - 1 || !v.lengthSq()) place(wall, p);
+        if (j === count - 1 || !v.lengthSq()) {
+          place(wall, p);
+          if (led) follow(wall, p);
+        }
       }
     }
   }
@@ -664,7 +676,11 @@ RC.models.fracturedWall = (function () {
       if (!wall.ready && d < closest) { closest = d; next = wall; }
       if (wall.faces && d > 70) restore(wall);
     });
-    if (next) advance(next, performance.now() + 2);
+    if (next) {
+      var ahead = function (until) { advance(next, until); };
+      if (RC.frameBudget) RC.frameBudget.run(AHEAD, ahead);
+      else ahead(performance.now() + AHEAD);
+    }
   }
 
   /* A piece let go by its falling wall: it starts where it was. */
@@ -678,7 +694,56 @@ RC.models.fracturedWall = (function () {
     if (RC.models.structuralDeformation) {
       p.wait = Math.max(0, p.center.y - low) * 0.06 + RC.models.structuralDeformation.releaseDelay(p) + Math.abs(odd) * 0.08;
     } else p.wait = Math.max(0, p.center.y - low) * 0.09 + Math.abs(odd) * 0.12;
-    wall.moving.push(p);
+    launch(wall, p);
+  }
+
+  /* Where RC.physicsDetail is reduced, neighbours in one course go as one:
+     the first is simulated and the others ride along, each still drawn. A
+     group once made stays one, whatever the setting is changed to. */
+  function launch(wall, p) {
+    var lead = wall.lead;
+    if (!(RC.physicsDetail && RC.physicsDetail.reduced())) {
+      wall.moving.push(p);
+    } else if (lead && !lead.going && lead.face === p.face && lead.row === p.row &&
+        Math.abs(lead.col - p.col) < GROUP && lead.group.length < GROUP - 1) {
+      if (!lead.group.length) {
+        lead.from = lead.position.clone();
+        lead.turned = lead.rotation.clone();
+      }
+      lead.group.push(p);
+    } else {
+      p.group = [];
+      p.going = false;
+      wall.lead = p;
+      wall.moving.push(p);
+    }
+  }
+
+  /* the others of a group move and turn as their first has since the last
+     time: once a drawn frame is enough */
+  function follow(wall, p) {
+    var at = p.position, turn = p.rotation;
+    var x = at.x - p.from.x, y = at.y - p.from.y, z = at.z - p.from.z;
+    var rx = turn.x - p.turned.x, ry = turn.y - p.turned.y, rz = turn.z - p.turned.z;
+    p.group.forEach(function (f) {
+      f.position.x += x; f.position.y += y; f.position.z += z;
+      f.rotation.x += rx; f.rotation.y += ry; f.rotation.z += rz;
+      place(wall, f);
+    });
+    p.from.copy(at);
+    p.turned.copy(turn);
+  }
+
+  /* when the first comes to rest, each of the others finds what is under it */
+  function settle(wall, p) {
+    var rubble = RC.models.rubbleSupport;
+    (p.group || []).forEach(function (f) {
+      f.position.y += REACH;                      /* to see a heap from above */
+      f.position.y = rubble.support(wall, f).y;
+      place(wall, f);
+      rubble.insert(wall, f);
+    });
+    p.group = null;
   }
 
   // When a storey falls the collapse system takes its remaining skin: the
