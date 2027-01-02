@@ -94,3 +94,37 @@ test('a skinned figure is posed only for a step that reaches its bones', () => {
   assert.strictEqual(posed, 0);
   assert.strictEqual(RC.projectileCollision.first(scene, ray([-0.7, 0.2, 0], [1, 0, 0], 0.4), every).object, figure);
 });
+
+test('a bullet\u2019s long way meets the same, and asks few triangles and no far houses', () => {
+  const s = street();
+  for (const cast of [ray([-190, 40, -170], [1, -0.21, 0.9], Infinity), ray([2, 0.9, -1], [1, 0, 0.5], Infinity),
+    ray([-150, 0.5, 3], [1, 0, -0.01], Infinity)]) {
+    const hit = RC.projectileCollision.first(s.scene, cast, every);
+    const truth = cast.intersectObjects(s.scene.children, true)[0];
+    assert.strictEqual(hit && hit.object, truth && truth.object);
+    assert.ok(!truth || Math.abs(hit.distance - truth.distance) < 1e-6);
+  }
+  const before = s.asked(), cut = THREE.Ray.prototype.intersectTriangle;
+  let triangles = 0;
+  THREE.Ray.prototype.intersectTriangle = function () { triangles++; return cut.apply(this, arguments); };
+  try {
+    RC.projectileCollision.first(s.scene, ray([-190, 40, -170], [1, -0.21, 0.9], Infinity), every);
+  } finally {
+    THREE.Ray.prototype.intersectTriangle = cut;
+  }
+  assert.ok(triangles < 2000, triangles + ' triangles');      /* the ground has 80 000 */
+  assert.strictEqual(s.asked(), before);
+});
+
+test('a line goes on past what it is told to pass through', () => {
+  const s = street(), cast = ray([0, 0.6, 0], [1, -0.1, 0], 20);
+  assert.strictEqual(RC.projectileCollision.first(s.scene, cast, every).object, s.fence);
+  const hit = RC.projectileCollision.first(s.scene, cast, every, h => h.object === s.fence);
+  assert.strictEqual(hit.object, s.ground);
+});
+
+test('a large mesh that has opted out of rays stops nothing', () => {
+  const s = street(), cast = ray([0, 0.6, 0], [1, -0.1, 0], 20);
+  s.ground.raycast = function () {};
+  assert.ok(!RC.projectileCollision.first(s.scene, cast, every, h => h.object === s.fence));
+});

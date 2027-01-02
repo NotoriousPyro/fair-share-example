@@ -23,7 +23,7 @@ RC.lanState = (function () {
   var CLOCK = 2;                     /* s between times of day */
   var BUNKER = -1;                   /* for 'restore': not a building but the bunker */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, column: 3, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -106,6 +106,7 @@ RC.lanState = (function () {
     if (kind === 'hit') own.hit(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5], null, null, d[6] || undefined);
     else if (kind === 'porch') own.porch(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5]);
     else if (kind === 'post') own.post(body, d[1], d[2], { nx: d[3], nz: d[4] });
+    else if (kind === 'column') own.column(body, d[1], d[2]);
     else if (kind === 'rotor') {
       own.rotor(body, new THREE.Vector3(d[1], d[2], d[3]), new THREE.Vector3(d[4], d[5], d[6]), d[7], d[8]);
     }
@@ -120,7 +121,7 @@ RC.lanState = (function () {
 
   function wrap() {
     var damage = RC.buildingDamage;
-    ['blast', 'hit', 'porch', 'post', 'rotor', 'clear'].forEach(function (name) { own[name] = damage[name]; });
+    ['blast', 'hit', 'porch', 'post', 'column', 'rotor', 'clear'].forEach(function (name) { own[name] = damage[name]; });
     damage.blast = function (p, radius, joules, sees, among) {
       var d = [p.x, p.y, p.z, radius, joules];
       /* not the building the jet that bursts here flew into (blast-effects.js) */
@@ -160,6 +161,16 @@ RC.lanState = (function () {
       if (d[0] >= 0 && forward('post', d)) return 0;
       var cost = own.post(home, i, joules, c);
       if (cost && d[0] >= 0) note('post', d);
+      return cost;
+    };
+    damage.column = function (body, i, joules) {
+      /* what the column shrugs off is not news */
+      if (joules <= damage.shrug) return 0;
+      var d = [RC.buildingRegistry.idOf(body), i, joules];
+      if (d[0] >= 0 && forward('column', d)) return 0;
+      var was = damage.version(), cost = own.column(body, i, joules);
+      /* worn counts too, not only broken */
+      if (d[0] >= 0 && damage.version() !== was) note('column', d);
       return cost;
     };
     damage.rotor = function (obj, p, n, energy, torn) {
@@ -332,8 +343,9 @@ RC.lanState = (function () {
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
       /* which building, and which of its columns */
-      !(/^(hit|porch|post|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0)) &&
+      !(/^(hit|porch|post|column|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0)) &&
       !(kind === 'post' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 64)) &&
+      !(kind === 'column' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 1024)) &&
       /* no bigger than the biggest bomb */
       !(/^(blast|furniture|bunker)$/.test(kind) && (d[3] > 520 || d[4] > 2200000)) &&
       /* no wider than an aeroplane's body tears */

@@ -1,7 +1,9 @@
 /* Real Car — js/models/starter-body.js: the starter car's own body, built from
  * its lines instead of a scan.
  *
- * RC.models.starterBody = { build(), belt, post, glassLine }
+ * RC.models.starterBody = { build(), belt, post, glassLine, front, plates }
+ * front  the pockets of the nose, where models/sedan.js puts lamps, grille,
+ *        intake and plate; plates, where both number plates sit
  * build  -> { paint, glass, lamps }: three BufferGeometries (position, normal,
  *        uv). paint is every painted panel; glass is the windows, black trim,
  *        seams and chrome, told apart by uv.x (TEXEL); lamps the two tail
@@ -26,6 +28,7 @@ RC.models.starterBody = (function () {
   var DECK_FOOT = 1.56;              /* foot of the rear window posts */
   var WINDOW_TOP = 0.84;             /* of the way from belt to roof edge */
   /* uv.x of the glass geometry */
+  var WELD = 0.012;                  /* vertices this close are one point */
   var TEXEL = { glass: 1 / 6, black: 0.5, chrome: 5 / 6 };
 
   /* a smooth line through [z, value] knots */
@@ -95,21 +98,64 @@ RC.models.starterBody = (function () {
     return p[6][0];
   }
 
-  /* The ends are rounded in plan and lean back towards the top. */
+  /* ---- the shape of the two ends ---- */
+
+  var END = 0.55;                    /* how far in from each end the body turns */
+  var LIP = 0.05;                   /* how wide the wall of a pocket is */
+
+  /* the fittings of both ends: half sizes w and h round (x, y), mirrored
+     when x is not 0; sweep lifts the outer end. A pocket is either sunk
+     `depth` into the curve or has a flat floor `floor` behind the bumper. */
+  var FRONT = {
+    lamp: { x: 0.50, y: -0.125, w: 0.165, h: 0.062, sweep: 0.22, depth: 0.035 },
+    grille: { x: 0, y: -0.13, w: 0.27, h: 0.055, depth: 0.045 },
+    intake: { x: 0, y: -0.415, w: 0.46, h: 0.036, depth: 0.06 },
+    /* last, so its floor stays flat where the other walls reach into it */
+    plate: { x: 0, y: -0.30, w: 0.235, h: 0.068, floor: 0.022 }
+  };
+  var REAR = {
+    lamp: { x: 0.56, y: 0.09, w: 0.15, h: 0.065, depth: 0.02 },
+    plate: { x: 0, y: -0.23, w: 0.29, h: 0.098, floor: 0.062 }
+  };
+
+  /* how far each end stands behind its bumper, by height: chin, lip, bumper,
+     the shelf over it, and the edge of the bonnet or boot lid */
+  var noseProfile = line([[-0.55, 0.075], [-0.47, 0.025], [-0.42, 0.035], [-0.35, 0.004],
+    [-0.28, 0], [-0.22, 0.028], [-0.14, 0.04], [-0.06, 0.055], [0.0, 0.085], [0.06, 0.14],
+    [0.25, 0.17]]);
+  var tailProfile = line([[-0.55, 0.11], [-0.47, 0.055], [-0.38, 0.006], [-0.31, 0],
+    [-0.24, 0.018], [-0.08, 0.04], [0.03, 0.055], [0.14, 0.05], [0.22, 0.028], [0.30, 0.08]]);
+
+  function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+
+  /* how far the skin of one end stands back at (x, y) */
+  function setback(fittings, profile, x, y) {
+    var across = Math.abs(x) / 0.8;
+    var back = profile(y) + 0.07 * across * across + 0.17 * Math.pow(across, 6);
+    Object.keys(fittings).forEach(function (name) {
+      var f = fittings[name], dx = Math.abs(x) - f.x;
+      var wide = Math.abs(dx) - f.w, high = Math.abs(y - f.y - (f.sweep || 0) * dx) - f.h;
+      /* rounded at the corners and eased at both ends of the wall */
+      var far = Math.hypot(Math.max(0, wide), Math.max(0, high));
+      var t = clamp01(1 - far / LIP), inside = t * t * (3 - 2 * t);
+      back += inside * (f.floor === undefined ? f.depth : f.floor - back);
+    });
+    return back;
+  }
+
+  /* moves a point of the straight-sided body onto the shaped ends */
   function rounded(p) {
-    var x = p[0], y = p[1], z = p[2], across = Math.pow(Math.min(1, Math.abs(x) / 0.8), 4);
-    var front = Math.max(0, Math.min(1, (-1.85 - z) / (-1.85 - NOSE)));
-    var back = Math.max(0, Math.min(1, (z - 1.90) / (TAIL - 1.90)));
-    if (front) {
-      /* the bumper stands proudest; the face above and the chin fall back */
-      z += front * (0.15 * across + 0.9 * Math.pow(Math.max(0, y + 0.24), 1.3) +
-        0.5 * Math.max(0, -0.42 - y));
-    }
-    if (back) {
-      z -= back * (0.16 * across + 0.7 * Math.pow(Math.max(0, y - 0.02), 1.2) +
-        0.6 * Math.max(0, -0.42 - y));
-    }
-    return [x, y, z];
+    var x = p[0], y = p[1], z = p[2];
+    var front = clamp01((NOSE + END - z) / END), back = clamp01((z - TAIL + END) / END);
+    var turn = Math.max(front, back);
+    if (!turn) return [x, y, z];
+    /* the lid behind the face's top edge goes back with that edge, unsheared */
+    var brim = edge(front ? NOSE : TAIL) + 0.03;
+    var moved = Math.pow(turn, 1.5) *
+      setback(front ? FRONT : REAR, front ? noseProfile : tailProfile, x, Math.min(y, brim));
+    /* and the corners draw in, so the side runs round into the face */
+    x *= 1 - 0.07 * turn * turn * turn * Math.pow(Math.min(1, Math.abs(x) / 0.8), 4);
+    return [x, y, front ? z + moved : z - moved];
   }
 
   /* ---- a sheet of quads ---- */
@@ -171,6 +217,35 @@ RC.models.starterBody = (function () {
     return g;
   };
 
+  /* Sheets that meet at a gentle angle near the ends share their normals, so
+     the light runs round each corner. */
+  Sheets.prototype.weld = function () {
+    var near = new Map(), p = this.position, n = this.normal, welded = n.slice();
+    function key(i, j, k) { return i + ',' + j + ',' + k; }
+    function cell(i) { return [0, 1, 2].map(function (a) { return Math.floor(p[i * 3 + a] / WELD); }); }
+    var ends = [];
+    for (var v = 0; v < p.length / 3; v++) {
+      if (p[v * 3 + 2] > NOSE + END && p[v * 3 + 2] < TAIL - END) continue;
+      ends.push(v);
+      var at = key.apply(null, cell(v));
+      if (!near.has(at)) near.set(at, []);
+      near.get(at).push(v);
+    }
+    ends.forEach(function (v) {
+      var c = cell(v), sum = [0, 0, 0];
+      for (var i = -1; i <= 1; i++) for (var j = -1; j <= 1; j++) for (var k = -1; k <= 1; k++) {
+        (near.get(key(c[0] + i, c[1] + j, c[2] + k)) || []).forEach(function (o) {
+          var apart = Math.hypot(p[o * 3] - p[v * 3], p[o * 3 + 1] - p[v * 3 + 1], p[o * 3 + 2] - p[v * 3 + 2]);
+          var alike = n[o * 3] * n[v * 3] + n[o * 3 + 1] * n[v * 3 + 1] + n[o * 3 + 2] * n[v * 3 + 2];
+          if (apart < WELD && alike > 0.5) for (var a = 0; a < 3; a++) sum[a] += n[o * 3 + a];
+        });
+      }
+      var length = Math.hypot(sum[0], sum[1], sum[2]) || 1;
+      for (var a = 0; a < 3; a++) welded[v * 3 + a] = sum[a] / length;
+    });
+    this.normal = welded;
+  };
+
   function range(from, to, n) {
     var list = [];
     for (var i = 0; i <= n; i++) list.push(from + (to - from) * i / n);
@@ -193,7 +268,10 @@ RC.models.starterBody = (function () {
     AXLES.forEach(function (axle) {
       range(-1, 1, 24).forEach(function (t) { list.push(axle + ARCH * Math.sin(t * Math.PI / 2)); });
     });
-    return list.sort(function (a, b) { return a - b; });
+    /* no two nearly on top of each other: their slivers would ripple the light */
+    return list.sort(function (a, b) { return a - b; }).filter(function (z, i, all) {
+      return !i || i === all.length - 1 || (z - all[i - 1] > 0.012 && all[all.length - 1] - z > 0.012);
+    });
   }
 
   function sides(paint, trim) {
@@ -247,7 +325,8 @@ RC.models.starterBody = (function () {
 
   /* ---- bonnet, boot lid and the faces at the ends ---- */
 
-  var ACROSS = range(-1, 1, 24);
+  /* fine enough for the walls of the pockets */
+  var ACROSS = range(-1, 1, 110);
 
   /* the top at station z, s across from edge to edge */
   function top(s, z) {
@@ -278,7 +357,7 @@ RC.models.starterBody = (function () {
 
   /* the face closing one end: rows from under the bumper up to the lid */
   function face(paint, z, dir) {
-    var foot = lower(z), rows = range(0, 1, 16).map(function (t) {
+    var foot = lower(z), rows = range(0, 1, 56).map(function (t) {
       return ACROSS.map(function (s) {
         var high = top(s, z)[1], y = foot + (high - foot) * t;
         var x = s * (y > edge(z) ? edgeX(z) : flankX(z, y));
@@ -352,7 +431,7 @@ RC.models.starterBody = (function () {
       strip(paint, side, fixed(SCREEN_FOOT), fixed(DECK_FOOT), WINDOW_TOP, 1);
     });
 
-    var SPAN = ACROSS;
+    var SPAN = range(-1, 1, 24);
     function crown(z) { return 0.022 * Math.min(1, (roof(z) - BELT) / 0.12); }
     /* windscreen and rear window: bowed sheets between the posts */
     function screen(from, to, ahead, dir) {
@@ -437,19 +516,15 @@ RC.models.starterBody = (function () {
     });
   }
 
-  /* the tail's own dark parts: the plate's recess, the bumper and diffuser */
+  /* the tail's own trim: diffuser, the bar over the plate and the shut line */
   function tail(trim) {
     function at(x, y, proud) { var p = rounded([x, y, TAIL]); p[2] += proud; return p; }
-    function panel(x, y0, y1, proud) {
-      trim.add(range(y0, y1, 3).map(function (y) {
-        return range(-x, x, 16).map(function (u) { return at(u, y, proud); });
-      }), [0, 0, 1], TEXEL.black);
-    }
-    panel(0.33, -0.34, -0.12, 0.004);
-    panel(0.66, -0.52, -0.40, 0.006);
-    bar(trim, range(-0.34, 0.34, 10).map(function (x) { return at(x, -0.108, 0.01); }), 0.012, TEXEL.chrome);
+    trim.add(range(-0.52, -0.40, 3).map(function (y) {
+      return range(-0.66, 0.66, 16).map(function (u) { return at(u, y, 0.006); });
+    }), [0, 0, 1], TEXEL.black);
+    bar(trim, range(-0.34, 0.34, 10).map(function (x) { return at(x, -0.12, 0.012); }), 0.012, TEXEL.chrome);
     /* the shut line under the boot lid */
-    bar(trim, range(-0.49, 0.49, 12).map(function (x) { return at(x, 0.015, 0.002); }), 0.005, TEXEL.black);
+    bar(trim, range(-0.49, 0.49, 12).map(function (x) { return at(x, 0.012, 0.002); }), 0.005, TEXEL.black);
   }
 
   function lamps(sheets, trim) {
@@ -484,6 +559,7 @@ RC.models.starterBody = (function () {
       fittings(paint, trim);
       tail(trim);
       lamps(red, trim);
+      paint.weld();
       built = { paint: paint.geometry(), glass: trim.geometry(), lamps: red.geometry() };
     }
     /* a copy each: dents and the lamp signals write into them */
@@ -493,7 +569,13 @@ RC.models.starterBody = (function () {
   var postFoot = pane(1, SCREEN_FOOT + 0.02, 1), postHead = pane(1, -0.17, 1);
   var post = { ends: [postFoot, postHead], radius: 0.032 };
 
-  return { build: build, belt: BELT, post: post, texel: TEXEL,
+  /* the middle of the floor of a plate's pocket */
+  var plates = {
+    front: { y: FRONT.plate.y, z: NOSE + FRONT.plate.floor },
+    rear: { y: REAR.plate.y, z: TAIL - REAR.plate.floor }
+  };
+
+  return { build: build, belt: BELT, post: post, texel: TEXEL, front: FRONT, plates: plates,
     glassLine: { belt: BELT, pillar: B_PILLAR, screen: postFoot[2],
       rake: (postHead[2] - postFoot[2]) / (postHead[1] - postFoot[1]) } };
 })();

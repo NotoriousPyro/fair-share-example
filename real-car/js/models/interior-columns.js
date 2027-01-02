@@ -2,18 +2,22 @@
  * buildings, as they are seen and walked round. Where they stand, how they
  * bend and which are gone is building-damage.js's word (columns()); this
  * draws one section a storey, all of a building in one instanced mesh, drops
- * what breaks and keeps whoever walks out of what stands.
+ * what breaks, keeps whoever walks out of what stands and tells the shared
+ * collision (js/car.js) where the ground floor's stand.
  *
- * RC.interiorColumns = { add(body), update(), push(pos) }
+ * RC.interiorColumns = { add(body), update(), push(pos), solids(x, z, visit) }
  * add     a building with column lines, once it is set down
  * update  once a frame
- * push    moves a walker's next place out of any column there */
+ * push    moves a walker's next place out of any column there
+ * solids  visits the footprint of every column on the ground floor near a
+ *         place: { x, z, cos, sin, hx, hz, key, column: { body, index } } */
 window.RC = window.RC || {};
 RC.interiorColumns = (function () {
   'use strict';
 
   var WIDE = 0.45;          /* m, a side */
   var BODY = 0.28;          /* m, a walker's radius, as player.js has him */
+  var BUMPER = 0.6;         /* m up a column: where it stands for what drives */
   var NEAR = 120;           /* m from the camera: further off none are looked at */
   var FINISH = { hospital: 0xd9d6cb, 'airport-terminal': 0x9a9ea3 };
   var built = [];
@@ -22,7 +26,7 @@ RC.interiorColumns = (function () {
     var structure = body.userData.structure;
     if (!structure || !structure.columns || !FINISH[body.name] ||
         built.some(function (b) { return b.body === body; })) return;
-    built.push({ body: body, mesh: null, sections: null, seen: null, scraps: [] });
+    built.push({ body: body, mesh: null, sections: null, footprints: [], seen: null, scraps: [] });
   }
 
   function material(body) {
@@ -95,6 +99,28 @@ RC.interiorColumns = (function () {
     /* all up again: repaired */
     if (!broke && sections.every(function (s) { return s.standing; })) drop(b);
     b.sections = sections;
+    b.footprints = footprints(b.body, sections);
+  }
+
+  /* upstairs ones are in nobody's way down here */
+  function footprints(body, sections) {
+    var turn = new THREE.Euler().setFromQuaternion(body.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+    var list = [];
+    sections.forEach(function (s, i) {
+      if (!s.standing || s.level) return;
+      var at = body.localToWorld(s.a.clone().lerp(s.b, BUMPER / (s.b.y - s.a.y)));
+      list.push({ x: at.x, z: at.z, cos: Math.cos(turn), sin: Math.sin(turn), hx: WIDE / 2, hz: WIDE / 2,
+        key: 'column ' + body.id + ' ' + i, column: { body: body, index: i } });
+    });
+    return list;
+  }
+
+  /* moving: its frame is giving way, so it is drawn again though nothing broke */
+  function refresh(b, moving) {
+    var damage = RC.buildingDamage, now = damage.version() + '/' + damage.revision(b.body);
+    if (now === b.seen && !moving) return;
+    b.seen = now;
+    draw(b);
   }
 
   function update() {
@@ -103,11 +129,15 @@ RC.interiorColumns = (function () {
     built.forEach(function (b) {
       var near = camera.position.distanceTo(b.body.position) < NEAR;
       if (b.mesh) b.mesh.visible = near;
-      if (!near) return;
-      var now = damage.version() + '/' + damage.revision(b.body);
-      if (now === b.seen && !damage.busy(b.body)) return;
-      b.seen = now;
-      draw(b);
+      if (near) refresh(b, damage.busy(b.body));
+    });
+  }
+
+  function solids(x, z, visit) {
+    built.forEach(function (b) {
+      if (!b.sections || Math.abs(x - b.body.position.x) > 40 || Math.abs(z - b.body.position.z) > 40) return;
+      refresh(b);          /* one broken this very step is gone at once */
+      b.footprints.forEach(visit);
     });
   }
 
@@ -135,5 +165,5 @@ RC.interiorColumns = (function () {
     });
   }
 
-  return { add: add, update: update, push: push };
+  return { add: add, update: update, push: push, solids: solids };
 })();

@@ -50,7 +50,7 @@ function town(fighting) {
     location: { search: '', href: '', hash: '', protocol: 'file:' },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
-    addEventListener() {}, removeEventListener() {},
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     requestAnimationFrame: () => 0, cancelAnimationFrame() {},
     fetch: () => new Promise(() => {}), Image: function () { return nothing(); },
@@ -176,6 +176,7 @@ function town(fighting) {
       return players(data.walkers);
     }
     if (type === 'sight') return sight(data);
+    if (type === 'warhead') return peers.length && fights.warhead(data);
     /* a player has got into that car: it is the town's no longer */
     if (type === 'taken') {
       const list = RC.traffic.vehicles;
@@ -221,6 +222,7 @@ function gameFiles(read) {
    to all without an id; cars() as vehicles.js's driven();
    surveyed(home) for each home near a player, once (js/homes.js survey).
    built([id, { x, z, half }]) once: the town's sheds and garages.
+   warhead(at, seat) when the city's has gone off.
    sight(at, radius, done): done(ids) of the buildings a blast there gets at,
    or done() with no thread to ask.
    The thread starts with the first player. */
@@ -277,6 +279,11 @@ function create({ read, walkers, send, cars = () => [], surveyed = () => {}, bui
     thread.postMessage(['sight', { id: asked, at, radius }]);
   }
 
+  /* the city's warhead has gone off at `at`, armed by that seat */
+  function warhead(at, seat) {
+    if (thread && !over) thread.postMessage(['warhead', { at, seat }]);
+  }
+
   function taken(net) {
     if (thread && !over) thread.postMessage(['taken', net]);
   }
@@ -286,7 +293,7 @@ function create({ read, walkers, send, cars = () => [], surveyed = () => {}, bui
     if (thread) thread.terminate();
   }
 
-  return { tick, message, sight, taken, stop, STEP };
+  return { tick, message, sight, warhead, taken, stop, STEP };
 }
 
 module.exports = { create, gameFiles };
