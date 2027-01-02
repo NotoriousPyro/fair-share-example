@@ -7,6 +7,7 @@ const sessions = require('./session.js');
 const worlds = require('./world.js');
 const permissions = require('./permissions.js');
 const snapshots = require('./snapshot.js');
+const garage = require('./vehicles.js');
 
 function create({ read, name, capacity, password, log = () => {} }) {
   const game = rules.load(read);
@@ -19,8 +20,10 @@ function create({ read, name, capacity, password, log = () => {} }) {
       snapshot.add(player, at);
       session.send(player, 'here', at);
       world.welcome(session, player);
+      vehicles.join(player);
     },
     leave(player) {
+      vehicles.leave(player);
       const was = snapshot.remove(player);
       if (!was || !player.key) return;
       left.set(player.key, was);
@@ -32,16 +35,18 @@ function create({ read, name, capacity, password, log = () => {} }) {
       else if (type === 'up') snapshot.up(player, data);
       else if (Object.prototype.hasOwnProperty.call(world.actions, type)) {
         world.actions[type](session, player, data, snapshot.walkers.get(player.id));
-      }
+      } else if (vehicles.handles(type)) vehicles.message(player, type, data);
     }
   }, log, capacity, permissions.create(password));
+  const vehicles = garage.create(read, session, snapshot.walkers);
 
   const timers = [
     setInterval(() => snapshot.tick(session), snapshot.PERIOD),
     setInterval(() => {
       session.broadcast('clock', world.time());
       world.mend(session, snapshot.walkers.values());
-    }, world.CLOCK)
+    }, world.CLOCK),
+    setInterval(() => vehicles.tick(), 1000)
   ];
   timers.forEach(t => t.unref());
 
@@ -60,7 +65,7 @@ function create({ read, name, capacity, password, log = () => {} }) {
         p.link.close();
       });
     },
-    session, world, snapshot
+    session, world, snapshot, vehicles
   };
 }
 

@@ -26,8 +26,7 @@ RC.lanStartAgain = (function () {
 
   function tell() {
     var lan = RC.lan;
-    /* a dedicated city has no cars, and takes his word for where he is */
-    if (!lan || !lan.id || lan.dedicated) return;
+    if (!lan || !lan.id) return;
     var p = RC.car.state.pos, d = [Math.round(p.x * 100), Math.round(p.z * 100)];
     if (lan.role === 'host') allow(d, 1);
     else lan.send('respawn', d);

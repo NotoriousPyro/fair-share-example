@@ -63,9 +63,9 @@ to let a player (yourself, say) use cheats and spawning until they leave,
 joining first or by their name. The password crosses your network unencrypted,
 so do not reuse one that matters.
 
-So far the city is for walking together, with doors and the
-time of day. It has no traffic or police, and cars, combat and the rest are not
-shared yet.
+So far the city is for walking, driving and flying together, with doors and the
+time of day: a friend can ride along, and a vehicle left behind stays where it
+is. It has no police or combat yet.
 
 ## The game from GitHub Pages
 
