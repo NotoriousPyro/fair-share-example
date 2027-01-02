@@ -489,7 +489,8 @@ RC.car = (function () {
       if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
       if (o.name === 'airport-terminal') {
         [-2, 2].forEach(function (z) {
-          var post = o.localToWorld(new THREE.Vector3(-hx - o.userData.canopy.depth + 0.15, 0, z));
+          /* the shell's front is the west side (js/models/airport-rooms.js) */
+          var post = o.localToWorld(new THREE.Vector3(z, 0, hz + o.userData.canopy.depth - 0.15));
           solid(post.x, post.z, 0.09, 0.09, null);
         });
       }
