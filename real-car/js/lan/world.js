@@ -2,6 +2,7 @@
  *
  * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
  *                friends() -> [{ id, letter, colour, pos }],
+ *                colour(id) -> the seat's jacket colour,
  *                figure() -> { root, rig } the figure every player is drawn as }
  *
  * The host resolves on-foot movement. Motion owns the wire format and timing. */
@@ -153,6 +154,8 @@ RC.lanWorld = (function () {
       var door = RC.models.vehicleAccess.get(mesh, -1);
       a.wheel = door ? door.seat.clone() : new THREE.Vector3(-0.4, 0.6, -0.1);
       a.in = mesh;
+      /* the car's own cabin, so every seat has its real anchor */
+      if (RC.models && RC.models.cabinOccupants) RC.models.cabinOccupants.fit(mesh);
     }
     mesh.updateMatrixWorld();
     a.root.visible = true;
@@ -162,7 +165,17 @@ RC.lanWorld = (function () {
       return w.userData.front === undefined ? i < 2 : w.userData.front;
     });
     if (!at.seat && RC.lanDriveBy.seat(a, id, mesh, front ? -front.rotation.y / 0.55 : 0, dt)) return;
-    if (at.seat) RC.lanDriveBy.leave(a);
+    if (at.seat) {
+      RC.lanDriveBy.leave(a);
+      /* a passenger sits on his own seat's cushion, hands in his lap */
+      var occ = RC.models && RC.models.cabinOccupants;
+      var placed = occ && occ.place(mesh, at.seat);
+      if (placed && RC.models.driveByArm) {
+        RC.models.driveByArm.sit(a.root, a.rig, placed.frame, placed.point,
+          null, null, null, placed.rim, placed.pedals);
+        return;
+      }
+    }
     RC.models.driveByArm && RC.models.driveByArm.rest(a.rig);
     a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
       a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
@@ -275,7 +288,7 @@ RC.lanWorld = (function () {
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
-    if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
+    if (state === 'play') { if (RC.lanTrafficEntry) RC.lanTrafficEntry.update(); if (RC.lanVehicleCondition) RC.lanVehicleCondition.update(dt); RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
     if (state !== 'menu' && state !== 'intro' && RC.lanWounds) RC.lanWounds.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
@@ -341,6 +354,8 @@ RC.lanWorld = (function () {
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
     if (RC.lanVehicleCrew) RC.lanVehicleCrew.init();
+    if (RC.lanTrafficEntry) RC.lanTrafficEntry.init();
+    if (RC.lanVehicleCondition) RC.lanVehicleCondition.init();
     RC.lanArrest.init();
     RC.lanState.init();
     if (RC.lanMissions) RC.lanMissions.init();
@@ -379,6 +394,6 @@ RC.lanWorld = (function () {
     } });
   }
 
-  return { init: init, update: update, friends: friends, figure: figure,
+return { init: init, update: update, friends: friends, colour: colourOf, figure: figure,
     avatar: function (id) { return avatars[id] || null; } };
 })();

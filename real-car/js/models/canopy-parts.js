@@ -293,8 +293,7 @@ RC.models.canopyParts = (function () {
       var p = loose[i], m = p.mesh;
       if (p.body) {
         if (!p.body.asleep) continue;
-        RC.structuralDebris.settle(p.body, p.of);
-        RC.structuralDebris.block(p.of, [m], p.of.position.y);
+        RC.structuralDebris.settle(p.body, p.of, { block: p.of.position.y });
         loose.splice(i, 1);
         continue;
       }

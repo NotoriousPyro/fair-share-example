@@ -232,11 +232,11 @@ function create(read, session, walkers, taken = () => {}) {
     return row && row[DRIVEN] && !burnt.has(id) ? RC.lanVehicles.TYPES[row[0]] : null;
   }
 
-  /* every vehicle under way: [driver, x, y, z, h, riders, type, colour] */
+  /* every vehicle under way: [driver, x, y, z, h, riders, type, colour, net] */
   const driven = () => [...rows].filter(([id]) => driving(id))
     .map(([id, row]) => [id, row[2] / 100, row[3] / 100, row[4] / 100, row[5] / 1000,
       [...session.players.keys()].filter(seat => seat !== id && RC.lanVehicles.carOf(seat) === id),
-      row[0], row[1]]);
+      row[0], row[1], row[7]]);
 
   return { message, join, leave, tick, driving, driven, handles: type => type === 'stands' || types.has(type) };
 }

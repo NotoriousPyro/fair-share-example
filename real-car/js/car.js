@@ -273,6 +273,7 @@ RC.car = (function () {
   var PANELS_AT = { front: ['bumper', 'hood'], rear: ['trunk'],
     left: ['doorLeft'], right: ['doorRight'] };
   var takenPanels = new Map();
+  var HANGS = 1, GONE = 2;   /* a panel's state, as conditionOf() tells it */
   var panels = null;            /* name -> { pivot, center, half, hangs } */
   var swingT = 0;
   var WHEEL_LIE = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
@@ -650,6 +651,13 @@ RC.car = (function () {
         }
       }
     }
+    /* the high country round the map stands on the same lines and roll as
+       its mesh (js/models/backdrop.js rangeHeight), so a foot, a wheel or
+       a low flight meets the slope that is drawn instead of passing
+       through it; inside its first row it is the flat ground */
+    var outer = RC.models && RC.models.backdrop && RC.models.backdrop.rangeHeight ?
+      RC.models.backdrop.rangeHeight(x, z) : 0;
+    if (outer > height) { height = outer; groundRidge = true; }
     /* fallen roofs and floors are ground too */
     var debris = RC.buildingDamage && RC.buildingDamage.surface(x, z);
     if (debris !== null && debris !== undefined && debris > height) {
@@ -2841,6 +2849,7 @@ RC.car = (function () {
     if (RC.models && RC.models.sedan) {
       var sedan = RC.models.sedan({ headlightPool: true });
       exterior.add(sedan);
+      if (RC.carLod) RC.carLod.attachOwn(sedan, root);
       sedanSize = sedan.userData.size;
       /* The beams ride their own rig under the scene, not under root.
          Cockpit view hides the bodywork, and player.js hides root while
@@ -3495,6 +3504,78 @@ RC.car = (function () {
     if (!onlyRoot) showWarning('', false);
   }
 
+  /* How knocked about a car is, small enough to send to a friend: its
+     health, wheels, mounted panels and skin. null while sound, undefined
+     while it burns or has burnt. */
+  function conditionOf(mesh) {
+    var e = healthEntry(mesh, false);
+    if (e && e.state !== 'ok') return undefined;
+    var out = {};
+    if (e && e.health < HEALTH_MAX) out.health = Math.round(e.health * 10) / 10;
+    var tyres = RC.models.wheelDamage.of(mesh);
+    if (tyres) out.wheels = tyres;
+    var set = panelsFor(mesh), hurt = false;
+    var panelStates = Object.keys(PANELS).map(function (name) {
+      var p = set && set[name];
+      var how = !p ? 0 : !p.pivot.visible ? GONE : p.hangs ? HANGS : 0;
+      hurt = hurt || how > 0;
+      return how;
+    });
+    if (hurt) out.panels = panelStates;
+    var skin = RC.vehicleDamage && RC.vehicleDamage.of(mesh);
+    if (skin) out.skin = skin;
+    return Object.keys(out).length ? out : null;
+  }
+
+  function isCondition(c) {
+    function numbers(a, n) { return Array.isArray(a) && a.length === n && a.every(Number.isFinite); }
+    function rows(a, n, most) {
+      return Array.isArray(a) && a.length <= most && a.every(function (r) { return numbers(r, n); });
+    }
+    var s = c && c.skin;
+    return !!c && (c.health === undefined || Number.isFinite(c.health) && c.health >= 0) &&
+      (c.wheels === undefined || rows(c.wheels, 3, 8)) &&
+      (c.panels === undefined || numbers(c.panels, Object.keys(PANELS).length)) &&
+      (s === undefined || rows(s.folds, 7, 64) && rows(s.panes, 6, 16) && Number.isFinite(s.drag) &&
+        Array.isArray(s.lamps) && s.lamps.length <= 4);
+  }
+
+  /* Makes a car as conditionOf() told of another: repaired, then damaged,
+     with nothing flying off and no bang. */
+  function restoreCondition(mesh, c) {
+    resetHealth(mesh);
+    if (!c) return;
+    var e = healthEntry(mesh, true);
+    if (c.health !== undefined) e.health = c.health;
+    if (e.health <= SMOKING_AT) e.smoke = fireEffect(e, { size: 2, spread: 0, thin: true });
+    if (c.wheels) {
+      var rig = wheelRig(mesh);
+      RC.models.wheelDamage.restore(rig, c.wheels);
+      if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
+      c.wheels.forEach(function (w, i) {
+        var node = w[2] && rig.wheels[i] && rig.wheels[i].node;
+        if (!node) return;
+        node.visible = false;
+        lostPivots.push(node);
+      });
+    }
+    /* the panels are cut first: the skin folds across them too */
+    var set = (c.panels || c.skin) && mountsOf(mesh);
+    if (c.skin && RC.vehicleDamage) RC.vehicleDamage.restore(mesh, c.skin);
+    if (!set || !c.panels) return;
+    Object.keys(PANELS).forEach(function (name, i) {
+      var p = set[name];
+      if (!p) return;
+      if (c.panels[i] === HANGS) {
+        p.hangs = true;
+        p.work = MOUNT_LOOSE;
+      } else if (c.panels[i] === GONE) {
+        p.pivot.visible = false;
+        lostPivots.push(p.pivot);
+      }
+    });
+  }
+
   /* written on a change only: a wreck's dark lamps stay dark */
   function lightBrakes(on) {
     if (atWheel.braking === on || !RC.traffic) return;
@@ -3935,6 +4016,9 @@ RC.car = (function () {
       wreck: wreckHealth,
       dress: dressHealth,
       reset: resetHealth,
+      condition: conditionOf,
+      isCondition: isCondition,
+      restore: restoreCondition,
       state: function (root) {
         var e = healthEntry(root, false);
         return e ? e.state : 'ok';
@@ -3972,6 +4056,7 @@ RC.car = (function () {
     solidsNear: solidsNear,
     contactVehicles: contactVehicles,
     contactPush: contactPush,
+    crash: crashDamage,                /* (mesh, m/s of impact) */
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
     sweepMarks: sweepMarks,
@@ -3981,6 +4066,9 @@ RC.car = (function () {
     groundHeight: groundHeight,
     surfaceAt: surfaceAt,
     state: state,
+    /* the brake lamps of the vehicle he drives, as his own screen shows
+       them (lightBrakes above): what a friend's copy should show too */
+    braking: function () { return !!atWheel.braking; },
     mesh: null,
     maxSpeed: DEFAULTS.maxSpeed
   };

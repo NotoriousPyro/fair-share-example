@@ -12,8 +12,11 @@
  *                                 a seat; aim: null or { blend, turn, recoil }
  *                                 - blend 0..1 into the aim, turn rad the aim
  *                                 is off the car's nose, recoil rad of kick
- *   sit(root, rig, frame, at, steer, hand, aim)  the pose itself, on a
- *                                 cushion at `at`; steer null: a passenger
+ *   sit(root, rig, frame, at, steer, hand, aim, rim, pedals)
+ *                                 the pose itself, on a cushion at `at`;
+ *                                 steer null: a passenger; pedals: the
+ *                                 footwell's pedal anchor in frame coords,
+ *                                 which heels and knees are set against
  *   rest(rig)                     arms as they were, once he is out of it
  *   points(mesh, rig)             world places for aiming: shoulder, elbow,
  *                                 wrist, window, hand { position, quaternion }
@@ -38,6 +41,12 @@ RC.models.driveByArm = (function () {
 
   /* the seat point in its sprung frame, so the frame can move under it */
   function place(mesh) {
+    /* the car's own fitted cabin gives every seat its real anchor */
+    var occ = RC.models && RC.models.cabinOccupants;
+    if (occ) {
+      var mine = occ.place(mesh, 0);
+      if (mine) { places.set(mesh, mine); return mine; }
+    }
     var detailed = RC.models.firetruckCabin && RC.models.firetruckCabin.place(mesh);
     if (detailed) { places.set(mesh, detailed); return detailed; }
     var fleet = RC.models.fleetCabins && RC.models.fleetCabins.place(mesh);
@@ -90,7 +99,7 @@ RC.models.driveByArm = (function () {
      window, turns the shoulder after the aim within joint limits, eases the
      gun hand out to `out` and back with blend, and kicks the arm with the
      recoil of each round */
-  function sit(root, rig, frame, at, steer, out, aim, rim) {
+  function sit(root, rig, frame, at, steer, out, aim, rim, pedals) {
     frame.updateWorldMatrix(true, false);
     root.quaternion.copy(frame.getWorldQuaternion(new THREE.Quaternion()));
     rig.seated = true;
@@ -98,10 +107,16 @@ RC.models.driveByArm = (function () {
     var aimTurn = aim ? Math.max(-TURN_MAX, Math.min(TURN_MAX, aim.turn)) : 0;
     /* leaning on the backrest, and out of the window after the aim */
     rig.armR.parent.rotation.set(0.24 - 0.10 * lean, aimTurn * lean, LEAN * lean);
-    ['L', 'R'].forEach(function (side) {
-      rig['leg' + side].rotation.set(1.5, 0, 0);
-      rig['knee' + side].rotation.set(-0.7, 0, 0);
-    });
+    /* with a pedal anchor the heels are set on the footwell once the hips are
+     * on the cushion; without one to plant against, the legs keep their old
+     * fixed bend */
+    var plant = pedals && RC.vehicleEntry && RC.vehicleEntry.plant;
+    if (!plant) {
+      ['L', 'R'].forEach(function (side) {
+        rig['leg' + side].rotation.set(1.5, 0, 0);
+        rig['knee' + side].rotation.set(-0.7, 0, 0);
+      });
+    }
     if (steer !== null) {
       /* the wheel hand keeps its wrap; the gun hand closes on the grip the
          way the right hand does on foot (characters.js grip's third weight),
@@ -119,6 +134,17 @@ RC.models.driveByArm = (function () {
     var cushion = new THREE.Vector3(at.x, at.y + HIP_UP, at.z).applyMatrix4(frame.matrixWorld);
     root.position.add(cushion.sub(hips));
     root.updateMatrixWorld(true);
+    if (plant) {
+      /* heels on the footwell floor behind the pedals, knees bent to them:
+       * the right foot at the pedals, the left resting beside them */
+      frame.updateWorldMatrix(true, false);
+      [['L', -0.17, 0.22], ['R', 0.02, 0.12]].forEach(function (heel) {
+        var target = frame.localToWorld(new THREE.Vector3(
+          pedals.x + heel[1], pedals.y - 0.08, pedals.z + heel[2]));
+        plant(rig['leg' + heel[0]], rig['knee' + heel[0]],
+          rig['foot' + heel[0]], target, 1);
+      });
+    }
     var turn = -Math.max(-1, Math.min(1, steer || 0)) * TURN;
     var wheel = rim || { x: at.x, y: at.y + WHEEL.y, z: at.z + WHEEL.z, r: WHEEL.r, tilt: WHEEL.tilt };
     [['L', -1, Math.PI - 0.4], ['R', 1, 0.4]].forEach(function (hand) {
@@ -160,7 +186,7 @@ RC.models.driveByArm = (function () {
   function seat(root, rig, mesh, steer, out, aim) {
     var placed = place(mesh);
     if (!placed) return false;
-    sit(root, rig, placed.frame, placed.point, steer || 0, out, aim, placed.rim);
+    sit(root, rig, placed.frame, placed.point, steer || 0, out, aim, placed.rim, placed.pedals);
     return true;
   }
 
@@ -168,8 +194,8 @@ RC.models.driveByArm = (function () {
     if (!rig || !rig.seated) return;
     rig.seated = false;
     rig.armR.parent.rotation.set(0, 0, 0);
-    ['armL', 'armR', 'elbowL', 'elbowR', 'legL', 'legR', 'kneeL', 'kneeR'].forEach(function (name) {
-      rig[name].rotation.set(0, 0, 0);
+    ['armL', 'armR', 'elbowL', 'elbowR', 'legL', 'legR', 'kneeL', 'kneeR', 'footL', 'footR'].forEach(function (name) {
+      if (rig[name]) rig[name].rotation.set(0, 0, 0);
     });
     if (rig.grip) rig.grip(0, 0);
     if (rig.fists) rig.fists(0, 0);

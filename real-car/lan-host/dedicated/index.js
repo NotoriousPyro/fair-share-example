@@ -39,7 +39,7 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
       if (left.size > 200) left.delete(left.keys().next().value);
     },
     message(player, type, data, number) {
-      if (type === 'crime') population.message(player.id, type, data);
+      if (type === 'crime' || type === 'hijack' || type === 'wear') population.message(player.id, type, data);
       else if (type === 'm') snapshot.input(player, data, number);
       else if (type === 'at') snapshot.at(player, data);
       else if (type === 'up') snapshot.up(player, data);

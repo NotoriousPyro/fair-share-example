@@ -3560,10 +3560,13 @@ RC.traffic = (function () {
     var k = Math.min(1, dt * 12);
     rows.forEach(function (r) {
       var c = have[r.id];
+      /* rows sent before the town heard that we drive it off */
+      if (!c && RC.lanTrafficEntry && RC.lanTrafficEntry.mine(r.id)) return;
       if (!c) {
         var mesh = buildMesh(r.type, r.colour);
         if (scene) scene.add(mesh);
         mesh.userData.net = r.id;
+        if (RC.lanVehicleCondition) RC.lanVehicleCondition.dress(mesh);
         c = { net: r.id, mesh: mesh, type: r.type, x: r.x, z: r.z, h: r.h, speed: 0, area: 'lan',
           emergency: r.type === 'ambulance' || r.type === 'firetruck', phase: 0.5,
           swerve: 0, swerveTarget: 0, age: 0, progress: 0, dead: false };
