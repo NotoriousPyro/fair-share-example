@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
-function load() {
+function load(withUpper) {
   const window = { RC: {} };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/collapse-interiors.js', 'utf8'),
     { window, RC: window.RC, THREE, performance: { now: () => 0 } });
@@ -26,11 +26,26 @@ function load() {
   const scene = new THREE.Scene(), body = new THREE.Object3D(), inside = new THREE.Group(), floor = new THREE.Group();
   floor.add(new THREE.Mesh(new THREE.BoxGeometry()), new THREE.Mesh(new THREE.BoxGeometry()));
   inside.add(floor);
+  let upper = null, hidden = null;
+  if (withUpper) {
+    /* a furnished upper floor stands on its own height, as upper-rooms.js
+       builds it, and a floor not ready yet stays hidden */
+    upper = new THREE.Group();
+    upper.name = 'upper-home-1';
+    upper.position.y = 3.1;
+    upper.add(new THREE.Mesh(new THREE.BoxGeometry()), new THREE.Mesh(new THREE.BoxGeometry()));
+    hidden = new THREE.Group();
+    hidden.visible = false;
+    hidden.add(new THREE.Mesh(new THREE.BoxGeometry()));
+    inside.add(upper, hidden);
+  }
   scene.add(body, inside);
+  inside.updateMatrixWorld(true);
   const f = { body, inside, kept: new Map() };
   const finish = () => { while (f.cutting) rooms.step(f, Infinity); };
   const shown = () => scene.children.filter(o => o.name === 'exposed-inside');
-  return { rooms, f, finish, shown, closed: () => closed, disposed: () => disposed };
+  return { rooms, f, finish, shown, upper, hidden,
+    closed: () => closed, disposed: () => disposed };
 }
 
 test('the copy in view stays until the newer one is whole, through a second hit', () => {
@@ -61,4 +76,24 @@ test('a repair leaves nothing shown or pending', () => {
   rooms.release(f);
   assert.strictEqual(shown().length, 0);
   assert.ok(!f.cutting && !f.real);
+});
+
+test('every furnished floor is staged, upper groups at their own height', () => {
+  const { rooms, f, finish, shown, upper, hidden } = load(true);
+  rooms.request(f, []);
+  finish();
+  const copy = shown()[0];
+  assert.ok(copy, 'the copy is shown');
+  /* ground floor's two meshes and the upper floor's two, at its height */
+  assert.strictEqual(copy.children.length, 4, 'ground and upper floors are both copied');
+  const raised = copy.children.filter(m => Math.abs(m.matrix.elements[13] - 3.1) < 1e-6);
+  assert.strictEqual(raised.length, 2, 'the upper floor keeps its own height');
+  assert.ok(!copy.children.some(m => m.userData.source.parent === hidden),
+    'a floor whose group is hidden stays out of the copy');
+  /* the upper floor goes with a later replacement and with a repair */
+  rooms.request(f, []);
+  finish();
+  assert.strictEqual(shown()[0].children.length, 4, 'the newer copy has every floor too');
+  rooms.release(f);
+  assert.strictEqual(shown().length, 0);
 });

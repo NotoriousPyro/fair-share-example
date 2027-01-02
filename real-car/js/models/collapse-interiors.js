@@ -43,8 +43,17 @@ RC.models.collapseInteriors = (function () {
       group.position.copy(f.body.position);
       group.rotation.copy(f.body.rotation);
       f.inside.updateMatrixWorld(true);
-      /* The simple upper rooms remain behind the surviving windows. */
-      f.inside.children[0].traverse(function (o) { if (o.isMesh) list.push(o); });
+      /* Every floor that shows is staged: the ground floor and each upper
+         group are children of the inside, and a floor whose group is hidden
+         (not ready yet) stays out of the copy, so the ruin shows exactly
+         the rooms the house showed — no floor lost, none drawn twice. */
+      f.inside.children.forEach(function (floor) {
+        floor.traverse(function (o) {
+          if (!o.isMesh) return;
+          for (var p = o; p && p !== f.inside; p = p.parent) if (!p.visible) return;
+          list.push(o);
+        });
+      });
       f.cutting = { group: group, list: list, at: 0, boxes: boxes, made: [],
         back: new THREE.Matrix4().copy(f.inside.matrixWorld).invert() };
     }
