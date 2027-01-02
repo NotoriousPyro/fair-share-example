@@ -13,6 +13,8 @@
  *   create()                     { gear, rpm, load, ... } of one running box
  *   reach(box, s, dt, r)         m/s at the tyre the engine can have the
  *                                wheels at after dt seconds
+ *                                a cvt box has no gears: gear 1 and 2 stand
+ *                                for its shortest and tallest ratio
  *   step(s, box, dt, drive) -> factor on the pull; drive = { road: m/s over
  *                                the ground, wheel: m/s at the tyre, throttle
  *                                0..1, radius, reverse }
@@ -27,6 +29,8 @@ RC.transmission = (function () {
   var IDLE = 700, REDLINE = 6500;
   var WHEEL_RADIUS = 0.33;    /* m, where a car does not say */
   var DWELL = 0.7;           /* s in a gear before the next change */
+  var VARY = 3;              /* 1/s, how quickly a cvt moves its ratio */
+  var LIMIT_MARGIN = 200;    /* rpm short of the redline it moves on at */
   /* the petrol car engine every box has behind it unless it brings its own */
   var PETROL = {
     redline: REDLINE,
@@ -62,8 +66,17 @@ RC.transmission = (function () {
   }
 
   /* engine rpm for each m/s of road speed */
+  function geared(box, ratio, radius) {
+    return ratio * box.final * 60 / (2 * Math.PI * radius);
+  }
+
   function perMps(box, gear, radius) {
-    return box.ratios[gear - 1] * box.final * 60 / (2 * Math.PI * radius);
+    return geared(box, box.ratios[gear - 1], radius);
+  }
+
+  /* the ratio the box is in now */
+  function ratioOf(s, box) {
+    return box.cvt ? s.ratio || box.ratios[0] : box.ratios[s.gear - 1];
   }
 
   function rpm(box, gear, speed, radius) {
@@ -85,7 +98,7 @@ RC.transmission = (function () {
   }
 
   function create() {
-    return { gear: 1, rpm: IDLE, load: 0, shift: 0, held: DWELL, coupled: false };
+    return { gear: 1, ratio: 0, rpm: IDLE, load: 0, shift: 0, held: DWELL, coupled: false };
   }
 
   function change(s, box, gear) {
@@ -94,14 +107,10 @@ RC.transmission = (function () {
     s.held = 0;
   }
 
-  function step(s, box, dt, drive) {
+  /* change up or down, or stay */
+  function pickGear(s, box, drive) {
     var top = box.ratios.length, road = Math.abs(drive.road), r = drive.radius;
     var throttle = drive.throttle, engine = engineOf(box), redline = engine.redline;
-    /* how hard he has been asking: quick to rise, slow to forget */
-    s.load += (throttle - s.load) * (1 - Math.exp(-dt / (throttle > s.load ? 0.25 : 2)));
-    s.shift = Math.max(0, s.shift - dt);
-    s.held += dt;
-    s.gear = Math.min(s.gear, top);
     if (drive.reverse || road < 1) {
       s.gear = 1;
       s.shift = 0;
@@ -121,7 +130,36 @@ RC.transmission = (function () {
       else if (s.held >= DWELL && lower < Math.min(up - 400, redline - 600) &&
         (now < down || throttle >= 1 && s.load > 0.8 && now < kick)) change(s, box, s.gear - 1);
     }
-    var wheels = rpm(box, s.gear, drive.wheel, r);
+  }
+
+  /* A cvt holds the engine where the foot asks and lets the road speed rise
+     under it, moving its ratio between the two ends. */
+  function vary(s, box, dt, drive) {
+    var road = Math.abs(drive.road), low = box.ratios[0], high = box.ratios[1];
+    var target = low, ratio = ratioOf(s, box);
+    s.gear = 1;
+    s.shift = 0;
+    if (!drive.reverse && road >= 1) {
+      var revs = box.cruiseRpm + (box.upRpm - box.cruiseRpm) * s.load * s.load;
+      var turning = road * geared(box, 1, drive.radius);
+      target = Math.max(high, Math.min(low, revs / turning));
+      /* at speed it may not lag behind into the limiter */
+      ratio = Math.min(ratio, Math.max(high, (engineOf(box).redline - LIMIT_MARGIN) / turning));
+    }
+    s.ratio = ratio + (target - ratio) * (1 - Math.exp(-VARY * dt));
+  }
+
+  function step(s, box, dt, drive) {
+    var top = box.ratios.length, road = Math.abs(drive.road), r = drive.radius;
+    var throttle = drive.throttle, engine = engineOf(box), redline = engine.redline;
+    /* how hard he has been asking: quick to rise, slow to forget */
+    s.load += (throttle - s.load) * (1 - Math.exp(-dt / (throttle > s.load ? 0.25 : 2)));
+    s.shift = Math.max(0, s.shift - dt);
+    s.held += dt;
+    s.gear = Math.min(s.gear, top);
+    if (box.cvt) vary(s, box, dt, drive);
+    else pickGear(s, box, drive);
+    var wheels = Math.abs(drive.wheel) * geared(box, ratioOf(s, box), r);
     var want = Math.max(IDLE, wheels, s.gear === 1 && !drive.reverse ? IDLE + engine.stall * throttle : 0);
     want = Math.min(redline, want);
     /* the revs take the length of the change to meet the new gear. Slipping,
@@ -133,14 +171,15 @@ RC.transmission = (function () {
     s.coupled = !s.shift && s.rpm === wheels;
     if (drive.reverse) return 1;
     /* the limiter, in top gear: there is nothing left to change into */
-    if (s.gear === top && rpm(box, top, road, r) >= redline) return 0;
-    return share(engine.curve, s.rpm) * (s.shift ? engine.shiftPull : 1) *
-      (box.pull ? box.pull[s.gear - 1] : 1);
+    if ((box.cvt || s.gear === top) && rpm(box, top, road, r) >= redline) return 0;
+    var pull = share(engine.curve, s.rpm);
+    if (box.cvt) return Math.min(pull, box.pullLimit);
+    return pull * (s.shift ? engine.shiftPull : 1) * (box.pull ? box.pull[s.gear - 1] : 1);
   }
 
   function reach(box, s, dt, radius) {
     var engine = engineOf(box);
-    return speed(box, s.gear, Math.min(engine.redline, s.rpm + engine.spinUp * dt), radius);
+    return Math.min(engine.redline, s.rpm + engine.spinUp * dt) / geared(box, ratioOf(s, box), radius);
   }
 
   return { of: of, wheelRadius: wheelRadius, rpm: rpm, speed: speed, reach: reach, create: create, step: step, IDLE: IDLE, REDLINE: REDLINE,

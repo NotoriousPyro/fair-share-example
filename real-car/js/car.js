@@ -3591,6 +3591,7 @@ RC.car = (function () {
         throttle: braking || handbrake ? 0 : pedalIn });
     state.gear = gearbox.gear;
     state.rpm = gearbox.rpm;
+    state.cvt = !!box.cvt;      /* the dash says D, there is no gear to count */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear) : 1;
     var drive = 0;

@@ -5,7 +5,10 @@
  * kind: a profile of js/vehicle-handling.js.
  * RC.data.gearboxes: the ones the workshop sells, each made for one kind,
  * with a road and a race set of ratios;
- * only a race one can be set up. Pure data. */
+ * only a race one can be set up. Pure data.
+ * A cvt box has no gears: its ratios are the two ends it moves between
+ * (shortest first), cruiseRpm is what it holds under a light foot and upRpm
+ * floored, and pullLimit the most of the engine's pull its belt carries. */
 window.RC = window.RC || {};
 RC.data = RC.data || {};
 RC.data.transmissions = {
@@ -30,6 +33,8 @@ RC.data.gearboxes = {
     ratios: [4.3, 2.92, 2.16, 1.7, 1.36, 1.06], final: 4.9, upRpm: 5600, shiftTime: 0.22 },
   'gearbox-race-6': { kind: 'sedan', name: 'Race 6-speed', price: 560, race: true,
     ratios: [3.6, 2.63, 2.06, 1.67, 1.4, 1.15], final: 5.3, upRpm: 6200, shiftTime: 0.1 },
+  'gearbox-cvt': { kind: 'sedan', name: 'CVT automatic', price: 300, cvt: true,
+    ratios: [4.5, 0.8], final: 5.0, cruiseRpm: 2000, upRpm: 5600, shiftTime: 0, pullLimit: 0.98 },
   'gearbox-road-hatch': { kind: 'compact', name: 'Road hatch 6-speed', price: 270,
     ratios: [4.7, 2.97, 2.15, 1.68, 1.36, 1.08], final: 5.0, upRpm: 5500, shiftTime: 0.22 },
   'gearbox-race-hatch': { kind: 'compact', name: 'Race hatch 6-speed', price: 540, race: true,

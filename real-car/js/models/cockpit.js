@@ -594,7 +594,7 @@ RC.models.cockpit = (function () {
       var kmh = Math.abs(speedMps) * 3.6;
       if (g.parent && g.parent.visible && RC.car) {
         var speed = Math.round(kmh);
-        digits(speed, speedMps < -0.2 ? 'R' : speed > 1 ? RC.car.state.gear : 'N');
+        digits(speed, speedMps < -0.2 ? 'R' : speed > 1 ? (RC.car.state.cvt ? 'D' : RC.car.state.gear) : 'N');
       }
       speedoNeedle.rotation.z = 2.3 - Math.min(1, kmh / maxKmh) * 4.6;
       tachNeedle.rotation.z = 2.3 - Math.min(1, Math.max(0, rpm / 7000)) * 4.6;
