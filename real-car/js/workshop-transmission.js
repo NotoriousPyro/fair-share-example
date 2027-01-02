@@ -3,8 +3,10 @@
  * until he applies it.
  *
  * RC.workshopTransmission = {
- *   render(host, car, boxId, applied)   car: { id, mesh }; boxId: the fitted
- *                                       box; applied(): after a change is saved
+ *   render(host, car, boxId, applied, live)   car: { id, mesh }; boxId: the
+ *                     fitted box; applied(): after a change is saved; live: where
+ *                     the chart and its buttons go, else over the rows in host.
+ *                     True when there are gears to set.
  * } */
 window.RC = window.RC || {};
 RC.workshopTransmission = (function () {
@@ -25,8 +27,9 @@ RC.workshopTransmission = (function () {
     b.id = id;
     b.type = 'button';
     b.disabled = !!off;
-    b.addEventListener('click', function () {
-      if (b.blur) b.blur();
+    b.addEventListener('click', function (e) {
+      /* one worked from the keyboard keeps it, for the next step */
+      if (b.blur && !(e && e.detail === 0)) b.blur();
       run();
     });
     return b;
@@ -34,7 +37,7 @@ RC.workshopTransmission = (function () {
 
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
-  function render(host, car, boxId, applied) {
+  function render(host, car, boxId, applied, live) {
     add(host, 'b', 'ws-sub', 'Gearing');
     var box = boxId && RC.data.gearboxes[boxId];
     if (box && box.cvt) {
@@ -49,6 +52,7 @@ RC.workshopTransmission = (function () {
     }
     var section = add(host, 'div', 'wt-setup');
     section.id = 'gearing';
+    var top = live ? add(live, 'div', 'wt-setup') : null;
     var setup = RC.transmissionSetup, key = car.id + ' ' + boxId;
     var saved = RC.tuningParts.gearing(car.id, boxId);
     var current = saved ? setup.apply(box, saved) : box;
@@ -59,12 +63,15 @@ RC.workshopTransmission = (function () {
       var v = draft.values, selected = setup.apply(box, v);
       var radius = RC.transmission.wheelRadius(car.mesh);
       var height = host.scrollTop;
+      var held = typeof document !== 'undefined' && document.activeElement && document.activeElement.id;
       section.textContent = '';
-      var head = add(section, 'div', 'wt-head');
+      if (top) top.textContent = '';
+      var seen = top || section;
+      var head = add(seen, 'div', 'wt-head');
       add(head, 'span', '', box.name);
-      var top = RC.transmission.speed(selected, v.ratios.length, RC.transmission.REDLINE, radius);
-      add(head, 'small', '', 'Top gear reaches ' + Math.round(top * 3.6) + ' km/h at the redline');
-      RC.workshopGearingChart.draw(section, current, selected, radius);
+      var fastest = RC.transmission.speed(selected, v.ratios.length, RC.transmission.REDLINE, radius);
+      add(head, 'small', '', 'Top gear reaches ' + Math.round(fastest * 3.6) + ' km/h at the redline');
+      RC.workshopGearingChart.draw(seen, current, selected, radius);
 
       function row(id, name, field, index, unit, digits) {
         var value = index == null ? v[field] : v[field][index];
@@ -98,7 +105,7 @@ RC.workshopTransmission = (function () {
         add(tr, 'td', '', Math.round(s.lands) + ' rpm');
       });
 
-      var buttons = add(section, 'div', 'wt-buttons');
+      var buttons = add(seen, 'div', 'wt-buttons');
       function choose(values) { return function () { draft.values = values; paint(); }; }
       button(buttons, 'gear-reset', 'Reset to default', choose(sold), same(v, sold));
       button(buttons, 'gear-cancel', 'Cancel', choose(now), same(v, now));
@@ -108,9 +115,12 @@ RC.workshopTransmission = (function () {
         applied();
       }, same(v, now), 'ws-btn ws-go');
       host.scrollTop = height;
+      var again = held && document.getElementById(held);
+      if (again && again.focus) again.focus({ preventScroll: true });
     }
 
     paint();
+    return true;
   }
 
   return { render: render };

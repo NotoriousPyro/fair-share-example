@@ -734,6 +734,7 @@ RC.garage = (function () {
     el.setup = box(tray, 'workshop-setup');
     el.graphs = box(pane, 'workshop-graphs');
     if (RC.workshopGraphs) RC.workshopGraphs.mount(el.graphs);
+    el.live = box(pane, 'tuning-live');
     el.detail = box(pane, 'tuning-detail');
     el.extraPane = box(pane, 'workshop-compare-pane');
 
@@ -854,7 +855,7 @@ RC.garage = (function () {
             mesh: d && RC.tuningParts.current() === id ? d.mesh : null };
         },
         base: base,
-        list: el.list, actions: el.actions, detail: el.detail,
+        list: el.list, actions: el.actions, detail: el.detail, live: el.live,
         onChange: function () { applyUpgrades(); },
         condition: function () { return 100 - Math.round(carDamage()); },
         wear: function () {
@@ -907,6 +908,7 @@ RC.garage = (function () {
     el.list.style.display = tuned(system) ? '' : 'none';
     el.actions.style.display = tuned(system) ? '' : 'none';
     el.graphs.style.display = el.detail.style.display = tuned(system) ? '' : 'none';
+    el.live.style.display = tuned(system) ? '' : 'none';
     el.setup.style.display = el.extraPane.style.display = extra ? '' : 'none';
     var compare = tuned(system) || !!(extra && extra.pane) || (system === 'service' && !wanted);
     el.compare.style.display = compare ? '' : 'none';

@@ -13,7 +13,9 @@ window.RC = window.RC || {};
 RC.workshopGearingChart = (function () {
   'use strict';
 
-  var NOW = '#6fc3ff', NEXT = '#ffc54d', KMH = 3.6, HEIGHT = 190;
+  var NOW = '#6fc3ff', NEXT = '#ffc54d', KMH = 3.6;
+  /* lower on a short screen, to leave room for the rows under it */
+  var HEIGHT = 190, SHORT = 84, SHORT_SCREEN = 700;
   var pointed = null;          /* km/h he last pointed at */
 
   function kmhAt(box, gear, rpm, radius) {
@@ -61,7 +63,8 @@ RC.workshopGearingChart = (function () {
     read.className = 'wg-read';
     host.appendChild(read);
 
-    var w = Math.max(200, host.clientWidth || 300), h = HEIGHT, dpr = window.devicePixelRatio || 1;
+    var w = Math.max(200, host.clientWidth || 300), dpr = window.devicePixelRatio || 1;
+    var h = window.innerHeight <= SHORT_SCREEN ? SHORT : HEIGHT;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     var redline = RC.transmission.REDLINE, top = redline * 1.1;
@@ -131,7 +134,8 @@ RC.workshopGearingChart = (function () {
       g.fillText(redline.toLocaleString('en-US') + ' rpm', left + 5, py(redline) + 13);
       g.fillStyle = '#aab2bd';
       g.textAlign = 'right';
-      for (var revs = 0; revs < redline; revs += 2000) g.fillText(String(revs), left - 4, py(revs) + 4);
+      /* fewer figures on a low plot, or they run into each other */
+      for (var revs = 0; revs < redline; revs += h < HEIGHT ? 4000 : 2000) g.fillText(String(revs), left - 4, py(revs) + 4);
       g.fillText('rpm', left - 4, 12);
       g.textAlign = 'center';
       for (var t = tick; t <= most; t += tick) g.fillText(String(t), Math.min(px(t), right - 12), h - 4);
