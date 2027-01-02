@@ -610,10 +610,18 @@ RC.buildingDamage = (function () {
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
     var walls = wallsAt(bay, level), own = Object.keys(walls);
-    if (own.some(function (k) { return !walls[k].broken; })) return true;
     function up(di, dj) {
       var o = f.grid[(bay.i + di) + ',' + (bay.j + dj)];
       return o && o.top > level ? o : null;
+    }
+    /* A frame hangs a bay from any one of its piers. Without one, a single
+       wall is no support: a second side has to carry, by a wall of its own or
+       through the bay next to it. */
+    if (own.some(function (k) { return !walls[k].broken; })) {
+      var carrying = SIDES.filter(function (side) {
+        return walls[side[0]] ? !walls[side[0]].broken : !!up(side[1], side[2]);
+      });
+      return framed(f.body) || carrying.length > 1;
     }
     /* an inner floor or roof rests on its neighbours */
     if (!own.length) return !!(up(-1, 0) && up(1, 0) || up(0, -1) && up(0, 1));
