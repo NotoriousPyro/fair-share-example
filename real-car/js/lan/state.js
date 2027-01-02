@@ -76,9 +76,8 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'blast') {
-      var list = only && only.map(bodyAt);
-      own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4],
-        list ? function (body) { return list.indexOf(body) >= 0; } : undefined);
+      own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4], undefined,
+        only ? only.map(bodyAt).filter(Boolean) : undefined);
       return;
     }
     if (kind === 'furniture') {
@@ -109,7 +108,7 @@ RC.lanState = (function () {
   function wrap() {
     var damage = RC.buildingDamage, furniture = RC.furnitureImpact;
     ['blast', 'hit', 'porch', 'post', 'rotor', 'clear'].forEach(function (name) { own[name] = damage[name]; });
-    damage.blast = function (p, radius, joules, sees) {
+    damage.blast = function (p, radius, joules, sees, among) {
       var d = [p.x, p.y, p.z, radius, joules];
       /* not the building the jet that bursts here flew into (blast-effects.js) */
       if (guest()) return forward('blast', d, sees && sees.spared ? RC.buildingRegistry.idOf(sees.spared) : -1), 0;
@@ -124,7 +123,7 @@ RC.lanState = (function () {
           else if (reached.length > 100) reached.pop();
         }
         return yes;
-      });
+      }, among);
       note('blast', d, reached);
       return count;
     };
@@ -159,7 +158,6 @@ RC.lanState = (function () {
     /* a new town, so a new list */
     damage.clear = function () {
       own.clear();
-      RC.buildingRegistry.clear();
       moved = [];
       if (guest()) {
         seen.epoch = seen.next = 0;

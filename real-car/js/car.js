@@ -2561,8 +2561,7 @@ RC.car = (function () {
     var name = obj && obj.name;
     var kind = 'metal';
     /* the garage's sign post, benches and lift are not its brickwork */
-    var fitting = name === 'garage-wall' && RC.buildingDamage && !RC.buildingDamage.covers(obj);
-    if ((BUILDING_NAMES[name] && !fitting) || name === 'silo') kind = 'masonry';
+    if ((BUILDING_NAMES[name] && !obj.userData.fitting) || name === 'silo') kind = 'masonry';
     if ((name === 'home' && obj.userData.kind === 'cottage') ||
         name === 'fence' || name === 'barn' || /^tree_/.test(name)) kind = 'timber';
     var point = { x: hit.x, y: groundHeight(hit.x, hit.z) + 0.55, z: hit.z };
@@ -2660,7 +2659,7 @@ RC.car = (function () {
       }
     }
     if (impact >= MARK_IMPACT && impactMats.length && obj && obj.name &&
-        !(RC.buildingDamage && (RC.buildingDamage.covers(obj) || obj.name === 'garage-wall')) &&
+        !(RC.buildingDamage && RC.buildingDamage.covers(obj)) &&
         (BUILDING_NAMES[obj.name] || obj.name === 'barn' || obj.name === 'silo') &&
         root && root.parent) {
       var h3 = wallSpot(obj, cx, cz, nx, nz);
