@@ -89,19 +89,30 @@ test('the hangar’s column lines are its two side walls: one clear span', () =>
   assert.deepEqual(record.columns.z, [-9, -4.5, 0, 4.5, 9]);
 });
 
-test('the damage frame cuts the registered hangar into one storey of clear-span bays', () => {
+test('the damage frame cuts the registered hangar into panels along and bands up', () => {
   const g = damage(), RC = g.RC;
   const record = RC.models.airfieldStructure.frame('airportHangar');
   const f = RC.buildingDamage.frameOf(shell(g, 'airportHangar', { x: 25, z: 18, height: 7 }, record, 7));
-  assert.equal(f.storeys, 1, 'one room to the 7 m eaves');
-  assert.equal(f.storey, 7);
-  assert.equal(f.bays.length, 4, 'one span across, four bays along');
+  assert.ok(f.storeys > 1, 'bands up, not one storey to the 7 m eaves: ' + f.storeys);
+  assert.ok(f.storey < 7, 'no band is the whole height');
+  assert.equal(f.bays.length, 20, 'five panels across, four bays along');
   f.bays.forEach(b => {
-    assert.equal(b.x1 - b.x0, 25, 'each bay spans wall to wall');
+    assert.ok(b.x1 - b.x0 <= 5 + 1e-9, 'no panel wider than about 5 m: ' + (b.x1 - b.x0));
   });
 });
 
-test('a burst at one end of the registered hangar only costs that end', () => {
+test('a record of just ground and top gives bands, not one storey', () => {
+  const g = damage(), RC = g.RC;
+  [['airport-terminal', { x: 20, z: 15, height: 8 }],
+    ['control-tower', { x: 6, z: 6, height: 12 }]].forEach(([name, size]) => {
+    const record = RC.models.airfieldStructure.frame(name);
+    const f = RC.buildingDamage.frameOf(shell(g, name, size, record, size.height));
+    assert.ok(f.storeys > 1, name + ' gives in bands, got ' + f.storeys);
+    assert.ok(f.storey < size.height, name + ': no band is the whole height');
+  });
+});
+
+test('one blast at the hangar front costs only the panels near it', () => {
   const g = damage(), RC = g.RC, THREE = g.THREE;
   const record = RC.models.airfieldStructure.frame('airportHangar');
   const body = shell(g, 'airportHangar', { x: 25, z: 18, height: 7 }, record, 7);
@@ -109,19 +120,30 @@ test('a burst at one end of the registered hangar only costs that end', () => {
   scene.add(body);
   RC.core = { scene };
   const f = RC.buildingDamage.frameOf(body);
-  RC.buildingDamage.blast(new THREE.Vector3(0, 1.2, 10.5), 6, 600000);
+  const at = new THREE.Vector3(8, 1.5, 10.5);
+  RC.buildingDamage.blast(at, 6, 600000);
   for (let i = 0; i < 240; i++) RC.buildingDamage.update(1 / 30);
-  assert.ok(f.walls.some(w => w.broken), 'the end wall is holed');
-  assert.ok(f.bays.every(b => b.top === f.storeys), 'no bay has lost its support');
+  const broken = f.walls.filter(w => w.broken);
+  assert.ok(broken.length > 0, 'the front is holed');
+  assert.ok(broken.length <= 4, 'a few panels, not the whole 25 m side: ' + broken.length);
+  broken.forEach(w => {
+    const dx = Math.max(Math.min(w.ax, w.bx) - at.x, 0, at.x - Math.max(w.ax, w.bx));
+    const dz = Math.max(Math.min(w.az, w.bz) - at.z, 0, at.z - Math.max(w.az, w.bz));
+    assert.ok(Math.hypot(dx, dz) <= 6, 'only panels within the blast reach break');
+  });
+  const far = f.walls.find(w => w.side === 'z1' && !w.level && Math.max(w.ax, w.bx) < -7);
+  assert.ok(far && !far.broken, 'the far end of the front still stands');
+  const down = f.bays.filter(b => b.top < f.storeys);
+  assert.ok(down.length <= 2, 'at most the bays behind the holed panels come down: ' + down.length);
 });
 
 test('a bay whose supports are all gone is held by nothing', () => {
   const g = damage(), RC = g.RC;
   const record = RC.models.airfieldStructure.frame('airportHangar');
   const f = RC.buildingDamage.frameOf(shell(g, 'airportHangar', { x: 25, z: 18, height: 7 }, record, 7));
-  const end = f.grid['0,3'];           /* the +Z end bay */
+  const end = f.grid['0,3'];           /* the +Z end corner bay */
   const walls = Object.keys(end.walls).map(k => end.walls[k]);
-  assert.equal(walls.length, 3, 'two side walls and the end wall');
+  assert.equal(walls.length, 2, 'the side wall and the end wall');
   assert.ok(RC.buildingDamage.held(f, end, 0), 'as built it stands');
   walls.forEach(w => { w.broken = true; });
   assert.ok(!RC.buildingDamage.held(f, end, 0), 'with its supports gone it falls');
