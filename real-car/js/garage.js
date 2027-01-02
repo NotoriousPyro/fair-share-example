@@ -1045,6 +1045,7 @@ RC.garage = (function () {
     }
     if (RC.tuningMenu) RC.tuningMenu.close();
     if (RC.workshopCamera) RC.workshopCamera.release();
+    if (RC.workshopLighting) RC.workshopLighting.close();
     RC.workshop.reset();
   }
 
@@ -1274,6 +1275,7 @@ RC.garage = (function () {
     renderHint();
     if (open) {
       if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
+      if (RC.workshopLighting) RC.workshopLighting.update(drivenCar());
       refreshPanel();
       bonnet(dt);
       frame();
