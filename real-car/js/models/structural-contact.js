@@ -31,12 +31,11 @@ RC.structuralContact = (function () {
   /* is the world point p inside b's box? then the way out of it, and how deep */
   function inside(b, p) {
     var l = p.clone().sub(b.at).applyQuaternion(b.q.clone().invert()), best = null;
-    ['x', 'y', 'z'].some(function (axis) {
+    for (var axis of ['x', 'y', 'z']) {
       var deep = b.half[axis] - Math.abs(l[axis]);
-      if (deep <= 0) return !(best = null);
+      if (deep <= 0) return null;
       if (!best || deep < best.depth) best = { depth: deep, axis: axis, way: Math.sign(l[axis]) || 1 };
-    });
-    if (!best) return null;
+    }
     best.normal = new THREE.Vector3();
     best.normal[best.axis] = best.way;
     best.normal.applyQuaternion(b.q);
