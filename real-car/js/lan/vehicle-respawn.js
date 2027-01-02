@@ -83,7 +83,7 @@ RC.lanRespawn = (function () {
     var net = RC.lan;
     net.define('gone', { valid: function (d) {
       return Array.isArray(d) && d.length === 4 && d.every(Number.isInteger) &&
-        (d[0] === CAR || d[0] === TANK) && d[1] >= 1 && (net.dedicated ? d[1] <= 1e9 : d[1] <= 4) &&
+        (d[0] === CAR || d[0] === TANK) && d[1] >= 1 && d[1] <= 1e9 &&
         Math.abs(d[2]) <= 200000 && Math.abs(d[3]) <= 200000 ? d : null;
     } });
     net.on('gone', function (d, from) { if (lan() && !host() && from === 1) gone(d); });

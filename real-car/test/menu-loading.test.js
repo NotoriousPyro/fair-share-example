@@ -53,3 +53,18 @@ test('a round started before the menu is ready builds the chase shaders', () => 
     'function makeChaseParts() {}' + part('buildChaseShaders') + 'buildChaseShaders();')(window.RC);
   assert.strictEqual(compiled, 1);
 });
+
+test('the play view is warmed in slices, never in one whole render', () => {
+  let whole = 0, slices = 3;
+  const none = () => {};
+  const RC = { core: { renderer: { render: () => whole++ }, scene: {}, warmShadows: () => false, sharpen: none },
+    arrest: { warmUp: () => false }, armyResponse: { warmUp: none },
+    models: { patientStretcher: { warmUp: none }, interiors: { warmPlayer: none } } };
+  const warm = new Function('RC', 'carPaintDecoded', 'warmUpPlayView', 'drawSlice',
+    'var playParts = null, arrestWarmed = true;' + part('warmPlayViews') + 'return warmPlayViews;')(
+    RC, () => true, draw => draw({}), () => --slices === 0);
+  let calls = 0;
+  while (!warm() && calls < 20) calls++;
+  assert.strictEqual(slices, 0, 'drawn until the view has been sent');
+  assert.strictEqual(whole, 0);
+});
