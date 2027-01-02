@@ -154,7 +154,7 @@ RC.buildingDamage = (function () {
     });
     geo.applyMatrix4(matrix);
     geo.computeBoundingBox();
-    return { geometry: geo, material: material,
+    return { geometry: geo, material: material, tinted: !!o.userData.undersideTint,
       bottom: geo.boundingBox.min.y, top: geo.boundingBox.max.y };
   }
 
