@@ -116,7 +116,9 @@ RC.models.starterBody = (function () {
   };
   var REAR = {
     lamp: { x: 0.57, y: 0.085, w: 0.17, h: 0.062, depth: 0.012 },
-    plate: { x: 0, y: -0.23, w: 0.29, h: 0.098, floor: 0.062 }
+    plate: { x: 0, y: -0.23, w: 0.29, h: 0.098, floor: 0.062 },
+    /* round the tailpipe's mouth (models/exhaust-tips.js), on its side only */
+    exhaust: { x: 0.5, y: -0.46, w: 0.07, h: 0.065, floor: 0.135, side: 1 }
   };
 
   /* how far each end stands behind its bumper, by height: chin, lip, bumper,
@@ -135,6 +137,7 @@ RC.models.starterBody = (function () {
     var back = profile(y) + 0.07 * across * across + 0.17 * Math.pow(across, 6);
     Object.keys(fittings).forEach(function (name) {
       var f = fittings[name], dx = Math.abs(x) - f.x;
+      if (f.side && x * f.side < 0) return;
       var wide = Math.abs(dx) - f.w, high = Math.abs(y - f.y - (f.sweep || 0) * dx) - f.h;
       /* rounded at the corners and eased at both ends of the wall */
       var far = Math.hypot(Math.max(0, wide), Math.max(0, high));
@@ -520,8 +523,9 @@ RC.models.starterBody = (function () {
   /* the tail's own trim: diffuser, the bar over the plate and the shut line */
   function tail(trim) {
     function at(x, y, proud) { var p = rounded([x, y, TAIL]); p[2] += proud; return p; }
-    trim.add(range(-0.52, -0.40, 3).map(function (y) {
-      return range(-0.66, 0.66, 16).map(function (u) { return at(u, y, 0.006); });
+    /* fine enough to follow the exhaust's recess */
+    trim.add(range(-0.52, -0.40, 8).map(function (y) {
+      return range(-0.66, 0.66, 66).map(function (u) { return at(u, y, 0.006); });
     }), [0, 0, 1], TEXEL.black);
     bar(trim, range(-0.34, 0.34, 10).map(function (x) { return at(x, -0.12, 0.012); }), 0.012, TEXEL.chrome);
     /* the shut line under the boot lid */
@@ -581,10 +585,10 @@ RC.models.starterBody = (function () {
         return [side * end[0], end[1] + 0.002, z];
       }), 0.009, TEXEL.black);
     });
-    [-0.24, -0.08, 0.08, 0.24].forEach(function (x) {
+    [-0.28, -0.14, 0, 0.14].forEach(function (x) {
       bar(trim, range(-0.52, -0.42, 3).map(function (y) { return at(x, y, 0.02); }), 0.01, TEXEL.black);
     });
-    bar(trim, range(-0.62, 0.62, 16).map(function (x) { return at(x, -0.40, 0.008); }), 0.007, TEXEL.chrome);
+    bar(trim, range(-0.62, 0.62, 62).map(function (x) { return at(x, -0.40, 0.008); }), 0.007, TEXEL.chrome);
   }
 
   var built = null;

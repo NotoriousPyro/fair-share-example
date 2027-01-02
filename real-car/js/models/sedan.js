@@ -403,7 +403,6 @@
    * (the packed geometry is identical for every instance, so the rays only
    * run once). */
   var probeCache = {};
-  var BLINK = 370;          /* ms an indicator is lit, and dark */
 
   function surfaceProbe(model, x, y, fromZ, dir) {
     var ray = new THREE.Raycaster(
@@ -1472,8 +1471,8 @@
   }
 
   /* The lamps at the tail other than the red ones, and the plate's own.
-     userData.signals(reversing, side) lights them: side is 'left', 'right'
-     or null for the indicators. */
+     userData.signals(reversing) lights them. The indicators stay dark: the
+     driver has no way to say where he will turn. */
   function fitSignals(group, model, plate) {
     var shape = RC.models.starterBody.build();
     function lens(name, geometry, color, emissive) {
@@ -1485,10 +1484,8 @@
       return mesh;
     }
     var reverse = lens('lamp-reverse', shape.reverse, 0xd9dde2, 0xffffff);
-    var turn = {
-      left: lens('lamp-indicator_left', shape.indicatorLeft, 0xc96a10, 0xff8c1a),
-      right: lens('lamp-indicator_right', shape.indicatorRight, 0xc96a10, 0xff8c1a)
-    };
+    lens('lamp-indicator_left', shape.indicatorLeft, 0xc96a10, 0xff8c1a);
+    lens('lamp-indicator_right', shape.indicatorRight, 0xc96a10, 0xff8c1a);
     var reflectors = lens('reflectors', shape.reflectors, 0x8c0d12, 0xff2018);
     reflectors.material.emissiveIntensity = 0.12;
     var light = standard({ color: 0xcfd4da, emissive: 0xfff3dc, emissiveIntensity: 0 });
@@ -1500,12 +1497,8 @@
       mesh.userData.onBody = true;
       model.add(mesh);
     });
-    group.userData.signals = function (reversing, side) {
-      var blink = Math.floor(performance.now() / BLINK) % 2 === 0;
+    group.userData.signals = function (reversing) {
       reverse.material.emissiveIntensity = reversing ? 0.9 : 0;
-      ['left', 'right'].forEach(function (s) {
-        turn[s].material.emissiveIntensity = side === s && blink ? 1.4 : 0;
-      });
       light.emissiveIntensity = headlightsAreOn() ? 1 : 0;
     };
   }

@@ -3896,11 +3896,7 @@ RC.car = (function () {
     if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
     /* Reverse drive does not light the brake lamps. */
     lightBrakes(braking);
-    if (signals) {
-      /* the indicator shows where a hard turn at town speed is going */
-      var lock = Math.abs(state.speed) < 8 && Math.abs(state.steer) > 0.6;
-      signals(reversing, lock ? (state.steer > 0 ? 'right' : 'left') : null);
-    }
+    if (signals) signals(reversing);
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
