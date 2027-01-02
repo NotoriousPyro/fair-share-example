@@ -1,0 +1,35 @@
+/* node --test real-car/test/ — the gearbox sings with its shafts. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+require('../js/sounds/engine-gears.js');
+const gears = globalThis.RC.engineGears;
+
+const box = { ratio: 1.9, final: 5, radius: 0.33, cvt: false };
+const at = (ratio, speed, cvt) => gears.mesh(Object.assign(gears.shafts(Object.assign({}, box, { ratio, cvt }), speed), { load: 1 }));
+
+test('each gear has its own pitch, the final drive follows the road', () => {
+  const third = at(1.9, 20), fourth = at(1.41, 20);
+  assert.ok(third.gear > 300 && Math.abs(third.gear - fourth.gear) > 20);
+  assert.strictEqual(third.final, fourth.final);
+  assert.ok(Math.abs(at(1.9, 40).gear - 2 * third.gear) < 1e-6);
+  assert.strictEqual(at(1.9, 0).gear, 0);
+});
+
+test('a continuous box glides where a geared one steps', () => {
+  const near = cvt => Math.abs(at(1.5, 20, cvt).gear - at(1.501, 20, cvt).gear);
+  assert.ok(near(true) < 1);
+  assert.ok(at(1.5, 20, true).gear !== at(1.4, 20, true).gear);
+});
+
+test('it is heard under load and silent standing', () => {
+  const peak = speed => {
+    const g = gears.create(8000);
+    g.tune(Object.assign(gears.shafts(box, speed), { load: 1 }));
+    let most = 0;
+    for (let i = 0; i < 4000; i++) most = Math.max(most, Math.abs(g.run()));
+    return most;
+  };
+  assert.strictEqual(peak(0), 0);
+  assert.ok(peak(20) > 0.01 && peak(20) < 0.05);
+});

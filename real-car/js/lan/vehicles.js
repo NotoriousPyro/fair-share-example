@@ -578,7 +578,7 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    var tuned = Array.isArray(r) && (r.length === 21 || r.length === 20);
+    var tuned = Array.isArray(r) && r.length >= 20 && r.length <= 22;
     return whole(r, tuned ? r.length : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] < CODES &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
