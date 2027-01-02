@@ -173,7 +173,7 @@ RC.bankRobbery = (function () {
     wired = true;
     RC.lan.define('heist', { valid: function (d) {
       return Array.isArray(d) && d.length === 2 && d.every(Number.isInteger) &&
-        d[0] >= 0 && d[0] <= OPEN && d[1] >= 0 && d[1] <= 4 ? d : null;
+        d[0] >= 0 && d[0] <= OPEN && d[1] >= 0 && d[1] <= Math.max(4, (RC.lan.capacity || 0) + 1) ? d : null;
     } });
     RC.lan.on('heist', function (d, from) {
       if (guest()) {

@@ -165,7 +165,11 @@ RC.burglary = (function () {
       }) || { root: witness });
       RC.police.report('burglary', { x: pos.x, z: pos.z }, null, caller);
     }
-    if (ALARMED[home.kind] && !alarm) alarms[home.id] = { home: home, left: DELAY, ringing: false, sound: null };
+    if (ALARMED[home.kind] && !alarm) {
+      alarms[home.id] = { home: home, left: DELAY, ringing: false, sound: null };
+      /* a dedicated city keeps its time, also when he leaves */
+      if (RC.lan && RC.lan.id && RC.lan.dedicated) RC.lan.send('alarm', [home.id, 0]);
+    }
     var got = v.kind === 'cash' ? '+$' + (RC.save.wallet() - before) : v.name + ' taken';
     RC.hud.flash(got + (witness ? ' - somebody saw you!' : ''));
   }
@@ -194,6 +198,14 @@ RC.burglary = (function () {
         }
       } else if (a.sound) a.sound.setDistance(away);
     });
+  }
+
+  /* one that was tripped `since` s ago, as the dedicated city tells it */
+  function remote(id, since) {
+    var home = RC.homes.list.filter(function (h) { return h.id === id; })[0];
+    if (!home || alarms[id] || !(since < DELAY + RINGS)) return;
+    alarms[id] = { home: home, left: since < DELAY ? DELAY - since : DELAY + RINGS - since,
+      ringing: since >= DELAY, sound: null };
   }
 
   function clear() {
@@ -244,5 +256,5 @@ RC.burglary = (function () {
     else prevInteract = true;
   });
 
-  return { update: update, hint: hint, seen: seen, clear: clear };
+  return { update: update, hint: hint, seen: seen, clear: clear, remote: remote };
 })();

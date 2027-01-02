@@ -9,7 +9,12 @@ const EPOCH = 1, BATCH = 4;      /* blows a tick to each, as a browser host */
 const MOST = 4000;
 const QUIET = 300000, FRIEND = 80; /* ms and m, as js/building-restoration.js */
 const FUSE = 30, RESTOCK = 300;  /* s, as js/warhead.js */
-const NEAR = 5;                  /* m: this close to a case to take it up */
+const NEAR = 5;                  /* m: this close to a case or the cradle */
+const SITE = { x: -440, z: 430 }; /* the bunker, as js/models/army-bunker.js */
+const CRADLE = { x: -440, z: 419 };
+const INSIDE = 30;               /* m from its middle: at one of its doors */
+const LOOK = 1000;               /* ms between repairs and warhead pictures */
+const near = (at, p, m) => !!at && Math.hypot(at.x - p.x, at.z - p.z) <= m;
 const DOORS = ['front', 'vault', 'back'];
 /* the warhead's outer ring and joules, as js/blast-effects.js */
 const WAR = [70, 2200000];
@@ -22,10 +27,14 @@ function create(rules, now = Date.now) {
   let stocked = true, due = 0, number = 0, last = now();
   const carriers = new Map();    /* seat -> 'cradle' or 'case' */
   let bombs = [], cases = [];    /* { id, at: [x, y, z, h], seat, from, left } */
+  let looked = now();
 
   function note(kind, data, x, z, r) {
     if (log.length >= MOST) return;
-    if (x !== undefined) blows.push({ n: log.length, x, z, r, when: now() });
+    if (x !== undefined) {
+      const body = /^(hit|porch|post|rotor|breach)$/.test(kind) ? data[0] : null;
+      blows.push({ n: log.length, x, z, r, body, when: now() });
+    }
     log.push([kind, data, now()]);
   }
 
@@ -42,20 +51,25 @@ function create(rules, now = Date.now) {
     note(m[0], m[1], ...struck(m[0], m[1], at));
   }
 
-  /* one patch a look, quiet for long enough, with nobody near and nothing
-     fresher reaching into it */
+  /* one a look, quiet for long enough, with nobody near: a building that was
+     struck by itself is mended by itself; a blast's patch waits until nothing
+     fresher lies near it */
   function mend(walkers) {
     const here = [...walkers], old = b => now() - b.when >= QUIET;
-    const touch = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= a.r + b.r;
-    const one = blows.find(b => old(b) && !blows.some(o => !old(o) && touch(o, b)) &&
+    const touch = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= a.r + b.r + 15;
+    const same = (a, b) => a.body !== null ? a.body === b.body :
+      b.body === null && a.x === b.x && a.z === b.z && a.r === b.r;
+    const one = blows.find(b => old(b) &&
+      !blows.some(o => !old(o) && (same(b, o) || (b.body === null || o.body === null) && touch(o, b))) &&
       !here.some(w => Math.hypot(w.x - b.x, w.z - b.z) < b.r + FRIEND));
     if (!one || log.length >= MOST) return;
     blows = blows.filter(b => {
-      if (b.x !== one.x || b.z !== one.z || b.r !== one.r) return true;
+      if (!same(one, b)) return true;
       log[b.n] = ['skip', [], b.when];   /* a late joiner need not break it */
       return false;
     });
-    note('mend', [one.x, one.z, one.r]);
+    if (one.body !== null) note('restore', [one.body]);
+    else note('mend', [one.x, one.z, one.r]);
   }
 
   /* each is sent the list from where he has got to */
@@ -96,7 +110,7 @@ function create(rules, now = Date.now) {
     if (!Array.isArray(m) || m.length > 3 || typeof m[0] !== 'string') return;
     const [what, value, flag] = m, seat = player.id;
     if (what === 'door') {
-      if (!DOORS.includes(value)) return;
+      if (!DOORS.includes(value) || !near(at, SITE, INSIDE)) return;
       if (flag) open.add(value);
       else open.delete(value);
       return session.broadcast('bunker', ['door', value, !!flag], player);
@@ -109,7 +123,7 @@ function create(rules, now = Date.now) {
         cases = cases.filter(o => o !== c);
         from = 'case';
       } else {
-        if (!stocked) return;
+        if (!stocked || !near(at, CRADLE, NEAR)) return;
         stocked = false;
         due = RESTOCK;
       }
@@ -139,8 +153,8 @@ function create(rules, now = Date.now) {
     last = now();
     if (!stocked) {
       due -= dt;
-      /* not while one is still about */
-      if (due <= 0 && !carriers.size && !bombs.length) {
+      /* five minutes after it was taken, whatever became of it */
+      if (due <= 0) {
         stocked = true;
         tell(session);
       }
@@ -155,11 +169,17 @@ function create(rules, now = Date.now) {
       note('furniture', [x, y, z, ...WAR], x, z, WAR[0]);
       tell(session);
     });
-    mend(walkers);
+    if (now() - looked >= LOOK) {
+      looked = now();
+      mend(walkers);
+      if (bombs.length) tell(session);     /* the one fuse everybody reads */
+    }
     stream(session);
   }
 
-  return { blow, bunker, welcome, leave, tick, log,
+  /* note(kind, data): also for later rules of the city's own, such as its
+     mending or the warhead's wave; each browser takes them in order */
+  return { blow, bunker, welcome, leave, tick, log, note,
     /* one who started his own town over, or missed some */
     again(player) { sent.set(player, 0); },
     from(player, n) { if (Number.isSafeInteger(n) && n >= 0) sent.set(player, Math.min(n, log.length)); }

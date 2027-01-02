@@ -9,8 +9,18 @@ const CLOCK = 2000;           /* ms between times of day */
 const LYING = 20, REACH = 4.3; /* as js/host-spawn.js: most at once, m to take one */
 const ROOM = 0.8;             /* m, closer than this two figures overlap */
 const MEND = 120000, UNSEEN = 70; /* as js/world/garden-boundaries.js: ms, m */
+const DOORSTEP = 60;          /* m: a house named by its place is this near */
+const CAN = 4.2, COUNTER = 60; /* m: to a can (js/ammo-caches.js), into the bank */
+const OPEN = 7;               /* the last thing of the bank (js/bank-robbery.js) */
+const ALARM = 65;             /* s: a house alarm's delay and ringing (js/burglary.js) */
+const SPOTS = 60;             /* as js/lan/state.js: pickup places at most */
 
 const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
+/* many places are named by where they are, "x,z": one is not used from afar */
+function beside(id, at) {
+  const p = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/.exec(id);
+  return !p || !at || Math.hypot(at.x - p[1], at.z - p[2]) <= DOORSTEP;
+}
 function door(d) {
   return Array.isArray(d) && d.length === 4 && typeof d[0] === 'string' && d[0].length <= 48 &&
     whole(d[1], 0, 12) && whole(d[2], -1, 32) && whole(d[3], 0, 100);
@@ -25,6 +35,29 @@ function create(rules, now = Date.now) {
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
   let cheats = null, number = 0;
   const city = cities.create(rules, now);
+  const cans = rules.ammoCaches ? rules.ammoCaches.layout(seed) : [];
+  const emptied = new Set(), robbed = new Set(), alarms = new Map();
+  /* s until each pickup is back, as the browsers know them */
+  const timers = { spots: [], guns: [] };
+  let counted = now();
+  function count() {
+    const dt = (now() - counted) / 1000;
+    counted = now();
+    Object.values(timers).forEach(list => list.forEach((s, i) => { list[i] = Math.max(0, s - dt); }));
+  }
+  function pickup(type, session, player, d) {
+    if (!Array.isArray(d) || d.length > SPOTS || !d.every(s => whole(s, 0, 3600))) return;
+    count();
+    const list = timers[type];
+    let changed = false;
+    d.forEach((s, i) => {
+      if (s && !list[i]) {
+        list[i] = s;
+        changed = true;
+      } else if (!list[i]) list[i] = 0;
+    });
+    if (changed) session.broadcast(type, list.map(Math.ceil), player);
+  }
   /* gates standing open, fence pieces down, suburb railings laid over */
   const gates = new Map(), pieces = new Map(), rails = new Map();
 
@@ -77,12 +110,46 @@ function create(rules, now = Date.now) {
     if (cheats) session.send(player, 'cheats', cheats);
     enclosures(session, player);
     city.welcome(session, player);
+    emptied.forEach(id => session.send(player, 'cachegone', [id, 0]));
+    robbed.forEach(n => session.send(player, 'heist', [n, 0]));
+    alarms.forEach((from, id) => {
+      const since = Math.round((now() - from) / 1000);
+      if (since < ALARM) session.send(player, 'alarm', [id, since]);
+      else alarms.delete(id);
+    });
+    count();
+    Object.keys(timers).forEach(type => {
+      if (timers[type].some(s => s)) session.send(player, type, timers[type].map(Math.ceil));
+    });
     looted.forEach(d => session.send(player, 'looted', d));
   }
   const actions = {
     /* a thing goes to whoever asks for it first */
-    claim(session, player, d) {
-      if (!thing(d)) return;
+    /* a can goes to whoever stands by it and asks first */
+    cachetake(session, player, id, at) {
+      const can = cans.find(c => c.id === id);
+      if (!can || emptied.has(id) || !at || Math.hypot(at.x - can.x, at.z - can.z) > CAN) return;
+      emptied.add(id);
+      session.broadcast('cachegone', [id, player.id]);
+    },
+    heist(session, player, d, at) {
+      if (!Array.isArray(d) || !whole(d[0], 0, OPEN)) return;
+      const bank = rules.data.pois.bank;
+      if (!bank || !at || Math.hypot(at.x - bank.x, at.z - bank.z) > COUNTER) return;
+      if (robbed.has(d[0])) return session.send(player, 'heist', [d[0], 0]);
+      robbed.add(d[0]);
+      session.broadcast('heist', [d[0], player.id]);
+    },
+    alarm(session, player, d, at) {
+      if (!Array.isArray(d) || typeof d[0] !== 'string' || d[0].length > 48 || !beside(d[0], at)) return;
+      if (alarms.has(d[0]) && now() - alarms.get(d[0]) < ALARM * 1000 || alarms.size >= 500) return;
+      alarms.set(d[0], now());
+      session.broadcast('alarm', [d[0], 0], player);
+    },
+    spots(session, player, d) { pickup('spots', session, player, d); },
+    guns(session, player, d) { pickup('guns', session, player, d); },
+    claim(session, player, d, at) {
+      if (!thing(d) || !beside(d[0], at)) return;
       const key = d.join(':');
       if (looted.has(key)) return session.send(player, 'looted', d);
       if (looted.size >= 2000) return;
@@ -90,8 +157,8 @@ function create(rules, now = Date.now) {
       session.send(player, 'claim', d);
       session.broadcast('looted', d, player);
     },
-    leaf(session, player, d) {
-      if (!door(d)) return;
+    leaf(session, player, d, at) {
+      if (!door(d) || !beside(d[0], at)) return;
       const key = d.slice(0, 3).join(':');
       if (!doors.has(key) && doors.size >= 500) return;
       doors.set(key, d);

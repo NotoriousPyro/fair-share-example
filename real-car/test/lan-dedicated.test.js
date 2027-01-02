@@ -258,6 +258,9 @@ const blows = b => {
 test('damage and bunker doors reach all, and one who comes later', async t => {
   const h = await host(t);
   const a = await join(h), heardA = blows(a);
+  a.lan.send('bunker', ['door', 'vault', true]);   /* from the start: 500 m off */
+  await pause(50);
+  a.lan.send('at', [-44000, 42000]);               /* driven to the bunker */
   a.lan.send('blow', ['hit', [4, 10, 20, 1, 0, 9, 1200]]);
   a.lan.send('blow', ['warhead', [0, 0, 0, 0]]);   /* only the city sets one off */
   a.lan.send('blow', ['blast', [0, 0, 0, 900, 1]]);
@@ -281,6 +284,7 @@ test('an empty city mends its buildings and runs the warhead down', () => {
     broadcast: (type, d) => said.push(d) };
   const player = { id: 2 }, at = { x: 0, y: 0, z: 0, h: 0 };
   const pass = (s, walkers = []) => { now += s * 1000; city.tick(session, walkers); };
+  const cradle = { x: -440, y: 0, z: 419, h: 0 };
 
   city.blow(player, ['hit', [4, 10, 20, 1, 0, 9, 0]]);
   pass(299);
@@ -288,9 +292,11 @@ test('an empty city mends its buildings and runs the warhead down', () => {
   pass(2, [{ x: 12, z: 20 }]);
   assert.strictEqual(city.log.length, 1, 'not while somebody stands there');
   pass(1);
-  assert.deepStrictEqual(city.log.map(e => e[0]), ['skip', 'mend']);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['skip', 'restore']);
 
   city.bunker(session, player, ['take', 0], at);
+  assert.strictEqual(said.length, 0, 'the cradle is 500 m off');
+  city.bunker(session, player, ['take', 0], cradle);
   city.bunker(session, player, ['arm'], at);
   city.leave(session, { id: 9 });
   pass(29);
@@ -323,4 +329,39 @@ test('a browser breaks its town by the city\'s list and mends it by place', asyn
   h.city.session.broadcast('op', [1, 1, 'mend', [10, 20, 2]]);
   await until(() => done.length === 2);
   assert.deepStrictEqual(done, [['hit', 9], ['restore', 'house']]);
+});
+
+test('the city decides who gets loot, and a fresh neighbour stays broken', () => {
+  let now = 0;
+  const game = rules.load(read);
+  const world = require('../lan-host/dedicated/world.js').create(game, () => now);
+  const said = [], session = { players: new Map(), send: (p, type, d) => said.push([p.id, type, d]),
+    broadcast: (type, d) => said.push([0, type, d]) };
+  const can = game.ammoCaches.layout(world.seed)[0], bank = game.data.pois.bank;
+  const last = () => JSON.parse(JSON.stringify(said.splice(0)));
+
+  world.actions.cachetake(session, { id: 9 }, can.id, { x: can.x + 50, z: can.z });
+  assert.deepStrictEqual(last(), []);
+  world.actions.cachetake(session, { id: 9 }, can.id, can);
+  world.actions.cachetake(session, { id: 2 }, can.id, can);
+  assert.deepStrictEqual(last(), [[0, 'cachegone', [can.id, 9]]]);
+  world.actions.heist(session, { id: 9 }, [1, 0], bank);
+  world.actions.heist(session, { id: 2 }, [1, 0], bank);
+  assert.deepStrictEqual(last(), [[0, 'heist', [1, 9]], [2, 'heist', [1, 0]]]);
+  world.actions.guns(session, { id: 2 }, [0, 90]);
+  world.actions.alarm(session, { id: 2 }, ['10,20', 0], { x: 10, z: 20 });
+  last();
+  now = 30000;                                  /* the timer runs with nobody there */
+  world.welcome(session, { id: 3 });
+  const heard = last().filter(m => /cachegone|heist|alarm|guns/.test(m[1]));
+  assert.deepStrictEqual(heard, [[3, 'cachegone', [can.id, 0]], [3, 'heist', [1, 0]],
+    [3, 'alarm', ['10,20', 30]], [3, 'guns', [0, 60]]]);
+
+  world.city.blow({ id: 2 }, ['hit', [4, 10, 20, 1, 0, 9, 0]]);
+  now += 299000;
+  world.city.blow({ id: 2 }, ['hit', [5, 20, 20, 1, 0, 9, 0]]);
+  now += 2000;
+  world.city.tick(session, []);
+  assert.deepStrictEqual(world.city.log.map(e => [e[0], e[1][0]]),
+    [['skip', undefined], ['hit', 5], ['restore', 4]]);
 });

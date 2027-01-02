@@ -57,6 +57,11 @@ RC.lanState = (function () {
 
   /* Do one blow from the list. */
   function apply(kind, d, only) {
+    /* a blow this town cannot take is not worth the game */
+    try { strike(kind, d, only); } catch (e) { console.warn('lan blow ' + kind, e); }
+  }
+
+  function strike(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
       return;
@@ -330,6 +335,9 @@ RC.lanState = (function () {
 
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
+      /* which building, and which of its columns */
+      !(/^(hit|porch|post|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0 && d[0] < 5000)) &&
+      !(kind === 'post' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 64)) &&
       /* no bigger than the biggest bomb */
       !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
       /* no wider than an aeroplane's body tears */
@@ -423,6 +431,11 @@ RC.lanState = (function () {
     var lan = RC.lan;
     wrap();
     lan.define('op', { valid: validOp });
+    lan.define('alarm', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && typeof d[0] === 'string' && d[0].length <= 48 &&
+        d[1] >= 0 && d[1] < 600 ? d : null;
+    } });
+    lan.on('alarm', function (d) { if (lan.dedicated && RC.burglary) RC.burglary.remote(d[0], d[1]); });
     lan.define('blow', { valid: function (m) { return Array.isArray(m) && blow(m[0], m[1]) ? m : null; } });
     lan.define('again', { valid: function (d) { return d === 1 ? d : null; } });
     lan.define('from', { valid: function (d) { return Number.isSafeInteger(d) && d >= 0 ? d : null; } });
