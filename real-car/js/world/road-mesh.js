@@ -131,13 +131,14 @@ RC.roadMesh = (function () {
     var nx = -uz, nz = ux;
     var seg = P && edgeA !== undefined ? P.segmentFor(edgeA, edgeB) : null;
     if (!seg || seg.bumpA === 0) return null;
-    var flipped = (seg.ax !== ax || seg.az !== az);
     var nSeg = Math.max(1, Math.ceil(len / SEG_LEN));
     var hw = stripW / 2;
     var verts = [], idx = [];
     for (var i = 0; i <= nSeg; i++) {
       var d = len * i / nSeg;
-      var pd = flipped ? len - d : d;
+      /* the height where this point lies along the road: the strip may
+         be only a piece of it, and may run either way */
+      var pd = (ax + ux * d - seg.ax) * seg.ux + (az + uz * d - seg.az) * seg.uz;
       var h = P.centerHeight(seg, pd) + baseY;
       var cx = ax + ux * d + nx * offset, cz = az + uz * d + nz * offset;
       verts.push(cx - nx * hw, h, cz - nz * hw);
