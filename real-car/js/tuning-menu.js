@@ -121,10 +121,15 @@ RC.tuningMenu = (function () {
     return node;
   }
 
-  function button(parent, id, text, run, tone) {
-    var b = add(parent, 'button', tone || 'ws-btn', text);
+  function button(parent, id, text, run, tone, art) {
+    var b = add(parent, 'button', tone || 'ws-btn');
     b.id = id;
     b.type = 'button';
+    if (art) {
+      var ico = add(b, 'span', 'ws-ico');
+      ico.innerHTML = art;
+    }
+    add(b, 'span', 'ws-btn-label', text);
     b.addEventListener('click', function () {
       if (b.blur) b.blur();
       run();
@@ -150,16 +155,20 @@ RC.tuningMenu = (function () {
   };
   function icon(parent, slot) {
     var span = add(parent, 'span', 'ws-art');
+    if (RC.workshopArt) {
+      span.innerHTML = RC.workshopArt.part(slot);
+      return;
+    }
     span.innerHTML = '<svg viewBox="0 0 32 32" width="30" height="30" fill="none" ' +
       'stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' +
-      '<path d="' + ART[slot] + '"/></svg>';
+      '<path d="' + (ART[slot] || ART.stage) + '"/></svg>';
   }
 
-  function card(parent, id, slot, name, note, on, run, dim) {
+  function card(parent, id, slot, name, note, on, run, dim, state) {
     var b = button(parent, id, '', run, 'ws-card' + (on ? ' ws-on' : '') + (dim ? ' ws-dim' : ''));
     icon(b, slot);
     add(b, 'span', 'ws-name', name);
-    add(b, 'small', '', note);
+    add(b, 'small', 'ws-state' + (state ? ' ws-' + state : ''), note);
     return b;
   }
 
@@ -334,14 +343,17 @@ RC.tuningMenu = (function () {
     }
     slots.forEach(function (c) {
       button(el.slots, 'tuning-slot-' + c.id, c.name, choose(c.id, parts[c.id] || null),
-        'ws-chip' + (c.id === picked.slot ? ' ws-on' : ''));
+        'ws-chip' + (c.id === picked.slot ? ' ws-on' : ''),
+        RC.workshopArt ? RC.workshopArt.part(c.id) : null);
     });
-    card(choices, 'tuning-part-stock-' + picked.slot, picked.slot, 'Stock', parts[picked.slot] ? 'Free' : 'Fitted',
-      picked.id === null, choose(picked.slot, null));
+    card(choices, 'tuning-part-stock-' + picked.slot, 'stock', 'Stock',
+      parts[picked.slot] ? 'Free' : 'Fitted', picked.id === null, choose(picked.slot, null),
+      false, parts[picked.slot] && picked.id === null ? 'fitted' : '');
     view.filter(function (p) { return p.slot === picked.slot; }).forEach(function (p) {
       var note = p.fitted ? 'Fitted' : !p.compatible ? 'Needs other parts' : p.owned ? 'Owned' : '$' + p.price;
+      var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,
-        choose(p.slot, p.id), !p.compatible);
+        choose(p.slot, p.id), !p.compatible, state);
     });
     share(car, parts);
     detail(car, parts);

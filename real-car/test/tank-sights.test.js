@@ -81,3 +81,31 @@ test('off-screen and behind, an edge cue points the way to the impact', () => {
   assert.strictEqual(h.removed.length, 1);
   assert.ok(!cue.classList.contains('on'));
 });
+
+test('the centre sight leads a fine move and settles back to the middle', () => {
+  const h = harness();
+  h.sights.show(true);
+  const centre = h.byId('tank-centre');
+  const x = () => parseFloat((centre.style.transform.match(/translate\(([-\d.]+)px/) || [0, '0'])[1]);
+
+  h.sights.nudge(10, 0);
+  h.sights.update(0.05, null);
+  const led = x();
+  assert.ok(led > 0 && led <= 5, 'leads the move by a few pixels, got ' + led);
+
+  /* a huge move is capped, so the sight stays near the middle */
+  h.sights.nudge(1000, 0);
+  h.sights.update(0.05, null);
+  assert.ok(x() <= 18, 'capped, got ' + x());
+
+  /* it settles back once the hand rests */
+  for (let i = 0; i < 60; i++) h.sights.update(0.05, null);
+  assert.strictEqual(x(), 0, 'settled back to the middle');
+
+  /* hidden, it is put away and answers no move */
+  h.sights.show(false);
+  assert.strictEqual(centre.style.transform, '', 'cleared when hidden');
+  h.sights.nudge(10, 0);
+  h.sights.update(0.05, null);
+  assert.strictEqual(centre.style.transform, '', 'hidden, it answers no move');
+});

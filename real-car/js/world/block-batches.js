@@ -5,6 +5,8 @@
  * looks as before. Glass and pictured fronts are drawn as they were. A
  * building that is nearer, damaged, hidden or changed is cut out of the
  * block and drawn by itself, in the same frame. Only drawing is concerned.
+ * Far off on reduced graphics a block draws fewer triangles
+ * (building-lod.js).
  *
  * RC.blockBatches = { add(building), before(camera), after(), reset(),
  *                     stats() }
@@ -60,6 +62,8 @@ RC.blockBatches = (function () {
      triangles lie in them. Every building starts cut out. */
   function build(members) {
     var kinds = new Map();
+    members.blocks = [];
+    members.level = 0;
     members.forEach(function (b) {
       b.meshes = [];
       b.obj.updateMatrixWorld(true);
@@ -76,7 +80,7 @@ RC.blockBatches = (function () {
       list.forEach(function (entry) {
         var start = data.position.length;
         copy(entry.mesh, data);
-        parts.push({ b: entry.b, mesh: entry.mesh, start: start, end: data.position.length });
+        parts.push({ b: entry.b, mesh: entry.mesh, at: [[start, data.position.length]] });
       });
       var geometry = new THREE.BufferGeometry();
       for (var name in data) {
@@ -97,14 +101,51 @@ RC.blockBatches = (function () {
       mesh.matrixAutoUpdate = false;
       mesh.raycast = function () {};
       root.add(mesh);
-      var block = { mesh: mesh, whole: whole };
+      var block = { mesh: mesh, geometry: [geometry], whole: [whole], parts: [] };
       parts.forEach(function (p) {
-        p.b.meshes.push({ block: block, source: p.mesh, start: p.start, end: p.end,
+        var part = { b: p.b, block: block, source: p.mesh, at: p.at,
           geometry: p.mesh.geometry, version: p.mesh.geometry.attributes.position.version,
-          world: p.mesh.matrixWorld.elements.slice() });
+          world: p.mesh.matrixWorld.elements.slice() };
+        block.parts.push(part);
+        p.b.meshes.push(part);
       });
       blocks.push(block);
+      members.blocks.push(block);
     });
+  }
+
+  /* the block's triangles for one level, made once from the full ones */
+  function lean(block, level) {
+    var full = block.geometry[0].attributes, data = { position: [], normal: [], color: [] };
+    block.parts.forEach(function (part) {
+      var start = data.position.length;
+      for (var i = part.at[0][0]; i < part.at[0][1]; i += 9) {
+        if (!RC.buildingLod.keep(block.whole[0], i, level)) continue;
+        for (var k = i; k < i + 9; k++) {
+          data.position.push(block.whole[0][k]);
+          data.normal.push(full.normal.array[k]);
+          data.color.push(full.color.array[k]);
+        }
+      }
+      part.at[level] = [start, data.position.length];
+    });
+    var geometry = new THREE.BufferGeometry();
+    for (var name in data) {
+      geometry.setAttribute(name, new THREE.Float32BufferAttribute(data[name], 3));
+    }
+    geometry.boundingSphere = block.geometry[0].boundingSphere.clone();
+    block.geometry[level] = geometry;
+    block.whole[level] = geometry.attributes.position.array.slice();
+    geometry.attributes.position.array.fill(0);
+    block.parts.forEach(function (part) { if (part.b.shown) write(part, level, true); });
+  }
+
+  /* one building's triangles into or out of a level of its block */
+  function write(part, level, yes) {
+    var attribute = part.block.geometry[level].attributes.position, at = part.at[level];
+    if (yes) attribute.array.set(part.block.whole[level].subarray(at[0], at[1]), at[0]);
+    else attribute.array.fill(0, at[0], at[1]);
+    attribute.needsUpdate = true;
   }
 
   /* is this mesh still what the block holds? */
@@ -136,10 +177,7 @@ RC.blockBatches = (function () {
     if (b.shown === yes) return;
     b.shown = yes;
     b.meshes.forEach(function (part) {
-      var attribute = part.block.mesh.geometry.attributes.position;
-      if (yes) attribute.array.set(part.block.whole.subarray(part.start, part.end), part.start);
-      else attribute.array.fill(0, part.start, part.end);
-      attribute.needsUpdate = true;
+      part.block.geometry.forEach(function (geometry, level) { write(part, level, yes); });
       part.block.count = (part.block.count || 0) + (yes ? 1 : -1);
       part.block.mesh.visible = part.block.count > 0;
     });
@@ -151,7 +189,7 @@ RC.blockBatches = (function () {
     var own = !RC.camera || camera === RC.camera.camera;
     if (root) root.visible = own;
     if (!own) return;
-    var built = false;
+    var built = false, thinned = false;
     cells.forEach(function (members) {
       members.forEach(function (b) {
         var wanted = b.obj.visible && !!b.obj.parent && b.obj.parent.visible && far(b, camera);
@@ -174,6 +212,22 @@ RC.blockBatches = (function () {
           hidden.push(part.source);
         });
       });
+      if (!members.blocks || !RC.buildingLod) return;
+      /* one level to a block, by its nearest building that is drawn from it */
+      var near = Infinity;
+      members.forEach(function (b) {
+        if (b.shown) near = Math.min(near, camera.position.distanceTo(b.obj.position) / (camera.zoom || 1));
+      });
+      if (near === Infinity) return;
+      var level = RC.buildingLod.level(near, members.level);
+      if (level === members.level) return;
+      if (level && members.blocks.some(function (block) { return !block.geometry[level]; })) {
+        if (thinned) return;          /* a block a frame */
+        thinned = true;
+        members.blocks.forEach(function (block) { if (!block.geometry[level]) lean(block, level); });
+      }
+      members.level = level;
+      members.blocks.forEach(function (block) { block.mesh.geometry = block.geometry[level]; });
     });
   }
 
@@ -185,7 +239,7 @@ RC.blockBatches = (function () {
   function reset() {
     after();
     blocks.forEach(function (block) {
-      block.mesh.geometry.dispose();
+      block.geometry.forEach(function (geometry) { geometry.dispose(); });
       block.mesh.material.dispose();
     });
     if (root && root.parent) root.parent.remove(root);
