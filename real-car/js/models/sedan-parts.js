@@ -282,11 +282,17 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
+  /* of a road car: its door is cut this far out of the half width, and its
+     front edge starts to lean this far over the belt line */
+  var DOOR_IN = 0.59, LEDGE = 0.05;
+
   /* Road cars have unindexed skins in metres above the road. Cut the
      actual skins, keeping the atlas and the live lamp and paint materials.
      Only the geometry is shared between cars of the same shape. */
   var roadCuts = new WeakMap();
-  function roadPanels(car) {
+  /* the front door and its window: z of its front and back edge, y of the
+     sill and the head, and how far the front edge leans back each metre up */
+  function roadDoor(car) {
     var fire = car.name === 'fire-truck', ambulance = car.name === 'ambulance';
     var van = car.name === 'van', cruiser = car.name === 'police-cruiser';
     var cab = fire || ambulance;
@@ -301,13 +307,29 @@ RC.models.sedanParts = (function () {
     if (own) {
       front = own.front; back = own.back; belt = own.belt; header = own.header; rake = own.rake;
     }
+    return { front: front, back: back, belt: belt, header: header, rake: rake };
+  }
+
+  /* for rolling the window down (vehicle-glass.js) */
+  function roadWindow(car) {
+    if (!car.userData.size) return null;
+    var door = roadDoor(car);
+    return { x: car.userData.size.x / 2 * DOOR_IN, front: door.front, frontAt: door.belt + LEDGE, rake: door.rake,
+      back: door.back, belt: door.belt, top: door.header };
+  }
+
+  function roadPanels(car) {
+    var fire = car.name === 'fire-truck', ambulance = car.name === 'ambulance';
+    var van = car.name === 'van', own = car.userData.panels;
+    var cab = fire || ambulance, door = roadDoor(car);
+    var front = door.front, back = door.back, belt = door.belt, header = door.header, rake = door.rake;
     var width = car.userData.size.x / 2;
     function sideDoor(side) {
       return { hinge: [side * width, belt, front], planes: [
-        function (p) { return side * p[0] - width * 0.59; },
+        function (p) { return side * p[0] - width * DOOR_IN; },
         function (p) { return p[1] - (fire ? 1 : 0.35); },
         function (p) { return header - p[1]; },
-        function (p) { return p[2] - front - rake * (p[1] - belt - 0.05); },
+        function (p) { return p[2] - front - rake * (p[1] - belt - LEDGE); },
         function (p) { return p[2] - front; },
         function (p) { return back - p[2]; }
       ] };
@@ -393,5 +415,5 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
-  return { attach: attach, attachRoad: attachRoad, cabin: roadCabin };
+  return { attach: attach, attachRoad: attachRoad, cabin: roadCabin, window: roadWindow };
 })();

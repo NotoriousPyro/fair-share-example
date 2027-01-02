@@ -21,6 +21,7 @@ RC.lanState = (function () {
   var PERIOD = 0.05, BATCH = 4;      /* 80 blows a second at most */
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
+  var BUNKER = -1;                   /* for 'restore': not a building but the bunker */
   /* numbers in each kind of blow */
   var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
@@ -57,6 +58,10 @@ RC.lanState = (function () {
     }
     if (kind === 'retired') {
       RC.player.standBack(d[0], d[1]);
+      return;
+    }
+    if (kind === 'restore' && d[0] === BUNKER) {
+      if (RC.armyBunker) RC.armyBunker.mend();
       return;
     }
     if (kind === 'restore') {
