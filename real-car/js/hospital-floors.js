@@ -12,7 +12,7 @@ RC.hospitalFloors = (function () {
   var FRONT = 19.2;           /* reception's back wall */
   var TOP = 16.4, BACK = 12.9, END = 11;   /* the flights, the landing's end */
   var TREADS = 12, FLIGHT = 2.85, FLIGHT_X = 1.575, NOSING = 0.6;   /* a flight's treads */
-  var DOOR = 1.4;
+  var DOOR = 1.4, LAMP = '#fffef5';
 
   var rooms = [], walls = [], windows = [];
   (function plan() {
@@ -213,6 +213,12 @@ RC.hospitalFloors = (function () {
     return s !== null && Math.abs(s - y) < 0.7 ? s : y;
   }
 
+  /* among the flights and their landings, where the floors are open */
+  function inStairHall() {
+    var x = last.x - building.position.x, z = last.z - building.position.z;
+    return Math.abs(x) < 3 && z < TOP;
+  }
+
   function onStairs() {
     if (!on) return false;
     var x = last.x - building.position.x, z = last.z - building.position.z;
@@ -270,10 +276,11 @@ RC.hospitalFloors = (function () {
 
   /* The lamps burn at any hour, so the shade is painted on by the way a
      face looks: the world's sun and green ground never get in here. */
-  function shaded(geometry) {
+  function shaded(geometry, glows) {
     var normal = geometry.attributes.normal, colors = new Float32Array(normal.count * 3);
     for (var i = 0; i < normal.count; i++) {
-      var up = normal.getY(i), k = up > 0.5 ? 0.92 : up < -0.5 ? 0.8 : Math.abs(normal.getX(i)) > 0.5 ? 0.7 : 0.84;
+      var up = normal.getY(i), k = glows ? 1 :
+        up > 0.5 ? 0.92 : up < -0.5 ? 0.8 : Math.abs(normal.getX(i)) > 0.5 ? 0.7 : 0.84;
       colors.fill(k, i * 3, i * 3 + 3);
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -308,7 +315,7 @@ RC.hospitalFloors = (function () {
             out.setAttribute(name, new THREE.BufferAttribute(array, 3));
           });
           parts[color].forEach(function (g) { g.dispose(); });
-          parent.add(new THREE.Mesh(shaded(out), material(color)));
+          parent.add(new THREE.Mesh(shaded(out, color === LAMP), material(color)));
         });
       }
     };
@@ -393,6 +400,10 @@ RC.hospitalFloors = (function () {
   function build(level) {
     var f = new THREE.Group(), b = footed(batch()), base = level * HIGH;
     f.name = 'hospital-floor-' + level;
+    /* what only somebody on this storey, or on the stairs, can see */
+    var fittings = new THREE.Group();
+    fittings.name = 'hospital-fittings';
+    f.add(fittings);
     walls[level].forEach(function (w) {
       var outer = level && (Math.abs(w.x) > 29.5 || Math.abs(w.z) > 24.5) && (w.hx > 20 || w.hz > 20);
       if (outer) return;
@@ -442,19 +453,16 @@ RC.hospitalFloors = (function () {
         /* swings into the room */
         var swing = alongX ? -d.nz : -d.nx;
         pivot.rotation.y = shut;
-        f.add(pivot);
+        fittings.add(pivot);
         doors.push({ pivot: pivot, level: level, x: d.x, z: d.z, shut: shut, swing: swing, open: 0 });
         var plate = sign(String(level * 100 + i + 1), 0.7);
         plate.position.set(d.x - d.nx * 0.12, base + 2.6, d.z - d.nz * 0.12);
         plate.rotation.y = Math.atan2(-d.nx, -d.nz);
-        f.add(plate);
+        fittings.add(plate);
       });
-      var lamp = new THREE.MeshBasicMaterial({ color: 0xfffef5 });
       [[-16, 17.8], [-8, 17.8], [0, 17.8], [8, 17.8], [16, 17.8], [-16, -17.8], [0, -17.8], [16, -17.8],
         [-20.6, -9], [-20.6, 9], [20.6, -9], [20.6, 9]].forEach(function (p) {
-        var m = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 0.5), lamp);
-        m.position.set(p[0], base + 3.86, p[1]);
-        f.add(m);
+        b.box(LAMP, 1.4, 0.04, 0.5, p[0], base + 3.84, p[1]);
       });
     }
     if (level < FLOORS - 1) flights(b, level);
@@ -473,7 +481,7 @@ RC.hospitalFloors = (function () {
     if (furnish) {
       var made = furnish.build(level, rooms.filter(function (r) { return r.floor === level; }));
       if (made) {
-        f.add(made);
+        fittings.add(made);
         if (!solidFurniture[level]) Array.prototype.push.apply(walls[level], made.userData.colliders || []);
         solidFurniture[level] = true;
       }
@@ -657,10 +665,14 @@ RC.hospitalFloors = (function () {
     if (!group) return;
     var level = Math.floor((y + 0.6) / HIGH);
     var holes = breaches();
+    /* off the stairs, a whole floor or ceiling hides what stands on the
+       others; their walls and flights still show down the stairwell */
+    var apart = on && !ruined && !holes.length && !falling && !inStairHall();
     floors.forEach(function (f, k) {
       /* and what can be seen into from the street */
       f.visible = (on ? Math.abs(k - level) <= 1 : k === 0) ||
         holes.some(function (h) { return Math.abs(k - h.level) <= 1; });
+      f.getObjectByName('hospital-fittings').visible = !apart || k === level;
     });
   }
 
@@ -723,14 +735,18 @@ RC.hospitalFloors = (function () {
   }
 
   /* For world/indoor-visibility.js: above the ground floor the town shows
-     through the windows of the room the eye is in, and through open doors.
+     through the windows of the room the eye is in, and through open doors;
+     in the ground floor's stair hall only by way of reception.
      With anything broken, say nothing: it is all drawn. */
   function shelter(eye) {
     if (!on || !group || falling || ruined || broken) return null;
     var x = eye.x - building.position.x, y = eye.y - building.position.y, z = eye.z - building.position.z;
     var level = Math.floor(y / HIGH);
-    if (level < 1 || level >= FLOORS || Math.abs(x) > 29.7 || Math.abs(z) > 24.7) return null;
     var openings = [];
+    /* the ground floor's stair hall has no window: only the way to reception */
+    if (level === 0 && Math.abs(x) < 3 && z > END && z < FRONT) {
+      openings.push(gap(-DOOR, DOOR, FRONT, FRONT, 0, 2.3));
+    } else if (level < 1 || level >= FLOORS || Math.abs(x) > 29.7 || Math.abs(z) > 24.7) return null;
     rooms.forEach(function (r) {
       if (r.floor !== level || x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) return;
       [r.z0, r.z1].forEach(function (side) {

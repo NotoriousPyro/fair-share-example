@@ -213,3 +213,45 @@ test('each flight gives the feet its treads, up to the landing', () => {
   }
   assert.strictEqual(h.stairAt(0, 11.5, 2), null, 'the half landing is flat');
 });
+
+test('only what can be seen is drawn: other floors from the stairs, the town from a way out', () => {
+  const RC = {};
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
+    { window: { RC }, RC, THREE });
+  const h = RC.hospitalFloors, scene = new THREE.Scene(), world = new THREE.Group(), building = new THREE.Group();
+  world.name = 'world';
+  building.name = 'hospital';
+  building.position.set(100, 0, 50);
+  world.add(building);
+  scene.add(world);
+  const player = { mode: 'foot', pos: { x: 100, z: 70 } };
+  const go = (x, z) => {
+    for (let n = 0; n < 2000; n++) {
+      const dx = 100 + x - player.pos.x, dz = 50 + z - player.pos.z, d = Math.hypot(dx, dz);
+      if (d < 0.05) break;
+      const from = { x: player.pos.x, z: player.pos.z }, k = Math.min(0.1, d) / d;
+      player.pos.x += dx * k;
+      player.pos.z += dz * k;
+      h.move(from, player.pos);
+    }
+    h.update(scene, player, 0.05);
+  };
+  const fitted = () => [0, 1, 2].map(k =>
+    scene.getObjectByName('hospital-floor-' + k).getObjectByName('hospital-fittings').visible);
+  const ways = (x, y, z) => h.shelter(new THREE.Vector3(100 + x, y, 50 + z));
+
+  h.scene = scene;
+  go(0, 17.5);
+  go(-1.5, 17);
+  assert.strictEqual(ways(-1.5, 2, 15).openings.length, 1, 'no window in the stair hall');
+  assert.ok(ways(-1.5, 2, 15).openings[0].containsPoint(new THREE.Vector3(100, 1, 69.2)), 'the door to reception');
+  assert.strictEqual(ways(0, 2, 22), null, 'in reception the town is drawn');
+  go(-1.5, 12);
+  go(1.5, 12);
+  assert.deepStrictEqual(fitted(), [true, true, true], 'on the stairs');
+  go(1.5, 17.8);
+  go(12, 17.8);
+  assert.strictEqual(h.height, 4);
+  assert.deepStrictEqual(fitted(), [false, true, false], 'in the first floor corridor');
+  assert.ok(scene.getObjectByName('hospital-floor-2').visible, 'its walls still stand there');
+});

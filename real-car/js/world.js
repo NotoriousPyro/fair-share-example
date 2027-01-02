@@ -251,6 +251,8 @@ RC.world = (function () {
     return new THREE.CanvasTexture(map);
   }
 
+  var GROUND_TILE = 600;   /* m, what of the ground is drawn or left out together */
+
   function buildGround() {
     var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     if (RC.textures && RC.textures.grass) {
@@ -307,6 +309,7 @@ RC.world = (function () {
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     ground.name = 'ground';
+    if (RC.roadMesh) RC.roadMesh.tiles(ground, GROUND_TILE);
     W.root.add(ground);
   }
 
