@@ -612,7 +612,7 @@ test('traffic and passers-by live round players far apart, the police know who d
 /* walk to a vehicle of the town that has come to a halt and claim it: its
    traffic id. `cars()` gives the newest picture's rows, [id, type, colour,
    x, z, ...], and `said` what the town has answered so far. */
-async function claimStanding(who, cars, said, long) {
+async function claimStanding(who, cars, said, long, population) {
   let before = new Map(), id = 0;
   await long(() => {
     const won = said.find(d => d[1] === 1);
@@ -624,8 +624,14 @@ async function claimStanding(who, cars, said, long) {
     });
     if (row) {
       who.lan.send('at', [row[3] * 10, row[4] * 10]);
-      /* the town hears where players are a step after the server does */
-      setTimeout(() => who.lan.send('hijack', [row[0], 0]), 150);
+      /* the town hears where players are a step after the server does:
+         flush the move with the host's own tick and drive one town step,
+         so the step's answer confirms the town thread has the new position
+         before the claim is sent, under any load */
+      setTimeout(() => {
+        population.tick();
+        population.hurry(1).then(() => who.lan.send('hijack', [row[0], 0]));
+      }, 30);
     }
     before = new Map(now);
     return false;
@@ -666,12 +672,19 @@ test('a town vehicle is taken from its driver: one claim at a time, one theft, n
     const before = who.got.said.length, row = who.got.cars.get(id) || rows.get(id);
     rows = new Map([...rows, ...who.got.cars]);
     who.lan.send('at', [row[3] * 10, row[4] * 10]);
-    await pause(150);
+    /* the town hears where players are a step after the server does. A fixed
+       pause does not guarantee that under load: the host's tick timer, which
+       flushes the move to the town thread, can fire late. Flush it with the
+       host's own tick and drive one town step, so the step's answer confirms
+       the town thread has the new position before the claim is sent. */
+    await pause(30);
+    h.city.population.tick();
+    await h.city.population.hurry(1);
     who.lan.send('hijack', [id, 0]);
     await long(() => who.got.said.length > before);
     return who.got.said[who.got.said.length - 1][1];
   };
-  const id = await claimStanding(a, () => a.got.cars, a.got.said, long);
+  const id = await claimStanding(a, () => a.got.cars, a.got.said, long, h.city.population);
   assert.strictEqual(await ask(b, id), 0, 'one at a time');
   /* the first is cut off at the door: it is the other's to take */
   a.lan.leave();
