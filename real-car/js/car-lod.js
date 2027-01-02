@@ -43,6 +43,13 @@ RC.carLod = (function () {
   var FAR = 40, NEAR = 36;        /* metres from the camera; hysteresis */
   /* on a graphics card only a parked car swaps, once it is a few pixels tall */
   var PARKED_FAR = 120, PARKED_NEAR = 110;
+  /* The seats, dash and door cards inside a road car are four draws each.
+     Measured in game: through the windscreen they stop reading as a cab
+     beyond about 85 m, broadside they never read at all, and the crew
+     figure is not drawn past 60 m — so the cabin hides beyond CABIN_FAR
+     and returns inside CABIN_NEAR, and a passing car never shows an empty
+     cab through clear glass. */
+  var CABIN_FAR = 95, CABIN_NEAR = 80;
   var BUILD_PER_FRAME = 2, MENU_BUILD_PER_FRAME = 16;
   var entries = [], pending = [];
   var byGroup = new WeakMap();    /* a car's group -> its entry */
@@ -791,6 +798,29 @@ RC.carLod = (function () {
     entry.far = false;
   }
 
+  /* the tagged cabin parts of one car, collected once and collected again
+     when a door was split off meanwhile (attachRoad moves the cards) */
+  function cabinParts(e) {
+    var parts = e.cabinParts, stale = !parts || !parts.length, i;
+    for (i = 0; !stale && i < parts.length; i++) if (!parts[i].parent) stale = true;
+    if (stale) {
+      parts = e.cabinParts = [];
+      e.group.traverse(function (o) { if (o.userData.cabinPart) parts.push(o); });
+    }
+    return parts;
+  }
+
+  /* hide the cabin past CABIN_FAR, show it again inside CABIN_NEAR, and
+     never hide the car the player is in */
+  function cabins(e, d2, inUse) {
+    var parts = cabinParts(e), hide;
+    if (!parts.length) return;
+    hide = !inUse && (e.cabinHidden ? d2 > CABIN_NEAR * CABIN_NEAR : d2 > CABIN_FAR * CABIN_FAR);
+    if (hide === !!e.cabinHidden) return;
+    e.cabinHidden = hide;
+    for (var i = 0; i < parts.length; i++) parts[i].visible = !hide;
+  }
+
   function evaluate(camera, scene) {
     restoreBatched();
     restoreNear();
@@ -812,12 +842,14 @@ RC.carLod = (function () {
       var e = entries[i];
       if (!e.group.parent) { entries.splice(i, 1); continue; }
       var inUse = (e.car || e.group) === driven;
+      if (inUse) cabins(e, 0, true);
       /* his own car is whole again the moment he is back in it */
       if (!e.group.visible || inUse && !(e.car && e.far)) continue;
       /* where its parent was a frame ago is near enough, and costs nothing */
       tmp.copy(e.group.position).applyMatrix4(e.group.parent.matrixWorld);
       var dx = tmp.x - cx, dz = tmp.z - cz;
       var d2 = dx * dx + dz * dz;
+      cabins(e, d2, inUse);
       var far = !inUse && standsFar(e, d2, camera);
       if (far && !e.twin && (budget > 0 || e.car)) {   /* his at once */
         budget--;
