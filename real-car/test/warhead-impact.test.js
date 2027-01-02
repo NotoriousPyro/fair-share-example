@@ -1,0 +1,52 @@
+/* node --test real-car/test/ — the warhead's flash takes people at once. */
+const test = require('node:test'), assert = require('node:assert/strict');
+const fs = require('fs'), path = require('path'), vm = require('vm');
+
+function load(cheats) {
+  const player = { mode: 'foot', pos: { x: 10, y: 0, z: 0 } };
+  const game = { Math, Infinity, deaths: 0, harm: [], app: 'play' };
+  game.window = game;
+  vm.createContext(game);
+  const THREE = require('../js/vendor/three.min.js');
+  game.THREE = THREE;
+  game.RC = {
+    cheats, player: { state: player }, car: { state: { pos: { x: 10, z: 0 } }, groundHeight: () => 0 },
+    app: { getState: () => game.app },
+    satnavHealth: { hurt: n => { game.harm.push(n); game.app = 'dead'; } },
+  };
+  for (const name of ['warhead-impact', 'blast-effects']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
+  }
+  return game;
+}
+const at = { x: 0, y: 1, z: 0 };
+
+test('everybody inside dies at once, each from one list made before anybody moves', () => {
+  const game = load({ invincible: false });
+  const order = [];
+  const person = x => ({ at: { x, y: 1, z: 0 }, die: () => { order.push('die ' + x); return x; } });
+  game.RC.warheadImpact.add(() => { order.push('list'); return [person(20), person(149), person(151)]; });
+  game.RC.warheadImpact.add(() => { order.push('list'); return []; });
+  const event = game.RC.warheadImpact.strike(at);
+  assert.equal(order.join(), 'list,list,die 20,die 149');
+  assert.equal(event.struck.join(), '20,149');
+  assert.equal(game.harm.join(), 'Infinity', 'the player too');
+  assert.ok(game.RC.warheadImpact.strike(at).id > event.id);
+  assert.equal(game.harm.length, 1, 'the dead do not die again');
+});
+
+test('the player survives it when invincible', () => {
+  const game = load({ invincible: true });
+  game.RC.warheadImpact.strike(at);
+  assert.equal(game.harm.length, 0);
+});
+
+test('what is left of the blast spares the car of a new life, and nothing else', () => {
+  const impact = load({}).RC.warheadImpact;
+  const since = impact.life;
+  assert.ok(!impact.spares(since, { x: 10, z: 0 }));
+  impact.respawned();
+  assert.ok(impact.spares(since, { x: 10, z: 0 }));
+  assert.ok(!impact.spares(since, { x: 60, z: 0 }));
+  assert.ok(!impact.spares(impact.life, { x: 10, z: 0 }), 'a later blast counts');
+});

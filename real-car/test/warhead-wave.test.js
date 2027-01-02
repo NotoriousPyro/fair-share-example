@@ -29,7 +29,7 @@ function load() {
   };
   const window = { RC };
   const context = { window, RC, THREE, document: {} };
-  for (const file of ['warhead-effects', 'vehicle-roll', 'warhead-wave']) {
+  for (const file of ['warhead-effects', 'vehicle-roll', 'warhead-impact', 'warhead-wave']) {
     vm.runInNewContext(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), context);
   }
   return { RC, scene, struck, at };
