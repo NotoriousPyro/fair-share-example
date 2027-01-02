@@ -25,10 +25,12 @@ RC.models.workshopCooling = (function () {
     var x = k.x, z = k.z, under = k.under, W = k.W;
     var cy = under(AT, DOWN), cz = z(AT), core = CORES[level];
     var rail = cy - CORES[2].high / 2 - 0.035;
+    /* the paint's half width where the cooler stands */
+    var paint = k.side(cz) + 0.015;
 
     k.select('intercooler');
     /* the mounts stay where they are, whatever sits on them */
-    k.box('steel', 1.0 * W, 0.022, 0.03, 0, rail, cz);
+    k.box('steel', Math.min(1.0 * W, 2 * (paint - 0.01)), 0.022, 0.03, 0, rail, cz);
     var bottom = cy - (core || CORES[1]).high / 2;
     [-1, 1].forEach(function (s) {
       k.box('steel', 0.04, bottom - rail, 0.022, x(s * 0.32), (rail + bottom) / 2, cz);
@@ -37,7 +39,7 @@ RC.models.workshopCooling = (function () {
       k.bolt(x(s * 0.44), rail + 0.011, cz);
     });
     if (core) {
-      var half = core.wide * W / 2, high = core.high;
+      var half = Math.min(core.wide * W / 2, paint - TANK - 0.01), high = core.high;
       k.box('black', half * 2, high, core.deep * 0.5, 0, cy, cz);
       [-1, 1].forEach(function (s) {
         k.box('alloy', half * 2, 0.016, core.deep + 0.008, 0, cy + s * (high / 2 - 0.008), cz);
