@@ -204,3 +204,63 @@ test('cutting and mending a room never throws its whole lists away', function ()
   assert.strictEqual(holed.attributes.position, bare.attributes.position, 'still there for who was reading');
   assert.ok(bare.attributes.position);
 });
+
+/* a piece gone from the front wall of a family home: its rooms begin 0.2 m in */
+function rammed(x0, x1, sheets) {
+  const carve = context.RC.buildingDamage && context.RC.buildingDamage.carve || (function () {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/building-damage.js'), 'utf8'), context);
+    return context.RC.buildingDamage.carve;
+  })();
+  const body = new THREE.Group(), inside = new THREE.Group(), inner = new THREE.Group();
+  body.name = 'home';
+  body.userData = { floorY: 0.3, plan: { front: { x: 0, z: 4 } } };
+  new THREE.Scene().add(body, inside);
+  inside.userData.rooms = [{ x0: -3, x1: 3, z0: 0, z1: 3.8 }];
+  inside.add(inner);
+  const meshes = sheets.map(function (depth) {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(6, 2, 120, 40));
+    mesh.position.set(0, 1.3, 4 - depth);
+    inner.add(mesh);
+    return mesh;
+  });
+  inside.updateMatrixWorld(true);
+  const face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
+  const gone = { detached: true, face, row: 2, col: 3, damage: 1, lo: [x0, 0.5, 3.86], hi: [x1, 0.9, 4],
+    center: new THREE.Vector3((x0 + x1) / 2, 0.7, 3.93), size: new THREE.Vector3(x1 - x0, 0.4, 0.14) };
+  RC.models.interiorDamage.clear();
+  RC.homes = { list: [{ shell: body, inside, upper: [] }] };
+  RC.buildingDamage = { straight: (b, work) => work(), indoors: () => null, unbent: (b, m) => m.geometry, carve };
+  RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
+  RC.models.interiorDamage.struck(body);
+  for (let i = 0; i < 400; i++) RC.models.interiorDamage.update();
+  /* is there still something of the sheet at (x, y)? */
+  const ray = new THREE.Raycaster();
+  return { body, there: function (mesh, x, y) {
+    ray.set(new THREE.Vector3(x, y, 5), new THREE.Vector3(0, 0, -1));
+    return ray.intersectObject(meshes[mesh], true).length > 0;
+  } };
+}
+
+test('curtains and radiators before a gone wall go with it, furniture out in the room stays', function () {
+  /* wallpaper, a curtain 0.12 before it, a bed further in */
+  const hit = rammed(1.5, 2.6, [0.2, 0.32, 0.5]);
+  assert.strictEqual(hit.there(0, 2.01, 0.71), false, 'wallpaper');
+  assert.strictEqual(hit.there(1, 2.01, 0.71), false, 'curtain');
+  assert.strictEqual(hit.there(2, 2.01, 0.71), true, 'bed');
+  assert.strictEqual(hit.there(0, 2.01, 1.21), true, 'wall above the strike');
+});
+
+test('plaster torn round the hole lies on the wall, not out in the room', function () {
+  const hit = rammed(1.5, 2.6, [0.2]);
+  const marks = hit.body.parent.children.find((o) => o.name === 'interior-damage');
+  const p = marks.geometry.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    if (p.getY(i) > 0.45) assert.ok(Math.abs(p.getZ(i) - 3.8) < 0.015, 'z ' + p.getZ(i));
+  }
+});
+
+test('beside the front door the wall is cut too, the doorway itself is left', function () {
+  const hit = rammed(-0.1, 1.1, [0.2]);
+  assert.strictEqual(hit.there(0, 0.81, 0.71), false, 'wall beside the door');
+  assert.strictEqual(hit.there(0, 0.21, 0.71), true, 'in the doorway');
+});

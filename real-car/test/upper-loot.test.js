@@ -82,17 +82,26 @@ test('a guest takes only what the host grants, and keeps no record of the others
   assert.deepStrictEqual(Object.keys(g.save.robbed), []);
 });
 
-test('a city gives a thing to the first who asks and tells who comes later', () => {
-  const world = require('../lan-host/dedicated/world.js').create({ data: { pois: {
-    start: { x: 0, z: 0, headingVector: { x: 0, z: -1 } } } } });
+test('a city gives a thing to the first who asks and tells who comes later', async () => {
+  const root = require('node:path').join(__dirname, '..');
+  const world = require('../lan-host/dedicated/world.js').create(
+    require('../lan-host/dedicated/rules.js').load(require('../lan-host/server.js').fromFolder(root)));
   const sent = [];
   const session = { send: (p, type, d) => sent.push([p.id, type]), broadcast: (type, d, but) => sent.push([-but.id, type]) };
-  world.actions.claim(session, { id: 2 }, ['10,20/1', 0]);
-  world.actions.claim(session, { id: 3 }, ['10,20/1', 0]);
+  /* upstairs in the blue house, asked from afar and then from inside */
+  const home = await require('./surveys.js')('buildings.blueHouse -150,-450', -150, -450);
+  world.surveyed(home);
+  const floor = home.floors[1], v = floor.valuables[0];
+  const inside = { ...require('../lan-host/dedicated/places.js').out(home.at, v.x, v.z), y: home.at.y + floor.y };
+  const thing = ['buildings.blueHouse -150,-450/1', 0];
+  world.actions.claim(session, { id: 2 }, thing, { x: -497, z: -150 });
+  assert.deepStrictEqual(sent, []);
+  world.actions.claim(session, { id: 2 }, thing, inside);
+  world.actions.claim(session, { id: 3 }, thing, inside);
   assert.deepStrictEqual(sent, [[2, 'claim'], [-2, 'looted'], [3, 'looted']]);
   sent.length = 0;
   world.welcome(session, { id: 4 });
-  assert.deepStrictEqual(sent, [[4, 'clock'], [4, 'looted']]);
+  assert.deepStrictEqual(sent.filter(s => !/bunker|spots|guns/.test(s[1])), [[4, 'clock'], [4, 'looted']]);
 });
 
 test('what friends took is there again once back alone', () => {
