@@ -325,7 +325,7 @@ RC.blast = (function () {
     return built;
   }
 
-  /* made for the first puff of smoke: with particles off there is none */
+  /* made ahead by prepare(), or else for the first puff of smoke */
   function smoke() {
     var b = build();
     if (!b.smoke) {
