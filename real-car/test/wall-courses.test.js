@@ -156,3 +156,20 @@ test('a vehicle punch keeps its original ground-only reach', () => {
     detached: !!p.detached, removed: !!p.removed, discarded: !!p.discarded })), [],
   'the car does not tear off the upper storey');
 });
+
+test('a blow that can wait is jointed over frames, then lands once', () => {
+  const { RC, body, wall } = fracture('lap');
+  const hit = { x: 0, y: 5.55, z: 3, nx: 0, nz: 1 };
+  const broken = () => Array.from(wall.pieces(body).values()).filter(p => p.detached || p.removed).length;
+  let waits = 0;
+  /* a frame with no time to spare takes one step of the work */
+  RC.frameBudget = { run: (most, work) => work(0) };
+  wall.strikeSoon(body, hit, 30, false);
+  assert.strictEqual(broken(), 0, 'nothing is built in the frame of the blow');
+  while (!broken() && waits < 1000) { wall.update(0.016); waits++; }
+  assert.ok(waits > 1 && waits < 1000, 'spread over frames: ' + waits);
+  const now = fracture('lap');
+  now.wall.strike(now.body, hit, 30, false);
+  assert.strictEqual(broken(), Array.from(now.wall.pieces(now.body).values())
+    .filter(p => p.detached || p.removed).length, 'the same pieces as an immediate blow');
+});
