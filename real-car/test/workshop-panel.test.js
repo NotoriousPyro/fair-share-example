@@ -176,3 +176,19 @@ test('the arrow keys walk the category rail', () => {
   t.key(order[0], 'ArrowUp');
   assert.strictEqual(t.focused(), order[4], 'up from the first wraps to the last');
 });
+
+test('engine work looks under the bonnet, but the exhaust is left to the camera', () => {
+  const t = town();
+  let view, slot = 'intake';
+  t.RC.workshopCamera = { update: (mesh, building, v) => { view = v; }, release() {} };
+  t.RC.workshopHood = { update() {}, close() {}, anchor: () => new THREE.Vector3() };
+  t.driveIn();
+  t.RC.workshop.state = () => ({ system: 'Engine', slot });
+  t.RC.tuningMenu = { isOpen: false, refresh() {}, step() {}, close() {} };
+  t.RC.tuningParts.current = () => null;
+  t.update();
+  assert.ok(view && view.atWorld, 'over the nose for the intake');
+  slot = 'exhaust';
+  t.update();
+  assert.strictEqual(view, null);
+});

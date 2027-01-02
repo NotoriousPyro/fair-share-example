@@ -933,7 +933,7 @@ RC.garage = (function () {
     if (!RC.workshopCamera) return;
     var state = RC.workshop.state(), d = drivenCar(), extra = RC.workshop.category(state.system);
     RC.workshopCamera.update(d && d.mesh, poi.building,
-      extra && extra.camera ? extra.camera(state) : engineView(state));
+      extra && extra.camera ? extra.camera(state) : engineView(state), state);
   }
 
   var SHOWS = { turbo: 'turbo', stage: 'turbo', intercooler: 'intercooler', intake: 'intake',
@@ -953,7 +953,8 @@ RC.garage = (function () {
   /* from over the nose, down into the bay at the part in question */
   function engineView(state) {
     var hood = RC.workshopHood, d = drivenCar();
-    if (!hood || !d || !underBonnet(state)) return null;
+    /* the exhaust is an engine part, but its tip is round the back */
+    if (!hood || !d || !underBonnet(state) || state.slot === 'exhaust') return null;
     var at = hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
     if (!at) return null;
     return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
