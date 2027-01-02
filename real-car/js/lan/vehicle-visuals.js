@@ -2,7 +2,7 @@
  * brake lamps and the road wheels. A car's row (vehicles.js) ends with
  * [lamps, front wheels' angle in milliradians (left is positive), speed in
  * cm/s (reverse is negative)], where lamps packs the siren on bit 0 and the
- * brake lamps on bit 1 — the same packing population.js gives its own rows. */
+ * brake lamps on bit 1. */
 RC.lanVehicleVisuals = (function () {
   'use strict';
 
