@@ -552,6 +552,7 @@ RC.world = (function () {
         street.updateStreetlightBatch(camera);
         RC.sceneryQuality.before(camera);
         RC.blockBatches.before(camera);
+        if (camera === RC.camera.camera) RC.lotResources.update(camera);
       };
       W.scene.onAfterRender = function () {
         RC.blockBatches.after();

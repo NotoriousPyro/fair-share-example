@@ -1,0 +1,146 @@
+/* node --test real-car/test/*.test.js — the workshop looks at the driven car
+ * from outside, so it must show the whole vehicle whatever the driving view
+ * hid, and hand the view back exactly as the chosen mode has it. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const THREE = require('../js/vendor/three.min.js');
+
+function shop() {
+  const context = { THREE, innerWidth: 960, innerHeight: 540,
+    document: { getElementById: () => null } };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-camera.js'), 'utf8'), context);
+  const RC = context.RC;
+  /* his own car, built like car.js: a root with the exterior group (body,
+     wheels, glass, plate, upgrades, damage decals) and the interior group */
+  const root = new THREE.Object3D();
+  root.name = 'own-root';
+  const exterior = new THREE.Object3D();
+  exterior.name = 'car-exterior';
+  const plate = new THREE.Object3D();
+  plate.name = 'plate';
+  exterior.add(plate);
+  const interior = new THREE.Object3D();
+  interior.name = 'car-interior';
+  root.add(exterior); root.add(interior);
+  root.position.set(2, 0, -2.9);
+  let mode = 'chase';
+  const calls = [];
+  RC.car = { mesh: root, setCockpitView(on) {
+    calls.push(!!on);
+    exterior.visible = !on;
+    interior.visible = !!on;
+  } };
+  const camera = new THREE.PerspectiveCamera(60, 960 / 540, 0.1, 100);
+  camera.position.set(1, 2, 3);
+  RC.camera = { camera, getMode: () => mode,
+    setMode(m) { mode = m; RC.car.setCockpitView(m === 'cockpit'); } };
+  const building = { x: 0, z: 0 };
+  const taken = new THREE.Object3D();
+  taken.position.set(2, 0, -2.9);
+  return { RC, root, exterior, interior, plate, taken, building, camera, calls,
+    mode: m => { mode = m; }, drive: m => RC.camera.setMode(m),
+    open: mesh => RC.workshopCamera.update(mesh || root, building),
+    close: () => RC.workshopCamera.release() };
+}
+
+test('cockpit drive-in shows the whole car, closing restores the cockpit view', () => {
+  const t = shop();
+  t.drive('cockpit');                       /* exterior hidden, interior shown */
+  assert.strictEqual(t.exterior.visible, false);
+  const pose = t.camera.position.clone(), fov = t.camera.fov;
+  assert.ok(!t.RC.workshopCamera.outside());
+  t.open();
+  assert.ok(t.RC.workshopCamera.outside(), 'so player.js seats him at the wheel');
+  assert.strictEqual(t.exterior.visible, true, 'the bodywork is shown');
+  assert.strictEqual(t.interior.visible, false, 'the bare shell is not');
+  assert.strictEqual(t.plate.visible, true, 'plate, upgrades and damage ride with it');
+  assert.strictEqual(t.RC.camera.getMode(), 'cockpit', 'the selected mode is untouched');
+  assert.ok(!t.camera.position.equals(pose), 'the eye moved outside');
+  t.close();
+  assert.strictEqual(t.exterior.visible, false, 'cockpit hides the bodywork again');
+  assert.strictEqual(t.interior.visible, true);
+  assert.ok(t.camera.position.equals(pose), 'the camera handed back as it was');
+  assert.strictEqual(t.camera.fov, fov);
+  assert.strictEqual(t.RC.camera.getMode(), 'cockpit');
+});
+
+test('driving in twice from cockpit shows the whole car both times', () => {
+  const t = shop();
+  t.drive('cockpit');
+  for (let visit = 0; visit < 2; visit++) {
+    t.open();
+    assert.strictEqual(t.exterior.visible, true, 'visit ' + visit);
+    t.close();
+    assert.strictEqual(t.exterior.visible, false, 'visit ' + visit + ' handed back');
+    assert.strictEqual(t.interior.visible, true);
+  }
+});
+
+test('a mode switch mid-session is kept, not reset', () => {
+  const t = shop();
+  t.drive('cockpit');
+  t.open();
+  t.drive('chase');                         /* he toggles the view mid-session */
+  t.open();
+  assert.strictEqual(t.exterior.visible, true, 'still whole after the switch');
+  t.close();
+  assert.strictEqual(t.exterior.visible, true, 'chase keeps the bodywork');
+  assert.strictEqual(t.interior.visible, false);
+  assert.strictEqual(t.RC.camera.getMode(), 'chase');
+  /* and the other way: chase, switch to cockpit, close back into cockpit */
+  t.open();
+  t.drive('cockpit');
+  t.open();
+  assert.strictEqual(t.exterior.visible, true, 'the workshop still shows it whole');
+  t.close();
+  assert.strictEqual(t.exterior.visible, false, 'back into the cockpit view');
+  assert.strictEqual(t.interior.visible, true);
+  assert.strictEqual(t.RC.camera.getMode(), 'cockpit');
+});
+
+test('a taken car is shown whole and no unrelated car stands in for it', () => {
+  const t = shop();
+  /* driving a taken car in cockpit, as player.js leaves it every frame */
+  t.drive('cockpit');
+  t.root.visible = true;
+  t.taken.visible = false;
+  t.open(t.taken);
+  assert.strictEqual(t.taken.visible, true, 'the driven car is shown');
+  assert.strictEqual(t.root.visible, false, 'his own shell is not shown instead');
+  t.close();
+  assert.strictEqual(t.taken.visible, false, 'cockpit hides the taken body again');
+  assert.strictEqual(t.root.visible, true, 'and shows his own interior');
+  /* in chase the taken car stays shown after closing */
+  t.drive('chase');
+  t.taken.visible = true;
+  t.root.visible = false;
+  t.open(t.taken);
+  assert.strictEqual(t.taken.visible, true);
+  assert.strictEqual(t.root.visible, false);
+  t.close();
+  assert.strictEqual(t.taken.visible, true);
+  assert.strictEqual(t.root.visible, false);
+});
+
+test('losing the car or leaving the bay restores the view on that path too', () => {
+  const t = shop();
+  t.drive('cockpit');
+  const pose = t.camera.position.clone();
+  t.open();
+  assert.strictEqual(t.exterior.visible, true);
+  t.taken.position.set(50, 0, 50);          /* out of reach: update releases */
+  t.RC.workshopCamera.update(t.taken, t.building);
+  assert.strictEqual(t.exterior.visible, false, 'cockpit view restored');
+  assert.strictEqual(t.interior.visible, true);
+  assert.ok(t.camera.position.equals(pose));
+  t.open();
+  t.RC.workshopCamera.update(null, t.building);   /* no car: releases, no throw */
+  assert.strictEqual(t.exterior.visible, false);
+  t.close();                                 /* a close with nothing open is safe */
+});
