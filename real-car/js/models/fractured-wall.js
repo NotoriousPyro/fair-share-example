@@ -234,7 +234,7 @@ RC.models.fracturedWall = (function () {
 
   // Nearby buildings share each piece's spans through every LOD, so one
   // detached board leaves the same hole at every distance. Spread layout
-  // work across the approach, never defer an actual hit.
+  // work across the approach; a hit that cannot wait finishes it at once.
   function advance(wall, until) {
     if (!wall.job) wall.job = prepare(wall);
     do {
