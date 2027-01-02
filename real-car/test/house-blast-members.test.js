@@ -342,3 +342,19 @@ test('loose timbers do not rest on the floor of a storey that has come down', ()
   for (let i = 0; i < 600; i++) RC.buildingDamage.update(0.05);
   assert.ok(upstairs() < 0.5, 'and not once its bay is down: only the ground floor is left: ' + upstairs());
 });
+
+test('on a slow machine a house falls in the time that passed, not in capped frames', () => {
+  const updates = elapsed => {
+    const { RC, THREE, home } = town();
+    const house = home(0);
+    RC.core.elapsed = elapsed;
+    RC.buildingDamage.blast(new THREE.Vector3(0, 1, 0), 20, 40000000);
+    let count = 0;
+    while (RC.buildingDamage.busy(house) && count < 2000) { RC.buildingDamage.update(0.05); count++; }
+    assert.ok(!RC.buildingDamage.busy(house), 'it comes to rest');
+    return count;
+  };
+  /* four frames a second against twenty */
+  const quick = updates(0.05), slow = updates(0.25);
+  assert.ok(slow < quick / 2, slow + ' frames against ' + quick);
+});

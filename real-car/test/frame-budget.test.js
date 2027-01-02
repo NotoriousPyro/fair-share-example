@@ -76,3 +76,15 @@ test('after a jump in play the town is built over frames, not in one', () => {
   budget.end();
   assert.strictEqual(built, 4, '8 ms for what is near');
 });
+
+test('a very slow machine still gets through its queues: a small share of each frame', () => {
+  const { game, budget } = load();
+  for (let i = 0; i < 60; i++) {
+    budget.begin(i * 300, true);
+    game.time += 300;
+    budget.end();
+  }
+  /* the measured cost stops at two frames of the aim, the frame does not */
+  budget.begin(18000, true);
+  assert.strictEqual(budget.run(8, until => until - game.time), 6);
+});
