@@ -1,6 +1,8 @@
 /* node --test real-car/test/ — the chase distance: V picks the near or far
  * end, the wheel and a pinch move between them, the choice is kept in the
- * save, and a wall pulls the view in without overwriting it. */
+ * save, and a wall pulls the view in without overwriting it. Also the
+ * drive-by wall share (RC.camera.freeShare) that keeps the aiming eye out
+ * of a wall. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -238,4 +240,48 @@ test('looking round a car does not turn the view of the aircraft boarded next', 
   b.RC.player.state.mode = 'foot';
   b.RC.flight = { active: () => true };
   assert.strictEqual(b.RC.camera.flightLook(0.05).yaw, 0);
+});
+
+test('the drive-by wall share: a wall between cuts it, the car looked past does not', () => {
+  const b = boot();
+  const { THREE, scene, RC } = b;
+  const from = new THREE.Vector3(0, 1.5, 0), to = new THREE.Vector3(0, 1.5, -3);
+  /* dt past the candidate interval rebuilds the pre-filtered list each call */
+  const share = past => RC.camera.freeShare(from, to, past || null, 1);
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.2), new THREE.MeshBasicMaterial());
+  wall.position.set(0, 1.5, -1.5);                  /* front face at z -1.4, half way */
+  scene.add(wall);
+  scene.updateMatrixWorld(true);
+  const blocked = share();
+  assert.ok(blocked > 0.4 && blocked < 0.6, 'a wall half way cuts the share, got ' + blocked);
+  scene.remove(wall);
+  scene.updateMatrixWorld(true);
+  assert.strictEqual(share(), 1, 'with no wall the whole way is free');
+  const car = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2, 1.5, 2), new THREE.MeshBasicMaterial());
+  body.position.set(0, 1.5, -2.5);                  /* between: front face at z -1.5 */
+  car.add(body);
+  scene.add(car);
+  scene.updateMatrixWorld(true);
+  const hitsBody = share();
+  assert.ok(hitsBody > 0.4 && hitsBody < 0.6, 'the body between blocks like a wall, got ' + hitsBody);
+  assert.strictEqual(share(car), 1, 'the car he looks past is not a wall');
+});
+
+test('the wall share sees a house wall facing away and puts its material back', () => {
+  const b = boot();
+  const { THREE, scene, RC } = b;
+  const from = new THREE.Vector3(0, 1.5, 0), to = new THREE.Vector3(0, 1.5, -3);
+  const house = new THREE.Group();
+  house.userData.size = { x: 8, z: 8, height: 4 };
+  const mat = new THREE.MeshBasicMaterial();        /* FrontSide */
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(4, 3), mat);
+  pane.position.set(0, 1.5, -1.5);
+  pane.rotation.y = Math.PI;                        /* its face looks away from the ray */
+  house.add(pane);
+  scene.add(house);
+  scene.updateMatrixWorld(true);
+  const share = RC.camera.freeShare(from, to, null, 1);
+  assert.ok(share > 0.4 && share < 0.6, 'a wall facing away still cuts the way, got ' + share);
+  assert.strictEqual(mat.side, THREE.FrontSide, 'the material side is put back');
 });
