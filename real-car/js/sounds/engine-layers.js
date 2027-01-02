@@ -1,6 +1,6 @@
 /* Real Car — engine layers: the parts of a running engine that sit beside
  * the recorded combustion loops (engine-bank.js), each with its own level:
- * the pulses in the exhaust, the valves in the block, the breath drawn in at
+ * the pulses in the exhaust, the knocks and valves in the block, the breath drawn in at
  * the intake and the teeth of the transmission.
  *
  * The sources are textures built here, not tones: exhaust, block and intake
@@ -46,8 +46,10 @@ RC.engineLayers = (function () {
     if (kind === 'exhaust') {
       for (k = 0; k < FIRINGS; k++) {
         var strong = CYLINDER[k % 4] * (0.9 + 0.2 * random());
+        /* a broad push of gas under the sharp crack: the low end */
         burst((k + 0.02 * noise()) / FIRING, 0.012, function (t) {
-          return strong * (t / 0.0018 * Math.exp(1 - t / 0.0018) + 0.45 * noise() * Math.exp(-t / 0.003));
+          return strong * (t / 0.0018 * Math.exp(1 - t / 0.0018) + 0.35 * noise() * Math.exp(-t / 0.003) +
+            (t < 0.007 ? 1.3 * Math.sin(Math.PI * t / 0.007) : 0));
         });
       }
     } else if (kind === 'block') {
@@ -99,9 +101,10 @@ RC.engineLayers = (function () {
     var crank = clamp(now.f0 / FIRING, 0.1, 6);
     return {
       exhaust: { rate: crank,
-        gain: (0.5 + 0.5 * load) * (1 - 0.25 * now.overrun) * (1 + 0.4 * free),
-        freq: (550 + 900 * load + 500 * r + 350 * free) * tone },
-      block: { rate: crank, gain: 0.07 + 0.16 * r, freq: 2600 },
+        gain: (0.55 + 0.45 * load) * (1 - 0.25 * now.overrun) * (1 + 0.4 * free),
+        freq: (420 + 700 * load + 500 * r + 350 * free) * tone },
+      block: { rate: crank, gain: 0.05 + 0.1 * r, freq: 2400 },
+      thud: { gain: 0.3 + 0.2 * load, freq: 150 * tone },
       intake: { rate: crank,
         gain: (0.04 + 0.7 * load * Math.sqrt(load)) * (0.35 + 0.65 * r),
         freq: (360 + 600 * r) * tone },
@@ -129,9 +132,9 @@ RC.engineLayers = (function () {
       if (name === 'exhaust') {      /* the body of the pipe */
         var pipe = ac.createBiquadFilter();
         pipe.type = 'peaking';
-        pipe.frequency.value = 115 * (now.tone || 1);
-        pipe.Q.value = 1.3;
-        if (pipe.gain) pipe.gain.value = 8;
+        pipe.frequency.value = 80 * (now.tone || 1);
+        pipe.Q.value = 0.9;
+        if (pipe.gain) pipe.gain.value = 11;
         head.connect(pipe);
         head = pipe;
         nodes.push(pipe);
@@ -144,6 +147,16 @@ RC.engineLayers = (function () {
       nodes.push(filter, gain, source);
       layers[name] = { source: source, filter: filter, gain: gain };
     });
+    /* the block's own knocks heard through its mass, under the valve ticks */
+    var low = ac.createBiquadFilter(), weight = ac.createGain();
+    low.type = 'lowpass';
+    low.frequency.value = start.thud.freq;
+    low.Q.value = 1;
+    weight.gain.value = 0.0001;
+    layers.block.source.connect(low);
+    low.connect(weight);
+    weight.connect(bus);
+    nodes.push(low, weight);
 
     function update(state, t) {
       var wanted = mix(state);
@@ -154,6 +167,9 @@ RC.engineLayers = (function () {
         l.filter.frequency.setTargetAtTime(w.freq, t, 0.06);
         l.gain.gain.setTargetAtTime(Math.max(levels[name], 0.0001), t, 0.05);
       });
+      levels.thud = wanted.thud.gain * state.gain;
+      low.frequency.setTargetAtTime(wanted.thud.freq, t, 0.06);
+      weight.gain.setTargetAtTime(Math.max(levels.thud, 0.0001), t, 0.05);
     }
     update(now, ac.currentTime);
 
