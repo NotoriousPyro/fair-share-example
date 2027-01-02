@@ -128,6 +128,25 @@ test('a pedal anchor plants both heels and skips the fixed leg bend', () => {
   }
 });
 
+test('a compact emergency footwell shortens the heel reach from its anchor', () => {
+  const car = new THREE.Group(), f = figure();
+  f.rig.footL = new THREE.Bone(); f.rig.legL.add(f.rig.footL);
+  f.rig.footR = new THREE.Bone(); f.rig.legR.add(f.rig.footR);
+  const planted = [];
+  RC.vehicleEntry = { plant: (leg, knee, foot, target) => planted.push(target.clone()) };
+  try {
+    const at = new THREE.Vector3(-0.55, 1.26, -1.43), pedals = new THREE.Vector3(-0.48, 0.86, -1.75);
+    pedals.aheadL = 0.02;
+    pedals.aheadR = 0.01;
+    RC.models.driveByArm.sit(f.root, f.rig, car, at, null, null, null, null, pedals);
+    assert.strictEqual(planted.length, 2);
+    assert.ok(planted[0].distanceTo(car.localToWorld(new THREE.Vector3(-0.65, 0.78, -1.73))) < 1e-9);
+    assert.ok(planted[1].distanceTo(car.localToWorld(new THREE.Vector3(-0.46, 0.78, -1.74))) < 1e-9);
+  } finally {
+    delete RC.vehicleEntry;
+  }
+});
+
 test('without a plant to run the legs keep their old fixed bend', () => {
   const car = new THREE.Group(), f = figure();
   const at = new THREE.Vector3(-0.4, 0.55, -0.1), pedals = new THREE.Vector3(-0.4, 0.1, -0.9);

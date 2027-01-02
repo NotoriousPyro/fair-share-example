@@ -101,6 +101,9 @@ RC.models.firetruckCabin = (function () {
     var cabin = { group: group, frame: model, eye: eye,
       point: new THREE.Vector3(-0.55, 0.52, 0.18).add(group.position),
       wheel: wheel.userData.wheel || null, gauges: dash.userData.updateGauges || null };
+    if (RC.models.emergencySeats) {
+      cabin.emergency = RC.models.emergencySeats.fit(root, model, group, 'firetruck', cabin);
+    }
     cabins.set(root, cabin);
     return cabin;
   }
@@ -149,6 +152,7 @@ RC.models.firetruckCabin = (function () {
   function dispose(root) {
     var cabin = of(root);
     if (!cabin) return;
+    if (cabin.emergency) cabin.emergency.dispose();
     var geometries = [], materials = [], maps = [];
     cabin.group.traverse(function (o) {
       if (o.geometry && geometries.indexOf(o.geometry) < 0) {

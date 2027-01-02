@@ -16,7 +16,7 @@ function game() {
   for (const name of ['vendor/three.min', 'assets/models', 'models/starter-body', 'models/starter-detail', 'models/sedan', 'models/cockpit',
     'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin', 'models/road-cars',
     'models/street-variants', 'models/vehicle-access', 'models/sedan-parts', 'models/vehicles',
-    'models/fleet-cabins']) {
+    'models/emergency-seats', 'models/fleet-cabins']) {
     vm.runInContext((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }
