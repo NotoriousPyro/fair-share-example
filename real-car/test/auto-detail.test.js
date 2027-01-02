@@ -60,3 +60,35 @@ test('Auto does not judge the first frames of a round', () => {
   drive(g.q, clock, 50, 7);
   assert.strictEqual(g.q.effective.particles, 'off');
 });
+
+test('Auto still acts when every frame takes over half a second, not on a hitch', () => {
+  const g = load();
+  g.q.init(0);
+  const clock = { now: 0 };
+  drive(g.q, clock, 16, 3);
+  for (const ms of [1400, 900]) g.q.sample(clock.now += ms, true);
+  drive(g.q, clock, 16, 3);
+  assert.strictEqual(g.q.effective.particles, 'high', 'two long frames are a hitch');
+  for (const ms of [900, 260, 1500, 600, 1200, 800, 1000, 700, 1300, 900, 1100, 1000]) g.q.sample(clock.now += ms, true);
+  assert.strictEqual(g.q.effective.particles, 'off');
+  assert.strictEqual(g.q.effective.scale, 1);
+});
+
+test('shadows that had to go again stay away longer before they return', () => {
+  const g = load();
+  g.q.init(0);
+  const clock = { now: 0 };
+  const until = shadows => {
+    let seconds = 0;
+    while (g.q.effective.shadows !== shadows && seconds < 300) { drive(g.q, clock, 16, 1); seconds++; }
+    return seconds;
+  };
+  const shed = () => { while (g.q.effective.shadows !== 'off') drive(g.q, clock, 30, 1); };
+  shed();
+  const first = until('low');
+  shed();
+  const second = until('low');
+  shed();
+  const third = until('low');
+  assert.ok(second > first && third > second + 10, [first, second, third].join());
+});
