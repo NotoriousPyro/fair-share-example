@@ -517,6 +517,7 @@ RC.buildingDamage = (function () {
   /* ---- what holds it up ---- */
 
   var BAY = 3.6;                /* m, about the width of one bay */
+  var PANEL = 5;                /* m, about the widest panel a clear span is cut into */
   var STREET_FLOOR = 0.28;      /* m, as models/interiors.js stands a street house */
   var SHRUG = 30000;            /* J a wall takes without harm */
   /* kg on a square metre, of a building that has not said what it is made
@@ -555,8 +556,19 @@ RC.buildingDamage = (function () {
     var f = frames.get(body);
     if (f) return f;
     var plan = body.userData.plan, size = body.userData.size;
-    var xs = plan ? plan.outline.map(function (c) { return c[0]; }) : [-size.x / 2, size.x / 2];
-    var zs = plan ? plan.outline.map(function (c) { return c[1]; }) : [-size.z / 2, size.z / 2];
+    /* the generator's own frame, when it registered one
+       (js/models/civic-structure.js, js/models/airfield-structure.js):
+       actual floor elevations, footprint and column lines, not guesses */
+    var structure = body.userData.structure || null;
+    function extents(points, k) {
+      var lo = Infinity, hi = -Infinity;
+      points.forEach(function (p) { lo = Math.min(lo, p[k]); hi = Math.max(hi, p[k]); });
+      return [lo, hi];
+    }
+    var xs = structure && structure.outline ? extents(structure.outline, 0) :
+      plan ? plan.outline.map(function (c) { return c[0]; }) : [-size.x / 2, size.x / 2];
+    var zs = structure && structure.outline ? extents(structure.outline, 1) :
+      plan ? plan.outline.map(function (c) { return c[1]; }) : [-size.z / 2, size.z / 2];
     // A recessed facade and its projecting wing need distinct support
     // lines. Keep every turn of the outline when dividing long spans.
     function divisions(values, limit) {
@@ -570,8 +582,26 @@ RC.buildingDamage = (function () {
       }
       return list;
     }
+    /* the registered column lines stay grid lines - a bay spans between the
+       columns that really carry it - but a clear span wider than four
+       default bays is cut into panels of about PANEL metres, so one local
+       hit cannot take a whole side: the hangar's 25 m front was one slab */
+    function registered(lines, limit) {
+      var ends = Array.from(new Set(lines)).sort(function (a, b) { return a - b; });
+      var list = [ends[0]];
+      for (var n = 1; n < ends.length; n++) {
+        var start = ends[n - 1], span = ends[n] - start;
+        var parts = span > 4 * BAY ? Math.max(2, Math.min(limit, Math.round(span / PANEL))) : 1;
+        for (var k = 1; k < parts; k++) list.push(start + k * span / parts);
+        list.push(ends[n]);
+      }
+      return list;
+    }
     var high = body.name === 'hospital';     /* 60 by 50 m, six floors of 4 m */
-    var xLines = divisions(xs, high ? 8 : 6), zLines = divisions(zs, high ? 6 : 4);
+    var xLines = structure && structure.columns ? registered(structure.columns.x, high ? 8 : 6) : divisions(xs, high ? 8 : 6);
+    var zLines = structure && structure.columns ? registered(structure.columns.z, high ? 6 : 4) : divisions(zs, high ? 6 : 4);
+    /* the stair and lift core, when the generator registered one */
+    var core = structure && structure.core;
     var holds = isTimber(body) ? TIMBER_HOLDS :
       body.name === 'home' || body.name === 'house' || body.name === 'blueHouse' ? BRICK_HOLDS : LARGE_HOLDS;
     /* up to the eaves: the roof makes the rest of the height */
@@ -579,17 +609,30 @@ RC.buildingDamage = (function () {
     var drawn = new THREE.Box3().setFromObject(body).max.y - body.getWorldPosition(new THREE.Vector3()).y;
     var tall = body.userData.wallHeight ? body.userData.floorY + body.userData.wallHeight : drawn - 2.2;
     var storeys = body.userData.storeys || Math.max(1, Math.round(tall / (high ? 4 : 3)));
+    var rise = high ? 4 : 2.7;               /* the hospital's floors are 4 m apart */
+    if (!body.userData.storeys && structure && structure.floors && structure.floors.length > 2) {
+      /* the actual slab elevations, not a guess from the drawn height - only
+         when real floors stand between the ground and the top; a record of
+         just [0, top] has none, and its walls give in bands like any
+         building without floors */
+      storeys = Math.max(1, Math.min(8, structure.floors.length - 1));
+      tall = structure.top != null ? structure.top : structure.floors[structure.floors.length - 1];
+      rise = structure.rise || tall / storeys;
+    }
     /* no floors to count: its walls give in bands */
     if (HOLLOW[body.name]) storeys = Math.min(BANDS, storeys);
     var loads = RC.buildingParts && RC.buildingParts.loads(body);
     f = { body: body, loads: loads || { floor: FLOOR_LOAD, wall: WALL_LOAD * tall / storeys },
       bays: [], walls: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
-      storeys: storeys, storey: tall / storeys, rise: high ? 4 : 2.7,    /* the hospital's floors are 4 m apart */ kept: new Map(), todo: [] };
+      storeys: storeys, storey: tall / storeys, rise: rise, kept: new Map(), todo: [] };
     for (var i = 0; i + 1 < xLines.length; i++) {
       for (var j = 0; j + 1 < zLines.length; j++) {
         var bay = { i: i, j: j, x0: xLines[i], x1: xLines[i + 1],
           z0: zLines[j], z1: zLines[j + 1], fallen: false, walls: {}, upper: [], roof: null,
-          top: storeys };      /* storeys still standing */
+          top: storeys,      /* storeys still standing */
+          /* the core spans to whichever side still stands, not just across */
+          coreBay: !!(core && (xLines[i] + xLines[i + 1]) / 2 > core.x0 && (xLines[i] + xLines[i + 1]) / 2 < core.x1 &&
+            (zLines[j] + zLines[j + 1]) / 2 > core.z0 && (zLines[j] + zLines[j + 1]) / 2 < core.z1) };
         if (plan && !inside(plan.outline, (bay.x0 + bay.x1) / 2, (bay.z0 + bay.z1) / 2)) continue;
         f.bays.push(bay);
         f.grid[i + ',' + j] = bay;
@@ -638,8 +681,12 @@ RC.buildingDamage = (function () {
       });
       return framed(f.body) || carrying.length > 1;
     }
-    /* an inner floor or roof rests on its neighbours */
-    if (!own.length) return !!(up(-1, 0) && up(1, 0) || up(0, -1) && up(0, 1));
+    /* an inner floor or roof rests on its neighbours; the core spans to
+       whichever one still stands */
+    if (!own.length) {
+      if (bay.coreBay) return !!(up(-1, 0) || up(1, 0) || up(0, -1) || up(0, 1));
+      return !!(up(-1, 0) && up(1, 0) || up(0, -1) && up(0, 1));
+    }
     /* a lintel spans a lost wall from the walls on both sides of it; the
        frame of a large building hangs a bay from either one */
     return own.some(function (k) {
