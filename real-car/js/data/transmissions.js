@@ -2,7 +2,9 @@
  *
  * RC.data.transmissions[kind] = { ratios (first to top), final, upRpm: engine
  * speed it shifts up at on full throttle, shiftTime: s a change takes }
- * kind: a profile of js/vehicle-handling.js. Pure data. */
+ * kind: a profile of js/vehicle-handling.js.
+ * RC.data.gearboxes: the ones the workshop sells, each made for one kind,
+ * with a road and a race set of ratios. Pure data. */
 window.RC = window.RC || {};
 RC.data = RC.data || {};
 RC.data.transmissions = {
@@ -13,4 +15,22 @@ RC.data.transmissions = {
   police: { ratios: [4.85, 2.98, 2.15, 1.62, 1.29, 0.96], final: 5.0, upRpm: 5700, shiftTime: 0.18 },
   truck: { ratios: [4.74, 2.84, 2.03, 1.58, 1.23, 0.98], final: 5.5, upRpm: 4600, shiftTime: 0.5 },
   bike: { ratios: [5.0, 2.8, 1.88, 1.41, 1.07, 0.88], final: 4.5, upRpm: 6000, shiftTime: 0.15 }
+};
+RC.data.gearboxes = {
+  'gearbox-road-5': { kind: 'van', name: 'Road 5-speed', price: 260,
+    ratios: [3.9, 2.4, 1.65, 1.22, 0.9], final: 4.8, upRpm: 4600, shiftTime: 0.32 },
+  'gearbox-race-5': { kind: 'van', name: 'Race 5-speed', price: 520,
+    ratios: [3.3, 2.3, 1.72, 1.35, 1.08], final: 5.1, upRpm: 5600, shiftTime: 0.14 },
+  'gearbox-road-8': { kind: 'sports', name: 'Road 8-speed', price: 340,
+    ratios: [4.7, 3.13, 2.29, 1.77, 1.42, 1.15, 0.92, 0.74], final: 5.4, upRpm: 5800, shiftTime: 0.11 },
+  'gearbox-race-8': { kind: 'sports', name: 'Race 8-speed', price: 640,
+    ratios: [4.0, 2.9, 2.25, 1.82, 1.52, 1.3, 1.12, 0.96], final: 5.7, upRpm: 6200, shiftTime: 0.06 },
+  'gearbox-road-6': { kind: 'sedan', name: 'Road 6-speed', price: 280,
+    ratios: [4.3, 2.75, 1.92, 1.43, 1.08, 0.84], final: 4.9, upRpm: 5600, shiftTime: 0.22 },
+  'gearbox-race-6': { kind: 'sedan', name: 'Race 6-speed', price: 560,
+    ratios: [3.6, 2.55, 1.94, 1.53, 1.24, 1.02], final: 5.3, upRpm: 6200, shiftTime: 0.1 },
+  'gearbox-road-hatch': { kind: 'compact', name: 'Road hatch 6-speed', price: 270,
+    ratios: [4.7, 2.85, 1.98, 1.49, 1.16, 0.92], final: 5.0, upRpm: 5500, shiftTime: 0.22 },
+  'gearbox-race-hatch': { kind: 'compact', name: 'Race hatch 6-speed', price: 540,
+    ratios: [3.9, 2.7, 2.03, 1.6, 1.28, 1.05], final: 5.4, upRpm: 6200, shiftTime: 0.1 }
 };

@@ -3514,7 +3514,10 @@ RC.car = (function () {
     /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
-    var shifted = RC.transmission.step(gearbox, RC.transmission.of(mesh === root ? null : mesh), dt,
+    var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
+    var box = RC.transmission.of(mesh === root ? null : mesh,
+      tuneId && RC.tuningParts.fitted(tuneId).gearbox);
+    var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
     state.gear = gearbox.gear;

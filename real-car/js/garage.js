@@ -64,6 +64,7 @@ RC.garage = (function () {
   'use strict';
 
   var POI_ID = 'garage';
+  var SYSTEMS = ['Engine', 'Turbo', 'Chassis', 'Transmission'];
   var STOP_KMH = 5;          /* same stop speed as the quest markers */
   var DECEL_CRASH = 30;      /* m/s^2 above which a slowdown is a crash */
   var DAMAGE_PER_MS = 2;     /* damage points per m/s of speed lost */
@@ -665,7 +666,7 @@ RC.garage = (function () {
 
     railButton('workshop-service', 'Repair & plate', function () { show('service'); });
     el.respray = railButton('garage-respray', 'Paint', openPaint);
-    el.systems = ['Engine', 'Turbo', 'Chassis'].map(function (name) {
+    el.systems = SYSTEMS.map(function (name) {
       return railButton('tuning-tab-' + name.toLowerCase(), name, function () { show(name); });
     });
     el.extra = box(el.rail, null, 'ws-extra');
@@ -747,7 +748,7 @@ RC.garage = (function () {
     return RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0] || null;
   }
 
-  function tuned(system) { return ['Engine', 'Turbo', 'Chassis'].indexOf(system) >= 0; }
+  function tuned(system) { return SYSTEMS.indexOf(system) >= 0; }
 
   function dropPreview() {
     if (undo) undo();
@@ -836,7 +837,7 @@ RC.garage = (function () {
     el.rail.children[0].classList.toggle('ws-on', system === 'service');
     el.respray.classList.toggle('ws-on', system === 'paint');
     el.systems.forEach(function (b, i) {
-      b.classList.toggle('ws-on', system === ['Engine', 'Turbo', 'Chassis'][i]);
+      b.classList.toggle('ws-on', system === SYSTEMS[i]);
     });
     categories.forEach(function (c) {
       var b = document.getElementById('workshop-category-' + c.id);
