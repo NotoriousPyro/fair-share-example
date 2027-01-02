@@ -303,3 +303,65 @@ test('restoring while crumple is being prepared leaves no falling scene or busy 
   assert.strictEqual(RC.core.scene.children.length, 1, 'scene children: ' + RC.core.scene.children.map(o => o.name || o.type).join());
   assert.strictEqual(RC.core.scene.children[0], body, 'only the restored building remains');
 });
+
+/* how high the roof is drawn, over each five metres of the building */
+function roof(RC, THREE, body) {
+  const high = new Map(), v = new THREE.Vector3();
+  RC.core.scene.updateMatrixWorld(true);
+  body.traverse(o => {
+    if (!o.isMesh || !o.visible || o.userData.ruin) return;
+    const at = o.geometry.attributes.position;
+    for (let i = 0; i < at.count; i++) {
+      v.fromBufferAttribute(at, i).applyMatrix4(o.matrixWorld);
+      const key = Math.round(v.x / 5) * 5 + ',' + Math.round(v.z / 5) * 5;
+      if (v.y > 10 && !(high.get(key) >= v.y)) high.set(key, v.y);
+    }
+  });
+  return high;
+}
+
+/* hit again once it hangs, and while it is still on its way there */
+[[200, 300], [15, 290]].forEach(([second, frames]) => test('a sagging roof never jumps back up, hit again at frame ' + second, () => {
+  const game = integration(), { RC, THREE } = game;
+  /* slow frames: each does only a little of the work */
+  let clock = 0;
+  game.performance = { now: () => (clock += 0.5) };
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial()));
+  RC.core.scene.add(body);
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  const low = roof(RC, THREE, body);
+  for (let i = 0; i < frames; i++) {
+    RC.buildingDamage.update(1 / 30);
+    if (i === second) RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 8), 6, 600000);
+    for (const [at, y] of roof(RC, THREE, body)) {
+      assert.ok(!(y > low.get(at) + 0.01), 'frame ' + i + ' at ' + at + ': up from ' + low.get(at) + ' to ' + y);
+      low.set(at, Math.min(y, low.get(at) || y));
+    }
+  }
+  assert.ok(Math.min(...low.values()) < 11.9, 'the roof did sag');
+}));
+
+test('hits that keep coming do not hold a break off', () => {
+  const game = integration(), { RC, THREE } = game;
+  let clock = 0;
+  game.performance = { now: () => (clock += 0.5) };
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial()));
+  RC.core.scene.add(body);
+  const hit = i => RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, [0, 8, -8][i % 3]), 6, 600000);
+  hit(0);
+  let broke = 0;
+  for (let i = 1; i < 600 && !broke; i++) {
+    if (i % 20 === 0 && i <= 480) hit(i / 20);
+    RC.buildingDamage.update(1 / 30);
+    if (RC.core.scene.children.length > 1) broke = i;        /* the pieces are out */
+  }
+  assert.ok(broke && broke < 400, 'broke at frame ' + broke);
+});
