@@ -715,7 +715,41 @@ RC.hospitalFloors = (function () {
     show();
   }
 
+  /* a piece of a wall or a doorway, in the world */
+  function gap(x0, x1, z0, z1, base, high) {
+    var at = building.position;
+    return new THREE.Box3(new THREE.Vector3(at.x + x0, at.y + base, at.z + z0),
+      new THREE.Vector3(at.x + x1, at.y + base + high, at.z + z1)).expandByScalar(0.2);
+  }
+
+  /* For world/indoor-visibility.js: above the ground floor the town shows
+     through the windows of the room the eye is in, and through open doors.
+     With anything broken, say nothing: it is all drawn. */
+  function shelter(eye) {
+    if (!on || !group || falling || ruined || broken) return null;
+    var x = eye.x - building.position.x, y = eye.y - building.position.y, z = eye.z - building.position.z;
+    var level = Math.floor(y / HIGH);
+    if (level < 1 || level >= FLOORS || Math.abs(x) > 29.7 || Math.abs(z) > 24.7) return null;
+    var openings = [];
+    rooms.forEach(function (r) {
+      if (r.floor !== level || x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) return;
+      [r.z0, r.z1].forEach(function (side) {
+        if (Math.abs(side) === 25) openings.push(gap(r.x0, r.x1, side, side, level * HIGH, HIGH));
+      });
+      [r.x0, r.x1].forEach(function (side) {
+        if (Math.abs(side) === 30) openings.push(gap(side, side, r.z0, r.z1, level * HIGH, HIGH));
+      });
+    });
+    doors.forEach(function (d) {
+      if (!d.open) return;
+      var across = d.shut ? 0 : DOOR / 2, deep = d.shut ? DOOR / 2 : 0;
+      openings.push(gap(d.x - across, d.x + across, d.z - deep, d.z + deep, d.level * HIGH, 2.3));
+    });
+    return { building: building, keep: [group], openings: openings };
+  }
+
   return {
+    shelter: shelter,
     rooms: rooms,
     move: move,
     stand: stand,
