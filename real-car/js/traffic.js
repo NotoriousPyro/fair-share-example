@@ -3493,7 +3493,8 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
-        if (v === RC.vehicleEntry.vehicle && !v.skid) continue;
+        /* nor one whose driver was pulled out */
+        if ((v === RC.vehicleEntry.vehicle || v.pulled) && !v.skid) continue;
         standing = RC.trafficDetours ? RC.trafficDetours.obstacles(v, left, vehicles) : left;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
