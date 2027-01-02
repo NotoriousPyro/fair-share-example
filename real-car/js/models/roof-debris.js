@@ -257,6 +257,8 @@ RC.roofDebris = (function () {
       /* it goes on at the speed it brought, and sags further from there */
       var brought = (s.spin0 || 0) * s.delay;
       var most = Math.max((s.preTip || 0) + (s.preSag || 0) * 0.5, brought);
+      /* held along one side it swings as gravity pulls it, until it breaks */
+      if (s.pull) most = brought + s.pull * s.delay * s.delay / 2;
       var angle = before ? brought * waiting + (most - brought) * waiting * waiting : most * (1 - k);
       hingeOffset = hingeOffset || new THREE.Vector3();
       hingeTurn = hingeTurn || new THREE.Quaternion();

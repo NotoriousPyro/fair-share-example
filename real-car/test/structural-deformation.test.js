@@ -479,3 +479,29 @@ test('rooms put on after a building has bent are bent with it', () => {
   for (let i = 0; i < 300; i++) RC.buildingDamage.update(1 / 30);
   assert.notStrictEqual(rooms.geometry, whole);
 });
+
+test('a section held along one side swings about it under its weight until the joint gives', () => {
+  const { RC, THREE } = integration();
+  const deformation = RC.models.structuralDeformation;
+  const lone = frame(1), at = { x: 3, y: 3, z: 2 };
+  for (const name of ['x1', 'z0', 'z1']) lone.bays[0].walls[name].broken = true;
+  const hinge = deformation.connection(lone, lone.bays[0], 0, at);
+  assert.strictEqual(hinge.point.x, lone.bays[0].x0);
+  assert.ok(hinge.pull > 0);
+  const delay = deformation.swing(hinge, 0, at.y);
+  assert.ok(delay > 0.2 && delay < 1, 'delay ' + delay);
+  assert.ok(deformation.swing(hinge, 2, at.y) < delay, 'one already moving breaks sooner');
+  const held = deformation.connection(frame(1), frame(1).bays[0], 0, at);
+  assert.strictEqual(held.pull, 0, 'held on both sides it does not swing');
+
+  const g = new THREE.Group();
+  g.position.set(at.x, at.y, at.z);
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(2, 0.2, 2)));
+  const s = RC.roofDebris.piece(g, 0, delay);
+  Object.assign(s, { hinge: hinge.point, hingeAxis: hinge.axis, pull: hinge.pull, spin0: 0, drift: { x: 0, z: 0 } });
+  const drop = t => { RC.roofDebris.step(s, t); return at.y - g.position.y; };
+  const half = drop(delay / 2), end = drop(delay - 0.001);
+  assert.ok(half > 0 && end > 3 * half, 'it gathers speed: ' + half + ' then ' + end);
+  assert.ok(Math.abs(g.position.distanceTo(hinge.point) - Math.hypot(at.x - hinge.point.x, at.y - hinge.point.y)) < 1e-6,
+    'about the joint');
+});
