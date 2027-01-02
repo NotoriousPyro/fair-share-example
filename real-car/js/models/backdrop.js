@@ -306,6 +306,23 @@ RC.models.backdrop = (function () {
     });
   }
 
+  /* how many times farther than its line's distance a point lies at angle a:
+     the line is a superellipse, out into the corners */
+  function stretch(a) {
+    return 1 / Math.pow(Math.pow(Math.abs(Math.cos(a)), SQUARENESS) +
+      Math.pow(Math.abs(Math.sin(a)), SQUARENESS), 1 / SQUARENESS);
+  }
+
+  /* the mesh's point at angle a on a line: summits that differ, and spurs
+     and gullies down their slopes */
+  function rangePoint(line, a) {
+    var out = line[0] * stretch(a), x = Math.cos(a) * out, z = Math.sin(a) * out;
+    var y = line[1] + line[2] * (0.7 * roll(x, z, 420, 1.3) +
+      0.45 * roll(x, z, 170, 4.2) + 0.25 * roll(x, z, 80, 2.6) +
+      0.12 * roll(x, z, 45, 0.9));
+    return { x: x, y: Math.max(0, y), z: z, out: out };
+  }
+
   function range() {
     var positions = [], colors = [], index = [];
     var meadow = new THREE.Color(MEADOW), wood = new THREE.Color(WOOD);
@@ -315,16 +332,8 @@ RC.models.backdrop = (function () {
     for (var r = 0; r < rows; r++) {
       var line = rangeLine(r / RANGE_BETWEEN);
       for (var i = 0; i < RANGE_STEPS; i++) {
-        var a = 2 * Math.PI * i / RANGE_STEPS;
-        var c = Math.cos(a), n = Math.sin(a);
-        var out = line[0] / Math.pow(Math.pow(Math.abs(c), SQUARENESS) +
-          Math.pow(Math.abs(n), SQUARENESS), 1 / SQUARENESS);
-        var x = c * out, z = n * out;
-        /* summits that differ, and spurs and gullies down their slopes */
-        var y = line[1] + line[2] * (0.7 * roll(x, z, 420, 1.3) +
-          0.45 * roll(x, z, 170, 4.2) + 0.25 * roll(x, z, 80, 2.6) +
-          0.12 * roll(x, z, 45, 0.9));
-        y = Math.max(0, y);
+        var p = rangePoint(line, 2 * Math.PI * i / RANGE_STEPS);
+        var x = p.x, y = p.y, z = p.z, out = p.out;
         positions.push(x, y, z);
         var wooded = THREE.MathUtils.smoothstep(roll(x, z, 230, 5.1) +
           0.7 * roll(x, z, 85, 0.4) + 0.5 * roll(x, z, 40, 3.3), -0.15, 0.2);
@@ -367,22 +376,11 @@ RC.models.backdrop = (function () {
     /* the two mesh rows around it (RANGE_BETWEEN rows per line pair) */
     var r0 = Math.floor(at * RANGE_BETWEEN) / RANGE_BETWEEN;
     var r1 = Math.min(last, r0 + 1 / RANGE_BETWEEN);
-    /* the mesh row at this angle: same superellipse out as range() */
-    var a = Math.atan2(z, x), c = Math.cos(a), n = Math.sin(a);
-    var s = Math.pow(Math.pow(Math.abs(c), SQUARENESS) +
-      Math.pow(Math.abs(n), SQUARENESS), 1 / SQUARENESS);
-    function rowY(rowAt) {
-      var line = rangeLine(rowAt), out = line[0] / s;
-      var vx = c * out, vz = n * out;
-      var y = line[1] + line[2] * (0.7 * roll(vx, vz, 420, 1.3) +
-        0.45 * roll(vx, vz, 170, 4.2) + 0.25 * roll(vx, vz, 80, 2.6) +
-        0.12 * roll(vx, vz, 45, 0.9));
-      return { d: line[0], y: Math.max(0, y) };
-    }
-    var A = rowY(r0), B = rowY(r1);
-    if (!(B.d > A.d)) return A.y;
-    var f = (r - A.d) / (B.d - A.d);
-    return A.y + (B.y - A.y) * (f < 0 ? 0 : f > 1 ? 1 : f);
+    /* both rows at this angle */
+    var a = Math.atan2(z, x), near = rangeLine(r0), far = rangeLine(r1);
+    var A = rangePoint(near, a), B = rangePoint(far, a);
+    var f = THREE.MathUtils.clamp((r - near[0]) / (far[0] - near[0]), 0, 1);
+    return THREE.MathUtils.lerp(A.y, B.y, f);
   }
 
   return { hillRidge: hillRidge, range: range, rangeHeight: rangeHeight };
