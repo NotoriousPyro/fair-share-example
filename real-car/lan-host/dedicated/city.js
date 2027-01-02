@@ -1,8 +1,9 @@
 /* What is done to the city, kept while the program runs: every blow on a
  * building in order (js/lan/state.js breaks each browser's town from that
  * list), its repair, the bunker's doors and the one warhead (js/warhead.js).
- * The clocks run whether or not anybody is there. The server has no town, so
- * a patch is mended by where it was struck, not by which buildings fell. */
+ * The clocks run whether or not anybody is there. The server has no town, but
+ * knows every building (js/world/building-registry.js) and keeps for each
+ * the time it was last harmed. */
 'use strict';
 
 const EPOCH = 1, BATCH = 4;      /* blows a tick to each, as a browser host */
@@ -20,59 +21,61 @@ const near = (at, p, m) => !!at && Math.hypot(at.x - p.x, at.z - p.z) <= m;
 const DOORS = ['front', 'vault', 'back'];
 /* the warhead's outer ring and joules, as js/blast-effects.js */
 const WAR = [70, 2200000];
+/* the blows on one building, which name it first */
+const ON_ONE = /^(hit|porch|post|rotor|breach)$/;
 /* the blows a browser may ask for; the rest are the city's to say */
 const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'breach'];
 
 function create(rules, now = Date.now) {
   const log = [], sent = new WeakMap(), open = new Set();
-  let blows = [];                /* not yet mended: { n, x, z, r, when } */
+  const catalogue = rules.buildingRegistry.catalogue();
+  const harmed = new Map();      /* building -> when last */
+  let blows = [];                /* with buildings still broken: { n, left } */
   let stocked = true, due = 0, number = 0, last = now();
   const carriers = new Map();    /* seat -> 'cradle' or 'case' */
   const pressed = new Map();     /* seat -> when he first pressed to arm */
   let bombs = [], cases = [];    /* { id, at: [x, y, z, h], seat, from, left } */
   let looked = now();
 
-  function note(kind, data, x, z, r) {
+  /* the buildings a blow may have harmed */
+  function reached(kind, d) {
+    if (ON_ONE.test(kind)) return [catalogue.get(d[0]).building];
+    if (kind !== 'blast' && kind !== 'furniture') return [];
+    const [x, , z, radius] = d;
+    return [...new Set([...catalogue.values()]
+      .filter(b => Math.hypot(b.x - x, b.z - z) <= radius + b.half).map(b => b.building))];
+  }
+
+  function note(kind, data) {
     if (log.length >= MOST) return;
-    if (x !== undefined) {
-      const body = /^(hit|porch|post|rotor|breach)$/.test(kind) ? data[0] : null;
-      blows.push({ n: log.length, x, z, r, body, when: now() });
-    }
+    const left = reached(kind, data);
+    left.forEach(id => harmed.set(id, now()));
+    if (left.length) blows.push({ n: log.length, left: new Set(left) });
     log.push([kind, data, now()]);
   }
 
-  /* where a blow landed, and how far it reaches */
-  function struck(kind, d, at) {
-    if (kind === 'blast' || kind === 'furniture') return [d[0], d[2], d[3]];
-    if (kind === 'hit' || kind === 'porch') return [d[1], d[2], 2];
-    if (kind === 'rotor') return [d[1], d[3], 5];
-    return at ? [at.x, at.z, 8] : [];
+  function blow(player, m) {
+    if (!Array.isArray(m) || !ASKED.includes(m[0]) || !rules.lanState.blow(m[0], m[1]) ||
+        ON_ONE.test(m[0]) && !catalogue.has(m[1][0])) return;
+    note(m[0], m[1]);
   }
 
-  function blow(player, m, at) {
-    if (!Array.isArray(m) || !ASKED.includes(m[0]) || !rules.lanState.blow(m[0], m[1])) return;
-    note(m[0], m[1], ...struck(m[0], m[1], at));
-  }
-
-  /* one a look, quiet for long enough, with nobody near: a building that was
-     struck by itself is mended by itself; a blast's patch waits until nothing
-     fresher lies near it */
+  /* one a look, the longest quiet first, with nobody near. A blow whose
+     buildings all stand again is not shown to one who comes later */
   function mend(walkers) {
-    const here = [...walkers], old = b => now() - b.when >= QUIET;
-    const touch = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= a.r + b.r + 15;
-    const same = (a, b) => a.body !== null ? a.body === b.body :
-      b.body === null && a.x === b.x && a.z === b.z && a.r === b.r;
-    const one = blows.find(b => old(b) &&
-      !blows.some(o => !old(o) && (same(b, o) || (b.body === null || o.body === null) && touch(o, b))) &&
-      !here.some(w => Math.hypot(w.x - b.x, w.z - b.z) < b.r + FRIEND));
-    if (!one || log.length >= MOST) return;
+    const here = [...walkers];
+    const due = [...harmed].filter(([id, when]) => now() - when >= QUIET &&
+      !here.some(w => near(w, catalogue.get(id), FRIEND))).sort((a, b) => a[1] - b[1])[0];
+    if (!due || log.length >= MOST) return;
+    const id = due[0];
+    harmed.delete(id);
     blows = blows.filter(b => {
-      if (!same(one, b)) return true;
-      log[b.n] = ['skip', [], b.when];   /* a late joiner need not break it */
+      b.left.delete(id);
+      if (b.left.size) return true;
+      log[b.n] = ['skip', [], log[b.n][2]];
       return false;
     });
-    if (one.body !== null) note('restore', [one.body]);
-    else note('mend', [one.x, one.z, one.r]);
+    note('restore', [id]);
   }
 
   /* each is sent the list from where he has got to */
@@ -175,8 +178,8 @@ function create(rules, now = Date.now) {
       bombs = bombs.filter(o => o !== b);
       const [x, y, z] = b.at;
       note('warhead', [x, y, z, 0]);
-      note('blast', [x, y, z, ...WAR], x, z, WAR[0]);
-      note('furniture', [x, y, z, ...WAR], x, z, WAR[0]);
+      note('blast', [x, y, z, ...WAR]);
+      note('furniture', [x, y, z, ...WAR]);
       tell(session);
     });
     if (now() - looked >= LOOK) {

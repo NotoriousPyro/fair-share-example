@@ -32,6 +32,8 @@ function create(rules, now = Date.now) {
   let cheats = null, weather = null, number = 0;
   const city = cities.create(rules, now);
   const where = places.create(rules);
+  const farms = new Map([...rules.buildingRegistry.catalogue()]
+    .filter(([, b]) => /^nature\./.test(b.model)));
   const cans = rules.ammoCaches ? rules.ammoCaches.layout(seed) : [];
   const emptied = new Set(), robbed = new Set(), alarms = new Map();
   /* s until each pickup is back, as the browsers know them */
@@ -192,9 +194,9 @@ function create(rules, now = Date.now) {
       doors.set(key, d);
       session.broadcast('leaf', d, player);
     },
-    /* as js/models/farm-interiors.js: building, door, open */
+    /* as js/models/farm-interiors.js: the building's number, door, open */
     farmdoor(session, player, d) {
-      if (!Array.isArray(d) || d.length !== 3 || !whole(d[0], 0, 63) ||
+      if (!Array.isArray(d) || d.length !== 3 || !farms.has(d[0]) ||
           !whole(d[1], 0, 1) || !whole(d[2], 0, 1)) return;
       const key = d[0] + ':' + d[1];
       if (d[2]) farmDoors.set(key, d);
@@ -223,7 +225,7 @@ function create(rules, now = Date.now) {
       city.again(player);
     },
     from(session, player, n) { city.from(player, n); },
-    blow(session, player, d, at) { city.blow(player, d, at); },
+    blow(session, player, d) { city.blow(player, d); },
     bunker: city.bunker,
     /* the owner's switches, for everybody: invincible, endless ammo, all weapons */
     cheats(session, player, d) {
