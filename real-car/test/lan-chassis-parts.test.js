@@ -92,7 +92,10 @@ test('his own car stands on the fitted camber, and a bent wheel leans on from it
   }
   const bent = degrees();
   assert.strictEqual(bent, Math.round((-4 * Math.PI / 180 - 0.1) * 1800 / Math.PI) / 10, 'bend on top, once');
+  RC.alignment.show(car, 'own');
+  assert.strictEqual(degrees(), bent, 'a parked car, whose damage is drawn only once, stays bent');
   RC.models.wheelDamage.repair(car);
+  RC.alignment.show(car, 'own');
   assert.strictEqual(degrees(), -4, 'a repaired wheel keeps its camber');
 
   RC.workshop = { state: () => ({ open: true, slot: 'alignment', mesh: car }) };
