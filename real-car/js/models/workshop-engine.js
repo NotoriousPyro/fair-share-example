@@ -254,11 +254,11 @@ RC.models.workshopEngine = (function () {
         [eTop - 0.2, ez - eD * 0.38, 0.07]] });
 
     D.battery(k, { qx: x(0.72), qy: qy, qz: z(0.58), W: W, L: L, floor: floor,
-      bay: bay, sideAt: sideAt, x: x, z: z, under: under });
+      bay: bay, sideAt: k.sideAt, x: x, z: z, under: under });
     anchors.battery = new THREE.Vector3(x(0.72), qy, z(0.58));
 
     D.fluids(k, { ky: ky, wy: under(0.82, 0.15), my: under(0.1, 0.11), mx: x(-0.5),
-      hy: hy, floor: floor, W: W, L: L, bay: bay, sideAt: sideAt, rTop: rTop, rz: rz, front: front,
+      hy: hy, floor: floor, W: W, L: L, bay: bay, sideAt: k.sideAt, rTop: rTop, rz: rz, front: front,
       x: x, z: z, under: under });
     anchors.fluids = new THREE.Vector3(x(0.72), ky, z(0.79));
 

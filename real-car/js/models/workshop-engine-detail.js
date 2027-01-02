@@ -308,7 +308,7 @@ RC.models.workshopEngineDetail = (function () {
   function battery(k, r) {
     var qx = r.qx, qy = r.qy, qz = r.qz, W = r.W, L = r.L, floor = r.floor;
     var x = r.x, z = r.z, under = r.under, bay = r.bay;
-    var sideAt = r.sideAt || function (y, z) { return bay.side(z); };
+    var sideAt = r.sideAt;
     var cw = 0.34 * W, cd = 0.28 * L;
     k.box('steel', cw + 0.02, 0.02, cd + 0.02, qx, qy - 0.19, qz);
     [-1, 1].forEach(function (s) {
@@ -351,7 +351,7 @@ RC.models.workshopEngineDetail = (function () {
    * r carries ky, wy, my, mx, hy, floor, W, L, bay, rTop, rz, x, z, under. */
   function fluids(k, r) {
     var x = r.x, z = r.z, under = r.under, floor = r.floor, bay = r.bay;
-    var sideAt = r.sideAt || function (y, z) { return bay.side(z); };
+    var sideAt = r.sideAt;
     var ky = r.ky, wy = r.wy, my = r.my, mx = r.mx, hy = r.hy;
     /* coolant bottle on its cradle, with the level sensor and steam hose */
     var bx = x(0.72), bz = z(0.79);
