@@ -20,7 +20,8 @@ RC.warheadVehicles = (function () {
     if (!own) {
       list = list.concat(RC.car.health.all(), RC.car.mesh,
         ((RC.traffic && RC.traffic.vehicles) || []).map(function (v) { return v.mesh; }),
-        ((RC.player && RC.player.props) || []).map(function (p) { return p.mesh; }));
+        ((RC.player && RC.player.props) || []).map(function (p) { return p.mesh; }),
+        RC.tankDamage ? RC.tankDamage.hulls() : []);
     }
     return list.filter(function (root, i) {
       return root && root.parent && root.visible && list.indexOf(root) === i;
@@ -31,7 +32,8 @@ RC.warheadVehicles = (function () {
     var wrecked = [];
     return vehicles(event.own).map(function (root) {
       var p = root.getWorldPosition(new THREE.Vector3());
-      var at = { x: p.x, y: p.y + 0.8, z: p.z };
+      /* a tank is long: its nearest point counts */
+      var at = root.userData.near ? root.userData.near(event.at) : { x: p.x, y: p.y + 0.8, z: p.z };
       return { at: at, die: function () {
         if (!RC.car.health.wreck(root)) return;
         wrecked.push({ root: root, d: Math.hypot(at.x - event.at.x, at.z - event.at.z) });
