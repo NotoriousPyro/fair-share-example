@@ -1,30 +1,13 @@
 /* Real Car — cooling for hard driving: a high capacity radiator and a
  * thermostatic oil cooler, each on its own, apart from the charge cooler.
  * What they do to the heat that builds under boost is in
- * js/tuning-engine.js; where an oil cooler has no room is said here, before
- * anything is paid. */
+ * js/tuning-engine.js; where an oil cooler stands on each car is found by
+ * js/models/workshop-oil-cooler.js. */
 (function () {
   'use strict';
 
   /* the comparison's hard run: s flat out, at a road speed in m/s */
   var RUN_S = 60, RUN_MS = 30;
-
-  /* what the nose of each car holds, as models/workshop-oil-cooler.js
-     finds it on the real shapes. His own car has a nose of its own, not the
-     sedan's of its model, and like the hatch has no room at all; these have
-     room for one cooler */
-  var NO_ROOM = { own: true, 'vehicles.hatch': true };
-  var ONE_COOLER = { 'vehicles.sedan': true, 'vehicles.estate': true, 'vehicles.van': true };
-
-  function clearance(car, partId, fitted) {
-    var oil = /^oilcooler-/.test(partId), charge = /^intercooler-/.test(partId);
-    var shape = car.id === 'own' ? 'own' : car.model;
-    if (oil && NO_ROOM[shape]) return 'No room in this short nose for an oil cooler';
-    if (!ONE_COOLER[shape]) return null;
-    if (oil && fitted.intercooler) return 'No room: the intercooler fills the nose';
-    if (charge && fitted.oilcooler) return 'No room: the oil cooler is there. Remove it first';
-    return null;
-  }
 
   function rows(a, b, row) {
     var x = RC.tuningEngine.hardRun(a.parts, RUN_S, RUN_MS);
@@ -72,7 +55,6 @@
       { id: 'oilcooler-sports', level: 1, name: 'Sports oil cooler', price: 1100 },
       { id: 'oilcooler-race', level: 2, name: 'Race oil cooler', price: 1600 }
     ],
-    clearance: clearance,
     rows: rows,
     art: { part: picture('M8 16h32v16H8zM8 20H3v18M40 20h5v18M16 16v16M24 16v16M32 16v16'),
       render: render(36, 18) }

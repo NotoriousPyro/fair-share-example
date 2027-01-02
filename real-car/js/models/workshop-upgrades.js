@@ -195,9 +195,9 @@ RC.models.workshopUpgrades = (function () {
       turboLevel ? [x(0.45), under(0.27, 0.11) + 0.02, z(0.27) + 0.09] : null,
       [throttleX + 0.04, py + 0.03, pz]);
 
-    /* where both coolers cannot be had, the catalogue refuses the second
-       (js/parts/cooling.js): nothing here has to make way */
-    anchors.oilcooler = RC.models.workshopOilCooler.build(k, level(parts, 'oilcooler'), null, null);
+    /* the oil cooler makes way for a fitted charge cooler */
+    anchors.oilcooler = RC.models.workshopOilCooler.build(k, level(parts, 'oilcooler'), null,
+      level(parts, 'intercooler') ? k.target('intercooler').box : null);
 
     /* Hidden parts get a small sectioned assembly only while one of them is
        selected. It is local to the engine, not a second engine in the bay. */
