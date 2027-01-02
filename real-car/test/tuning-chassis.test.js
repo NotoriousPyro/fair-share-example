@@ -32,7 +32,8 @@ function stopping(tune, grass) {
 
 test('stock parts change nothing, and settings need a kit', () => {
   const stock = chassis.forCar(null);
-  assert.deepStrictEqual(Object.values(stock), [1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(Object.values(stock))), [1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1,
+    { barShare: 0.5, roll: 1, camber: [0, 0], toe: [0, 0] }, 1, 0]);
   assert.deepStrictEqual(chassis.of({}, { spring: 1.6, frontHeight: -0.06 }), stock);
 });
 
@@ -63,6 +64,6 @@ test('a race kit sits lower and rolls less, with its wheels still on the road', 
   const race = chassis.of({ suspension: 'suspension-race' });
   assert.ok(race.front < -0.04 && race.rear < -0.04);
   assert.ok(corner(race) < corner() * 0.7);
-  const soft = chassis.of({ suspension: 'suspension-race' }, { antiRoll: 0.5, spring: 0.7 });
+  const soft = chassis.of({ suspension: 'suspension-race' }, { antiRollFront: 0.5, antiRollRear: 0.5, spring: 0.7 });
   assert.ok(corner(soft) > corner(race));
 });
