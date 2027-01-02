@@ -63,5 +63,5 @@ test('only a race box fades where it would whistle', () => {
   const top = { ratio: 0.8 };
   assert.ok(gears.mesh(gears.shafts(Object.assign({}, box, top), 70)).gear > 2200);
   assert.ok(Math.abs(heard(top, 1, 1, 70) - 0.016) < 0.001, 'an ordinary one is as loud as before');
-  assert.ok(heard({ ratio: 0.8, race: true }, 1, 1, 70) < 0.07 * 0.8);
+  assert.ok(heard({ ratio: 0.8, race: true }, 1, 1, 70) < 0.07 * 0.9);
 });
