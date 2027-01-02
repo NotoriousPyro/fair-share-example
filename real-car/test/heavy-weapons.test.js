@@ -36,6 +36,7 @@ function start() {
   RC.combatInput = { available: () => app === 'play', unarmed: false, get heavy() { return heavy; },
     holster() { heavy = null; }, init() {}, sync() {}, clear() {} };
   run('cheats.js');
+  run('projectile-collision.js');
   run('weapons.js');
   RC.weapons.equip();
   RC.weapons.update(0.02);

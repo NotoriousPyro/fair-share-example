@@ -4,6 +4,7 @@ let focused = true;
 global.document = { hasFocus: () => focused, getElementById: () => null, querySelector: () => null };
 require('../js/combat-input.js');
 RC.player = { state: { mode: 'foot' } };
+require('../js/projectile-collision.js');
 require('../js/weapons.js');
 require('../js/arrest.js');
 
