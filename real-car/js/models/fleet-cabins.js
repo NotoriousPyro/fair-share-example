@@ -17,10 +17,10 @@ RC.models.fleetCabins = (function () {
   var GLASS_GAP = 0.04;     /* m between the windscreen and the mirror */
   var FAMILIES = {
     sedan: { scale: 0.90, y: 0, z: 0, wheel: 1 },
-    hatch: { scale: 0.88, y: 0.02, z: 0.02, wheel: 0.95 },
-    coupe: { scale: 0.88, y: -0.08, z: 0.28, wheel: 0.85 },
+    hatch: { scale: 0.88, y: 0.02, z: 0.02, wheel: 1 },
+    coupe: { scale: 0.88, y: -0.08, z: 0.28, wheel: 1 },
     estate: { scale: 0.92, y: 0.02, z: 0.04, wheel: 1 },
-    cruiser: { scale: 0.94, y: 0.01, z: -0.02, wheel: 0.95, eyeOffset: [0, 0, 0.12] },
+    cruiser: { scale: 0.94, y: 0.01, z: -0.02, wheel: 1, eyeOffset: [0, 0, 0.12] },
     van: { scale: 1, y: 0.15, z: -0.35, wheel: 1.05,
       seatOffset: [0, 0, -0.15], wheelOffset: [0, -0.04, -0.10], eyeOffset: [0, 0, 0],
       clusterY: -0.025 },                  /* any higher and its dash hides the dials */

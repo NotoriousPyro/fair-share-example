@@ -374,7 +374,14 @@ RC.fittedCabin = (function () {
     group.add(RC.cabinTrim.centre());
     group.name = profile.name || 'fitted-cabin';
     passenger.position.x = profile.passengerX === undefined ? 0.76 : profile.passengerX;
-    if (profile.wheelScale && wheel.userData.wheel) wheel.userData.wheel.scale.setScalar(profile.wheelScale);
+    if (profile.wheelScale && wheel.userData.wheel) {
+      wheel.userData.wheel.scale.setScalar(profile.wheelScale);
+      /* the cabin is narrowed sideways to fit the body, and that squash
+         would flatten the wheel with it; counter it on the side group
+         (outside the spinning part, so steering still turns a true circle)
+         so the rim the anchors promise the hands is the rim that is drawn */
+      if (wheel.userData.side) wheel.userData.side.scale.x = 1 / scale;
+    }
     [['dashOffset', dash], ['wheelOffset', wheel], ['seatOffset', seat], ['seatOffset', passenger]].forEach(function (entry) {
       var offset = profile[entry[0]];
       if (offset) entry[1].position.add(new THREE.Vector3(offset[0], offset[1], offset[2]));
