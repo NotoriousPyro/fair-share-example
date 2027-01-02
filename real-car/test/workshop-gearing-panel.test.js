@@ -38,9 +38,10 @@ function page() {
   return { doc, node, find };
 }
 
-function panel() {
+function panel(opts) {
   const dom = page(), host = dom.node(), live = dom.node(), context = { document: dom.doc };
   context.window = context;
+  if (opts && opts.innerHeight) context.innerHeight = opts.innerHeight;
   vm.createContext(context);
   ['data/tuning', 'data/transmissions', 'vehicle-handling', 'transmission', 'transmission-setup',
     'tuning-parts', 'workshop-gearing-chart', 'workshop-transmission']
@@ -87,4 +88,23 @@ test('a part chosen from the keyboard keeps the focus when the list is redrawn',
   const id = 'tuning-part-gearbox-road-6';
   t.dom.find(list, id).press(0);
   assert.strictEqual(t.dom.doc.activeElement, t.dom.find(list, id));
+});
+
+test('stepping the last gear and the bottom setting keeps the keyboard focus', () => {
+  const t = panel();
+  ['gear-more-ratio6', 'gear-more-time'].forEach(id => {
+    const button = () => t.dom.find(t.host, id);
+    assert.ok(button(), id + ' exists');
+    button().press(0);
+    assert.strictEqual(t.dom.doc.activeElement, button(), id + ' keeps focus');
+    button().press(0);
+    assert.strictEqual(t.dom.doc.activeElement, button(), id + ' still focused after the redraw');
+  });
+});
+
+test('a short screen still draws a legible chart, not a sliver', () => {
+  const height = t => t.dom.find(t.live, 'gearing-chart').height;
+  assert.strictEqual(height(panel()), 190, 'a laptop keeps the full chart');
+  assert.strictEqual(height(panel({ innerHeight: 390 })), 118,
+    'a phone held sideways keeps a readable trace');
 });
