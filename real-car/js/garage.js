@@ -796,8 +796,9 @@ RC.garage = (function () {
     name.textContent = car ? car.name : 'No car of his here';
     el.model.appendChild(name);
     var d = drivenCar(), mesh = d ? d.mesh : null, gearbox = null;
+    var fitted = car && RC.tuningParts ? RC.tuningParts.fitted(car.id).transmission : null;
     try {
-      gearbox = RC.transmission && RC.transmission.of(car && car.id === 'own' ? null : mesh);
+      gearbox = RC.transmission && RC.transmission.of(car && car.id === 'own' ? null : mesh, fitted);
     } catch (e) { gearbox = null; }
     if (gearbox && gearbox.ratios && gearbox.ratios.length) {
       var tag = document.createElement('span');

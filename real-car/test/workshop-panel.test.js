@@ -140,6 +140,12 @@ test('the head carries the emblem and the model strip with its gearbox', () => {
   assert.ok(thumb && thumb.innerHTML.indexOf('<svg') === 0, 'the car thumbnail');
   assert.ok(/Your car/.test(t.textOf(model)), 'the car name');
   assert.ok(/5-speed/.test(t.textOf(model)), 'the gearbox tag');
+  assert.ok(t.RC.tuningParts.fit('own', 'gearbox-road-6').ok);
+  t.update();
+  assert.ok(/6-speed/.test(t.textOf(model)), 'the tag follows the fitted gearbox');
+  t.RC.tuningParts.remove('own', 'transmission');
+  t.update();
+  assert.ok(/5-speed/.test(t.textOf(model)), 'the tag returns to stock');
 });
 
 test('labels update without wiping the drawings', () => {
