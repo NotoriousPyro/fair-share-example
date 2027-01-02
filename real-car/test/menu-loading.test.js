@@ -21,6 +21,18 @@ test('one frame builds more than one shader without parallel compile', () => {
   assert.strictEqual(programs.length, 3);
 });
 
+test('a slice whose preparation takes longer than its time still builds shaders', () => {
+  let now = 0, built = 0;
+  /* compile() reads the lights before it asks for the first mesh */
+  const renderer = { info: { programs: [] },
+    compile: (scene) => { now += 100; scene.traverse(() => { built++; now += 10; }); } };
+  const RC = { core: { renderer, scene: {} }, camera: {},
+    emergencyLighting: { withCount: (n, work) => work() } };
+  new Function('RC', 'performance', 'var shaderQueue = [1, 2, 3, 4, 5], lampCounts = [], lampCount = 0,' +
+    'LOADING_MS = 30, beside = null;' + part('buildNextShader') + 'buildNextShader();')(RC, { now: () => now });
+  assert.strictEqual(built, 3, 'its time is counted from the first mesh');
+});
+
 test('one frame draws the town until its time is up', () => {
   let now = 0, slices = 0;
   const done = new Function('performance', 'drawSlice',
