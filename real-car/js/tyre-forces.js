@@ -3,7 +3,8 @@
  *
  * step(seconds, input) reads the current speed (forward), lateral (right),
  * yawRate (left), road wheel steer (right, radians), signed drive request
- * (m/s²), brake and handbrake (0..1), mu and grass. Optional massKg,
+ * (m/s²), brake and handbrake (0..1), mu and grass (true, or the share
+ * of the tyres on it). Optional massKg,
  * wheelbaseM, cgHeightM, frontShare, radiusM, brakeScale and yawInertia
  * override the family sedan. frontMu/rearMu allow a split surface, and
  * frontBias, drag (a factor) and recovery (of a rear slide) the car's kind.
@@ -168,7 +169,7 @@ RC.tyreForces = (function () {
 
         var x = (front.fx + rear.fx) / mass, y = (front.fy + rear.fy) / mass;
         var drag = 0.0009 * (input.drag || 1) * speed * speed + (drive ? 0.14 : 0.4);
-        if (input.grass) drag += 0.55 + 0.025 * Math.abs(speed);
+        drag += (+input.grass || 0) * (0.55 + 0.025 * Math.abs(speed));
         var v = resist(speed + x * h, drag * h);
         if (!drive && v * speed < 0) v = 0;
         var accel = h ? (v - speed) / h : 0;

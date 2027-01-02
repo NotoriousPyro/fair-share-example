@@ -160,6 +160,8 @@ RC.car = (function () {
      driver, and slideVehicles lets the tyres rub it off. */
   var skidding = [];
   var GROUND_LERP = 10;             /* 1/s ride-height smoothing toward the ground below */
+  /* each surface's dry friction in physicsTuning.grip */
+  var DRY_GRIP = { asphalt: 'asphaltDry', concrete: 'concrete', gravel: 'gravel', grass: 'grass' };
   var WHEEL_TRACK = 0.75;           /* half track, m: fallback ground-sample offset */
 
   var tuning = DEFAULTS;
@@ -286,6 +288,7 @@ RC.car = (function () {
     throttle: 0,
     slip: 0,
     wheelSlip: 0,
+    grassFraction: 0,    /* 0..1, the share of the tyres on grass */
     handbrake: false,
     contact: false
   };
@@ -1710,6 +1713,46 @@ RC.car = (function () {
   }
 
   /* Match the concrete pads of models/town-garage.js and dealership.js. */
+  /* 'asphalt', 'concrete', 'gravel' or 'grass' */
+  function surfaceAt(pos) {
+    if (!RC.world || !RC.world.nearestRoad) return 'asphalt';
+    var near = RC.world.nearestRoad(pos);
+    var widths = RC.roads && RC.roads.widths;
+    var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
+    if (!near || near.dist <= half) return 'asphalt';
+    var pavement = near.class === 'street' || near.class === 'arterial';
+    if (onForecourt(pos)) return 'concrete';
+    if (near.dist <= half + (pavement ? 3 : 0.6)) return pavement ? 'concrete' : 'gravel';
+    return 'grass';
+  }
+
+  /* What each axle stands on, tyre by tyre, so that a verge is crossed a
+     wheel at a time: its friction with the fitted tyres and the weather,
+     and over all four the share on grass and the mean of those factors. */
+  function underTyres(dt, tune) {
+    /* water and snow, unless something is overhead */
+    var weather = RC.roadGrip &&
+      RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z);
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    var front = { mu: 0, n: 0 }, rear = { mu: 0, n: 0 };
+    var grass = 0, tyres = 0, slick = 0;
+    wheelRest.forEach(function (w) {
+      var surface = surfaceAt({ x: state.pos.x + w.x * cosH + w.z * sinH,
+        z: state.pos.z - w.x * sinH + w.z * cosH });
+      var tyre = !tune ? 1 : surface === 'grass' ? tune.grass : tune.grip;
+      var wet = weather ? RC.roadGrip.factor(surface, weather, tune) : 1;
+      var axle = w.z < 0 ? front : rear;
+      axle.mu += RC.data.physicsTuning.grip[DRY_GRIP[surface]] * tyre * wet;
+      axle.n++;
+      if (surface === 'grass') grass++;
+      tyres += tyre;
+      slick += wet;
+    });
+    var n = wheelRest.length;
+    return { frontMu: front.mu / front.n, rearMu: rear.mu / rear.n,
+      grassFraction: grass / n, tyreGrip: tyres / n, slick: slick / n };
+  }
+
   function onForecourt(pos) {
     var garage = RC.data.pois && RC.data.pois.garage;
     return (garage && Math.abs(pos.x - garage.x - 3) <= 3 && Math.abs(pos.z - garage.z) <= 10) ||
@@ -2960,6 +3003,7 @@ RC.car = (function () {
     state.throttle = 0;
     state.slip = 0;
     state.wheelSlip = 0;
+    state.grassFraction = 0;
     state.groundSpeed = 0;
     state.handbrake = false;
     state.contact = false;
@@ -3395,6 +3439,7 @@ RC.car = (function () {
   function resetTyres(mesh) {
     var left = tyreCar;
     tyres.reset();
+    state.grassFraction = 0;
     brakeHeld = reversing = shunted = false;
     stopHeld = 0;
     turning = latVel = wheelAngle = 0;
@@ -3495,23 +3540,10 @@ RC.car = (function () {
     }
     var v = state.speed;
 
-    var grip = physics.grip;
-    var mu = grip.asphaltDry, grass = false, surface = 'asphalt';
-    if (RC.world && RC.world.nearestRoad) {
-      var near = RC.world.nearestRoad(state.pos);
-      var widths = RC.roads && RC.roads.widths;
-      var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
-      if (near && near.dist > half) {
-        var pavement = near.class === 'street' || near.class === 'arterial';
-        if (onForecourt(state.pos)) { mu = grip.concrete; surface = 'concrete'; }
-        else if (near.dist <= half + (pavement ? 3 : 0.6)) {
-          mu = pavement ? grip.concrete : grip.gravel;
-          surface = pavement ? 'concrete' : 'gravel';
-        } else { mu = grip.grass; grass = true; surface = 'grass'; }
-      }
-    }
-    state.surface = surface;   /* the road audio reads this (js/sounds/road-audio.js) */
-    groundGrass = grass;
+    /* the road audio reads the surface and the share of tyres on grass
+       (js/sounds/road-audio.js) */
+    state.surface = surfaceAt(state.pos);
+    groundGrass = state.surface === 'grass';
 
     var car = physics.vehicle;
     /* Garage tiers and the motorbike change the shared tuning in place.
@@ -3523,11 +3555,9 @@ RC.car = (function () {
     var kind = RC.vehicleHandling.of(mesh === root ? null : mesh);
     var topSpeed = tuning.maxSpeed * kind.top;
     var tune = chassisTune;
-    var tyreGrip = tune ? grass ? tune.grass : tune.grip : 1;
-    /* water and snow on this surface, unless something is overhead */
-    var slick = RC.roadGrip ? RC.roadGrip.factor(surface,
-      RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z), tune) : 1;
-    mu *= handling * kind.grip * tyreGrip * slick;
+    var ground = underTyres(dt, tune);
+    var mu = (ground.frontMu + ground.rearMu) / 2 * handling * kind.grip;
+    state.grassFraction = ground.grassFraction;
     pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
@@ -3578,9 +3608,11 @@ RC.car = (function () {
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
     /* a driver is gentler with the wheel on a slippery road, at speed */
-    var gentle = 1 - (1 - slick) * 0.5 * clamp(absV / 15, 0, 1);
+    var gentle = 1 - (1 - ground.slick) * 0.5 * clamp(absV / 15, 0, 1);
+    /* how far the wheel turns is the rack's: the ground underneath has no
+       say in it, only in what the tyres then do */
     var target = steer * Math.min(rack.maxAngleDeg,
-      handling * kind.steer * tyreGrip * gentle * interpolate(rack.angleBySpeed, lockV));
+      handling * kind.steer * (tune ? tune.grip : 1) * gentle * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling * kind.rate;
@@ -3595,7 +3627,8 @@ RC.car = (function () {
     /* up on two wheels the engine is cut; on its side no tyre touches */
     var tipped = canTip ? RC.vehicleRoll.state.angle : 0;
     if (tipped > 0.05) drive = 0;
-    if (tipped > 0.8) {
+    var onSide = tipped > 0.8;
+    if (onSide) {
       mu = 0.001;
       handbrake = false;
       var slow = Math.max(0, 1 - 6 * dt / (Math.hypot(v, latVel) || 1));
@@ -3605,15 +3638,17 @@ RC.car = (function () {
     var motion = tyres.step(dt, {
       speed: v, lateral: latVel, yawRate: turning,
       steer: hurt ? steerVis * hurt.steer + hurt.pull : steerVis,
-      drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
-      frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
+      drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu,
+      grass: ground.grassFraction,
+      frontMu: (onSide ? mu : ground.frontMu * handling * kind.grip) * (hurt ? hurt.muFront : 1),
+      rearMu: (onSide ? mu : ground.rearMu * handling * kind.grip) * (hurt ? hurt.muRear : 1),
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
       /* never below the ground speed: the road may always turn a wheel */
       rimMax: Math.max(Math.abs(v), RC.transmission.reach(box, gearbox, dt, tyreRadius)),
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
-      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * tyreGrip *
+      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * ground.tyreGrip *
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
