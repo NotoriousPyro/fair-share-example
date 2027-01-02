@@ -176,6 +176,7 @@ RC.car = (function () {
   var updateLights = null;
   /* the car at the wheel and the sedan's own brake lamps */
   var atWheel = { brakeLamps: [] }, ownTails = [];
+  var signals = null;        /* his own car's other tail lamps (models/sedan.js) */
   var shadowGround = 0;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var driverPose = null;        /* cockpit driver: feet on the pedals, arms */
@@ -2859,6 +2860,7 @@ RC.car = (function () {
       ownTails = sedan.userData.taillights || [];
       atWheel = { brakeLamps: ownTails };
       updateLights = sedan.userData.updateLights || null;
+      signals = sedan.userData.signals || null;
       if (updateLights) updateLights();
     } else if (window.console) {
       console.error('RC.car: RC.models.sedan is not loaded');
@@ -3894,6 +3896,11 @@ RC.car = (function () {
     if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
     /* Reverse drive does not light the brake lamps. */
     lightBrakes(braking);
+    if (signals) {
+      /* the indicator shows where a hard turn at town speed is going */
+      var lock = Math.abs(state.speed) < 8 && Math.abs(state.steer) > 0.6;
+      signals(reversing, lock ? (state.steer > 0 ? 'right' : 'left') : null);
+    }
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
