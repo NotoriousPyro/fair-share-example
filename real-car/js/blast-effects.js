@@ -599,7 +599,8 @@ RC.blast = (function () {
     if (RC.lanCombat && RC.lan && RC.lan.id && !kind.stages) {
       RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote, kind.cars);
     }
-    if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
+    /* the warhead's walls are warhead-wave.js's, once each */
+    if (!e.remote && !kind.stages && RC.buildingDamage && RC.buildingDamage.blast) {
       function sees(body, near) {
         if (body === e.spared) return false;
         var d = apart(near, at);
