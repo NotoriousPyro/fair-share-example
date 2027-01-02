@@ -1,7 +1,7 @@
 /* node --test — the intro hides the town but not its lights: shaders are
  * built for a number of lights, and the drive must start with the same. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
