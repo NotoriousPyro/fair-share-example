@@ -60,6 +60,21 @@ RC.models.roadCars = (function () {
     tailVan: [768, 832, 128, 192], tailTruck: [896, 832, 128, 192],
     unit: [256, 928, 256, 96], chevron: [512, 928, 256, 96]
   };
+  /* the reflector bowls painted in each head lamp picture: x, y, radius
+   * in the atlas. road-detail.js domes the glass over these. */
+  var BOWLS = {
+    lampSedan: [[62, 128, 42], [158, 128, 38]],
+    lampCruiser: [[350, 128, 46]],
+    lampVan: [[580, 128, 46], [676, 128, 34]],
+    lampTruck: [[836, 128, 50], [956, 128, 50]]
+  };
+  /* the amber indicator lens painted in each head lamp picture: x, y,
+   * width, height relative to the picture. The truck lamp carries none.
+   * road-detail.js raises the glass over this band. */
+  var AMBER = {
+    lampSedan: [208, 5, 43, 118], lampCruiser: [208, 5, 43, 118],
+    lampVan: [208, 5, 43, 118]
+  };
   var textures;
 
   function paintAtlas() {
@@ -127,20 +142,25 @@ RC.models.roadCars = (function () {
       rect('#1a1d1f', LENS, a[0], a[1], a[2], a[3]);
       shade(a[0] + 5, a[1] + 5, a[2] - 10, a[3] - 10, dark ? [[0, '#5c666b'], [0.5, '#2a3033'], [1, '#6d777b']] :
         [[0, '#dfe6e8'], [0.45, '#8f999e'], [1, '#e6ecee']]);
-      if (amber) {
-        shade(a[0] + a[2] - 48, a[1] + 5, 43, a[3] - 10, [[0, '#f0a348'], [0.5, '#c86a10'], [1, '#e08a24']]);
-        for (var k = 0; k < 6; k++) rect('rgba(90,40,0,0.35)', null, a[0] + a[2] - 48 + k * 8, a[1] + 5, 2, a[3] - 10);
+      var m = null;
+      Object.keys(AMBER).forEach(function (name) { if (ART[name] === a) m = AMBER[name]; });
+      if (amber && m) {
+        shade(a[0] + m[0], a[1] + m[1], m[2], m[3], [[0, '#f0a348'], [0.5, '#c86a10'], [1, '#e08a24']]);
+        for (var k = 0; k < 6; k++) rect('rgba(90,40,0,0.35)', null, a[0] + m[0] + k * 8, a[1] + m[1], 2, m[3]);
       }
     }
+    function bowls(name) {
+      BOWLS[name].forEach(function (b) { bowl(b[0], b[1], b[2]); });
+    }
     lamp(ART.lampSedan, true, true);
-    bowl(62, 128, 42); bowl(158, 128, 38);
+    bowls('lampSedan');
     lamp(ART.lampCruiser, false, true);
     for (var i = 0; i < 24; i++) rect('rgba(70,80,85,0.35)', null, 262 + i * 8, 69, 2, 118);
-    bowl(350, 128, 46);
+    bowls('lampCruiser');
     lamp(ART.lampVan, true, true);
-    bowl(580, 128, 46); bowl(676, 128, 34);
+    bowls('lampVan');
     lamp(ART.lampTruck, true, false);
-    bowl(836, 128, 50); bowl(956, 128, 50);
+    bowls('lampTruck');
 
     /* grilles */
     var a = ART.grilleSedan;
@@ -775,16 +795,18 @@ RC.models.roadCars = (function () {
   };
 
   /* Lamps and grilles with close-range depth when road-detail.js is
-   * loaded; the flat patch exactly as before without it. */
+   * loaded; the flat patch exactly as before without it. o.flat carries
+   * the fallback's own options when the unit's options would move the
+   * flat patch (a lift meant for the frame, say). */
   function lampPatch(skin, lensPart, trimPart, s0, s1, y0, y1, art, o) {
     var d = RC.models.roadDetail;
     if (d) return d.lampUnit(skin, lensPart, trimPart, s0, s1, y0, y1, art, o);
-    skin.patch(lensPart, s0, s1, y0, y1, art, o);
+    skin.patch(lensPart, s0, s1, y0, y1, art, (o && o.flat) || o);
   }
   function grillePatch(skin, part, s0, s1, y0, y1, art, o) {
     var d = RC.models.roadDetail;
     if (d) return d.grilleUnit(skin, part, s0, s1, y0, y1, art, o);
-    skin.patch(part, s0, s1, y0, y1, art, o);
+    skin.patch(part, s0, s1, y0, y1, art, (o && o.flat) || o);
   }
 
   /* Fill hood or deck from the outline to the middle line. */
@@ -945,6 +967,11 @@ RC.models.roadCars = (function () {
   function seam(skin, part, z, y0, y1, art) {
     skin.patch(part, skin.beside(z - 0.008), skin.beside(z + 0.008), y0, y1, art, { cols: 1, rows: 10, lift: 0.010 });
   }
+  /* the bumper cover's shut line, across the nose at height y */
+  function bumperSeam(skin, part, y, art) {
+    skin.patch(part, 0, skin.nose(0.86), y - 0.005, y + 0.005, art || 'gap',
+      { cols: 24, rows: 1, lift: 0.002 });
+  }
   function handle(skin, trim, z, y, art) {
     var s = skin.beside(z), p = skin.at(s, y);
     BOTH.forEach(function (side) {
@@ -1005,12 +1032,15 @@ RC.models.roadCars = (function () {
     });
     var s = car.skin, p = car.part, t = p.trim;
     lampPatch(s, t, t, s.nose(0.40), s.beside(-1.86), function (u) { return 0.575 + 0.045 * u; },
-      function (u) { return 0.665 + 0.045 * u; }, 'lampSedan', { cols: 12 });
-    grillePatch(s, t, 0, s.nose(0.35), 0.565, 0.665, 'grilleSedan', { cols: 6 });
-    grillePatch(s, t, 0, s.nose(0.52), 0.27, 0.38, 'trim', { cols: 6 });
+      function (u) { return 0.665 + 0.045 * u; }, 'lampSedan', { cols: 12, lip: 0.007 });
+    grillePatch(s, t, 0, s.nose(0.35), 0.565, 0.665, 'grilleSedan', { cols: 6, slats: 5 });
+    grillePatch(s, t, 0, s.nose(0.52), 0.27, 0.38, 'gap', { cols: 6, slats: 3, slatArt: 'trim' });
     lampPatch(s, t, t, s.nose(0.57), s.nose(0.69), 0.285, 0.365, 'lampTruck',
-      { cols: 3, lift: 0.008, bow: 0.005 });
-    s.patch(t, 0, s.nose(0.16), 0.43, 0.53, 'plate', { cols: 2, sides: [1], lift: 0.012 });
+      { cols: 3, lift: 0.008, bow: 0.005, lip: 0.005 });
+    /* the plate flush in its recess, and the bumper's shut line */
+    s.patch(t, 0, s.nose(0.16), 0.425, 0.535, 'gap', { cols: 2, sides: [1], lift: 0.004 });
+    s.patch(t, 0, s.nose(0.16), 0.43, 0.53, 'plate', { cols: 2, sides: [1], lift: 0.007, readable: true });
+    bumperSeam(s, t, 0.555);
     return finishCar(car, {
       radius: 0.325, tyre: 0.215, rim: 0.215, wheel: 'wheelSedan', gap: 'gapPaint', track: 0.785,
       doors: [-0.82, 0.24, 1.02], doorTop: 0.9, trimArt: 'paint', tail: function () {
@@ -1050,9 +1080,10 @@ RC.models.roadCars = (function () {
     s.patch(t, s.beside(-0.80), s.beside(0.20), 0.46, 0.70, 'police', { cols: 6, readable: true, rows: 4, lift: 0.011 });
     s.patch(t, s.beside(1.80), s.beside(2.06), 0.60, 0.70, 'unit', { cols: 3, readable: true });
     lampPatch(s, t, t, s.nose(0.42), s.beside(-2.02), 0.585, function (u) { return 0.715 + 0.01 * u; },
-      'lampCruiser', { cols: 12 });
-    grillePatch(s, t, 0, s.nose(0.38), 0.575, 0.715, 'grilleCruiser', { cols: 6 });
-    grillePatch(s, t, 0, s.nose(0.55), 0.27, 0.36, 'trim', { cols: 6 });
+      'lampCruiser', { cols: 12, lip: 0.008, lipArt: 'chrome' });
+    grillePatch(s, t, 0, s.nose(0.38), 0.575, 0.715, 'grilleCruiser', { cols: 6, slats: 4, slatArt: 'chrome' });
+    grillePatch(s, t, 0, s.nose(0.55), 0.27, 0.36, 'gap', { cols: 6, slats: 3, slatArt: 'trim' });
+    bumperSeam(s, t, 0.555, 'gap');
     /* push bar */
     BOTH.forEach(function (side) {
       t.box([0.075, 0.50, 0.05], [side * 0.27, 0.57, -2.44], 'trim', 0.015, [-0.06, 0, 0]);
@@ -1144,12 +1175,14 @@ RC.models.roadCars = (function () {
     });
     var s = car.skin, p = car.part, t = p.trim;
     lampPatch(s, t, t, s.nose(0.44), s.beside(-1.72), function (u) { return 0.62 + 0.07 * u; },
-      function (u) { return 0.755 + 0.075 * u; }, 'lampVan', { cols: 12 });
-    grillePatch(s, t, 0, s.nose(0.42), 0.60, 0.755, 'grilleVan', { cols: 6 });
-    grillePatch(s, t, 0, s.nose(0.58), 0.27, 0.40, 'trim', { cols: 6 });
+      function (u) { return 0.755 + 0.075 * u; }, 'lampVan', { cols: 12, lip: 0.008 });
+    grillePatch(s, t, 0, s.nose(0.42), 0.60, 0.755, 'grilleVan', { cols: 6, slats: 3, slatArt: 'chrome', vertical: true });
+    grillePatch(s, t, 0, s.nose(0.58), 0.27, 0.40, 'gap', { cols: 6, slats: 3, slatArt: 'trim' });
     lampPatch(s, t, t, s.nose(0.63), s.nose(0.75), 0.29, 0.38, 'lampTruck',
-      { cols: 3, lift: 0.008, bow: 0.005 });
-    s.patch(t, 0, s.nose(0.16), 0.45, 0.55, 'plate', { cols: 2, sides: [1], lift: 0.012 });
+      { cols: 3, lift: 0.008, bow: 0.005, lip: 0.005 });
+    s.patch(t, 0, s.nose(0.16), 0.445, 0.555, 'gap', { cols: 2, sides: [1], lift: 0.004 });
+    s.patch(t, 0, s.nose(0.16), 0.45, 0.55, 'plate', { cols: 2, sides: [1], lift: 0.007, readable: true });
+    bumperSeam(s, t, 0.575);
     /* sliding door rail, roof rails */
     s.patch(t, s.beside(1.10), s.beside(1.98), 0.885, 0.9, 'gap', { cols: 6, rows: 1 });
     BOTH.forEach(function (side) {
@@ -1213,8 +1246,10 @@ RC.models.roadCars = (function () {
       posts: [[0.95, 1], [1, 1.05], [1.80, 2], [2, 2.1]]
     });
     var s = car.skin, t = car.part.trim;
-    lampPatch(s, t, t, s.nose(0.52), s.beside(-2.1), 0.68, 0.84, 'lampVan', { cols: 10 });
-    grillePatch(s, t, 0, s.nose(0.50), 0.66, 0.84, 'grilleSedan', { cols: 5 });
+    lampPatch(s, t, t, s.nose(0.52), s.beside(-2.1), 0.68, 0.84, 'lampVan',
+      { cols: 10, lip: 0.010, lipGrow: [0.04, 0.008] });
+    grillePatch(s, t, 0, s.nose(0.50), 0.66, 0.84, 'grilleSedan',
+      { cols: 5, slats: 6, lift: 0.013, grow: [0.15, 0.013], flat: { cols: 5 } });
     s.patch(t, 0, s.beside(-2.12), 0.36, 0.53, 'trim', { cols: 14, lift: 0.008 });
     s.patch(t, s.beside(-1.18), s.beside(-0.55), 0.84, 1.0, 'red', { cols: 3 });
     seam(s, t, -1.20, 0.40, 1.07, 'gapWhite');
@@ -1344,9 +1379,11 @@ RC.models.roadCars = (function () {
     c.patch(t, 0, 0.35, 1.2, 1.38, 'red', {});
     c.patch(t, 0, c.beside(-1.4), 1.05, 1.19, 'white', { cols: 16 });
     c.patch(t, c.beside(-1.95), c.beside(-1.36), 1.215, 1.355, 'fire', { cols: 2, readable: true });
-    grillePatch(c, t, 0, c.nose(0.55), 0.66, 1.0, 'grilleTruck', { cols: 3, lift: 0.012 });
+    grillePatch(c, t, 0, c.nose(0.55), 0.66, 1.0, 'grilleTruck',
+      { cols: 3, lift: 0.013, slats: 7, grow: [0.15, 0.015], slatArt: 'chrome', flat: { cols: 3, lift: 0.012 } });
     c.patch(t, c.nose(0.60), c.nose(0.92), 0.68, 0.95, 'chrome', { cols: 2, lift: 0.010 });
-    c.patch(t, c.nose(0.615), c.nose(0.905), 0.70, 0.93, 'lampTruck', { cols: 2, lift: 0.018 });
+    lampPatch(c, t, t, c.nose(0.615), c.nose(0.905), 0.70, 0.93, 'lampTruck',
+      { cols: 4, lift: 0.014, lip: 0.012, lipGrow: [0.04, 0.010], lipArt: 'chrome', flat: { cols: 2, lift: 0.018 } });
     c.patch(t, c.beside(-3.0), c.beside(-2.93), 0.74, 0.86, 'amber', { cols: 1, lift: 0.01 });
     seam(c, t, -2.98, 1.0, 1.42, 'gapRed');
     seam(c, t, -2.12, 0.98, 1.42, 'gapRed');
@@ -1495,6 +1532,7 @@ RC.models.roadCars = (function () {
   }
 
   /* the parts another body is made from (street-variants.js) */
-  return { build: build, ART: ART, SIZE: SIZE, kit: { KINDS: KINDS, saloon: saloon, finishCar: finishCar,
-    SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH, lampPatch: lampPatch, grillePatch: grillePatch } };
+  return { build: build, ART: ART, BOWLS: BOWLS, AMBER: AMBER, SIZE: SIZE, kit: { KINDS: KINDS, saloon: saloon, finishCar: finishCar,
+    SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH, lampPatch: lampPatch, grillePatch: grillePatch,
+    bumperSeam: bumperSeam } };
 })();

@@ -264,6 +264,12 @@ RC.car = (function () {
   var MOUNT_YIELD = 4 * 4;
   var MOUNT_LOOSE = 13 * 13 - MOUNT_YIELD;
   var MOUNT_BREAK = 21 * 21 - MOUNT_YIELD;
+  /* Airflow under a crash-loosened bonnet works on its fasteners like a
+     slow crash: speed squared, summed over the seconds it blows. Below
+     AIRFLOW_MIN it only flutters; at speed the mount gives within a
+     second or two, without a second hit. */
+  var AIRFLOW_MIN = 6;
+  var AIRFLOW_BREAK = 700;
   var PANELS = {
     bumper: { axis: 'z', open: 0.13, lie: 0 },
     hood: { axis: 'x', open: 0.32, lie: 0 },
@@ -2160,7 +2166,7 @@ RC.car = (function () {
       var size = box.getSize(new THREE.Vector3());
       var ground = flattest(pivot, center, PANELS[name].lie);
       set[name] = { pivot: pivot, center: center, lie: ground.turn,
-        half: ground.half, hangs: false, work: 0,
+        half: ground.half, hangs: false, work: 0, airwork: 0,
         reach: Math.max(size.x * (PANELS[name].lie ? 0 : 1), size.z) / 2 + 0.05 };
     });
     return set;
@@ -2393,7 +2399,9 @@ RC.car = (function () {
     }
   }
 
-  function dropPanel(p, car, heading, speed, nx, nz, impact, cx, cz) {
+  /* Takes the panel off its car as a loose copy in the scene, where it was,
+     and returns that for addPart to send on its way. */
+  function detachPanel(p, car) {
     var scene = root.parent;
     freshChain(p.pivot);
     var at = p.pivot.localToWorld(p.center.clone());
@@ -2416,6 +2424,11 @@ RC.car = (function () {
     p.hangs = false;
     lostPivots.push(p.pivot);
     scene.add(g);
+    return g;
+  }
+
+  function dropPanel(p, car, heading, speed, nx, nz, impact, cx, cz) {
+    var g = detachPanel(p, car);
     /* off to one side along the obstacle, clear of the car */
     var toss = (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 1.2);
     var carry = speed * 0.35;
@@ -2431,16 +2444,38 @@ RC.car = (function () {
     });
   }
 
+  /* Airflow tears a crash-loosened bonnet off at speed: no obstacle, so
+     no wall to stay clear of. The panel keeps most of the car's motion;
+     lift and drag let the car draw ahead — up and over the roof. */
+  function tearOff(p, car, heading, speed) {
+    var g = detachPanel(p, car);
+    p.airwork = 0;
+    var sinH = Math.sin(heading), cosH = Math.cos(heading);
+    var carry = speed * 0.6;
+    addPart({
+      mesh: g, lie: p.lie, half: p.half * g.scale.y,
+      vx: -sinH * carry,
+      vy: 2.2 + speed * 0.14,
+      vz: -cosH * carry,
+      ax: (Math.random() - 0.5) * 6, ay: (Math.random() - 0.5) * 4, az: (Math.random() - 0.5) * 6,
+      bounces: 0, rest: false, settle: 0, flat: null
+    });
+  }
+
   /* A loose panel hangs open and rattles with the speed. */
   function updatePanels(dt) {
     swingT += dt;
     var driven = drivenRoot();
-    rattle(panelsFor(driven), state.speed, dt);
+    var drivenSet = panelsFor(driven);
+    rattle(drivenSet, state.speed, dt);
+    airflowTear(drivenSet, driven, state.speed, state.heading, dt);
     takenPanels.forEach(function (set, car) {
       if (!car.parent) return void takenPanels.delete(car);   /* despawned */
       if (car === driven || !set) return;
       var v = roster.find(function (r) { return r.mesh === car; });
-      rattle(set, v && v.speed || 0, dt);
+      var speed = v && v.speed || 0;
+      rattle(set, speed, dt);
+      if (v) airflowTear(set, car, speed, Math.atan2(-v.fx, -v.fz), dt);
     });
     if (driven !== root) rattle(panels, 0, dt);
   }
@@ -2457,6 +2492,19 @@ RC.car = (function () {
     }
   }
 
+  /* Forward airflow finishes tearing off a crash-loosened bonnet. The
+     work accumulates with speed squared over the seconds it blows; a
+     latched, repaired or workshop-open bonnet (not hanging) stays on. */
+  function airflowTear(set, car, speed, heading, dt) {
+    if (!set || speed <= AIRFLOW_MIN) return;
+    if (RC.cheats && RC.cheats.protectsVehicle(car)) return;
+    var p = set.hood;
+    if (!p || !p.hangs || !p.pivot.visible) return;
+    p.airwork += speed * speed * dt;
+    if (p.airwork < AIRFLOW_BREAK) return;
+    tearOff(p, car, heading, speed);
+  }
+
   /* The panel of the driven car this mesh belongs to, or null. */
   function panelOf(o) {
     var set = panelsFor(drivenRoot());
@@ -2471,6 +2519,7 @@ RC.car = (function () {
     for (var name in set || {}) {
       set[name].hangs = false;
       set[name].work = 0;
+      set[name].airwork = 0;
       set[name].pivot.rotation.set(0, 0, 0);
     }
   }
@@ -3601,6 +3650,7 @@ RC.car = (function () {
       if (c.panels[i] === HANGS) {
         p.hangs = true;
         p.work = MOUNT_LOOSE;
+        p.airwork = 0;
       } else if (c.panels[i] === GONE) {
         p.pivot.visible = false;
         lostPivots.push(p.pivot);
@@ -4118,6 +4168,8 @@ RC.car = (function () {
     },
     /* the bonnet, doors and boot of any car, cut if they were not yet */
     panels: function (mesh) { return mountsOf(mesh === api.mesh ? root : mesh); },
+    /* panel rattle and airflow tear-off, stepped on their own in tests */
+    updatePanels: updatePanels,
     /* a car left at speed rolls on by itself until it stands or hits */
     coast: function (mesh, vx, vz) {
       setSkid(atMesh(mesh), { vx: vx, vz: vz, yawRate: 0 });
