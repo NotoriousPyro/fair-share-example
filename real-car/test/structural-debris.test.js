@@ -162,3 +162,12 @@ test('a crowd falls in longer steps and still all comes down', () => {
   };
   assert.ok(steps(200) < steps(1) / 2, 'the first of many is worked out less often');
 });
+
+test('a lying slab asks for the ground under a point once a frame, not every step', () => {
+  const { THREE, RC } = load(), debris = RC.structuralDebris;
+  let asked = 0;
+  debris.body(slab(THREE, 2, 0.15, 1.6, 0, 0.08, 0), { floor: () => (asked++, 0) });
+  debris.step(0.2);
+  /* 18 points, up to 24 steps in such a frame */
+  assert.ok(asked < 18 * 3, 'asked ' + asked + ' times');
+});
