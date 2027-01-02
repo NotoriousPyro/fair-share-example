@@ -184,6 +184,13 @@ RC.tuningMenu = (function () {
 
   function done(r) {
     if (r === false) return;
+    if (r && r.ok === false) {
+      /* A failed buy is a cancel: show the hardware that is really fitted. */
+      var fitted = RC.tuningParts.fitted(o.car().id);
+      picked = { slot: picked.slot, id: fitted[picked.slot] || null };
+      refresh();
+      return;
+    }
     o.onChange(r);
     refresh();
   }
@@ -211,12 +218,12 @@ RC.tuningMenu = (function () {
       run = function () { done(tp.remove(car.id, slot)); };
     } else if (part) {
       var poor = part.cost > RC.save.wallet();
-      off = !part.compatible || poor;
+      off = !part.compatible;
       label = part.owned ? 'Fit (owned)' : 'Buy and fit \u2014 $' + part.cost;
       if (poor && part.compatible) why.textContent = 'Need $' + part.cost;
       run = function () {
         var r = tp.fit(car.id, part.id);
-        done(r.ok ? r : false);
+        done(r);
       };
     } else if (on) {
       label = 'Refit stock';

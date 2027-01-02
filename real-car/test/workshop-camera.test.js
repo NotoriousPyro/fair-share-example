@@ -184,3 +184,19 @@ test('a view aimed at a part in the world looks at that part', () => {
   assert.ok(ahead.angleTo(part.clone().sub(t.camera.position)) < 0.01);
   t.close();
 });
+
+test('an offset view follows a moving component anchor', () => {
+  const t = shop();
+  const mesh = t.root, part = new THREE.Vector3(0, 0.8, -1.5);
+  mesh.position.set(0, 0, -2.9);
+  mesh.rotation.y = 0;
+  const view = () => ({ atWorld: part, offset: { forward: 1.5, side: 0.8, up: 1.2 } });
+  t.RC.workshopCamera.update(mesh, { x: 0, z: 0 }, view(), {}, 0);
+  const first = t.camera.position.clone();
+  part.x += 0.45;
+  for (let i = 1; i <= 30; i++) t.RC.workshopCamera.update(mesh, { x: 0, z: 0 }, view(), {}, i / 30);
+  assert.ok(t.camera.position.distanceTo(first) > 0.1, 'the eye follows the part');
+  const ahead = t.camera.getWorldDirection(new THREE.Vector3());
+  assert.ok(ahead.angleTo(part.clone().sub(t.camera.position)) < 0.02, 'it keeps looking at the part');
+  t.close();
+});
