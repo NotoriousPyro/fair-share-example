@@ -46,13 +46,13 @@
   border: 1px solid #333b46; border-radius: 2px;
 }
 .ws-cat:hover, .ws-btn:hover, .ws-chip:hover, .ws-card:hover { border-color: #5a6472; background: #262d36; }
-.ws-cat { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 7px 12px;
+.ws-cat { display: flex; align-items: center; gap: 9px; min-height: 48px; padding: 7px 10px;
   text-align: left; background: none; border: 0; border-bottom: 1px solid #232a33;
   border-left: 3px solid transparent; border-radius: 0; }
 .ws-cat:hover { background: #1c222a; border-color: #232a33; border-left-color: #4a5563; }
 .ws-cat .ws-ico { width: 27px; height: 27px; flex: none; line-height: 0; color: #cfd6de; }
 .ws-cat .ws-ico svg { width: 27px; height: 27px; }
-.ws-cat-label { font-size: 12px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; }
+.ws-cat-label { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .ws-cat.ws-on { background: linear-gradient(90deg, rgba(255, 201, 77, 0.14), rgba(255, 201, 77, 0.03) 70%);
   border-left-color: #ffc94d; border-bottom-color: #232a33; }
 .ws-cat.ws-on .ws-ico { color: #ffc94d; }

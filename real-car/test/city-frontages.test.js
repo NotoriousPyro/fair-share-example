@@ -32,6 +32,8 @@ test('each block is a shop to the town, with a wall the size its plot has', () =
     assert.deepStrictEqual([b.userData.size.x, b.userData.size.z], [...buildings.frontage.size(variant)]);
     const glass = b.levels[0].object.getObjectByName('window-glass');
     assert.strictEqual(glass.geometry.attributes.position.count % 6, 0);
+    assert.ok(glass.material.side !== w.THREE.DoubleSide || glass.material.forceSinglePass,
+      'glass seen from both sides is one draw, not two');
     const plot = built.find(p => p.footprint.x1 * 2 === b.userData.size.x);
     assert.ok(plot, 'a plot of this size');
     assert.strictEqual(plot.footprint.z1 * 2, b.userData.size.z);

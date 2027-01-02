@@ -90,6 +90,7 @@ RC.buildingStream = (function () {
     stand.name = 'pane-stand-in';
     stand.raycast = function () {};
     building.add(stand);
+    if (RC.windowBatches) RC.windowBatches.add(building, stand);
     var mesh = null, show = null;
     building.userData.rooms = function (ground, upper) {
       show = [ground, upper];

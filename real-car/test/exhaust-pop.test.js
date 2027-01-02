@@ -30,10 +30,10 @@ test('a strong pulse near at hand is three layers: crack, body, tail', () => {
   assert.ok(specs[0].filter.q <= 1, 'never a piercing tone');
   assert.strictEqual(specs[1].type, 'triangle');
   assert.ok(Math.abs(specs[1].freq - 140) < 1e-9, 'the body follows 4200 rpm: ' + specs[1].freq);
-  assert.ok(Math.abs(specs[1].freqEnd - 77) < 1e-9, 'and falls away');
+  assert.ok(Math.abs(specs[1].freqEnd - 56) < 1e-9, 'and falls away');
   assert.strictEqual(specs[2].filter.type, 'lowpass', 'the tail decays down the pipe');
   specs.forEach(s => {
-    assert.ok(s.peak > 0 && s.peak < 0.5, 'a bounded peak: ' + s.peak);
+    assert.ok(s.peak > 0 && s.peak < 1.5, 'a bounded peak: ' + s.peak);
     assert.ok(s.dur > 0 && s.dur < 0.5, 'brief: ' + s.dur);
   });
 });
@@ -107,9 +107,10 @@ function loadAudio(opts) {
       return p;
     } };
   const master = { context: ac, gain: { value: 0.7 } };
+  const punch = { name: 'punch' };
   const handle = () => { const h = { stopped: false, stop(f) { h.stopped = true; h.fade = f; } }; return h; };
   const window = { RC: {
-    synth: { outputNode: () => master, contextState: () => opts.context || 'running',
+    synth: { outputNode: () => master, punchNode: () => punch, contextState: () => opts.context || 'running',
       setMuted() {},
       noiseVoice(o) { const h = handle(); voices.push({ kind: 'noise', o, h }); return h; },
       oscVoice(o) { const h = handle(); voices.push({ kind: 'osc', o, h }); return h; } },
@@ -141,7 +142,8 @@ test('a pop schedules its three voices once, panned at the tailpipe', () => {
     assert.strictEqual(v.o.dest, g.panners[0], 'through the pop panner');
   });
   assert.strictEqual(g.panners.length, 1);
-  assert.strictEqual(g.panners[0].connected, g.RC.synth.outputNode(), 'to the synth master');
+  assert.strictEqual(g.panners[0].connected, g.RC.synth.punchNode(),
+    'past the compressor, which would press it into the engine');
   /* the tailpipe 5 m to the right of a listener facing -Z: pan right */
   assert.ok(Math.abs(g.panners[0].pan.value - 5 / 30 * 0.8) < 1e-9,
     'panned to its side: ' + g.panners[0].pan.value);
@@ -232,4 +234,29 @@ test('a car without outlets still pops from its own origin', () => {
     updateWorldMatrix() {} };
   g.RC.audio.exhaustPop(mesh, 0.9, 4200);
   assert.strictEqual(g.voices.length, 3, 'the mesh origin is the fallback tailpipe');
+});
+
+test('the punch bus goes round the compressor, is limited and mutes with the rest', () => {
+  const window = { RC: {} };
+  window.window = window;
+  window.addEventListener = () => {};
+  loadScript.run(read('js/sounds/synth.js'), vm.createContext(window));
+  const node = kind => {
+    const n = { kind, to: [], connect(m) { n.to.push(m); } };
+    ['threshold', 'knee', 'ratio', 'attack', 'release'].forEach(k => { n[k] = {}; });
+    n.gain = { value: 1, cancelScheduledValues() {}, setValueAtTime(v) { n.gain.value = v; },
+      linearRampToValueAtTime(v) { n.gain.value = v; } };
+    return n;
+  };
+  const ac = { currentTime: 0, sampleRate: 8, destination: node('out'), startRendering() {},
+    createGain: () => node('gain'), createDynamicsCompressor: () => node('compressor'),
+    createWaveShaper: () => node('shaper'),
+    createBuffer: (c, len) => ({ getChannelData: () => new Float32Array(len) }) };
+  window.RC.synth.attach(ac);
+  const punch = window.RC.synth.punchNode(), shaper = punch.to[0];
+  assert.strictEqual(shaper.kind, 'shaper', 'not through the compressor');
+  assert.strictEqual(shaper.to[0], ac.destination);
+  assert.ok(Math.max(...shaper.curve) < 0.6, 'limited: ' + Math.max(...shaper.curve));
+  window.RC.synth.setMuted(true);
+  assert.ok(punch.gain.value < 0.001, 'muted too');
 });

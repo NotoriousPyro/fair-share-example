@@ -13,7 +13,7 @@ function load() {
   context.window = context.self = context;
   vm.createContext(context);
   for (const file of ['js/vendor/three.min.js', 'js/building-damage.js', 'js/models/impact-fracture.js',
-    'js/models/structural-contact.js',
+    'js/models/structural-contact.js', 'js/models/roof-debris.js',
     'js/structural-debris.js']) {
     loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
@@ -74,4 +74,41 @@ test('a hard landing parts it without a jump, and it rests and settles as one', 
   assert.ok(!body.asleep, 'waking a half wakes the whole');
   assert.strictEqual(debris.blockers('house').length, 0);
   run(debris, body);
+});
+
+test('in a crowd an oversized section still breaks, a wall panel stays whole', () => {
+  const context = load(), { THREE, RC } = context, debris = RC.structuralDebris;
+  /* more in the air than are stepped finely */
+  for (let i = 0; i < 80; i++) {
+    const stone = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    stone.position.set(100 + i * 3, 200, 0);
+    debris.body(stone);
+  }
+  const panel = drop(context, 6);
+  const plate = new THREE.Group();
+  plate.add(new THREE.Mesh(new THREE.BoxGeometry(10, 0.3, 7).toNonIndexed(), new THREE.MeshBasicMaterial()));
+  plate.position.set(30, 6, 0);
+  context.scene.add(plate);
+  const big = debris.body(plate);
+  for (let i = 0; i < 90; i++) debris.step(1 / 60);
+  assert.ok(big.halves, 'the plate parted');
+  assert.strictEqual(panel.body.halves, null);
+});
+
+test('a slope off a pitched roof is handed over in a box as flat as itself', () => {
+  const context = load(), { THREE, RC } = context;
+  const pitch = 0.6, g = new THREE.Group();
+  const sheet = new THREE.PlaneGeometry(6, 5).toNonIndexed().rotateX(pitch - Math.PI / 2);
+  g.add(new THREE.Mesh(sheet, new THREE.MeshBasicMaterial()));
+  g.position.set(0, 8, 0);
+  context.scene.add(g);
+  const before = span(THREE, g);
+  const slab = RC.roofDebris.piece(g, 0, 0);
+  const after = span(THREE, g);
+  assert.ok(before.min.distanceTo(after.min) < 1e-4 && before.max.distanceTo(after.max) < 1e-4, 'nothing moved');
+  const body = RC.structuralDebris.body(g, { up: slab.normal });
+  assert.ok(body.half.y < 0.1, 'no air in the box: ' + body.half.y);
+  run(RC.structuralDebris, body);
+  const lying = span(THREE, g);
+  assert.ok(lying.max.y - lying.min.y < 0.5, 'and it lies flat: ' + (lying.max.y - lying.min.y));
 });

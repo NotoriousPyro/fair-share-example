@@ -420,6 +420,7 @@ RC.fittedCabin = (function () {
     if (cabin.driver) cabin.driver.visible = on;
     if (cabin.hands) cabin.hands.visible = on;
     cabin.pillars.forEach(function (pillar) { pillar.visible = on; });
+    if (RC.models.vehicleGlass) RC.models.vehicleGlass.lookingOut(cabin.group.parent, on);
   }
 
   function dispose(model) {

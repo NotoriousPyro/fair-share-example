@@ -1595,10 +1595,19 @@ RC.buildingDamage = (function () {
     });
   }
 
+  /* a razed building's standing shell, on its way down */
+  function shell(step, f, dt) {
+    var collapse = RC.models.warheadCollapse;
+    return !!collapse && collapse[step](f, dt);
+  }
+
   /* Work on a building in its true shape, then bend it again. */
   function straight(body, work) {
     var f = frames.get(body);
-    if (f) unwarp(f);
+    if (f) {
+      shell('stand', f);
+      unwarp(f);
+    }
     work();
     f = frames.get(body);
     if (f) warp(f);
@@ -1991,7 +2000,8 @@ RC.buildingDamage = (function () {
     if (hangarOf(body) || Math.abs(at.x) > size.x / 2 || Math.abs(at.z) > size.z / 2) return ground;
     var floor = f.structure && body.userData.floorY || 0;
     var level = Math.max(0, Math.floor((at.y - floor - 0.5) / f.storey));
-    while (level > 0 && floorGone(body, level, at.x, at.z)) level--;
+    var bay = f.bays.find(function (b) { return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1; });
+    while (level > 0 && (floorGone(body, level, at.x, at.z) || bay && level >= bay.top)) level--;
     return Math.max(ground, body.position.y + floor + level * f.storey);
   }
 
@@ -2291,6 +2301,8 @@ RC.buildingDamage = (function () {
     /* no holes cut one by one first: the fall takes every wall whole */
     f.walls.forEach(function (w) { w.broken = true; });
     f.columns.forEach(function (c) { c.broken = true; });
+    /* its glass goes at the flash, not when the cut walls are ready */
+    dropPanes(f.body, [[-99, 99, -99, 99, -99, 99]]);
   }
 
   function blastFrame(body, point, radius, joules, alreadyWrecked) {
@@ -3090,6 +3102,12 @@ RC.buildingDamage = (function () {
       dusted: false, ready: true,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
       out: out.clone().applyQuaternion(turn) };
+    /* the shell has been seen to go down: its pieces are already lying */
+    if (shell('end', f)) {
+      record.rubble = true;
+      slabs.forEach(function (s) { RC.models.warheadCollapse.lay(s.g, s.end.x, s.end.z, floor); });
+      record.t = record.time;
+    }
     slabs.forEach(function (s) { RC.core.scene.add(s.g); });
     falling.push(record);
     f.eaves = eaves;
@@ -3789,6 +3807,7 @@ RC.buildingDamage = (function () {
      go, then loose (js/structural-debris.js) */
   function letGo(p, s, t) {
     var debris = RC.structuralDebris;
+    if (p.rubble) return;           /* laid where it ends up */
     if (!debris) return RC.roofDebris.step(s, t);
     if (s.body) {
       if (s.body.asleep && !s.settled) {
@@ -3821,6 +3840,7 @@ RC.buildingDamage = (function () {
     RC.rotorStrike.update(dt);
     var busy = [];
     frames.forEach(function (f) {
+      shell('stand', f);
       if (!f.wave && f.notches && f.notches.length && !f.notching) {
         f.notching = notch(f, f.notches.splice(0));
       }
@@ -3848,6 +3868,8 @@ RC.buildingDamage = (function () {
       if (f.wave || f.cutting || f.todo.length) busy.push(f);
     });
     if (busy.length) share(busy);
+    /* last, so that all the work above sees the buildings as they are */
+    frames.forEach(function (f) { if (f.razed && f.wave) shell('sink', f, dt); });
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
     /* a wall's skin gone: the rooms behind the hole are wanted now */
@@ -3908,6 +3930,7 @@ RC.buildingDamage = (function () {
   }
 
   function unmake(f) {
+    shell('end', f);
     dropRooms(f);
     unwarp(f);
     if (f.cutting || f.real) roomCopies().release(f);

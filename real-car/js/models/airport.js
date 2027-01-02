@@ -222,7 +222,8 @@
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       color: '#a8c4d8', roughness: 0.08, metalness: 0.35,
-      transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide
+      transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide,
+      forceSinglePass: true
     }));
     m.name = 'window-glass';
     m.castShadow = false;

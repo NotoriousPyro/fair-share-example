@@ -7,7 +7,9 @@
  *   eye    seat 1 front right, 2 rear left, 3 rear right -> where his eyes
  *          are, in the car's own coordinates, from the cabin's real seat
  *          anchors; only a seat without a drawn cushion keeps the old guessed
- *          offset from the driver's seat
+ *          offset from the driver's seat. A rear seat also leans inboard
+ *          (and turns its sightline with it) so the road shows past the
+ *          front seat; the yaw rides along as eye.yaw
  *   cabin  fits the car's own cabin (once) and keeps its dials at the car's
  *          speed (m/s); nothing of the car's outside is hidden or replaced
  *   head   takes the head off a figure, or puts it back */
@@ -26,10 +28,25 @@ RC.lanPassengerCamera = (function () {
       y: w.y + (seat > 1 ? 0.7 : 0.62), z: w.z + (seat > 1 ? 0.85 : 0) };
   }
 
+  /* a rear passenger's lean: m inboard at most, m forward, and radians the
+     sightline turns for each metre of it */
+  var LEAN_MOST = 0.18, LEAN_AHEAD = 0.06, LEAN_TURN = 0.8;
+
   function eye(mesh, seat) {
     var occ = RC.models && RC.models.cabinOccupants;
     var at = occ && occ.eye(mesh, seat);
-    return at || guessed(wheel(mesh), seat);
+    var out = at || guessed(wheel(mesh), seat);
+    /* A rear passenger leans inboard to see past the front seat, never as
+       far as the middle, so both front seats stay in view; a little forward,
+       and turned the way of the lean. A centre seat has nobody to lean past. */
+    if (seat > 1 && out && out.x) {
+      var outward = Math.sign(out.x);
+      var lean = Math.min(LEAN_MOST, Math.abs(out.x) / 2);
+      out.x -= outward * lean;
+      out.z -= LEAN_AHEAD;
+      out.yaw = (out.yaw || 0) - outward * lean * LEAN_TURN;
+    }
+    return out;
   }
 
   /* the car's own cabin, fitted once; its dials follow the car's speed */

@@ -159,13 +159,13 @@ test('labels update without wiping the drawings', () => {
   assert.ok(/Repair/.test(t.textOf(repair)), 'damaged car: a price to repair');
   assert.ok(repair.querySelector('.ws-ico').innerHTML.indexOf('<svg') === 0, 'icon kept');
   const wallet = t.ids['garage-wallet'];
-  assert.ok(/\$5000/.test(t.textOf(wallet)), 'the balance');
+  assert.ok(/\$5,000/.test(t.textOf(wallet)), 'the balance');
   assert.ok(wallet.querySelector('.ws-ico').innerHTML.indexOf('<svg') === 0, 'coin kept');
   t.wallet(700);
   t.update();
   assert.ok(/\$700/.test(t.textOf(wallet)), 'the balance follows');
   assert.ok(wallet.querySelector('.ws-ico').innerHTML.indexOf('<svg') === 0, 'coin still kept');
-  assert.ok(/\$5000/.test(t.textOf(wallet)) === false, 'old text gone');
+  assert.ok(/\$5,000/.test(t.textOf(wallet)) === false, 'old text gone');
 });
 
 test('the arrow keys walk the category rail', () => {

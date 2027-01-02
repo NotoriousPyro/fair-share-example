@@ -658,6 +658,12 @@ RC.car = (function () {
     var outer = RC.models && RC.models.backdrop && RC.models.backdrop.rangeHeight ?
       RC.models.backdrop.rangeHeight(x, z) : 0;
     if (outer > height) { height = outer; groundRidge = true; }
+    /* the outer country beyond the range stands on the same rows and roll
+       as its mesh (js/models/backdrop.js countryHeight), so a foot out
+       there meets the ground that is drawn */
+    var country = RC.models && RC.models.backdrop && RC.models.backdrop.countryHeight ?
+      RC.models.backdrop.countryHeight(x, z) : 0;
+    if (country > height) { height = country; groundRidge = true; }
     /* fallen roofs and floors are ground too */
     var debris = RC.buildingDamage && RC.buildingDamage.surface(x, z);
     if (debris !== null && debris !== undefined && debris > height) {
@@ -914,6 +920,9 @@ RC.car = (function () {
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
+  /* m: what can stand in for an obstacle, such as all walls of the building
+     it is part of, reaches no farther from it */
+  var REPLACED_WITHIN = 80;
   function nearbySolids(reach, x0, z0, withParked, keep) {
     var list = [];
     if (x0 === undefined) { x0 = state.pos.x; z0 = state.pos.z; }
@@ -928,6 +937,8 @@ RC.car = (function () {
       list.push(o);
     }
     obstacles.forEach(function (o) {
+      var far = reach + o.hx + o.hz + REPLACED_WITHIN;
+      if (Math.abs(x0 - o.x) > far || Math.abs(z0 - o.z) > far) return;
       if (keep && !keep(o)) return;      /* before a ruin's boxes are worked out */
       if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
         var ruin = ruinSolids(o) || RC.vehicleBreach && RC.vehicleBreach.solids(o);
