@@ -56,12 +56,14 @@ RC.app = (function () {
     if (!RC.car || !RC.car.mesh || !RC.car.mesh.traverse) return true;
     var found = false, ready = true;
     RC.car.mesh.traverse(function (o) {
-      if (found || !o.isMesh || o.name !== 'body-paint' || !o.material) return;
+      var map = o.isMesh && o.material && o.material.map;
+      /* the first picture from a file, not one drawn here */
+      if (found || !map || map.isDataTexture || map.isCanvasTexture) return;
       found = true;
-      var img = o.material.map && o.material.map.image;
+      var img = map.image;
       ready = !!img && img.complete !== false;
     });
-    /* primitive fallback car: no body-paint mesh, nothing async to wait for */
+    /* primitive fallback car: no packed picture, nothing async to wait for */
     if (!found || ready) return true;
     /* a picture that never arrives must not hold the menu for ever */
     paintAsked = paintAsked || performance.now();
