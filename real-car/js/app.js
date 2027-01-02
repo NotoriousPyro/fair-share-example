@@ -742,6 +742,7 @@ RC.app = (function () {
       /* a passenger drives nothing either, a car he is jumping from drives
          itself no more than a parked one, and a tank takes the pedals for itself */
       var onFoot = !!(pstate && pstate.mode !== 'driving');
+      var poseFirst = !onFoot && !RC.vehicleEntry.active && !RC.arrest.active;
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
          update (the static list is built lazily, once) */
@@ -757,12 +758,15 @@ RC.app = (function () {
       RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } :
         RC.player.pilot(input));
       if (state === 'dead') return;
+      /* Ordinary driving poses a taken body before the camera reads it.
+         Door and arrest scenes keep their own camera write last. */
+      if (poseFirst && RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       RC.models.bank.update(dt);
       RC.tankDrive.update(dt);
       if (RC.melee) RC.melee.restore();
       if (RC.arrest.unpose) RC.arrest.unpose();
-      if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
+      if (!poseFirst && RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
       if (RC.vehicleCabins) RC.vehicleCabins.update();

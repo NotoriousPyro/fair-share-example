@@ -53,15 +53,15 @@ RC.buildingDamage = (function () {
 
   var COVERED = { house: 1, home: 1, shop: 1, 'cash-and-carry': 1, 'garage-wall': 1, bank: 1,
     blueHouse: 1, station: 1, clinic: 1, hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1,
-    barn: 1, silo: 1 };
+    barn: 1, silo: 1, outbuilding: 1 };
   /* without a house's furniture inside, and a deeper heap */
   var LARGE = { hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   /* one room to the roof: no floors to lay bare */
-  var HOLLOW = { airportHangar: 1, barn: 1, silo: 1 };
+  var HOLLOW = { airportHangar: 1, barn: 1, silo: 1, outbuilding: 1 };
   var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
   /* brick and stone between the windows, not a glass front */
   var SOLID = { bank: 1, home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1, hospital: 1,
-    'airport-terminal': 1, airportHangar: 1, 'control-tower': 1, barn: 1, silo: 1 };
+    'airport-terminal': 1, airportHangar: 1, 'control-tower': 1, barn: 1, silo: 1, outbuilding: 1 };
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
   var panes = [], rails = [];
@@ -467,7 +467,10 @@ RC.buildingDamage = (function () {
   var ROUND = { 'control-tower': 1, silo: 1 };
   /* concrete frame and floors: the large buildings with storeys in them */
   function framed(body) { return !!LARGE[body.name] && !HOLLOW[body.name]; }
-  function isTimber(body) { return body.name === 'barn' || body.name === 'home' && !!TIMBER[body.userData.kind]; }
+  function isTimber(body) {
+    return body.name === 'barn' || body.name === 'outbuilding' ||
+      body.name === 'home' && !!TIMBER[body.userData.kind];
+  }
 
   /* for whoever owns what stands inside or against a building */
   function tell(type, detail) {
@@ -514,6 +517,7 @@ RC.buildingDamage = (function () {
   /* ---- what holds it up ---- */
 
   var BAY = 3.6;                /* m, about the width of one bay */
+  var PANEL = 5;                /* m, about the widest panel a clear span is cut into */
   var STREET_FLOOR = 0.28;      /* m, as models/interiors.js stands a street house */
   var SHRUG = 30000;            /* J a wall takes without harm */
   /* kg on a square metre, of a building that has not said what it is made
@@ -552,8 +556,19 @@ RC.buildingDamage = (function () {
     var f = frames.get(body);
     if (f) return f;
     var plan = body.userData.plan, size = body.userData.size;
-    var xs = plan ? plan.outline.map(function (c) { return c[0]; }) : [-size.x / 2, size.x / 2];
-    var zs = plan ? plan.outline.map(function (c) { return c[1]; }) : [-size.z / 2, size.z / 2];
+    /* the generator's own frame, when it registered one
+       (js/models/civic-structure.js, js/models/airfield-structure.js):
+       actual floor elevations, footprint and column lines, not guesses */
+    var structure = body.userData.structure || null;
+    function extents(points, k) {
+      var lo = Infinity, hi = -Infinity;
+      points.forEach(function (p) { lo = Math.min(lo, p[k]); hi = Math.max(hi, p[k]); });
+      return [lo, hi];
+    }
+    var xs = structure && structure.outline ? extents(structure.outline, 0) :
+      plan ? plan.outline.map(function (c) { return c[0]; }) : [-size.x / 2, size.x / 2];
+    var zs = structure && structure.outline ? extents(structure.outline, 1) :
+      plan ? plan.outline.map(function (c) { return c[1]; }) : [-size.z / 2, size.z / 2];
     // A recessed facade and its projecting wing need distinct support
     // lines. Keep every turn of the outline when dividing long spans.
     function divisions(values, limit) {
@@ -567,8 +582,26 @@ RC.buildingDamage = (function () {
       }
       return list;
     }
+    /* the registered column lines stay grid lines - a bay spans between the
+       columns that really carry it - but a clear span wider than four
+       default bays is cut into panels of about PANEL metres, so one local
+       hit cannot take a whole side: the hangar's 25 m front was one slab */
+    function registered(lines, limit) {
+      var ends = Array.from(new Set(lines)).sort(function (a, b) { return a - b; });
+      var list = [ends[0]];
+      for (var n = 1; n < ends.length; n++) {
+        var start = ends[n - 1], span = ends[n] - start;
+        var parts = span > 4 * BAY ? Math.max(2, Math.min(limit, Math.round(span / PANEL))) : 1;
+        for (var k = 1; k < parts; k++) list.push(start + k * span / parts);
+        list.push(ends[n]);
+      }
+      return list;
+    }
     var high = body.name === 'hospital';     /* 60 by 50 m, six floors of 4 m */
-    var xLines = divisions(xs, high ? 8 : 6), zLines = divisions(zs, high ? 6 : 4);
+    var xLines = structure && structure.columns ? registered(structure.columns.x, high ? 8 : 6) : divisions(xs, high ? 8 : 6);
+    var zLines = structure && structure.columns ? registered(structure.columns.z, high ? 6 : 4) : divisions(zs, high ? 6 : 4);
+    /* the stair and lift core, when the generator registered one */
+    var core = structure && structure.core;
     var holds = isTimber(body) ? TIMBER_HOLDS :
       body.name === 'home' || body.name === 'house' || body.name === 'blueHouse' ? BRICK_HOLDS : LARGE_HOLDS;
     /* up to the eaves: the roof makes the rest of the height */
@@ -576,17 +609,30 @@ RC.buildingDamage = (function () {
     var drawn = new THREE.Box3().setFromObject(body).max.y - body.getWorldPosition(new THREE.Vector3()).y;
     var tall = body.userData.wallHeight ? body.userData.floorY + body.userData.wallHeight : drawn - 2.2;
     var storeys = body.userData.storeys || Math.max(1, Math.round(tall / (high ? 4 : 3)));
+    var rise = high ? 4 : 2.7;               /* the hospital's floors are 4 m apart */
+    if (!body.userData.storeys && structure && structure.floors && structure.floors.length > 2) {
+      /* the actual slab elevations, not a guess from the drawn height - only
+         when real floors stand between the ground and the top; a record of
+         just [0, top] has none, and its walls give in bands like any
+         building without floors */
+      storeys = Math.max(1, Math.min(8, structure.floors.length - 1));
+      tall = structure.top != null ? structure.top : structure.floors[structure.floors.length - 1];
+      rise = structure.rise || tall / storeys;
+    }
     /* no floors to count: its walls give in bands */
     if (HOLLOW[body.name]) storeys = Math.min(BANDS, storeys);
     var loads = RC.buildingParts && RC.buildingParts.loads(body);
     f = { body: body, loads: loads || { floor: FLOOR_LOAD, wall: WALL_LOAD * tall / storeys },
       bays: [], walls: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
-      storeys: storeys, storey: tall / storeys, rise: high ? 4 : 2.7,    /* the hospital's floors are 4 m apart */ kept: new Map(), todo: [] };
+      storeys: storeys, storey: tall / storeys, rise: rise, kept: new Map(), todo: [] };
     for (var i = 0; i + 1 < xLines.length; i++) {
       for (var j = 0; j + 1 < zLines.length; j++) {
         var bay = { i: i, j: j, x0: xLines[i], x1: xLines[i + 1],
           z0: zLines[j], z1: zLines[j + 1], fallen: false, walls: {}, upper: [], roof: null,
-          top: storeys };      /* storeys still standing */
+          top: storeys,      /* storeys still standing */
+          /* the core spans to whichever side still stands, not just across */
+          coreBay: !!(core && (xLines[i] + xLines[i + 1]) / 2 > core.x0 && (xLines[i] + xLines[i + 1]) / 2 < core.x1 &&
+            (zLines[j] + zLines[j + 1]) / 2 > core.z0 && (zLines[j] + zLines[j + 1]) / 2 < core.z1) };
         if (plan && !inside(plan.outline, (bay.x0 + bay.x1) / 2, (bay.z0 + bay.z1) / 2)) continue;
         f.bays.push(bay);
         f.grid[i + ',' + j] = bay;
@@ -635,8 +681,12 @@ RC.buildingDamage = (function () {
       });
       return framed(f.body) || carrying.length > 1;
     }
-    /* an inner floor or roof rests on its neighbours */
-    if (!own.length) return !!(up(-1, 0) && up(1, 0) || up(0, -1) && up(0, 1));
+    /* an inner floor or roof rests on its neighbours; the core spans to
+       whichever one still stands */
+    if (!own.length) {
+      if (bay.coreBay) return !!(up(-1, 0) || up(1, 0) || up(0, -1) || up(0, 1));
+      return !!(up(-1, 0) && up(1, 0) || up(0, -1) && up(0, 1));
+    }
     /* a lintel spans a lost wall from the walls on both sides of it; the
        frame of a large building hangs a bay from either one */
     return own.some(function (k) {
@@ -1441,7 +1491,7 @@ RC.buildingDamage = (function () {
     }
     if (RC.impactDebris) RC.impactDebris.emit(boarded(body) ? 'timber' : 'masonry',
       point, normal, Math.min(28, 6 + Math.sqrt(energy / 1000)));
-    straight(body, function () { blastFrame(body, point, radius + 1.6, energy); });
+    straight(body, function () { blastFrame(body, point, radius + 1.6, energy, true); });
     changes++;
   }
 
@@ -1454,6 +1504,9 @@ RC.buildingDamage = (function () {
 
   var DOOR = { w: 0.96, h: 2.16 };
   var LOOSE = 48;               /* members one blow sends flying, at most */
+  /* m: a wider blast (the warhead's wave, house after house) brings walls
+     down whole: single members from each would be thousands of pieces */
+  var CLOSE = 25;
 
   /* the walls of a house part by part, made when it is first struck */
   function structureOf(f) {
@@ -1511,7 +1564,7 @@ RC.buildingDamage = (function () {
     Object.keys(fallen).forEach(function (side) {
       var b = fallen[side], thin = b[1] - b[0] < b[5] - b[4] ? 0 : 4;
       b[thin] -= WALL; b[thin + 1] += WALL;
-      f.notches.push(b);
+      (f.notches || (f.notches = [])).push(b);
       f.exposed.push(b);
     });
   }
@@ -1872,7 +1925,7 @@ RC.buildingDamage = (function () {
     return count;
   }
 
-  function blastFrame(body, point, radius, joules) {
+  function blastFrame(body, point, radius, joules, alreadyWrecked) {
     shatter(body, point, radius);     /* before any wall gives */
     if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
     var f = frameOf(body), broke = false;
@@ -1895,6 +1948,9 @@ RC.buildingDamage = (function () {
         breakThrough(f, w);
       }
     });
+    /* the studs and boards of a house take the blast where it lands, unless
+       the strike already wrecked them (a rotor's own hole) */
+    if (!alreadyWrecked && radius <= CLOSE && structureOf(f)) blastWreck(f, at, radius, joules);
     roofsGiveWay(f, null);
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
@@ -1911,6 +1967,45 @@ RC.buildingDamage = (function () {
         breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
       });
     });
+  }
+
+  /* The studs and boards of a house take a blast where it lands: one box on
+   * the wall that faces it, about the nearest point, through the wall's
+   * thickness, at the height the blast reached, with the joules faded by
+   * distance. A wall behind an intact one takes nothing, and what is out of
+   * reach takes nothing. A blast from inside takes the nearest wall. */
+  function blastWreck(f, at, radius, joules) {
+    var body = f.body, plan = body.userData.plan, outline = plan && plan.outline;
+    if (!outline) return;
+    var within = inside(outline, at.x, at.z), best = null;
+    for (var i = 0; i < outline.length; i++) {
+      var a = outline[i], b = outline[(i + 1) % outline.length];
+      var alongX = a[1] === b[1];
+      var dx = b[0] - a[0], dz = b[1] - a[1], len2 = dx * dx + dz * dz || 1;
+      var nx = alongX ? 0 : -Math.sign(b[1] - a[1]), nz = alongX ? Math.sign(b[0] - a[0]) : 0;
+      var t = Math.max(0, Math.min(1, ((at.x - a[0]) * dx + (at.z - a[1]) * dz) / len2));
+      var x = a[0] + dx * t, z = a[1] + dz * t;
+      var d = Math.hypot(at.x - x, at.z - z);
+      if (d >= radius) continue;
+      if (!within && (at.x - x) * nx + (at.z - z) * nz <= 0) continue;
+      if (!best || d < best.d) {
+        best = { d: d, x: x, z: z, nx: nx, nz: nz,
+          ax: alongX ? Math.sign(dx) : 0, az: alongX ? 0 : Math.sign(dz) };
+      }
+    }
+    if (!best) return;
+    var load = joules * (1 - best.d / radius) - SHRUG;
+    if (load <= 0) return;
+    var half = Math.min(1.8, Math.max(0.6, radius * 0.45));
+    var y = Math.max(0.2, at.y);
+    var box = [best.x - Math.abs(best.ax) * half - Math.abs(best.nx) * WALL,
+      best.x + Math.abs(best.ax) * half + Math.abs(best.nx) * WALL,
+      y - 0.9, y + 0.9,
+      best.z - Math.abs(best.az) * half - Math.abs(best.nz) * WALL,
+      best.z + Math.abs(best.az) * half + Math.abs(best.nz) * WALL];
+    box.struck = true;
+    wreck(f, box, load,
+      new THREE.Vector3(best.nx, 0, best.nz).multiplyScalar(-Math.min(6, Math.sqrt(load / 8000))));
   }
 
   /* ---- cutting the fallen part out of the drawn building ---- */
@@ -3395,6 +3490,28 @@ RC.buildingDamage = (function () {
     return true;
   }
 
+  /* A blow that opened a house's wall takes the studs and boards in the hole
+   * with it: a box along the struck wall, through its thickness, at the
+   * height a car reaches, pushed in the way the blow went. */
+  function hitWreck(body, contact, speed, mass) {
+    var f = frameOf(body);
+    if (!structureOf(f)) return;
+    var joules = 0.5 * (mass || 1400) * speed * speed;
+    if (joules <= SHRUG) return;
+    var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
+    var floor = body.userData.floorY || 0;
+    var wide = Math.min(1.4, 0.5 + speed * 0.03);
+    var ax = -contact.nz, az = contact.nx;      /* along the struck wall */
+    var box = [at.x - Math.abs(ax) * wide - Math.abs(contact.nx) * WALL,
+      at.x + Math.abs(ax) * wide + Math.abs(contact.nx) * WALL,
+      floor + 0.1, floor + 2.0,
+      at.z - Math.abs(az) * wide - Math.abs(contact.nz) * WALL,
+      at.z + Math.abs(az) * wide + Math.abs(contact.nz) * WALL];
+    box.struck = true;
+    wreck(f, box, joules,
+      new THREE.Vector3(contact.nx, 0, contact.nz).multiplyScalar(-Math.min(6, Math.sqrt(joules / 8000))));
+  }
+
   function blow(obj, contact, speed, wallSpot, painted, mass) {
     var body = buildingOf(obj);
     if (studBlow(body, contact, speed)) return;
@@ -3412,10 +3529,8 @@ RC.buildingDamage = (function () {
     if (!down && speed >= PATCH_SPEED && !(glass && !SOLID[body.name])) {
       spot = breakWall(obj, contact, speed);
     }
-    if (spot) {
-      roofsGiveWay(frameOf(body), new THREE.Vector3(contact.nx, 0, contact.nz)
-        .multiplyScalar(-Math.min(6, speed * 0.2)));
-    }
+    /* the studs and boards in the hole the blow opened go with the wall */
+    if (spot) hitWreck(body, contact, speed, mass);
     strain(body, contact, 0.5 * (mass || 1400) * speed * speed);
     if (!RC.impactDebris || speed < PATCH_SPEED) return;
     var normal = { x: contact.nx, y: 0, z: contact.nz };

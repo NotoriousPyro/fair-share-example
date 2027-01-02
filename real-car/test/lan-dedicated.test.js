@@ -358,6 +358,31 @@ test('an empty city mends its buildings and runs the warhead down', () => {
   assert.strictEqual(said.filter(d => d[0] === 'state').pop()[1][0], 1, 'a new one on the cradle');
 });
 
+test('the city mends the bunker once it is left alone, and later comers see it whole', () => {
+  let now = 0;
+  const city = require('../lan-host/dedicated/city.js').create(rules.load(read), () => now);
+  const heard = [], player = { id: 2 };
+  const told = [];
+  const session = { players: new Set(), broadcast: (type, m) => told.push(m), send: (p, type, m) => heard.push(m) };
+  const pass = (s, walkers = []) => { now += s * 1000; city.tick(session, walkers); };
+  const at = [-440, 1, 430, 12, 900000], far = [0, 1, 0, 12, 900000];
+
+  city.bunker(session, player, ['door', 'vault', true], { x: -440, z: 430 });
+  city.blow(player, ['bunker', far]);
+  city.blow(player, ['bunker', at]);
+  pass(301, [{ x: -440, z: 430 }]);
+  assert.strictEqual(city.log.length, 2, 'not while somebody stands there');
+  pass(1);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['bunker', 'skip', 'restore']);
+  assert.deepStrictEqual(told.filter(m => m[0] === 'door').slice(-3),
+    [['door', 'front', false], ['door', 'vault', false], ['door', 'back', false]]);
+  city.welcome(session, player);
+  assert.deepStrictEqual(heard.splice(0).filter(m => m[0] === 'door' && m[2]), [], 'shut for a later comer');
+  session.players.add(player);
+  pass(1);
+  assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunker', far], ['skip', []], ['restore', [-1]]]);
+});
+
 test('each browser mends the same building, whatever order its town stands in', async t => {
   const h = await host(t);
   const next = BESIDE;                          /* the house next door */
@@ -376,6 +401,7 @@ test('each browser mends the same building, whatever order its town stands in', 
       save: { held: () => false, hold() {}, release() {} },
       core: { scene: { updateMatrixWorld() {}, traverse: fn => houses.forEach(fn) } },
       player: { standBack() {} },
+      armyBunker: { blast() {}, mend: () => done.push(['bunker back']) },
       furnitureImpact: { blast() {}, clear() {}, restore: body => done.push(['furniture back', body.number]) },
       buildingDamage: { covers: () => true, bodyOf: o => o, clear() {},
         hit: body => done.push(['hit', body.number]) },
@@ -390,15 +416,17 @@ test('each browser mends the same building, whatever order its town stands in', 
   }
   const first = await town(1), second = await town(-1);
   first.lan.send('blow', ['hit', [HOUSE, 10, 20, 1, 0, 9, 0]]);
-  await until(() => second.done.length === 1);
-  first.lan.send('blow', ['hit', [next.id, 10, 20, 1, 0, 9, 0]]);
   await until(() => second.done.length === 2);
+  first.lan.send('blow', ['hit', [next.id, 10, 20, 1, 0, 9, 0]]);
+  await until(() => second.done.length === 3);
   h.city.session.broadcast('op', [1, 2, 'restore', [HOUSE]]);
   h.city.session.broadcast('op', [1, 3, 'restore', [next.id]]);
-  await until(() => second.done.length === 5 && first.done.length === 5);
+  h.city.session.broadcast('op', [1, 4, 'restore', [-1]]);
+  await until(() => second.done.length === 7 && first.done.length === 7);
   for (const g of [first, second]) {
-    assert.deepStrictEqual(g.done, [['hit', HOUSE], ['hit', next.id], ['restore', HOUSE],
-      ['restore', next.id], ['furniture back', next.id]]);
+    /* the first 'bunker back' is the town being made new */
+    assert.deepStrictEqual(g.done, [['bunker back'], ['hit', HOUSE], ['hit', next.id], ['restore', HOUSE],
+      ['restore', next.id], ['furniture back', next.id], ['bunker back']]);
   }
 });
 
@@ -711,6 +739,22 @@ test('a blow the city passes on names only what is in sight of it', () => {
   city.tick({ players: new Map([[3, { id: 3 }]]), send: (p, type, d) => heard.push(d), broadcast() {} }, []);
   assert.deepStrictEqual(heard[0].slice(2), ['blast', [HOUSE_AT.x, 1, HOUSE_AT.z, 20, 1000], [HOUSE]],
     'not the one the jet flew into');
+});
+
+test('the city passes on a blow on a shed, which is in no list, and mends it', () => {
+  let now = 0;
+  const city = require('../lan-host/dedicated/city.js').create(GAME, () => now);
+  const lot = GAME.cityLots.parcels[0].bounds;
+  const shed = GAME.buildingRegistry.id(lot.x0 + 1, lot.z0 + 1);
+  assert.ok(!GAME.buildingRegistry.catalogue().has(shed));
+  city.blow({ id: 2 }, ['breach', [shed, 1, 0, 1, 0, 0, 0, 0, 1, 5, 0]]);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['breach']);
+  city.blow({ id: 2 }, ['breach', [GAME.buildingRegistry.id(2000, 2000), 1, 0, 1, 0, 0, 0, 0, 1, 5, 0]]);
+  assert.strictEqual(city.log.length, 1, 'but not one where nothing is built');
+  now = 400000;
+  city.tick({ players: new Map(), send() {}, broadcast() {} }, []);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['skip', 'restore']);
+  assert.ok(!GAME.buildingRegistry.catalogue().has(shed), 'the game\'s own list is left alone');
 });
 
 test('a browser may break the bunker, and the city passes it on', () => {

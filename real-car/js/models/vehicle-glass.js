@@ -7,7 +7,8 @@
  * look; this module only adds the see-through. It also rolls the driver's
  * window down for the drive-by (js/drive-by.js).
  *
- * RC.models.vehicleGlass = { apply(material, kind), roll(mesh, side, open), SEEN }
+ * RC.models.vehicleGlass = { apply(material, kind), roll(mesh, side, open),
+ *   opened(object, point), SEEN }
  *
  * apply(material, kind) wraps the material's own onBeforeCompile (so the
  * paint, lamp and sky-reflection shaders keep working) and appends an
@@ -18,14 +19,15 @@
  * The material's customProgramCacheKey gains a prefix so the modified
  * program is not shared with unmodified copies of the same material.
  *
- * roll(mesh, side, open) slides the front door window on `side` down into
- * the door: open 0 shuts it, 1 rolls it fully down, and the pane eases
- * with whatever the caller passes, so js/drive-by.js ties it to the aim
- * blend. The packed sedan's panes are real geometry (sedan.js cleanWindows
- * cuts them out of the body skin and clones the geometry per car), so the
- * pane slides without touching any shared material or another car. Road
- * cars keep their glass in the body atlas and do not roll here. A cracked
- * pane (vehicle-damage.js's crashDent star) stays put.
+ * roll(mesh, side, open) lowers the front door window on `side`: open 0 is
+ * shut, 1 all the way down. The glass is cut away from its top edge down by
+ * the shader, so no geometry moves: the pane may be split between body and
+ * door, dented, or shared with another car. It works on the packed sedan and
+ * the atlas road cars alike, and js/drive-by.js ties it to the aim blend.
+ * A cracked pane (vehicle-damage.js's crashDent star) stays shut.
+ * opened(object, point) says whether a world point on that mesh is where the
+ * window has been cut away, for what meets the car with a ray
+ * (js/drive-by-clearance.js): the geometry there is still whole.
  *
  * Classic script, self-registers on window.RC. No THREE at load time.
  */
@@ -45,6 +47,19 @@ RC.models.vehicleGlass = (function () {
       '(vMapUv.x < 0.5 && vMapUv.y <= 0.46875 && vMapUv.y > 0.34375) ? 1.0 : 0.0)';
   }
 
+  var windows = new WeakMap();     /* material -> the uniforms of its window */
+
+  /* nothing is cut while shut: no height is above SHUT */
+  function windowOf(material) {
+    var uniforms = windows.get(material);
+    if (!uniforms) windows.set(material, uniforms = {
+      rollCut: { value: [SHUT, SHUT] },       /* left, right */
+      rollEdge: { value: [0, 0, 0, 0] },      /* |x| from, front z at y, y, rake */
+      rollEnd: { value: [0, 0] }              /* back z, top y */
+    });
+    return uniforms;
+  }
+
   function apply(material, kind) {
     if (!material || material.userData.vehicleGlass) return material;
     material.transparent = true;
@@ -53,10 +68,19 @@ RC.models.vehicleGlass = (function () {
     var prior = material.onBeforeCompile;
     var pane = kind === 'atlas' ? atlasPane() : 'glass';
     material.onBeforeCompile = function (shader, renderer) {
+      /* `this` is the material compiled: a copy of a car's skin (parked and
+         shared draws) has a window of its own */
       if (prior) prior.call(material, shader, renderer);
-      shader.fragmentShader = shader.fragmentShader.replace(
+      Object.assign(shader.uniforms, windowOf(this));
+      shader.vertexShader = 'varying vec3 vRollAt;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\nvRollAt = position;');
+      shader.fragmentShader = 'varying vec3 vRollAt;\nuniform vec2 rollCut;\n' +
+        'uniform vec4 rollEdge;\nuniform vec2 rollEnd;\n' + shader.fragmentShader.replace(
         '#include <output_fragment>',
         '#include <output_fragment>\n' +
+        'if (' + pane + ' > 0.5 && abs(vRollAt.x) > rollEdge.x &&\n' +
+        '    vRollAt.y > (vRollAt.x < 0.0 ? rollCut.x : rollCut.y) && vRollAt.y < rollEnd.y &&\n' +
+        '    vRollAt.z > rollEdge.y + rollEdge.w * (vRollAt.y - rollEdge.z) && vRollAt.z < rollEnd.x) discard;\n' +
         'gl_FragColor.a *= mix(1.0, ' + SEEN.toFixed(2) + ', ' + pane + ');');
     };
     var key = material.customProgramCacheKey ? material.customProgramCacheKey() : '';
@@ -67,19 +91,17 @@ RC.models.vehicleGlass = (function () {
 
   /* ---- rolling the driver's window down ---- */
 
-  var DROP = 0.34, TUCK = 0.035;       /* m the pane sinks and tucks inboard */
+  var SHUT = 1e4;
+  /* the packed sedan's window, beyond sedan.glassLine: how far in it leans,
+     its head, and the middle of the B-pillar it stops short of */
+  var LEANS_TO = 0.4, HEAD = 0.64, PILLAR_HALF = 0.05;
 
-  /* the pane meshes of the packed sedan: their material carries the
-     'position' kind apply() gave them. Road cars ('atlas') keep their
-     glass in the body skin and do not roll. */
-  function panes(mesh) {
-    var out = [];
-    mesh.traverse(function (o) {
-      if (o.isMesh && o.material && o.material.userData.vehicleGlassKind === 'position') {
-        out.push(o);
-      }
-    });
-    return out;
+  /* where the front door windows of this car are, in its model's metres */
+  function frame(mesh, kind) {
+    if (kind === 'atlas') return RC.models.sedanParts.window(mesh);
+    var line = RC.models.sedan.glassLine;
+    return { x: LEANS_TO, front: line.screen, frontAt: line.belt, rake: line.rake,
+      back: line.pillar - PILLAR_HALF, belt: line.belt, top: HEAD };
   }
 
   /* a cracked pane stays where it is. The crack star vehicle-damage.js
@@ -92,45 +114,32 @@ RC.models.vehicleGlass = (function () {
   }
 
   /* roll(mesh, side, open): side -1 left / +1 right, open 0 shuts the
-     window and 1 rolls it fully down. Only the front door window on that
-     side moves - flank vertices above the belt line, between the
-     windscreen post and the B-pillar, facing sideways - and they slide
-     down and slightly inboard, into the door, so the opening shows the
-     cabin. */
+     window and 1 rolls it fully down. */
   function roll(mesh, side, open) {
-    var line = RC.models.sedan && RC.models.sedan.glassLine;
-    if (!mesh || !mesh.traverse || !line || (side !== -1 && side !== 1)) return;
+    if (!mesh || !mesh.traverse || (side !== -1 && side !== 1)) return;
     open = Math.max(0, Math.min(1, open || 0));
     if (open > 0 && cracked(mesh)) open = 0;
-    var key = side < 0 ? 'rolledLeft' : 'rolledRight';
-    panes(mesh).forEach(function (pane) {
-      var geo = pane.geometry, pos = geo.attributes.position, a = pos.array;
-      /* Which vertices are the window's, and how far down they are, travel
-         with the geometry: a dent's copy of it keeps both. */
-      var was = geo.userData[key] || { at: windowAt(geo, side, line), open: 0 };
-      if (was.open === open) return;
-      var by = open - was.open;
-      geo.userData = Object.assign({}, geo.userData);
-      geo.userData[key] = { at: was.at, open: open };
-      /* moved, never rewritten: dents in the skin about them stay */
-      was.at.forEach(function (i) {
-        a[i] -= side * TUCK * by;
-        a[i + 1] -= DROP * by;
-      });
-      pos.needsUpdate = true;
-      geo.computeBoundingSphere();
+    mesh.traverse(function (o) {
+      if (!o.isMesh || !o.material || !o.material.userData.vehicleGlass) return;
+      var at = frame(mesh, o.material.userData.vehicleGlassKind);
+      if (!at) return;
+      var window_ = windowOf(o.material);
+      window_.rollEdge.value = [at.x, at.front, at.frontAt, at.rake];
+      window_.rollEnd.value = [at.back, at.top];
+      window_.rollCut.value[side < 0 ? 0 : 1] = open ? at.top - open * (at.top - at.belt) : SHUT;
     });
   }
 
-  /* where in the positions the window's vertices are, while it is shut */
-  function windowAt(geo, side, line) {
-    var a = geo.attributes.position.array, n = geo.attributes.normal.array, at = [];
-    for (var i = 0; i < a.length; i += 3) {
-      if (side * a[i] > 0.52 && a[i + 1] > line.belt && a[i + 2] > line.screen &&
-          a[i + 2] < line.pillar && Math.abs(n[i]) > 0.6) at.push(i);
-    }
-    return at;
+  /* the shader's cut again, for one point (but for which texels are glass:
+     the cut's box holds only the window) */
+  function opened(object, point) {
+    var window_ = windows.get([].concat(object.material)[0]);
+    if (!window_) return false;
+    var p = object.worldToLocal(point.clone());
+    var edge = window_.rollEdge.value, end = window_.rollEnd.value;
+    return Math.abs(p.x) > edge[0] && p.y > window_.rollCut.value[p.x < 0 ? 0 : 1] && p.y < end[1] &&
+      p.z > edge[1] + edge[3] * (p.y - edge[2]) && p.z < end[0];
   }
 
-  return { apply: apply, roll: roll, SEEN: SEEN };
+  return { apply: apply, roll: roll, opened: opened, SEEN: SEEN };
 })();

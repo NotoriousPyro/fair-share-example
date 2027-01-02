@@ -27,7 +27,7 @@ function start(clock) {
     return g;
   }
   const gun = makeGun(), other = makeGun();
-  let current = gun, out = true, kicks = 0;
+  let current = gun, out = true, kicks = 0, obstructed = false;
   RC.app = { getState: () => 'play' };
   RC.core = { scene, input: { keys: {} } };
   RC.camera = { camera: new THREE.PerspectiveCamera() };
@@ -38,7 +38,7 @@ function start(clock) {
   RC.combatInput = { available: () => true, unarmed: false, heavy: null, holster() {}, init() {}, sync() {}, clear() {} };
   RC.driveBy = { active: true, weapon: () => current === gun ? 'pistol' : 'smg',
     gun: () => out ? current : null, kick: () => kicks++,
-    shot: () => ({ from: new THREE.Vector3(-1, 1, 0), window: new THREE.Vector3(-0.8, 1, 0),
+    shot: () => ({ obstructed, from: new THREE.Vector3(-1, 1, 0), window: new THREE.Vector3(-0.8, 1, 0),
       car: new THREE.Group() }) };
   run('cheats.js');
   run('weapons.js');
@@ -47,7 +47,7 @@ function start(clock) {
   RC.extraWeapons.grant('smg');
   RC.weapons.update(0.02);
   return { weapons: RC.weapons, flash: gun.userData.flash, otherFlash: other.userData.flash,
-    kicks: () => kicks, away() { out = false; }, swap() { current = current === gun ? other : gun; } };
+    kicks: () => kicks, obstruct() { obstructed = true; }, away() { out = false; }, swap() { current = current === gun ? other : gun; } };
 }
 
 test('a live round kicks once and its flash outlives one slow frame, then goes', () => {
@@ -103,4 +103,13 @@ test('swapping guns between shots leaves no old flash to reappear', () => {
   g.weapons.update(0.02);
   assert.ok(!g.flash.visible, 'the pistol must not flash when shown again');
   assert.ok(!g.otherFlash.visible, 'the put-away SMG');
+});
+
+test('a round their own car is in the way of is not fired at all', () => {
+  const g = start();
+  g.obstruct();
+  const before = g.weapons.ammoState().mag;
+  assert.strictEqual(g.weapons.fire(0, 0).reason, 'blocked');
+  assert.strictEqual(g.weapons.ammoState().mag, before);
+  assert.strictEqual(g.kicks(), 0);
 });

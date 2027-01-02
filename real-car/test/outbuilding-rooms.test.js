@@ -53,3 +53,31 @@ for (const [kind, w, d] of [['shed', 2.6, 2.2], ['garage', 2.4, 4]]) {
     assert.ok(to.x > w / 2, 'through the side wall: ' + to.x);
   });
 }
+
+/* the real house models, the parts and the damage, as the game loads them */
+function town() {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
+  game.window = game.self = game;
+  vm.createContext(game);
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings', 'models/structural-parts',
+    'models/building-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
+    'rotor-strike', 'building-damage', 'models/outbuilding-rooms']
+    .forEach(f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), game));
+  game.RC.core = { scene: new game.THREE.Scene() };
+  game.RC.car = { groundHeight: () => 0, state: { pos: new game.THREE.Vector3(500, 0, 500) } };
+  return game;
+}
+
+test('a shed and a garage are each a building that a car can open, and repair closes', () => {
+  const { THREE: T, RC } = town();
+  for (const [kind, w, d] of [['shed', 2.4, 1.8], ['garage', 3, 5]]) {
+    const made = RC.models.outbuildings.place(RC.core.scene, RC.models.outbuildings.spec(kind, 10, 20, 0, w, d,
+      { wall: '#6f5a43', roof: '#6d5747', door: '#3f3a33', trim: '#463a2c' }));
+    assert.ok(RC.buildingDamage.covers(made), kind);
+    const back = RC.buildingParts.register(made).faces.filter(f => f.parts.some(p => p.kind === 'wall'));
+    assert.strictEqual(back.length, 4, 'a wall on every side');
+    const hit = RC.buildingParts.hit(made, { x0: -0.5, x1: 0.5, z0: -d / 2 - 0.3, z1: -d / 2 + 0.3 });
+    assert.strictEqual(hit.debris.join(), 'timber', 'its back wall gives');
+    RC.buildingParts.mend(made);
+  }
+});

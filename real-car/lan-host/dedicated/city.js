@@ -6,6 +6,7 @@
  * the time it was last harmed. It times the warhead's front itself; what a
  * building shields from an ordinary blast only the town knows (sight). */
 'use strict';
+const { plot } = require('./places.js');
 
 const EPOCH = 1, BATCH = 4;      /* blows a tick to each, as a browser host */
 const MOST = 4000;
@@ -14,9 +15,11 @@ const FUSE = 30, RESTOCK = 300;  /* s, as js/warhead.js */
 /* ms between the two presses, as js/warhead.js, give or take the wire */
 const SOONEST = 500, LATEST = 6500;
 const NEAR = 5;                  /* m: this close to a case or the cradle */
+const SMALL = 3;                 /* m from a shed's or garage's middle to its corner */
 const SITE = { x: -440, z: 430 }; /* the bunker, as js/models/army-bunker.js */
 const CRADLE = { x: -440, z: 419 };
 const INSIDE = 30;               /* m from its middle: at one of its doors */
+const BUNKER = -1;               /* its number among what mends, as js/lan/state.js */
 const LOOK = 1000;               /* ms between repairs and warhead pictures */
 const near = (at, p, m) => !!at && Math.hypot(at.x - p.x, at.z - p.z) <= m;
 const DOORS = ['front', 'vault', 'back'];
@@ -31,8 +34,8 @@ const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'bunker', 
    or done() where there is no saying */
 function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   const log = [], sent = new WeakMap(), open = new Set();
-  const catalogue = rules.buildingRegistry.catalogue();
-  const harmed = new Map();      /* building -> when last */
+  const catalogue = new Map(rules.buildingRegistry.catalogue());
+  const harmed = new Map();      /* building or BUNKER -> when last */
   let blows = [];                /* with buildings still broken: { n, left } */
   let stocked = true, due = 0, number = 0, last = now();
   const carriers = new Map();    /* seat -> 'cradle' or 'case' */
@@ -41,11 +44,23 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   let looked = now();
   const waves = [];              /* fronts under way: { at, since, queue } */
 
+  /* whether the city has such a building: a shed or garage is learnt of
+     when it is first struck, and from then on mended like any other */
+  function known(id) {
+    if (catalogue.has(id)) return true;
+    if (!Number.isSafeInteger(id)) return false;
+    const { x, z } = rules.buildingRegistry.at(id);
+    if (!plot(rules, x, z)) return false;
+    catalogue.set(id, { x, z, half: SMALL });
+    return true;
+  }
+
   /* the buildings a blow may have harmed */
   function reached(kind, d, only) {
     if (only) return only;
     if (ON_ONE.test(kind)) return [d[0]];
     if (kind === 'wave') return [d[3]];
+    if (kind === 'bunker') return Math.hypot(SITE.x - d[0], SITE.z - d[2]) <= d[3] + INSIDE ? [BUNKER] : [];
     if (kind !== 'blast' && kind !== 'furniture') return [];
     const [x, , z, radius] = d;
     return [...catalogue].filter(([, b]) => Math.hypot(b.x - x, b.z - z) <= radius + b.half)
@@ -54,7 +69,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
 
   function note(kind, data, only) {
     if (log.length >= MOST) return;
-    const left = reached(kind, data, only);
+    const left = reached(kind, data, only).filter(id => id === BUNKER || known(id));
     left.forEach(id => harmed.set(id, now()));
     if (left.length) blows.push({ n: log.length, left: new Set(left) });
     log.push([kind, data, now(), only]);
@@ -62,7 +77,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
 
   function blow(player, m) {
     if (!Array.isArray(m) || !ASKED.includes(m[0]) || !rules.lanState.blow(m[0], m[1]) ||
-        ON_ONE.test(m[0]) && !catalogue.has(m[1][0])) return;
+        ON_ONE.test(m[0]) && !known(m[1][0])) return;
     const [kind, d, spared] = m;
     if (kind !== 'blast') return note(kind, d);
     sight({ x: d[0], y: d[1], z: d[2] }, d[3], ids =>
@@ -88,11 +103,12 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   }
 
   /* one a look, the longest quiet first, with nobody near. A blow whose
-     buildings all stand again is not shown to one who comes later */
-  function mend(walkers) {
+     buildings all stand again is not shown to one who comes later. The bunker
+     is mended shut, or a door that broke while open would differ between them */
+  function mend(session, walkers) {
     const here = [...walkers];
     const due = [...harmed].filter(([id, when]) => now() - when >= QUIET &&
-      !here.some(w => near(w, catalogue.get(id), FRIEND))).sort((a, b) => a[1] - b[1])[0];
+      !here.some(w => near(w, id === BUNKER ? SITE : catalogue.get(id), FRIEND))).sort((a, b) => a[1] - b[1])[0];
     if (!due || log.length >= MOST) return;
     const id = due[0];
     harmed.delete(id);
@@ -103,6 +119,9 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
       return false;
     });
     note('restore', [id]);
+    if (id !== BUNKER) return;
+    open.clear();
+    DOORS.forEach(name => session.broadcast('bunker', ['door', name, false]));
   }
 
   /* each is sent the list from where he has got to */
@@ -212,7 +231,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
     });
     if (now() - looked >= LOOK) {
       looked = now();
-      mend(walkers);
+      mend(session, walkers);
       if (bombs.length) tell(session);     /* the one fuse everybody reads */
     }
     advance();

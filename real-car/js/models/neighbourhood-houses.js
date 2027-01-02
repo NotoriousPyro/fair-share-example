@@ -222,25 +222,23 @@ RC.models.neighbourhoodHouses = (function () {
     var W = size.x, D = size.z;
     var x0 = W / 2 + 0.2, wide = Math.min(3.0, (lot.drive.x1 - lot.drive.x0) - 0.4);
     if (wide < 2.4) return;
-    var z0 = -D / 2, deep = Math.min(5.0, D + 1.5), H = 2.55;
+    var z0 = -D / 2, deep = Math.min(5.0, D + 1.5);
     var wall = obj.userData.wallColour || '#c8bca1';
     var roof = obj.userData.roofColour || '#4b5054';
     var trim = obj.userData.trimColour || '#f5ebd3';
-    var g = new THREE.Group();
     var cx = x0 + wide / 2, cz = z0 + deep / 2;
-    var spec = RC.models.outbuildings.spec('garage', cx, cz, 0, wide, deep, { door: '#d8d4c8', trim: trim });
+    var face = deep / 2 + 0.008, extras = [];
+    var spec = RC.models.outbuildings.spec('garage', cx, cz, 0, wide, deep,
+      { wall: wall, roof: roof, door: '#d8d4c8', trim: trim }, extras);
     var plan = spec.plan;
     /* the house's side, which still stops him while the garage is looked after */
     spec.jambs = [{ x0: -wide / 2 - 0.6, x1: -wide / 2 - 0.2, z0: -deep / 2, z1: D / 2 - cz }];
-    RC.models.outbuildings.walls(plan, wall, trim, roof).forEach(function (b) {
-      g.add(K2.box(b[1], b[2], b[3], K2.mat(b[0], 0.85), cx + b[4], b[5], cz + b[6]));
-    });
     /* the big doors stay shut, ribbed, with the window let into them; he
        goes in by the leaf beside them */
     var from = plan.front.x + 0.6, to = wide / 2 - 0.08, o = plan.window;
-    var door = K2.mat('#d8d4c8', 0.6), dark = K2.mat('#8f8b81', 0.7), face = z0 + deep + 0.008;
-    function panel(x0, x1, y0, y1, material, out) {
-      if (x1 - x0 > 0.01) g.add(K2.box(x1 - x0, y1 - y0, 0.016, material, cx + (x0 + x1) / 2, y0, face + (out || 0)));
+    var door = '#d8d4c8', dark = '#8f8b81';
+    function panel(x0, x1, y0, y1, colour, out) {
+      if (x1 - x0 > 0.01) extras.push([colour, x1 - x0, y1 - y0, 0.016, (x0 + x1) / 2, y0, face + (out || 0)]);
     }
     panel(from, to, 0.04, o.y0 - 0.05, door);
     panel(from, to, o.y1 + 0.05, 2.14, door);
@@ -251,7 +249,6 @@ RC.models.neighbourhoodHouses = (function () {
     [from, to - 0.04].forEach(function (x) { panel(x, x + 0.04, 0.04, 2.14, dark, 0.012); });
     panel((from + to) / 2 - 0.08, (from + to) / 2 + 0.08, 0.95, 0.99, dark, 0.03);
     obj.userData.outbuilding = spec;
-    obj.add(merge(g));
     var o = obj.userData.overhang || (obj.userData.overhang = {});
     o.garage = wide;
   }
