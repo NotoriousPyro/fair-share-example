@@ -78,3 +78,10 @@ test('members are drawn where they are, bricks one by one', () => {
     assert.ok(geo.attributes.position.count >= (timber ? 36 : 36 * 5));
   }
 });
+
+test('nothing of a wall lies on its painted face, where it would show through', () => {
+  for (const timber of [true, false]) {
+    const front = parts.register(plan(timber)).members.filter(m => m.id.startsWith('f0/'));
+    assert.ok(front.every(m => m.box[5] < 3 - 0.01), 'behind the face at z = 3');
+  }
+});

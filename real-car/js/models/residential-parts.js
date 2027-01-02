@@ -29,7 +29,7 @@ RC.models.residentialParts = (function () {
   var LINTEL = 0.14;                /* m deep over an opening */
   var BOARD = 0.14, THIN = 0.025;   /* m, a board with its lap, and its depth */
   var COURSE = 0.225, UNIT = 0.45;  /* m, three courses of brick, in lengths */
-  var LEAF = 0.2, FACE = 0.02;      /* m, brickwork's depth and set back */
+  var LEAF = 0.2, FACE = 0.02;      /* m, brickwork's depth; set back of skin */
   var ON = 0.6;                     /* m, an opening lies on its wall's line */
   var REACH = 3;                    /* members a joint carries past a support */
 
@@ -158,7 +158,7 @@ RC.models.residentialParts = (function () {
       var high = Math.min(y1, y + BOARD);
       bays.forEach(function (b) {
         clear(b[0], b[1], across((y + high) / 2)).forEach(function (s) {
-          var board = add('board', s[0], s[1], y, high, 0, THIN);
+          var board = add('board', s[0], s[1], y, high, FACE, THIN);  /* behind the painted face */
           nailed.forEach(function (p) {
             if (overlap(p.u0, p.u1, s[0], s[1]) && overlap(p.y0, p.y1, y, high)) board.by.push(p.id);
           });
