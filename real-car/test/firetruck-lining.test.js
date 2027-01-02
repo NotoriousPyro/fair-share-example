@@ -11,7 +11,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+/* one context for the whole file: the modules and their shared geometry are
+ * immutable fixtures, and every case builds its own fire engine from them
+ * (materials are made per call, so nothing a case changes leaks into the
+ * next) */
+let shared = null;
 function game() {
+  if (shared) return shared;
   const drawing = { addColorStop() {}, measureText: () => ({ width: 10 }) };
   const ctx = new Proxy({}, { get: (target, key) => key in target ? target[key] :
     key in drawing ? drawing[key] : () => drawing });
@@ -27,7 +33,7 @@ function game() {
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }
   context.RC.car = { state: { gear: 1, cvt: false, handbrake: false, steer: 0 } };
-  return context;
+  return shared = context;
 }
 
 function truck(RC, THREE) {
