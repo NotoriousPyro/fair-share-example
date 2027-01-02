@@ -83,7 +83,10 @@ function upgrade(request, socket) {
       buffer = buffer.subarray(at + 4 + length);
       heard = Date.now();
       if (Date.now() - since > 1000) { since = Date.now(); count = 0; }
-      if (++count > PER_SECOND) return close();
+      /* a pong only answers this end's own ping: it is not a word from the
+         client, so it does not count towards its rate, however many pings
+         this end sent */
+      if (opcode !== 10 && ++count > PER_SECOND) return close();
       if (opcode === 1) link.onmessage(body.toString('utf8'));
       else if (opcode === 9) write(frame(10, body));
       else if (opcode !== 10) return close();
