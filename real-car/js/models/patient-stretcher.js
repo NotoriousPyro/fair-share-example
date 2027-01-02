@@ -423,27 +423,40 @@ RC.models.patientStretcher = (function () {
 
   /* Draws a doorway once, cut and all, so that the first dock() in a round
      does not stall on new shaders. What it built is kept: disposing of it
-     would throw the shaders away again. Two stages, so the loading screen
-     draws between them: the render that builds the shaders, then the
-     cleanup. Returns true while more of it is left. */
+     would throw the shaders away again. Three stages, each adding what it
+     draws and removing it in the same call, so the loading screen draws
+     between them and nothing is left in the scene overnight: the ambulance
+     alone, the cot alone, then the cot docked with the doorway cut.
+     Returns true while more of it is left. */
   var warm = null, warmed = 0;
   function warmUp(cam) {
-    if (warmed > 1 || !RC.models.vehicles) return false;
+    if (warmed > 2 || !RC.models.vehicles) return false;
     var stage = warmed++;
     var scene = RC.core.scene, car = RC.car.state;
+    if (!warm) {
+      warm = [RC.models.vehicles.ambulance(), create(0)];
+      warm[0].position.copy(car.pos);
+      warm[0].rotation.y = car.heading;
+    }
+    var ambulance = warm[0], cot = warm[1];
     if (stage === 0) {
-      var ambulance = RC.models.vehicles.ambulance(), cot = create(0);
-      ambulance.position.copy(car.pos);
-      ambulance.rotation.y = car.heading;
-      scene.add(ambulance, cot.root);
-      cot.dock(ambulance);
-      cot.load(0.3);
+      scene.add(ambulance);
       RC.core.renderer.render(scene, cam);
-      warm = [ambulance, cot];
+      scene.remove(ambulance);
       return true;
     }
-    warm[1].load(1);
-    scene.remove(warm[0], warm[1].root);
+    if (stage === 1) {
+      scene.add(cot.root);
+      RC.core.renderer.render(scene, cam);
+      scene.remove(cot.root);
+      return true;
+    }
+    scene.add(ambulance, cot.root);
+    cot.dock(ambulance);
+    cot.load(0.3);
+    RC.core.renderer.render(scene, cam);
+    cot.load(1);
+    scene.remove(ambulance, cot.root);
     return false;
   }
 
