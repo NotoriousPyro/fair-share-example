@@ -9,7 +9,7 @@ const fs = require('fs');
 const vm = require('vm');
 
 function boot() {
-  const listeners = {}, shots = [], steady = [];
+  const listeners = {}, docListeners = {}, shots = [], steady = [];
   let takingPress = false;
   const canvas = { style: {} };
   const el = () => ({ style: {}, classList: { toggle() {}, add() {}, remove() {} },
@@ -42,7 +42,8 @@ function boot() {
     addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
     performance: { now: () => 10000 },
     document: { createElement: el, body: { appendChild() {}, classList: { toggle() {} } },
-      addEventListener() {}, pointerLockElement: null } };
+      addEventListener: (ty, f) => { (docListeners[ty] = docListeners[ty] || []).push(f); },
+      pointerLockElement: null } };
   context.window = context.self = context;
   vm.createContext(context);
   const run = f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
@@ -51,12 +52,16 @@ function boot() {
   run('tank-drive.js');
   const drive = context.RC.tankDrive;
   const fire = (type, e) => (listeners[type] || []).forEach(f => f(e));
-  const press = extra => fire('pointerdown', Object.assign(
-    { button: 0, pointerType: 'mouse', target: canvas, preventDefault() {} }, extra));
+  const lock = () => {
+    context.document.pointerLockElement = canvas;
+    (docListeners.pointerlockchange || []).forEach(f => f());
+  };
+  const press = extra => fire((extra && extra.type) || 'pointerdown', Object.assign(
+    { type: 'pointerdown', button: 0, pointerType: 'mouse', target: canvas, preventDefault() {} }, extra));
   /* aboard, with the one-second settle after taking it run off */
   assert.ok(drive.take(tank));
   for (let i = 0; i < 25; i++) drive.update(0.05);
-  return { drive, fire, press, shots, steady,
+  return { drive, fire, press, lock, shots, steady,
     setTaking: v => { takingPress = v; }, canvas };
 }
 
@@ -105,4 +110,26 @@ test('a press that does not ask for the lock rearms the capture guard', () => {
   for (let i = 0; i < 70; i++) b.drive.update(0.05);
   b.press();
   assert.strictEqual(b.shots.length, 1, 'a new asking press is not a shot');
+});
+
+test('with the right button held a left click still shoots', () => {
+  const b = boot();
+  b.press({ button: 2, buttons: 2 });
+  /* the browser reports the second button as a move */
+  b.press({ type: 'pointermove', button: 0, buttons: 3 });
+  assert.strictEqual(b.shots.length, 1);
+  b.press({ type: 'pointermove', button: 0, buttons: 2 });
+  b.press({ type: 'pointermove', button: -1, buttons: 2 });
+  assert.strictEqual(b.shots.length, 1, 'letting go or just moving is no shot');
+  b.press({ type: 'pointermove', button: 2, buttons: 1 });
+  assert.deepStrictEqual(b.steady, [true, false], 'right let go while left is held');
+});
+
+test('after Escape the press that takes the mouse back is not a shot', () => {
+  const b = boot();
+  b.setTaking(true);
+  b.press();
+  b.lock();
+  b.press();                     /* asking again, after Escape */
+  assert.strictEqual(b.shots.length, 0);
 });

@@ -315,19 +315,28 @@ RC.tankDrive = (function () {
      a shot (js/camera.js says so through takingPress) — only that first
      press, though: a browser that refuses the lock without a word must not
      mute the gun for ever. A click on a button or panel is not one either. */
-  window.addEventListener('pointerdown', function (e) {
+  function mouseButton(e) {
     if (!aboard || e.pointerType !== 'mouse') return;
     if (e.button === 2) {
-      if (RC.camera && RC.camera.steady) RC.camera.steady(true);
+      /* let go while the left is still down, it is a move, not a pointerup */
+      if (RC.camera && RC.camera.steady) RC.camera.steady(e.type !== 'pointermove' || !!(e.buttons & 2));
       return;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (e.type === 'pointermove' && !(e.buttons & 1))) return;
     var canvas = RC.core.renderer && RC.core.renderer.domElement;
     if (e.target !== canvas) return;
     var taking = RC.camera && RC.camera.takingPress && RC.camera.takingPress();
     if (taking && !captureSeen) { captureSeen = true; return; }
     if (!taking) captureSeen = false;
     fire();
+  }
+  window.addEventListener('pointerdown', mouseButton);
+  /* a second button pressed while one is held arrives as a move */
+  window.addEventListener('pointermove', mouseButton);
+  /* a lock that is granted shows the refusal guard is not needed: after
+     Escape the press that takes the mouse back is not a shot either */
+  if (window.document && document.addEventListener) document.addEventListener('pointerlockchange', function () {
+    if (document.pointerLockElement) captureSeen = false;
   });
   window.addEventListener('pointerup', function (e) {
     if (e.button === 2 && RC.camera && RC.camera.steady) RC.camera.steady(false);
