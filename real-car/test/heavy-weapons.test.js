@@ -126,3 +126,20 @@ test('a shell bursts in front of the wall it hit, and an army tank is not destro
   assert.strictEqual(g.weapons.shellStrike({ object: tank.group, point }, dir, null, true), 'car');
   assert.ok(harm[0] > 0 && harm[0] < 30, 'armour takes most of it');
 });
+
+test('a grenade come to rest on something stays on it, at any frame rate', () => {
+  for (const fps of [30, 60, 144]) {
+    for (const from of [1.3, 1.5, 1.77, 2.1, 2.6]) {
+      const g = start(), { THREE, scene } = g;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(6, 0.2, 6), new THREE.MeshBasicMaterial());
+      roof.position.set(20, 0.9, 0);
+      scene.add(roof);
+      scene.updateMatrixWorld(true);
+      const before = scene.children.length;
+      g.weapons.ghostThrow('grenade', { x: 20, y: from, z: 0 }, { x: 0, y: 0, z: 0 }, 2);
+      const grenade = scene.children[before];
+      for (let i = 0; i < fps * 2.5; i++) g.weapons.update(1 / fps);
+      assert.ok(grenade.position.y > 0.95, fps + ' fps from ' + from + ': ' + grenade.position.y);
+    }
+  }
+});

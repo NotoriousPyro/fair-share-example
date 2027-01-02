@@ -2031,7 +2031,7 @@ RC.weapons = (function () {
       if (resting) f.rest -= dt;
       else if (!rocket) f.v.y -= 9.81 * time;
       var step = resting ? new THREE.Vector3() : f.v.clone().multiplyScalar(time);
-      var hit = step.lengthSq() > 1e-5 && meets(p, step);
+      var hit = !resting && meets(p, step);    /* a skipped small step sinks it in */
       if (hit && f.ghost && thrower(hit.object, f.ghost)) hit = null;
       var ground = RC.car.groundHeight(p.x + step.x, p.z + step.z) + (f.kind === 'tnt' ? 0.05 : 0.06);
       if (rocket) {
