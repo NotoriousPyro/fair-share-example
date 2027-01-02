@@ -195,7 +195,7 @@ RC.camera = (function () {
       VIEW_FOV,
       window.innerWidth / window.innerHeight,
       0.1,
-      1600   /* clear air: the hills show from across the map */
+      2200   /* clear air: the far hills show from corner to corner */
     );
     RC.core.onResize(function () {
       camera.aspect = window.innerWidth / window.innerHeight;

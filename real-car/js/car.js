@@ -938,6 +938,7 @@ RC.car = (function () {
       add({ x: (q.x0 + q.x1) / 2, z: (q.z0 + q.z1) / 2, cos: 1, sin: 0,
         hx: (q.x1 - q.x0) / 2, hz: (q.z1 - q.z0) / 2, key: q });
     });
+    if (RC.interiorColumns) RC.interiorColumns.solids(x0, z0, add);
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
       for (var i = 0; i < signalPosts.count; i++) {
@@ -1664,18 +1665,21 @@ RC.car = (function () {
       }
       var key = wall.key || wall;
       var fresh = !fixedContacts.has(key) && !contacts.has(key);
-      /* A porch post that gives way costs its strength in speed and no more. */
-      if (wall.post !== undefined && RC.buildingDamage) {
+      /* A porch post or inner column that gives way costs its strength in
+         speed and no more. */
+      var column = wall.column;
+      if ((wall.post !== undefined || column) && RC.buildingDamage) {
         var into = -((-sn * state.speed + cs * latVel) * best.nx + (-cs * state.speed - sn * latVel) * best.nz);
         var mass = 1 / me.invMass, energy = into > 0 ? 0.5 * mass * into * into : 0;
-        var cost = energy && RC.buildingDamage.post(wall.porch, wall.post, energy,
-          { nx: best.nx, nz: best.nz });
+        var cost = energy && (column ? RC.buildingDamage.column(column.body, column.index, energy) :
+          RC.buildingDamage.post(wall.porch, wall.post, energy, { nx: best.nx, nz: best.nz }));
         if (cost) {
           var kept = Math.sqrt(Math.max(0, 1 - cost / energy));
           state.speed *= kept;
           latVel *= kept;
           crashDamage(drivenRoot(), into * (1 - kept));
           if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(into / CRASH_FULL_IMPACT, 0.2, 1));
+          if (column) solids.splice(solids.indexOf(wall), 1);
           continue;
         }
       }
@@ -1713,7 +1717,7 @@ RC.car = (function () {
       } else if (damage && wall.porch && wall.porch.name !== 'hospital') {
         damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
           1 / me.invMass);
-      } else scatterImpact(best, impact, wall.obj);
+      } else scatterImpact(best, impact, column ? column.body : wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
       if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));

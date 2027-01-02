@@ -26,13 +26,14 @@ const DOORS = ['front', 'vault', 'back'];
 /* the furniture the warhead throws: radius and joules, as js/blast-effects.js */
 const WAR = [70, 2200000];
 /* the blows on one building, which name it first */
-const ON_ONE = /^(hit|porch|post|rotor|breach)$/;
+const ON_ONE = /^(hit|porch|post|column|rotor|breach)$/;
 /* the blows a browser may ask for; the rest are the city's to say */
-const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'bunker', 'breach'];
+const ASKED = ['blast', 'hit', 'porch', 'post', 'column', 'rotor', 'furniture', 'bunker', 'breach'];
 
 /* sight(point, radius, done): done(ids) the buildings a blast there gets at,
-   or done() where there is no saying */
-function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
+   or done() where there is no saying. detonated(point, seat): the warhead
+   that seat armed has gone off */
+function create(rules, now = Date.now, sight = (at, radius, done) => done(), detonated = () => {}) {
   const log = [], sent = new WeakMap(), open = new Set();
   const catalogue = new Map(rules.buildingRegistry.catalogue());
   const harmed = new Map();      /* building or BUNKER -> when last */
@@ -233,6 +234,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
       note('furniture', [x, y, z, ...WAR]);
       note('bunker', [x, y, z, ...WAR]);
       front(b.at);
+      detonated({ x, y, z }, b.seat);
       tell(session);
     });
     if (now() - looked >= LOOK) {

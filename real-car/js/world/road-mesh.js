@@ -287,7 +287,7 @@ RC.roadMesh = (function () {
     var box = new THREE.Box3(), size = new THREE.Vector3(), centre = new THREE.Vector3();
     /* sets one thing down; true where its children are still to do */
     function settle(o) {
-      if (o === skip || o.userData.profileShaped || /^(ground|sky|hill-ridge)$|^markings/.test(o.name)) return;
+      if (o === skip || o.userData.profileShaped || /^(ground|sky|hill-ridge|hill-range)$|^markings/.test(o.name)) return;
       /* a building stands level, back from the street */
       var own = o.userData.size;
       if (own && own.height > 3 && Math.min(own.x, own.z) > 4 && o.userData.wheels === undefined &&
