@@ -218,7 +218,7 @@ RC.tuningMenu = (function () {
       run = function () { done(tp.remove(car.id, slot)); };
     } else if (part) {
       var poor = part.cost > RC.save.wallet();
-      off = !part.compatible;
+      off = !part.compatible || poor;
       label = part.owned ? 'Fit (owned)' : 'Buy and fit \u2014 $' + part.cost;
       if (poor && part.compatible) why.textContent = 'Need $' + part.cost;
       run = function () {

@@ -16,10 +16,6 @@ RC.models.workshopUpgrades = (function () {
 
   var lineMaterial = null;
 
-  function material(name) {
-    return RC.models.workshopEngine.material(name);
-  }
-
   function level(parts, slot) {
     var id = parts && parts[slot];
     if (!id) return 0;
@@ -45,51 +41,9 @@ RC.models.workshopUpgrades = (function () {
 
   function build(bay, parts, slot) {
     parts = parts || {};
-    var bins = {}, anchors = {};
-    var W = bay.half, L = bay.cowl - bay.nose;
-
-    function put(name, geometry, x, y, z, rx, ry, rz) {
-      var g = geometry.index ? geometry.toNonIndexed() : geometry;
-      if (g !== geometry) geometry.dispose();
-      var m = new THREE.Matrix4().compose(new THREE.Vector3(x || 0, y || 0, z || 0),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
-        new THREE.Vector3(1, 1, 1));
-      g.applyMatrix4(m);
-      (bins[name] = bins[name] || []).push(g);
-    }
-    function box(name, w, h, d, x, y, z, rx, ry, rz) {
-      put(name, new THREE.BoxGeometry(w, h, d), x, y, z, rx, ry, rz);
-    }
-    function can(name, r, h, x, y, z, rx, rz, sides, r2) {
-      put(name, new THREE.CylinderGeometry(r2 === undefined ? r : r2, r, h, sides || 16),
-        x, y, z, rx, 0, rz);
-    }
-    function pipe(name, r, points, closed) {
-      var curve = new THREE.CatmullRomCurve3(points.map(function (p) {
-        return new THREE.Vector3(p[0], p[1], p[2]);
-      }), !!closed);
-      put(name, new THREE.TubeGeometry(curve, Math.max(8, points.length * 8), r, 8, !!closed));
-      return curve;
-    }
-    function clamp(curve, t, r) {
-      var p = curve.getPointAt(t), dir = curve.getTangentAt(t);
-      var ring = new THREE.TorusGeometry(r, 0.004, 6, 16);
-      ring.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir));
-      put('steel', ring, p.x, p.y, p.z);
-      box('steel', 0.01, 0.01, 0.01, p.x, p.y + r + 0.003, p.z);
-    }
-    function hose(r, points, name) {
-      var c = pipe(name || 'rubber', r, points);
-      clamp(c, 0.07, r + 0.002);
-      clamp(c, 0.93, r + 0.002);
-    }
-    function bolt(x, y, z) {
-      can('steel', 0.011, 0.012, x, y + 0.006, z, 0, 0, 6);
-      can('black', 0.016, 0.004, x, y, z, 0, 0, 10);
-    }
-    function x(u) { return u * W; }
-    function z(v) { return bay.cowl - v * L; }
-    function under(v, down) { return bay.top(z(v)) - down; }
+    var k = RC.models.workshopEngine.kit(bay), anchors = {};
+    var put = k.put, box = k.box, can = k.can, pipe = k.pipe, hose = k.hose, bolt = k.bolt;
+    var x = k.x, z = k.z, under = k.under, W = k.W, L = k.L;
 
     /* These are the same engine reference points as the stock bay. Keeping
        them here lets every feed end on the actual head, plenum or radiator. */
@@ -299,22 +253,7 @@ RC.models.workshopUpgrades = (function () {
 
     var group = new THREE.Group();
     group.name = 'engine-upgrades';
-    Object.keys(bins).forEach(function (name) {
-      var positions = [], normals = [];
-      bins[name].forEach(function (g) {
-        var p = g.attributes.position, n = g.attributes.normal;
-        for (var j = 0; j < p.array.length; j++) positions.push(p.array[j]);
-        if (n) for (var k = 0; k < n.array.length; k++) normals.push(n.array[k]);
-        g.dispose();
-      });
-      var merged = new THREE.BufferGeometry();
-      merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-      var mesh = new THREE.Mesh(merged, material(name));
-      mesh.name = 'upgrade-' + name;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    });
+    k.finish(group, 'upgrade');
 
     /* One fine outline, only for the current target. It does not recolour
        the whole material batch or add a light to the mobile scene. */

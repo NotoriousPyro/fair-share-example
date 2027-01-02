@@ -159,11 +159,16 @@ function menuGame(wallet) {
 }
 
 test('a failed buy cancels the proposed hardware instead of leaving it on trial', () => {
-  const t = menuGame(0);
+  const poor = menuGame(0);
+  poor.open('Turbo');
+  poor.ids['tuning-part-turbo-conversion'].click();
+  assert.strictEqual(poor.ids['tuning-act'].disabled, true, 'what cannot be paid for cannot be pressed');
+  /* the money goes while the button is up */
+  const t = menuGame(100000);
   t.open('Turbo');
   t.ids['tuning-part-turbo-conversion'].click();
   assert.strictEqual(t.RC.workshop.state().proposed.turbo, 'turbo-conversion');
-  assert.strictEqual(t.ids['tuning-act'].disabled, false, 'the attempt can report the failed purchase');
+  t.RC.save.spendWallet(t.wallet());
   t.ids['tuning-act'].click();
   assert.strictEqual(t.wallet(), 0);
   assert.strictEqual(t.RC.workshop.state().candidate, null);
