@@ -2601,7 +2601,7 @@ RC.buildingDamage = (function () {
 
   /* The flat outer wall among what falls comes down brick by brick or board
      by board (models/fractured-wall.js); the rest of each part stays. */
-  function shattered(body, parts, low) {
+  function* shattered(body, parts, low) {
     var group = new THREE.Group();
     parts.forEach(function (part) {
       var m = new THREE.Mesh(part.geo, part.mesh.material);
@@ -2609,16 +2609,19 @@ RC.buildingDamage = (function () {
       m.matrix.copy(part.mesh.matrixWorld);
       group.add(m);
     });
-    RC.models.fracturedWall.shatter(body, group, low, isTimber(body));
-    return parts.filter(function (part, i) {
-      var m = group.children[i];
-      part.mesh = m;
-      if (m.geometry.index) {
-        part.whole = m.geometry;          /* its points move as it did */
-        part.geo = m.geometry.toNonIndexed();
+    var release = RC.models.fracturedWall.cut(body, group, low, isTimber(body));
+    var left = [];
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i], cut = group.children[i];
+      part.mesh = cut;
+      if (cut.geometry.index) {
+        part.whole = cut.geometry;        /* its points move as it did */
+        part.geo = cut.geometry.toNonIndexed();
       }
-      return part.geo.attributes.position.count > 0;
-    });
+      if (part.geo.attributes.position.count > 0) left.push(part);
+      yield;
+    }
+    return { parts: left, release: release };
   }
 
   function edgeOf(body, was, left) {
@@ -2776,8 +2779,10 @@ RC.buildingDamage = (function () {
     /* All that takes frames comes first, while the building still stands as
        it was drawn: the break below is made in one. */
     var bentSections = [], bentKept = [], bentEdges = [];
-    /* Held to this sag while it is cut, over many frames: what comes meanwhile
-       is taken up after the break, or the cutting might never catch up. */
+    /* Held to this sag while it is cut and what falls is made ready, over many
+       frames: what comes meanwhile is taken up after the break, or the cutting
+       might never catch up. */
+    var slabs = [], bricks;
     f.posing = true;
     try {
       if (f.bent) {
@@ -2798,14 +2803,62 @@ RC.buildingDamage = (function () {
           }
         }
       }
+      var eased = f.spring == null ? 1 : f.spring;     /* shape() eases it */
+      bentSections.forEach(function (t, n) {
+        RC.models.supportMotion.shape(t, eased);
+        sections[n].bent = t;        /* for how it is moving as it breaks loose */
+      });
+      /* each loose piece drops until its own lowest point lies on the heap */
+      var ground = body.localToWorld(new THREE.Vector3()).y, box = new THREE.Box3();
+      /* the side that lost its support goes first, the break running inwards */
+      var lead = bays.reduce(function (most, b) {
+        return Math.max(most, (b.x1 - mid.x) * out.x, (b.x0 - mid.x) * out.x);
+      }, 0) + bays.reduce(function (most, b) {
+        return Math.max(most, (b.z1 - mid.z) * out.z, (b.z0 - mid.z) * out.z);
+      }, 0);
+      var floor = ground + (level ? low : body.userData.floorY || 0);
+      var drift = out.clone().applyQuaternion(turn);
+      /* The building still stands, so the joints read as they were before this
+         section let go. */
+      var left = yield* shattered(body, sections, low);
+      bricks = left.release;
+      for (var parts of yield* RC.roofDebris.gather(left.parts, toBody)) {
+        box.makeEmpty();
+        parts.forEach(function (part) {
+          part.geo.computeBoundingBox();
+          box.union(part.geo.boundingBox.clone().applyMatrix4(part.mesh.matrixWorld));
+        });
+        var g = new THREE.Group();
+        box.getCenter(g.position);
+        g.quaternion.copy(turn);
+        g.updateMatrixWorld(true);
+        var inverse = new THREE.Matrix4().copy(g.matrixWorld).invert();
+        parts.forEach(function (part) { show(g, inverse, part.mesh, part.geo); });
+        g.userData.high = level > 0;    /* lying upstairs: not stepped on */
+        var at = body.worldToLocal(g.position.clone());
+        g.supportBay = bays.find(function (b) {
+          return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1;
+        }) || bays[0];
+        var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
+        var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
+        var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
+        if (hinge) delay = hinge.delay;
+        var s = RC.roofDebris.piece(g, floor, delay);
+        s.motion = motionOf(parts);
+        if (hinge) {
+          s.hinge = body.localToWorld(hinge.point.clone());
+          s.hingeAxis = hinge.axis.clone().applyQuaternion(turn);
+          s.preTip = hinge.preTip;
+          s.preSag = hinge.preSag;
+          s.spin0 = Math.max(0, Math.min(SPIN_MOST, s.motion.w.dot(s.hingeAxis)));
+        }
+        s.drift = drift;
+        slabs.push(s);
+        yield;
+      }
     } finally {
       f.posing = false;
     }
-    var at = f.spring == null ? 1 : f.spring;        /* shape() eases it */
-    bentSections.forEach(function (t, n) {
-      RC.models.supportMotion.shape(t, at);
-      sections[n].bent = t;        /* for how it is moving as it breaks loose */
-    });
     replacements.forEach(function (r) {
       var mesh = r.mesh, prev = r.saved;
       drop(f, mesh);
@@ -2830,7 +2883,7 @@ RC.buildingDamage = (function () {
       f.bent = Array.from(f.kept.values());
       f.bending = null;
     }
-    var standingTops = bays.map(function (b) { return b.top; });
+    bricks();
     bays.forEach(function (b) {
       b.drop = (b.top - level) * f.storey;
       b.top = level;
@@ -2856,52 +2909,6 @@ RC.buildingDamage = (function () {
     tell('rc:structure-removed', { body: body, level: level, bays: bays.map(function (b) {
       return { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 };
     }) });
-    /* each loose piece drops until its own lowest point lies on the heap */
-    var ground = body.localToWorld(new THREE.Vector3()).y, box = new THREE.Box3();
-    /* the side that lost its support goes first, the break running inwards */
-    var lead = bays.reduce(function (most, b) {
-      return Math.max(most, (b.x1 - mid.x) * out.x, (b.x0 - mid.x) * out.x);
-    }, 0) + bays.reduce(function (most, b) {
-      return Math.max(most, (b.z1 - mid.z) * out.z, (b.z0 - mid.z) * out.z);
-    }, 0);
-    var floor = ground + (level ? low : body.userData.floorY || 0);
-    var drift = out.clone().applyQuaternion(turn);
-    /* Read the joints as they were immediately before this section let go. */
-    bays.forEach(function (b, i) { b.top = standingTops[i]; });
-    var slabs = RC.roofDebris.gather(shattered(body, sections, low), toBody).map(function (parts) {
-      box.makeEmpty();
-      parts.forEach(function (part) {
-        part.geo.computeBoundingBox();
-        box.union(part.geo.boundingBox.clone().applyMatrix4(part.mesh.matrixWorld));
-      });
-      var g = new THREE.Group();
-      box.getCenter(g.position);
-      g.quaternion.copy(turn);
-      g.updateMatrixWorld(true);
-      var inverse = new THREE.Matrix4().copy(g.matrixWorld).invert();
-      parts.forEach(function (part) { show(g, inverse, part.mesh, part.geo); });
-      g.userData.high = level > 0;    /* lying upstairs: not stepped on */
-      var at = body.worldToLocal(g.position.clone());
-      g.supportBay = bays.find(function (b) {
-        return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1;
-      }) || bays[0];
-      var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
-      var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
-      var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
-      if (hinge) delay = hinge.delay;
-      var s = RC.roofDebris.piece(g, floor, delay);
-      s.motion = motionOf(parts);
-      if (hinge) {
-        s.hinge = body.localToWorld(hinge.point.clone());
-        s.hingeAxis = hinge.axis.clone().applyQuaternion(turn);
-        s.preTip = hinge.preTip;
-        s.preSag = hinge.preSag;
-        s.spin0 = Math.max(0, Math.min(SPIN_MOST, s.motion.w.dot(s.hingeAxis)));
-      }
-      s.drift = drift;
-      return s;
-    });
-    bays.forEach(function (b) { b.top = level; });
     /* what lay up there is no longer there to be landed on */
     if (RC.structuralDebris) RC.structuralDebris.unsettle(body, function (x, y, z) {
       var p = body.worldToLocal(new THREE.Vector3(x, y, z));
