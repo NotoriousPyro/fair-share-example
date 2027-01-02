@@ -41,7 +41,9 @@ async function quit(browser) {
 /* one page of a headless browser: send(), run(expression), errors */
 async function open(dir) {
   const browser = spawn(chrome, ['--headless=new', '--no-sandbox', '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader', '--window-size=480,320', '--remote-debugging-port=0',
+    '--enable-unsafe-swiftshader',
+    /* small: software draws every pixel, and on a slow machine that is most of the wait */
+    '--window-size=160,120', '--remote-debugging-port=0',
     '--user-data-dir=' + dir, 'about:blank'], { stdio: 'ignore', detached: true });
   try {
     return await connect(browser, dir);
