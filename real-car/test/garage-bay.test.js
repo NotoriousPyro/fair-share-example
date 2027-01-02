@@ -209,3 +209,15 @@ test('the saved colour comes back on his own car', () => {
   t.at(-20, 0, 0.1);
   assert.strictEqual(car.skin.color.getHex(), 0x5b3a78);
 });
+
+test('the running gear is shown by where the workshop camera is, not the chase camera before it', () => {
+  const t = town(), calls = [];
+  t.RC.workshopCamera = { update: () => calls.push('camera'), reset() {}, close() {} };
+  t.RC.models = { workshopRunningGear: { update: () => calls.push('gear') } };
+  t.at(-9, 4);
+  t.at(-2, 4);
+  assert.ok(t.panel());
+  calls.length = 0;
+  t.RC.garage.update(0.05);
+  assert.deepStrictEqual(calls, ['camera', 'gear']);
+});

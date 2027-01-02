@@ -1288,7 +1288,6 @@ RC.garage = (function () {
     updateSmoke(dt, st);
     trigger();
     renderHint();
-    gear(dt);
     if (open) {
       if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
       if (RC.workshopLighting) RC.workshopLighting.update(drivenCar());
@@ -1296,6 +1295,8 @@ RC.garage = (function () {
       bonnet(dt);
       frame();
     }
+    /* after frame(): the cutaway goes by where the camera now is */
+    gear(dt);
   }
 
   return {
