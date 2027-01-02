@@ -28,6 +28,8 @@ RC.flight = (function () {
      inside HOME. Nothing out there hurts. A jet is warned by where it will
      be, and has less time. */
   var AREA = 700, HOME = 640, FAR = 950, GRACE = 10;
+  /* how far the chase view may rise to see over a building, m */
+  var RISE = 20;
   var list = [], flying = null, ready = false, sky = [], skyTime = 0;
   var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
@@ -439,6 +441,16 @@ RC.flight = (function () {
     return (c.buffet || 0) * 0.018 * Math.sin(skyTime * 47);    /* near the stall */
   }
 
+  /* Is this point inside the solid? An aircraft's hull has had its own
+     height check. */
+  function within(s, at) {
+    var size = s.obj && s.obj.userData && s.obj.userData.size;
+    var top = size && size.height ? size.height : s.obj ? 4 : 0;
+    if (!s.aircraft && at.y - ground(at) > top) return false;
+    var dx = at.x - s.x, dz = at.z - s.z;
+    return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+  }
+
   /* A wing, nose or tail inside something that stands. */
   function strikes(c) {
     var p = c.mesh.position;
@@ -453,11 +465,7 @@ RC.flight = (function () {
         if (tip && RC.rotorStrike.handles(s.obj)) return false;
         /* cars give way (js/aircraft-contact.js); the blades still strike them */
         if (!tip && c.kind === 'heli' && s.obj && s.obj.userData && s.obj.userData.wheels) return false;
-        var size = s.obj && s.obj.userData && s.obj.userData.size;
-        var top = size && size.height ? size.height : s.obj ? 4 : 0;
-        if (!s.aircraft && at.y - ground(at) > top) return false;
-        var dx = at.x - s.x, dz = at.z - s.z;
-        var inside = Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+        var inside = within(s, at);
         if (inside) c.struck = { solid: s, at: at, tip: Math.abs(local.x) > 2 };
         return inside;
       });
@@ -600,6 +608,7 @@ RC.flight = (function () {
     var drag = RC.camera.flightLook ? RC.camera.flightLook(dt) : { yaw: 0, pitch: 0 };
     if (c.mesh.userData.cabinView) c.mesh.userData.cabinView(view === 'cockpit');
     if (view === 'cockpit') {
+      camAt = null;                /* the chase view starts afresh, behind */
       var eye = c.mesh.userData.cockpit.eye || c.mesh.userData.cockpit;
       cam.position.copy(c.mesh.localToWorld(v3(eye.x, eye.y, eye.z)));
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
@@ -608,16 +617,14 @@ RC.flight = (function () {
       var gaze = v3(0, c.mesh.userData.cabinView ? -1.4 : -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
       cam.lookAt(c.mesh.localToWorld(gaze.add(v3(eye.x, eye.y, eye.z))));
     } else {
-      var police = c.mesh.userData.police;
-      var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : police ? 9 : 14;
+      var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : 14;
       /* the camera follows the body, which stays put when a wing rolls */
       if (c.kind === 'plane') p = middle(c).add(p).sub(v3(0, 1.4, 0));
       /* dragged, the view goes round the aircraft and under or over it */
       var way = fwd.clone().applyAxisAngle(v3(0, 1, 0), -drag.yaw);
       var want = p.clone().addScaledVector(way, -back);
-      /* Keep the apron hangar behind the camera at the police pad. */
-      if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
       want.y += 5.5 - Math.sin(drag.pitch) * back;
+      if (c.kind === 'heli') overlook(v3(p.x, p.y + 1.8, p.z), want);
       if (!camAt) camAt = want.clone();
       camAt.lerp(want, 1 - Math.exp(-dt * 8));
       /* never left far behind at speed */
@@ -632,6 +639,26 @@ RC.flight = (function () {
       cam.fov = 65;
       cam.updateProjectionMatrix();
     }
+  }
+
+  /* Where a building stands between the helicopter and the view (the apron
+     hangar behind the pads), the view goes up until it looks over it. */
+  function overlook(from, want) {
+    if (!RC.car.solidsNear) return;
+    var buildings = RC.car.solidsNear(from.x, from.z, from.distanceTo(want)).filter(function (s) {
+      return RC.rotorStrike.handles(s.obj);
+    });
+    var steps = Math.ceil(from.distanceTo(want) / 0.5), at = v3(), eye = want.clone();
+    function hidden() {
+      for (var i = 1; i <= steps; i++) {
+        at.lerpVectors(from, eye, i / steps);
+        if (buildings.some(function (s) { return within(s, at); })) return true;
+      }
+      return false;
+    }
+    while (eye.y - want.y < RISE && hidden()) eye.y += 1;
+    /* inside a building no height helps: leave it where it was */
+    if (!hidden()) want.copy(eye);
   }
 
   /* a screen without a mouse has the pads, so name those */
