@@ -23,6 +23,22 @@ RC.firstDraw = (function () {
      the stand-ins, which may each still have one to build */
   var MOST_TOWN = 256, MOST_STAND_INS = 32;
 
+  /* A geometry is sent whole however little of it is drawn, so one triangle
+     of each does: no time goes on the millions of corners nobody sees.
+     Returns what puts the whole ones back. */
+  function oneTriangle(part) {
+    var ranges = new Map();
+    part.forEach(function (o) {
+      var g = o.geometry;
+      if (!g || ranges.has(g)) return;
+      ranges.set(g, { start: g.drawRange.start, count: g.drawRange.count });
+      g.setDrawRange(0, 3);
+    });
+    return function () {
+      ranges.forEach(function (was, g) { g.setDrawRange(was.start, was.count); });
+    };
+  }
+
   /* Draws these alone, lit by what has the layer; how long it took. */
   function alone(renderer, scene, sun, cam, part) {
     var culled = part.map(function (o) {
@@ -31,6 +47,7 @@ RC.firstDraw = (function () {
       o.layers.enable(LAYER);
       return was;
     });
+    var whole = oneTriangle(part);
     var mask = cam.layers.mask, began = performance.now();
     cam.layers.set(LAYER);
     sun.shadow.needsUpdate = true;
@@ -40,6 +57,7 @@ RC.firstDraw = (function () {
     renderer.render(scene, cam);
     renderer.setScissorTest(false);
     cam.layers.mask = mask;
+    whole();
     part.forEach(function (o, i) {
       o.frustumCulled = culled[i];
       o.layers.disable(LAYER);
