@@ -7,7 +7,9 @@
  *   az, el     degrees: 0 looks at the nose, 90 from the side, 180 at the tail
  *   fov }      degrees
  *   inside     true when the local cutaway lets the camera between the panels
- * frame(node, worldPoint) gives a node centre or world point in the same metres. */
+ * frame(node, worldPoint) gives a node centre or world point in the same metres.
+ * RC.workshopFocus.part(points, face) -> the same view, of one part: points
+ *   round it and the way its visible side looks, [forward, side, up]. */
 window.RC = window.RC || {};
 RC.workshopFocus = (function () {
   'use strict';
@@ -57,6 +59,18 @@ RC.workshopFocus = (function () {
       }
     });
     return points.length ? around(points, pad) : null;
+  }
+
+  /* a part's visible side, seen three-quarters: one that looks up from over
+     the wing, one that looks ahead from low in front of the nose. From above
+     it stays under the slope of the raised bonnet */
+  var ABOVE = { az: 30, el: 40 }, AHEAD = { az: 25, el: 8 };
+  var BESIDE = 0.04;       /* m round the part, for what it is mounted among */
+
+  function part(points, face) {
+    var from = face[2] > Math.abs(face[0]) ? ABOVE : AHEAD;
+    /* from in front it is looked at past where the nose skin was */
+    return view(around(points, BESIDE), from.az, from.el, 40, from === AHEAD);
   }
 
   function of(mesh, state, frame) {
@@ -116,5 +130,5 @@ RC.workshopFocus = (function () {
     return view(box(-0.42, 0.5, -0.5, 0.5, 0, 1), 38, 9, 42);
   }
 
-  return { of: of };
+  return { of: of, part: part };
 })();
