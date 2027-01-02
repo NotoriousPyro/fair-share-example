@@ -1,7 +1,7 @@
 /* node --test real-car/test/wall-courses.test.js — upper boards and brick
  * courses break at the storey and span that was hit, inside and out. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

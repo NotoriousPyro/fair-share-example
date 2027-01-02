@@ -45,6 +45,7 @@ RC.homes = (function () {
   var active = null;
   var STREET = 2;          /* nearest detailed views, the rest use the batched plans */
   var preparing = null, waiting = null;   /* a door asked for before its room is ready */
+  var opened = new Set();   /* shells with a wall broken through: their rooms are wanted now */
   var hintEl = null;
   var swing = null;        /* the door on the move */
   var ray = null;
@@ -319,7 +320,7 @@ RC.homes = (function () {
     preparing = home;
     if (!home.inside && !home.job) release(home);
     if (!home.job) home.job = groundJob(home);
-    var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
+    var end = performance.now() + (home === waiting || home === active || opened.has(home.shell) ? 3 : 1.5);
     do {
       var step = home.job.next();
       if (step.done) {
@@ -355,6 +356,7 @@ RC.homes = (function () {
   /* A building made good stands with its door shut. */
   function restored(event) {
     var body = event.detail && event.detail.body;
+    if (body) opened.delete(body);
     /* in a friend's town it is the host who says so (js/lan/motion.js) */
     if (RC.lan && RC.lan.id && RC.lan.role === 'guest' && !RC.lan.dedicated) return;
     list.forEach(function (h) {
@@ -523,6 +525,7 @@ RC.homes = (function () {
       home.stuck = null;
       if (home.inside) home.inside.visible = false;
     });
+    opened.clear();
     swing = active = waiting = null;
     reset();
     if (RC.interiorDoors) RC.interiorDoors.reset();
@@ -1085,6 +1088,13 @@ RC.homes = (function () {
     return !h.inside || h.job || (st && (!h.upper || h.upper.length < st.levels.length));
   }
 
+  /* a house with a wall broken through, near enough that the hole shows:
+     from the player, or from the camera where a scene holds it apart */
+  function openedNear(h, eye) {
+    return opened.has(h.shell) && !!eye &&
+      Math.min(h.distance, h.shell.position.distanceTo(eye)) < 60;
+  }
+
   function update() {
     var ps = RC.player && RC.player.state;
     var playing = !RC.app || RC.app.getState() === 'play';
@@ -1096,6 +1106,7 @@ RC.homes = (function () {
     if (RC.interiorDoors) RC.interiorDoors.update(active);
     var pos = ps && (ps.mode === 'foot' ? ps.pos : RC.car.state.pos);
     var nearby = streetRooms(pos);
+    var eye = RC.camera && RC.camera.camera ? RC.camera.camera.position : pos;
     if (ps && !RC.player.down && playing) {
       /* Do not build the neighbours while exploring a house. */
       /* Keep the basic rooms behind the glass during a road pursuit.
@@ -1106,8 +1117,15 @@ RC.homes = (function () {
       var entered = RC.vehicleBreach && nearby.find(function (h) {
         return !h.inside && RC.vehicleBreach.breached(h.shell);
       });
+      /* a wall broken through: its rooms are wanted now, not only in the two
+         nearest street views, so the hole shows rooms, not the plain rooms
+         kept for houses seen from afar */
+      var broken = eye && list.find(function (h) {
+        return openedNear(h, eye) && unfinished(h) &&
+          !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
+      });
       var home = waiting || entered || (active ? (unfinished(active) && active) :
-        !pursuing && nearby.find(unfinished));
+        broken || (!pursuing && nearby.find(unfinished)));
       if (home && !(waiting && home.inside)) {
         if (!home.inside || home.job) prepare(home);
         else storeys(home);
@@ -1121,7 +1139,7 @@ RC.homes = (function () {
     list.forEach(function (h) {
       var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
       var furnished = !down && !!h.inside &&
-        (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
+        (h === active || h.near || openedNear(h, eye) || (door(h).angle > 0.001 && h.distance < 60));
       if (h.inside) h.inside.visible = furnished;
       if (furnished) sightlines(h);
       if (down && h === active) data(h).doors.forEach(function (d) {
@@ -1148,6 +1166,16 @@ RC.homes = (function () {
   }
 
   if (window.addEventListener) window.addEventListener('rc:structure-restored', restored);
+  /* a wall broken through or its skin gone: the rooms behind the hole are
+     wanted while the hole can be seen */
+  function wantRooms(event) {
+    var body = event.detail && event.detail.body;
+    if (body) opened.add(body);
+  }
+  if (window.addEventListener) {
+    window.addEventListener('rc:structure-damaged', wantRooms);
+    window.addEventListener('rc:wall-holed', wantRooms);
+  }
 
   return {
     furnish: furnish,

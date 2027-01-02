@@ -15,7 +15,7 @@ function town(mode) {
   const context = { console, performance };
   context.window = context.self = context;
   vm.createContext(context);
-  ['js/vendor/three.min.js', 'js/data/tuning.js', 'js/models/buildings.js',
+  ['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/data/tuning.js', 'js/models/buildings.js',
     'js/models/structural-parts.js', 'js/models/rubble-support.js',
     'js/models/exposed-room.js', 'js/models/interior-damage.js', 'js/models/roof-debris.js',
     'js/rotor-strike.js', 'js/world/building-registry.js', 'js/models/support-motion.js',

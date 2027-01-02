@@ -3728,6 +3728,10 @@ RC.buildingDamage = (function () {
     });
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
+    /* a wall's skin gone: the rooms behind the hole are wanted now */
+    if (RC.models.interiorDamage.newlyHoled) RC.models.interiorDamage.newlyHoled().forEach(function (body) {
+      tell('rc:wall-holed', { body: body });
+    });
     if (RC.structuralParts) RC.structuralParts.update(dt);
     if (RC.residentialExtensions) RC.residentialExtensions.update(dt);
     if (RC.models.canopyParts) RC.models.canopyParts.update(dt);

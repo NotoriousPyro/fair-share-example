@@ -7,7 +7,9 @@
  * carries its room side in its own levels (userData.roomSide, as the town
  * workshop sets) is cut the same way, into the layers its marker names.
  *
- * RC.models.interiorDamage.update() once a frame, clear() after a rebuild */
+ * RC.models.interiorDamage.update() once a frame, clear() after a rebuild
+ * .newlyHoled() the bodies whose wall skin went since last asked, and drains
+ * the list */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.interiorDamage = (function () {
@@ -19,7 +21,7 @@ RC.models.interiorDamage = (function () {
   var HUNG = 1.2;               /* m over the floor, where a fitting has only the wall */
   var GRAIN = 0.12;             /* m, how closely a wall is asked about openings */
   var SLICE = 4;                /* ms a frame for cutting a room */
-  var houses = new Map(), material = null;
+  var houses = new Map(), newHoles = [], material = null;
 
   function house(body) {
     var h = houses.get(body);
@@ -303,6 +305,8 @@ RC.models.interiorDamage = (function () {
     if (stamp === h.stamp || (!gone.length && !hurt.length)) return;
     h.stamp = stamp;
     if (gone.length) {
+      /* skin newly gone: the rooms behind the hole are wanted now */
+      if (gone.some(function (p) { return !h.cut.has(p); })) newHoles.push(body);
       gone.forEach(function (p) { h.cut.add(p); });
       h.boxes = holes(body, Array.from(h.cut), rooms);
       h.key = JSON.stringify(h.boxes);
@@ -401,6 +405,10 @@ RC.models.interiorDamage = (function () {
     var list = targets(body, !!side), home = homeOf(body);
     /* the light of a room is baked after it appears: cut again then */
     var key = h.key + '/' + h.gaps.length + (home && home.job ? 'unlit' : '');
+    /* one time budget for the whole list: a room of many thousand faces
+       takes it all, but small ones are cut as many as it allows, so a
+       furnishing of a hundred pieces is not a hundred frames */
+    var until = performance.now() + SLICE;
     for (var i = 0; i < list.length; i++) {
       var mesh = list[i], done = mesh.userData.holed;
       /* furniture moves inside the whole geometry: cut that again */
@@ -423,11 +431,11 @@ RC.models.interiorDamage = (function () {
           at: bare.attributes.position.array.slice(),
           cut: RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), boxes, true) };
       }
-      /* a room of many thousand faces: a few ms of it a frame */
-      var until = performance.now() + SLICE, step;
+      var step;
       do { step = job.cut.next(); } while (!step.done && performance.now() < until);
-      if (step.done) put(body, job, step.value);
-      return true;
+      if (!step.done) return true;        /* out of time: the same mesh next frame */
+      put(body, job, step.value);
+      if (performance.now() >= until) return true;
     }
     return false;
   }
@@ -614,7 +622,12 @@ RC.models.interiorDamage = (function () {
       });
       houses.delete(body);
     });
+    newHoles = only ? newHoles.filter(function (b) { return b !== only; }) : [];
   }
 
-  return { struck: struck, gap: gap, cleared: cleared, bareOf: bareOf, update: update, clear: clear };
+  /* bodies whose wall skin newly went since last asked; asking drains the list */
+  function newlyHoled() { var out = newHoles; newHoles = []; return out; }
+
+  return { struck: struck, gap: gap, cleared: cleared, bareOf: bareOf, update: update, clear: clear,
+    newlyHoled: newlyHoled };
 })();

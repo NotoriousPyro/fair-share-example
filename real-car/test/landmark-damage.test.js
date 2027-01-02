@@ -15,7 +15,7 @@ function town() {
   context.window = context.self = context;
   vm.createContext(context);
   const load = file => loadScript(context, path.join(__dirname, '..', file));
-  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
+  ['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
     'js/models/nature.js', 'js/models/civic-detail.js',
     'js/models/landmark-damage.js', 'js/models/exposed-room.js', 'js/models/roof-debris.js',
     'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(load);
