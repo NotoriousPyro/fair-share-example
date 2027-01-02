@@ -179,7 +179,7 @@ RC.models.cabinOccupants = (function () {
     var seats = drawnSeats(rec);
     if (seat === 0) return { at: new V(a.seat.x, a.seat.y, a.seat.z),
       eye: new V(a.eye.x, a.eye.y, a.eye.z),
-      rim: { x: a.rim.x, y: a.rim.y, z: a.rim.z, r: 0.204, tilt: -0.35 } };
+      rim: { x: a.rim.x, y: a.rim.y, z: a.rim.z, r: M.cockpit.rim.r, tilt: M.cockpit.rim.tilt } };
     if (seat === 1) {
       var drawn = seats.length > 1 ? seats[1].c : null;
       if (!drawn) return null;

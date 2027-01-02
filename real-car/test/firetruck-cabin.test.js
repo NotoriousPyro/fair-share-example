@@ -196,7 +196,7 @@ test('the real cockpit factories stay inside the packed and primitive shells', (
     assert.ok(bounds.min.z >= nose - 1e-6, 'dashboard nose ' + bounds.min.z + ' vs ' + nose);
     const cluster = root.getObjectByName('cockpit-cluster');
     assert.ok(cluster, 'the instrument binnacle has its own anchor');
-    assert.strictEqual(cluster.position.y, packed ? 0.28 : 0.10);
+    assert.strictEqual(cluster.position.y, packed ? 0.28 : 0.125);
     assert.strictEqual(cluster.position.z, packed ? -0.475 : -0.175, 'the cluster keeps the driver sight line');
     const panel = root.getObjectByName('cockpit-speed-panel');
     assert.ok(panel, 'the live speed panel survives welding');

@@ -132,13 +132,18 @@ RC.models.workshopEngineDetail = (function () {
   function radiator(k, r) {
     var W = r.W, floor = r.floor, rTop = r.rTop, rH = r.rH, rY = r.rY, rz = r.rz;
     var x = r.x, z = r.z, under = r.under, eng = r.engine;
-    var coreW = 1.28 * W;
+    /* the paint's half width over the radiator's whole depth: core and tanks
+       keep their height, depth and tank round, but never reach past it */
+    var paint = Infinity;
+    for (var d = -0.04; d <= 0.06 + 1e-9; d += 0.02) paint = Math.min(paint, r.bay.side(rz + d));
+    paint += 0.015;
+    var coreW = Math.min(1.28 * W, 2 * (paint - 0.06));
     /* the front face stays behind where a charge cooler's brackets reach */
     k.box('black', coreW, rH, 0.01, 0, rY, rz - 0.005);
     radiatorCore(k, 0, rY, rz, coreW, rH - 0.04, 0.05);
     /* top and bottom tanks, rounded at their ends */
     [rTop, floor + 0.0375].forEach(function (ty) {
-      var tw = 1.34 * W - 0.075;
+      var tw = Math.min(1.34 * W - 0.075, 2 * (paint - 0.0375 - 0.01));
       k.box('plastic', tw, 0.045, 0.075, 0, ty, rz);
       [-1, 1].forEach(function (s) {
         k.can('plastic', 0.0375, 0.045, s * tw / 2, ty, rz, 0, 0, 12);
@@ -148,13 +153,14 @@ RC.models.workshopEngineDetail = (function () {
     k.can('plastic', 0.026, 0.02, x(-0.45), rTop + 0.025, rz, 0, 0, 12);
     k.can('steel', 0.032, 0.02, x(-0.45), rTop + 0.03, rz, 0, 0, 12);
     /* side tanks with ribs, straps over the top tank, legs to the floor */
+    var sx = Math.min(0.68 * W, paint - 0.035 - 0.01);
     [-1, 1].forEach(function (s) {
-      k.box('plastic', 0.07, rH, 0.075, x(s * 0.68), rY, rz);
+      k.box('plastic', 0.07, rH, 0.075, s * sx, rY, rz);
       for (var i = -1; i <= 1; i++) {
-        k.box('plastic', 0.07, 0.012, 0.075, x(s * 0.68), rY + i * rH * 0.3, rz);
+        k.box('plastic', 0.07, 0.012, 0.075, s * sx, rY + i * rH * 0.3, rz);
       }
-      k.box('steel', 0.05, 0.04, 0.06, x(s * 0.68), floor + 0.02, rz);
-      contactPad(k, x(s * 0.68), floor + 0.002, rz, 0.05, 0.06);
+      k.box('steel', 0.05, 0.04, 0.06, s * sx, floor + 0.02, rz);
+      contactPad(k, s * sx, floor + 0.002, rz, 0.05, 0.06);
       k.box('steel', 0.02, 0.05, 0.085, x(s * 0.55), rTop, rz);
       k.bolt(x(s * 0.55), rTop + 0.023, rz);
     });

@@ -426,10 +426,11 @@
       lookOf(g);
       return g;
     });
-    var near = [lod.levels[0].object, lod.levels[1].object];
+    var near = lod.levels.slice(0, 2).map(function (l) { return l.object; });
     root.RC.buildingStream.defer(lod, {
       build: function* () {
         var full = lookOf(kit.atBand('full', build));
+        if (near.length < 2) return [full];
         yield;
         return [full, lookOf(kit.atBand('mid', build))];
       },

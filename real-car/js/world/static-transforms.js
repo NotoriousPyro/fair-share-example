@@ -9,10 +9,11 @@
  *
  * The engine visits every object as before, with one exception: a level of
  * detail that is not shown rests, all that is in it unvisited, and is brought
- * up to date as soon as it is shown. It does not rest while its building is
- * damaged, and wakes for a move of the building or a child added to it. Who
- * moves something deeper in a level at rest and asks where it is at once,
- * asks updateWorldMatrix(), as Box3.setFromObject does. */
+ * up to date as soon as it is shown. A damaged building wakes its hidden
+ * levels when its damage stamp moves and rests between those mutations; it
+ * also wakes for a move of the building or a child added to it. Who moves
+ * something deeper in a level at rest and asks where it is at once, asks
+ * updateWorldMatrix(), as Box3.setFromObject does. */
 window.RC = window.RC || {};
 RC.staticTransforms = (function () {
   'use strict';
@@ -26,11 +27,21 @@ RC.staticTransforms = (function () {
       RC.vehicleBreach && RC.vehicleBreach.breached(building));
   }
 
+  /* the mutation mark of a building: damage bumps its stamp, and a hidden
+   * level wakes for the move and then rests again */
+  function stampOf(building) {
+    return building && building.userData ? building.userData.damageStamp || 0 : 0;
+  }
+
   function rest(force) {
     this.updateMatrix();
-    if (force || this.matrixWorldNeedsUpdate || this.children.length !== this.restedWith ||
-        broken(this.parent)) {
+    var building = this.parent, isBroken = broken(building), stamp = stampOf(building);
+    var wake = force || this.matrixWorldNeedsUpdate || this.children.length !== this.restedWith ||
+      isBroken && (!this.restedBroken || stamp !== this.restedStamp);
+    this.restedBroken = isBroken;
+    if (wake) {
       this.restedWith = this.children.length;
+      this.restedStamp = stamp;
       descend.call(this, force);
     }
   }
@@ -41,7 +52,10 @@ RC.staticTransforms = (function () {
     this.levels.forEach(function (level) {
       var shown = level.object.visible, resting = level.object.updateMatrixWorld === rest;
       if (!shown && !resting) {
+        /* hidden just now: its matrices are current from being shown */
         level.object.restedWith = level.object.children.length;
+        level.object.restedStamp = stampOf(level.object.parent);
+        level.object.restedBroken = broken(level.object.parent);
         level.object.updateMatrixWorld = rest;
       } else if (shown && resting) {
         delete level.object.updateMatrixWorld;

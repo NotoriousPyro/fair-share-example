@@ -112,6 +112,7 @@ RC.models.blastMembers = (function () {
     if (!hit || !s) return;
     var result = RC.models.residentialParts.strike(s, hit.box, hit.load);
     (f.exposed || (f.exposed = [])).push(hit.box);
+    f.notches = f.notches || [];        /* the floors and roofs below cut it */
     /* one piece a side and floor, heavy members and boards together; a piece
        with broken members in it leaves with the blast's push, one of only
        what lost its support falls as a close hit's fell members do */
@@ -147,7 +148,7 @@ RC.models.blastMembers = (function () {
     Object.keys(fallen).forEach(function (side) {
       var b = fallen[side], thin = b[1] - b[0] < b[5] - b[4] ? 0 : 4;
       b[thin] -= hooks.wall; b[thin + 1] += hooks.wall;
-      (f.notches || (f.notches = [])).push(b);
+      f.notches.push(b);
       f.exposed.push(b);
     });
   }

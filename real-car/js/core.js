@@ -126,7 +126,9 @@ RC.core = (function () {
        so a switch never stacks them onto one frame (see quality-schedule.js).
        Each is sent even when nothing differs yet: the newest choice has to
        replace one still waiting. */
-    later('ratio', pixelRatio());
+    /* resizing the picture is cheap both ways: the pixels must also be able
+       to come back where giving them up gained nothing */
+    later('ratio', pixelRatio(), true);
     var enabled = detail.shadows !== 'off';
     // Changing the number of shadow lights recompiles every lit material.
     // Once a map exists, skip its pass and project outside the map so the
@@ -136,7 +138,7 @@ RC.core = (function () {
     var parked = !enabled && !!sun.shadow.map;
     var size = detail.fineShadows && renderer.capabilities.maxTextureSize >= FINE_SHADOW_MAP ?
       FINE_SHADOW_MAP : SHADOW_MAP;
-    later('shadowSize', enabled ? size : sun.shadow.mapSize.x);
+    later('shadowSize', enabled ? size : sun.shadow.mapSize.x, size < sun.shadow.mapSize.x);
     sun.castShadow = renderer.shadowMap.enabled = enabled || parked;
     renderer.shadowMap.autoUpdate = !parked;
     sun.shadow.autoUpdate = detail.shadows === 'high';
@@ -145,11 +147,11 @@ RC.core = (function () {
     api.quality = (RC.graphicsQuality.preset ? RC.graphicsQuality.preset + ' (URL override)' : detail.mode) +
       ', scale ' + detail.scale + ', shadows ' + detail.shadows;
     sharpen();
-    later('ultraLighting', detail);
+    later('ultraLighting', detail, detail.mode !== 'ultra');
   }
 
-  function later(kind, value) {
-    if (RC.qualitySchedule) RC.qualitySchedule.push(kind, value);
+  function later(kind, value, cheap) {
+    if (RC.qualitySchedule) RC.qualitySchedule.push(kind, value, cheap);
     else change(kind, value);
   }
 
@@ -375,6 +377,8 @@ RC.core = (function () {
     last = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
+    var playing = RC.app && RC.app.getState() === 'play' && !document.hidden;
+    if (RC.frameBudget) RC.frameBudget.begin(now, playing);
     stepQuality(span);
     var draw = updateFn ? updateFn(dt) : true;
     RC.graphicsQuality.sample(now, draw !== false && !document.hidden &&
@@ -386,6 +390,7 @@ RC.core = (function () {
       else renderer.render(scene, RC.camera.camera);
     }
     if (renderer) keepShaders(renderer.info.programs);
+    if (RC.frameBudget) RC.frameBudget.end();
   }
 
   var api = {

@@ -51,3 +51,19 @@ for (const [name, side] of [['blueHouse', '1,0'], ['station', '-1,0'], ['clinic'
     assert.strictEqual(broken().length, first.length);
   });
 }
+
+test('windows of a repaired building break again, with glass that is drawn', () => {
+  const { RC, scene, broken } = town();
+  RC.buildingRestoration = { touch() {}, clear() {} };   /* repairs are on */
+  RC.models.interiorDamage = { struck() {}, clear() {}, gap() {} };
+  RC.models.fracturedWall.restore = () => {};
+  const body = RC.models.buildings.house(0, 6);
+  scene.add(body);
+  const at = { x: body.userData.size.x / 2 + 3, y: 1, z: 0 };
+  RC.buildingDamage.blast(at, 10, 1000);
+  const first = broken().length;
+  assert.ok(first > 0 && RC.buildingDamage.restore(body), 'broken, then repaired');
+  assert.strictEqual(broken().length, 0, 'the broken panes are gone');
+  RC.buildingDamage.blast(at, 10, 1000);
+  assert.strictEqual(broken().length, first);
+});

@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const loadScript = require('./helpers/load-script.js');
 
-function load(lanRole) {
+function load(lanRole, introSeen = true) {
   const context = {
     window: null,
     document: { createElement: () => ({ style: {}, appendChild() {}, addEventListener() {} }),
@@ -17,7 +17,7 @@ function load(lanRole) {
       lan: { role: lanRole, id: lanRole ? 2 : 0, peers: [], dedicated: !!lanRole,
         on() {}, send() {} },
       app: { getState: () => 'play' },
-      save: { load: () => ({ introSeen: true }), markQuestCompleted() {} },
+      save: { load: () => ({ introSeen: introSeen }), markQuestCompleted() {} },
       data: { missions: { intro: { cards: [] } }, pois: {
         hospital: { x: 0, z: 0, radius: 10 },
         shop: { x: 100, z: 100, radius: 10 },
@@ -33,6 +33,7 @@ function load(lanRole) {
   context.window = context;
   vm.createContext(context);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/mission-rules.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/interact-prompt.js'), 'utf8'), context);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/missions.js'), 'utf8'), context);
   return context;
 }
@@ -60,6 +61,38 @@ test('leaving the shared game brings the solo text back', () => {
   ctx.RC.lan.id = 0;
   assert.notStrictEqual(m.getObjective(), '', 'the solo objective returns on leaving');
 });
+
+test('free roam: an offer waiting points nowhere, and no giver is nearest', () => {
+  const ctx = load(null);   /* intro seen: free roam */
+  const m = ctx.RC.missions;
+  /* an unaccepted offer waits at a pickup: it must not point anywhere */
+  ctx.RC.jobs.pickup = () => ({ x: 6, z: 6, name: 'Fare' });
+  assert.strictEqual(m.getMarker(), null, 'no minimap dot and no nearest-giver fallback');
+  assert.strictEqual(m.isActive(), false, 'no HUD arrow');
+  assert.strictEqual(m.objectiveTarget(), null, 'no automatic satnav route');
+});
+
+test('an accepted job is guided: dot, arrow and route follow its target', () => {
+  const ctx = load(null);
+  const m = ctx.RC.missions;
+  ctx.RC.jobs.target = () => ({ x: 5, z: 5, name: 'Patient' });
+  const marker = m.getMarker();
+  assert.ok(marker && marker.x === 5 && marker.z === 5, 'the dot follows the accepted job');
+  assert.strictEqual(m.isActive(), true, 'the HUD arrow shows');
+  const target = m.objectiveTarget();
+  assert.ok(target && target.x === 5 && target.z === 5, 'the satnav route follows it');
+});
+
+test('the intro story still guides to the hospital', () => {
+  const ctx = load(null, false);   /* intro not seen yet */
+  const m = ctx.RC.missions;
+  const marker = m.getMarker();
+  assert.ok(marker && marker.x === 0 && marker.z === 0, 'the dot points at the hospital');
+  assert.strictEqual(m.isActive(), true, 'the HUD arrow shows');
+  const target = m.objectiveTarget();
+  assert.ok(target && target.key === 'hospital' && target.name === 'Hospital',
+    'the satnav route leads to the hospital');
+});
 test('joining takes a job line, its button and its marker off the screen', () => {
   const els = [];
   const marker = { visible: false, position: { set() {} } };
@@ -78,6 +111,7 @@ test('joining takes a job line, its button and its marker off the screen', () =>
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/interact-prompt.js'), 'utf8'), ctx);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
   const jobs = ctx.RC.jobs;
   const kind = { update() {}, end() {}, press() {}, prompt: () => ({ text: 'take the fare', button: 'Fare' }) };
@@ -99,6 +133,7 @@ test('joining takes a job line, its button and its marker off the screen', () =>
 
 test('joining closes an open offer and parks the escort ambulance', () => {
   const byId = {}, added = [], solid = new Set();
+  let counterHere = false, jobPrompt = null;
   const el = () => {
     const e = { style: {}, on: {}, appendChild() {}, setAttribute() {},
       addEventListener(type, fn) { this.on[type] = fn; } };
@@ -114,12 +149,15 @@ test('joining closes an open offer and parks the escort ambulance', () => {
       save: { load: () => ({ introSeen: true, questsCompleted: [] }) },
       player: { state: { mode: 'driving', pos: car.pos } },
       car: { state: car, addDynamicStatic: (m) => solid.add(m), removeDynamicStatic: (m) => solid.delete(m) },
+      core: { input: { keys: {} } },
+      legacyShopRooms: { atCounter: () => counterHere },
+      jobs: { prompt: () => jobPrompt, target: () => null, pickup: () => null, objective: () => '' },
       world: { graph: { edges: [], nodes: new Proxy({}, { get: (o, id) => ({ x: String(id).length * 40, z: 5 }) }) } }
     }
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  for (const f of ['vendor/three.min.js', 'data/pois.js', 'data/missions.js', 'mission-rules.js', 'missions.js']) {
+  for (const f of ['vendor/three.min.js', 'data/pois.js', 'data/missions.js', 'mission-rules.js', 'interact-prompt.js', 'missions.js']) {
     loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), ctx);
   }
   const THREE = ctx.THREE;
@@ -130,10 +168,35 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   } } };
   const m = ctx.RC.missions;
   m.init({ add: (o) => added.push(o), remove() {} });
+  const pressE = () => {
+    ctx.RC.core.input.keys.KeyE = true;
+    m.update(0.1, car);
+    ctx.RC.core.input.keys.KeyE = false;
+    m.update(0.1, car);   /* the release, so the next press is a new edge */
+  };
   Object.assign(car.pos, ctx.RC.data.pois.hospital);
   m.startRound();
   m.update(0.1, car);
-  assert.strictEqual(m.busy(), true, 'an offer card is open');
+  assert.strictEqual(m.busy(), false, 'stopping at a giver opens no card');
+  const offer = m.prompt();
+  assert.ok(offer && offer.button === 'Offer', 'the waiting offer feeds the HUD button');
+  assert.strictEqual(byId['giver-line'].textContent, 'Press E: hear the job offer',
+    'the desktop line says to press E');
+  assert.notStrictEqual(byId['giver-line'].style.display, 'none', 'the line shows');
+  counterHere = true;
+  pressE();
+  assert.strictEqual(m.busy(), false, 'the ammo counter owns the key: one press, one thing');
+  assert.strictEqual(m.prompt(), null, 'no offer prompt while another control owns the key');
+  assert.strictEqual(byId['giver-line'].style.display, 'none', 'the line hides with it');
+  counterHere = false;
+  jobPrompt = { text: 'take the fare', button: 'Fare' };
+  pressE();
+  assert.strictEqual(m.busy(), false, 'a job prompt owns the key too');
+  jobPrompt = null;
+  pressE();
+  assert.strictEqual(m.busy(), true, 'the interact key opens the card');
+  assert.strictEqual(m.prompt(), null, 'browsing the card shows no offer prompt');
+  assert.strictEqual(byId['giver-line'].style.display, 'none', 'the line hides behind the card');
   ctx.RC.lan.role = 'guest';
   m.update(0.1, car);
   assert.strictEqual(m.busy(), false, 'the offer is closed in the shared game');
@@ -142,6 +205,8 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   m.update(0.1, car);
   Object.assign(car.pos, ctx.RC.data.pois.hospital);
   m.update(0.1, car);
+  assert.strictEqual(m.busy(), false, 'driving back opens nothing by itself');
+  pressE();
   byId['quest-start'].on.click();
   const amb = added.find((o) => o.name === 'quest-ambulance');
   assert.ok(amb.visible && solid.has(amb), 'the escort is on the road');
@@ -175,6 +240,7 @@ test('a dedicated city holds the job: the browser says what happens and is paid 
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/interact-prompt.js'), 'utf8'), ctx);
   loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
   const jobs = ctx.RC.jobs;
   const errand = { working: false, level: 0, comfort: 1 };

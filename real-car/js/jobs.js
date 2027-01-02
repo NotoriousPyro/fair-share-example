@@ -41,9 +41,10 @@ RC.jobs = (function () {
   var UNHEARD = 3;           /* s for a dedicated city to answer */
 
   var kinds = [], job = null, shown = null;
-  var line = null, said = '', saidFor = 0;
+  var said = '', saidFor = 0;
+  var line = RC.interactPrompt.line('job-line');
   var marker = null;
-  var held = false, pressed = false;
+  var pressed = RC.interactPrompt.watch(playing);
   var apart = 0, mine = false;   /* s the city and he have differed; its job */
   var api = { active: null };
 
@@ -89,11 +90,6 @@ RC.jobs = (function () {
 
   function playing() { return !!RC.app && RC.app.getState() === 'play'; }
 
-  function interactCode() {
-    var keys = RC.data && RC.data.inputMap && RC.data.inputMap.keys;
-    return (keys && keys.interact && keys.interact[0]) || 'KeyE';
-  }
-
   function driving() { return RC.player.state.mode === 'driving'; }
 
   /* The interact key already does something else at this place. */
@@ -121,23 +117,9 @@ RC.jobs = (function () {
 
   function showLine() {
     var text = !playing() ? '' : saidFor > 0 ? said : '';
-    /* a touch screen played with the keyboard shows no buttons (keys-play) */
-    var buttons = RC.player.touch() && !document.body.classList.contains('keys-play');
-    if (shown && !(shown.quiet && buttons)) {
-      /* on a phone the button beside it already names the action */
-      text = !shown.button ? shown.text :
-        buttons ? shown.text.charAt(0).toUpperCase() + shown.text.slice(1) : 'Press E: ' + shown.text;
-    }
-    if (!line) {
-      if (!text) return;
-      line = document.createElement('div');
-      line.className = 'shop-msg burglary-msg';
-      line.id = 'job-line';
-      line.setAttribute('role', 'status');
-      document.body.appendChild(line);
-    }
-    if (line.textContent !== text) line.textContent = text;
-    line.style.display = text ? '' : 'none';
+    /* quiet: on a phone the button alone says it */
+    if (shown && !(shown.quiet && RC.interactPrompt.buttons())) text = RC.interactPrompt.words(shown);
+    line(text);
   }
 
   function showMarker() {
@@ -153,7 +135,13 @@ RC.jobs = (function () {
   }
 
   api.add = function (kind) { kinds.push(kind); };
-  api.start = function (kind, what) { api.active = kind; job = what; apart = 0; };
+  api.start = function (kind, what) {
+    api.active = kind;
+    job = what;
+    apart = 0;
+    /* taking a job tracks it, also after the last one was switched off */
+    if (RC.missionGuide) RC.missionGuide.follow();
+  };
   api.finish = function (kind) {
     if (api.active !== kind) return;
     api.active = job = null;
@@ -195,14 +183,11 @@ RC.jobs = (function () {
     if (frozen()) {
       /* solo jobs freeze in a shared game, with no line, button or marker */
       shown = null;
-      if (line) line.style.display = 'none';
+      line('');
       if (marker) marker.visible = false;
       return;
     }
-    var down = !!RC.core.input.keys[interactCode()];
-    var edge = pressed || (down && !held);
-    held = down;
-    pressed = false;
+    var edge = pressed();
     saidFor -= dt;
     if (RC.arrest.active || RC.player.down) {
       if (api.active) api.end('arrest');
@@ -216,13 +201,6 @@ RC.jobs = (function () {
     showMarker();
     showLine();
   };
-
-  window.addEventListener('keydown', function (e) {
-    /* a tap between two frames counts; a key held in a menu does not */
-    if (e.repeat || e.code !== interactCode()) return;
-    if (playing()) pressed = true;
-    else held = true;
-  });
 
   return api;
 })();

@@ -1,11 +1,12 @@
 /* Real Car — ambulance calls: somebody needs to get to the hospital.
  *
- * While he drives an ambulance, a call comes in. He takes it, follows the
- * satnav to the patient and pulls up beside or just past them. The two
- * paramedics lift the patient onto the cot and load it; he drives to the
- * hospital, where they wheel the patient to the entrance. It pays once, more
- * for a longer way and most for a smooth ride. The interact key ends a call
- * at a standstill.
+ * While he drives an ambulance, a call comes in with a Take call prompt.
+ * Nothing points at it before he takes it: the interact key accepts, and
+ * from that acceptance the satnav leads to the patient (js/mission-guide.js).
+ * He pulls up beside or just past them. The two paramedics lift the patient
+ * onto the cot and load it; he drives to the hospital, where they wheel the
+ * patient to the entrance. It pays once, more for a longer way and most for
+ * a smooth ride. The interact key ends a call at a standstill.
  *
  * Self-registers with RC.jobs; RC.ambulanceJobs.state is there to look at. */
 window.RC = window.RC || {};
@@ -26,7 +27,6 @@ RC.ambulanceJobs = (function () {
      'unload', 'wheel', 'paying' */
   var state = { phase: 'none', call: null, fare: 0, comfort: 1 };
   var wait = FIRST, t = 0, standing = 0, empty = 0, last = null, health = 0, warned = 0;
-  var heading = null;
   var amb = null, cot = null, crew = null, way = [], metres = 0, lastId = '', api;
 
   function car() { return RC.player.state.car && RC.player.state.car.mesh; }
@@ -254,8 +254,6 @@ RC.ambulanceJobs = (function () {
     state.phase = 'carrying';
     health = RC.car.health.of(amb);
     last = null;
-    heading = hospital();
-    guide(bay(), 'Hospital');
   }
 
   function over(text, finished) {
@@ -322,7 +320,7 @@ RC.ambulanceJobs = (function () {
     standing = driving() && pace() < STOPPED ? standing + dt : 0;
     if (!/^(lift|toDoors|load|unload)$/.test(p)) parked = null;
     if (p === 'going') {
-      if (standing > 0.6 && pulledUp() === null) { unguide(); state.phase = 'lift'; t = 0; }
+      if (standing > 0.6 && pulledUp() === null) { state.phase = 'lift'; t = 0; }
     } else if (p === 'lift' || p === 'toDoors' || p === 'load' || p === 'unload') {
       hold();
       if (p === 'lift') {
@@ -347,11 +345,6 @@ RC.ambulanceJobs = (function () {
         if (t >= 1.1) wheelIn();
       }
     } else if (p === 'carrying') {
-      /* the hospital came down on the way: lead him to the tent */
-      if (hospital().x !== heading.x || hospital().z !== heading.z) {
-        heading = hospital();
-        guide(bay(), 'Hospital');
-      }
       if (!driving()) { last = null; return; }
       feel(dt);
       if (standing > 0.6 && atDoor() && roomBehind()) {

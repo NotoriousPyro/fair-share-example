@@ -58,6 +58,7 @@ test('a carved pane keeps every attribute, with the values of what stayed', () =
   assert.strictEqual(fit.struck(shell, win, 0), false, 'a blow that only cracks leaves the pane');
   assert.strictEqual(mesh.geometry.attributes.position.count, 12, 'cracked glass is not cut out');
   assert.strictEqual(fit.struck(shell, win, 1), true, 'the blow lands on the pane');
+  fit.flush();   /* the cut is batched: one pass per glass mesh */
   const g = mesh.geometry;
   assert.strictEqual(g.attributes.position.count, 6, 'one quad of six corners comes out');
   ['position', 'normal', 'uv', 'color'].forEach(name => {
@@ -94,4 +95,21 @@ test('clear puts the glass back, whole and coloured', () => {
   fit.struck(shell, win, 1);
   fit.clear(null);
   assert.strictEqual(mesh.geometry.attributes.position.count, 12, 'restored after a second reset of all');
+});
+
+test('a row of struck panes is cut in one flush, each with its own box', () => {
+  const { fit, shell, mesh } = glass();
+  const near = { x: 0.5, y: 0.5, z: 0, nx: 0, nz: 1, w: 1, h: 1 };
+  const far = { x: 2.5, y: 0.5, z: 0, nx: 0, nz: 1, w: 1, h: 1 };
+  assert.strictEqual(fit.struck(shell, near, 1), true);
+  assert.strictEqual(fit.struck(shell, far, 1), true);
+  assert.strictEqual(mesh.geometry.attributes.position.count, 12, 'nothing is cut before the flush');
+  fit.flush();
+  assert.strictEqual(mesh.geometry.attributes.position.count, 0, 'both panes come out in one pass');
+  assert.strictEqual(fit.panes(shell).filter(p => p.gone).length, 2, 'both panes marked gone');
+  /* and the glass comes back whole on clear, with the queue empty */
+  fit.clear(shell);
+  assert.strictEqual(mesh.geometry.attributes.position.count, 12, 'clear restores the whole mesh');
+  fit.flush();
+  assert.strictEqual(mesh.geometry.attributes.position.count, 12, 'no stale carve after a clear');
 });

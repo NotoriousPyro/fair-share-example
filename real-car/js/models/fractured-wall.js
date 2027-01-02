@@ -668,7 +668,10 @@ RC.models.fracturedWall = (function () {
     return means.get(map);
   }
 
-  function shatter(body, group, low, timber) {
+  /* Cuts the flat outer wall out of the group's geometry, which need not be
+     in the scene. The returned release() then lets the pieces go and answers
+     how many there are. */
+  function cut(body, group, low, timber) {
     register(body, timber);
     var wall = walls.get(body), faces = outline(body);
     timber = wall.timber;         /* what the house says it is clad in */
@@ -725,27 +728,29 @@ RC.models.fracturedWall = (function () {
         }
       }
     });
-    var made = 0;
-    cells.forEach(function (c) {
-      if (made >= MOST) return;
-      var f = c.face, out = f.nx || f.nz, along = f.start + c.u * f.sign;
-      var across = f.plane - out * depth / 2;
-      var p = { id: 'fall/' + c.row + '/' + c.col, face: f, row: c.row, col: c.col, links: [], spans: [],
-        damage: 1, center: new THREE.Vector3(f.axis ? across : along, c.y, f.axis ? along : across),
-        size: new THREE.Vector3(f.axis ? depth : wide, high, f.axis ? wide : depth), colour: c.colour };
-      if (!expose(wall, p)) return;
-      tint.copy(c.colour).multiplyScalar(0.7 + 0.04 * (Math.abs(c.col * 3 + c.row) % 5));
-      var turn = Math.abs(c.col * 5 + c.row * 3) % 7;
-      /* a third of the chunks show the brick under the paint or render */
-      if (!timber && turn < 2) tint.lerp(new THREE.Color(0x8c402a), 0.75);
-      wall.batch.setColorAt(p.slot, tint);
-      release(wall, p, low);
-      /* and they break unevenly */
-      p.size.y *= 0.8 + turn * 0.03;
-      p.size[f.axis ? 'z' : 'x'] *= 0.62 + turn * 0.063;
-      made++;
-    });
-    return made;
+    return function () {
+      var made = 0;
+      cells.forEach(function (c) {
+        if (made >= MOST) return;
+        var f = c.face, out = f.nx || f.nz, along = f.start + c.u * f.sign;
+        var across = f.plane - out * depth / 2;
+        var p = { id: 'fall/' + c.row + '/' + c.col, face: f, row: c.row, col: c.col, links: [], spans: [],
+          damage: 1, center: new THREE.Vector3(f.axis ? across : along, c.y, f.axis ? along : across),
+          size: new THREE.Vector3(f.axis ? depth : wide, high, f.axis ? wide : depth), colour: c.colour };
+        if (!expose(wall, p)) return;
+        tint.copy(c.colour).multiplyScalar(0.7 + 0.04 * (Math.abs(c.col * 3 + c.row) % 5));
+        var turn = Math.abs(c.col * 5 + c.row * 3) % 7;
+        /* a third of the chunks show the brick under the paint or render */
+        if (!timber && turn < 2) tint.lerp(new THREE.Color(0x8c402a), 0.75);
+        wall.batch.setColorAt(p.slot, tint);
+        release(wall, p, low);
+        /* and they break unevenly */
+        p.size.y *= 0.8 + turn * 0.03;
+        p.size[f.axis ? 'z' : 'x'] *= 0.62 + turn * 0.063;
+        made++;
+      });
+      return made;
+    };
   }
 
   function restoreBody(body) {
@@ -759,6 +764,6 @@ RC.models.fracturedWall = (function () {
   }
 
   return { restore: restoreBody, register: register, strike: strike, punch: punch, update: update, clear: clear, collapse: collapse,
-    shatter: shatter,
+    cut: cut,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();

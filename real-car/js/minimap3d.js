@@ -62,7 +62,8 @@ RC.minimap3d = (function () {
     ramp: 0x7c8288, street: 0x77838e, lane: 0x77838e
   };
   var DART_COLOR = 0x62d9ff;
-  var MARKER_COLOR = 0xffd54a;
+  /* the tracked mission's violet: unlike the yellow shop rings and badges */
+  var MARKER_COLOR = 0xb388ff;
 
   var canvas = null;
   var renderer = null;
@@ -705,7 +706,7 @@ RC.minimap3d = (function () {
     if (place) title += ' · ' + place;
     if (launcher.textContent !== title) launcher.textContent = title;
     /* in the colour of the marker it measures to */
-    launcher.style.color = target ? target.mission ? '#ffd21f' : '#ff99ca' : '';
+    launcher.style.color = target ? target.mission ? '#b388ff' : '#ff99ca' : '';
     launcher.style.fontSize = target || place ? '11px' : '';
   }
 
@@ -744,7 +745,7 @@ RC.minimap3d = (function () {
       var goal = view.project(mission);
       ctx.beginPath();
       ctx.arc(goal.x, goal.y, 13, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ffdb47';
+      ctx.strokeStyle = '#b388ff';
       ctx.lineWidth = 3;
       ctx.stroke();
     }

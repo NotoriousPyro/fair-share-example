@@ -24,7 +24,11 @@ test('the cut wall breaks into pieces from where it was, windows stay holes, a r
     group.add(mesh);
     return mesh;
   });
-  const made = wall.shatter(body, group, 2, false);
+  const release = wall.cut(body, group, 2, false);
+  /* what falls is made ready while the building still stands */
+  assert.strictEqual(RC.core.scene.children.reduce((sum, o) => sum + (o.count || 0), 0), 0,
+    'no piece shows before it is let go');
+  const made = release();
   assert.ok(made > 50 && made <= 700);
   assert.ok(piers.every(m => m.geometry.index.count === 0), 'the sheet is gone');
   const batch = RC.core.scene.children[0], m = new THREE.Matrix4(), at = new THREE.Vector3();
@@ -54,7 +58,7 @@ test('pieces of a boarded house are long boards in the colour its picture shows'
   const group = new THREE.Group();
   group.add(new THREE.Mesh(new THREE.PlaneGeometry(8, 3).translate(0, 3.5, 3),
     new THREE.MeshStandardMaterial({ map: new THREE.Texture({}) })));
-  RC.models.fracturedWall.shatter(body, group, 2, false);
+  RC.models.fracturedWall.cut(body, group, 2, false)();
   const batch = RC.core.scene.children[0], colour = new THREE.Color(), m = new THREE.Matrix4();
   for (let i = 0; i < batch.count; i++) {
     batch.getColorAt(i, colour);

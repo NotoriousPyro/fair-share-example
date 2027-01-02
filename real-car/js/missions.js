@@ -27,13 +27,17 @@
  * unlocks the starter quests and returns to free roam. The card player
  * for cards 1-4 is js/intro.js.
  *
- * Quest cards: Next job switches between offers at the same stop;
- * after the intro is seen, the three giver markers show. Stopping
- * below 5 km/h with the car center inside a giver radius opens its
- * card (title, giver, objective); Start begins the quest and shows the
- * destination marker, Not now closes the card and keeps it closed
- * until the car has left the marker. One quest active at a time,
- * replayable, no fail state. Passing shows RC.app.showPassed with the
+ * Quest cards: Next job switches between offers at the same stop.
+ * The interact key inside a giver radius, stopped below 5 km/h,
+ * opens its card (title, giver, objective); stopping alone opens
+ * nothing, and another control owns the key when it shows one. While
+ * an offer waits here, prompt() feeds the HUD's action button and a
+ * Press E line (showGiverLine), so a phone player can open the card
+ * too. Start begins the quest and
+ * shows the destination marker, Not now closes the card and keeps it
+ * closed until the car has left the marker. One quest active at a
+ * time, replayable, no fail state. Passing shows RC.app.showPassed
+ * with the
  * success text and saves completion (RC.save.markQuestCompleted);
  * Continue returns to free roam. restartActive() re-arms the active
  * quest for the pause menu Restart wiring. Card keys are ignored while
@@ -44,16 +48,28 @@
  * (node ids from RC.data.routes.ambulanceRoute), kept in the right
  * lane with the same offset convention as traffic. If the player falls
  * more than 60 m behind, it waits at the next turn. Success is a
- * reach: the player and the ambulance both inside the clinic marker,
+ * reach: the player and the ambulance both inside the clinic radius,
  * at any speed.
  *
- * Markers: a ground ring plus a tall light column at the POI, amber
- * for givers and the intro target, green for the active destination,
- * readable from a block away. The minimap dot and the HUD arrow
+ * Markers: a ground ring plus a tall light column at the POI, in the
+ * tracked violet (js/mission-guide.js) so no shop ring or landmark wears
+ * it, readable from a block away. The minimap dot and the HUD arrow
  * (RC.hud.setTarget) point at the current target: the hospital during
- * the intro run, the nearest giver, the open card's giver, the quest
- * destination — and during the escort, the ambulance itself until it
- * reaches the clinic, where the marker sits while it drives.
+ * the intro run, an accepted quest's destination or an accepted
+ * job's target — and during the escort, the ambulance itself until it
+ * reaches the clinic, where the marker sits while it drives. Unaccepted
+ * work points nowhere: no nearest giver, no browsed card, no offer
+ * waiting to be taken.
+ *
+ * Tracking: one mission is tracked at a time, chosen in the trip map's
+ * Missions list (js/mission-overview.js) and held in js/mission-guide.js.
+ * While tracking is switched off, the markers, the minimap dot, the HUD
+ * arrow and the objective line clear (trackedOff()), but the mission
+ * itself runs on: reaching its trigger still passes it. objectiveLine()
+ * stays readable for the list. objectiveTarget() carries the stable
+ * mission id (.mission) that route, compass, marker, HUD and turn
+ * guidance share across the mission's steps; trackTarget() says where
+ * tracking a listed mission leads.
  * The racing finish gate of the old skeleton is gone: no laps, no
  * rounds counter, no RC.app.onRoundComplete call.
  *
@@ -65,10 +81,10 @@ window.RC = window.RC || {};
 RC.missions = (function () {
   'use strict';
 
-  var STOP_KMH = 5;        /* quest markers trigger on stop */
+  var STOP_KMH = 5;        /* a giver card wants him stopped */
   var MARKER_Y = 0.06;    /* above road paint (0.03) and ribbons (0.02) */
-  var COLOR_GIVER = 0xffb84d;
-  var COLOR_DEST = 0x7ddf7d;
+  /* the tracked objective's violet: unlike any shop ring, badge or landmark */
+  var COLOR_TRACKED = 0xb388ff;
 
   var PLACE_NAMES = { hospital: 'Hospital', clinic: 'Clinic', blueHouse: 'Blue house',
     airport: 'Airport', station: 'Station', shop: 'Corner shop' };
@@ -95,6 +111,8 @@ RC.missions = (function () {
   var escortArrived = false; /* ambulance reached the clinic endpoint */
   var dismissedPoi = null; /* re-arm after leaving the marker */
   var lastArrowKey = null; /* last HUD arrow target, to avoid reset spam */
+  var interactPressed = RC.interactPrompt.watch(function () { return appState() === 'play'; });
+  var giverLine = RC.interactPrompt.line('giver-line');
 
   function data() {
     return (RC.data && RC.data.missions) || null;
@@ -129,6 +147,13 @@ RC.missions = (function () {
     return !(RC.lan && RC.lan.role) || held();
   }
 
+  /* tracking switched off in js/mission-guide.js: no marker, dot, arrow
+     or objective line, while the mission itself runs on */
+  function trackedOff() {
+    return !!(RC.missionGuide && typeof RC.missionGuide.off === 'function' &&
+      RC.missionGuide.off());
+  }
+
   function playerReady() {
     return !!(RC.player && RC.player.state && RC.player.state.pos);
   }
@@ -145,10 +170,6 @@ RC.missions = (function () {
 
   function currentStep() {
     return RC.missionRules.step(activeQuest, pickedUp);
-  }
-
-  function carPos() {
-    return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
 
   function cardText(i) {
@@ -170,6 +191,58 @@ RC.missions = (function () {
     return Math.abs(carState.speed || 0) * 3.6;
   }
 
+  /* ---------- giver offers ---------- */
+
+  /* the quest whose giver is here and offering, or null: inside the
+     radius, available, and he is on foot or stopped */
+  function offerHere() {
+    var p = pois();
+    var ps = RC.player && RC.player.state;
+    if (!p || !ps || !ps.pos) return null;
+    var foot = onFoot();
+    var pos = foot ? ps.pos : RC.car && RC.car.state ? RC.car.state.pos : null;
+    if (!pos) return null;
+    var speed = foot || !RC.car || !RC.car.state ? 0 : kmh(RC.car.state);
+    var list = quests();
+    for (var i = 0; i < list.length; i++) {
+      var q = list[i];
+      if (q.giver === dismissedPoi || !inside(pos, p[q.giver])) continue;
+      if (available(q) && (foot || speed < STOP_KMH)) return q;
+    }
+    return null;
+  }
+
+  /* one press does one thing: another control owns the interact key
+     when it shows one. The HUD names the owner every frame; without a
+     HUD (tests, early boot) ask the job prompt and the ammo counter
+     directly. */
+  function keyTaken() {
+    var job = RC.jobs && typeof RC.jobs.prompt === 'function' ? RC.jobs.prompt() : null;
+    if (job && job.button) return true;
+    var ps = RC.player && RC.player.state;
+    if (RC.legacyShopRooms && RC.data && RC.data.pois && ps &&
+        RC.legacyShopRooms.atCounter('buildings.shop', RC.data.pois.shop, ps)) return true;
+    if (RC.hud && typeof RC.hud.ownsInteract === 'function') {
+      var owner = RC.hud.ownsInteract();
+      return !!owner && owner !== 'giver';
+    }
+    return false;
+  }
+
+  /* what the interact key would open here, for the HUD's action button
+     and the Press E line: a giver's card, or null */
+  function prompt() {
+    if (!solo() || appState() !== 'play' || storyDue() || card5 ||
+        activeQuest || cardQuest || keyTaken()) return null;
+    return offerHere() ? { text: 'hear the job offer', button: 'Offer' } : null;
+  }
+
+  /* the line that says the interact key opens the card */
+  function showGiverLine() {
+    var p = prompt();
+    giverLine(p ? RC.interactPrompt.words(p) : '');
+  }
+
   /* What can be looked up on a map, and how each stands. The jobs are
      there once the opening story is told, and not in a browser's shared
      game, where nothing of either runs. */
@@ -189,11 +262,6 @@ RC.missions = (function () {
   }
 
   /* ---------- markers ---------- */
-
-  function markerColor(poiId) {
-    return (poiId === 'blueHouse' || poiId === 'airport' || poiId === 'clinic') ?
-      COLOR_DEST : COLOR_GIVER;
-  }
 
   /* Ring plus light column in the given color. The column is tall and
      wide enough to read from a block away (about 100 m), where the old
@@ -224,7 +292,7 @@ RC.missions = (function () {
   function buildMarker(poiId) {
     var p = pois() && pois()[poiId];
     if (!p || !scene) return null;
-    var g = makeMarkerGroup(markerColor(poiId));
+    var g = makeMarkerGroup(COLOR_TRACKED);
     g.position.set(p.x, 0, p.z);
     g.visible = false;
     scene.add(g);
@@ -235,14 +303,14 @@ RC.missions = (function () {
      the player always has something to steer by. */
   function buildEscortMarker() {
     if (escortMarker || !scene) return;
-    escortMarker = makeMarkerGroup(COLOR_DEST);
+    escortMarker = makeMarkerGroup(COLOR_TRACKED);
     escortMarker.name = 'escort-marker';
     escortMarker.visible = false;
     scene.add(escortMarker);
   }
 
   function syncEscortMarker() {
-    var on = !!(solo() && activeQuest && activeQuest.id === 'ambulanceEscort' &&
+    var on = !!(solo() && !trackedOff() && activeQuest && activeQuest.id === 'ambulanceEscort' &&
       ambulance && !ambulance.arrived && appState() === 'play');
     if (on) {
       buildEscortMarker();
@@ -259,10 +327,7 @@ RC.missions = (function () {
     if (!markers[poiId]) markers[poiId] = buildMarker(poiId);
     var marker = markers[poiId];
     if (!marker) return;
-    var color = activeQuest ? COLOR_DEST : markerColor(poiId);
-    marker.children.forEach(function (part) { part.material.color.setHex(color); });
-    /* A beam through the camera obscures the view behind the card. */
-    marker.getObjectByName('marker-beam').visible = !cardQuest;
+    marker.children.forEach(function (part) { part.material.color.setHex(COLOR_TRACKED); });
     marker.visible = true;
   }
 
@@ -276,7 +341,7 @@ RC.missions = (function () {
      follow phase the moving marker rides the ambulance instead, so no
      static column shows until it reaches the clinic. */
   function visiblePois() {
-    if (!solo()) return [];
+    if (!solo() || trackedOff()) return [];
     var st = appState();
     if (card5) return [];
     if (storyDue()) {
@@ -289,8 +354,8 @@ RC.missions = (function () {
       }
       return [currentStep().poi];
     }
-    if (cardQuest) return [cardQuest.giver];
-    return onFoot() ? ['shop'] : ['shop', 'station', 'hospital'];
+    /* a browsed card and free roam are not acceptance: no marker */
+    return [];
   }
 
   function refreshMarkers() {
@@ -303,20 +368,26 @@ RC.missions = (function () {
 
   /* ---------- HUD polls ---------- */
 
-  function getObjective() {
+  /* the running mission's text, for the HUD and the Missions list */
+  function objectiveLine() {
     if (!solo()) return '';
     if (card5) return '';
-    if (storyDue()) {
-      return appState() === 'play' ? cardText(3) : '';
-    }
+    if (storyDue()) return cardText(3);
     if (activeQuest) return pickedUp ? activeQuest.afterPickupText : activeQuest.objectiveText;
     return RC.jobs ? RC.jobs.objective() : '';
+  }
+
+  function getObjective() {
+    if (trackedOff()) return '';
+    /* the story's line waits for play, as the HUD is hidden in the intro */
+    if (storyDue() && appState() !== 'play') return '';
+    return objectiveLine();
   }
 
   /* The one target everything points at: the minimap dot, the HUD
      arrow and, during the escort, the moving marker. */
   function currentTarget() {
-    if (!solo()) return null;
+    if (!solo() || trackedOff()) return null;
     var p = pois();
     if (!p || card5) return null;
     var st = appState();
@@ -331,25 +402,11 @@ RC.missions = (function () {
       var d = p[currentStep().poi];
       return d ? { x: d.x, z: d.z } : null;
     }
-    if (cardQuest) {
-      var g = p[cardQuest.giver];
-      return g ? { x: g.x, z: g.z } : null;
-    }
+    /* an accepted job points at its own target; a browsed card, an
+       offer and free roam point nowhere */
     var job = RC.jobs && RC.jobs.target();
     if (job) return { x: job.x, z: job.z };
-    if (onFoot()) return { x: p.shop.x, z: p.shop.z };
-    /* givers: nearest to the car */
-    var car = carPos();
-    var best = null, bestD = Infinity;
-    var list = ['shop', 'station', 'hospital'];
-    for (var i = 0; i < list.length; i++) {
-      var q = p[list[i]];
-      if (!q) continue;
-      var dx = q.x - (car ? car.x : 0), dz = q.z - (car ? car.z : 0);
-      var d2 = dx * dx + dz * dz;
-      if (d2 < bestD) { bestD = d2; best = q; }
-    }
-    return best ? { x: best.x, z: best.z } : null;
+    return null;
   }
 
   function getMarker() {
@@ -357,27 +414,79 @@ RC.missions = (function () {
   }
 
   /* Where a running mission or job wants him, for the satnav to lead there
-     (js/mission-guide.js): { key, x, z, name, radius }, or null while he is
-     free to choose. */
+     (js/mission-guide.js): { key, x, z, name, radius, mission }, or null
+     while he is free to choose. mission is the stable id the route,
+     compass, marker, HUD and turn guidance share across its steps. */
   function objectiveTarget() {
     if (!solo()) return null;
     var p = pois();
     if (!p || card5 || cardQuest) return null;
-    function at(id, name) {
+    function at(id, name, mission) {
       var q = p[id];
-      return q ? { key: id, x: q.x, z: q.z, name: name, radius: q.radius } : null;
+      return q ? { key: id, x: q.x, z: q.z, name: name, radius: q.radius, mission: mission } : null;
     }
-    if (storyDue()) return appState() === 'intro' ? null : at('hospital', 'Hospital');
+    if (storyDue()) {
+      return appState() === 'intro' ? null : at('hospital', 'Hospital', 'hospitalDrive');
+    }
     if (activeQuest) {
       if (activeQuest.id === 'ambulanceEscort' && ambulance && !ambulance.arrived) {
-        return { key: 'escort', x: ambulance.x, z: ambulance.z, name: 'Ambulance', radius: 12 };
+        return { key: 'escort', x: ambulance.x, z: ambulance.z, name: 'Ambulance', radius: 12,
+          mission: activeQuest.id };
       }
       var id = currentStep().poi;
-      return at(id, PLACE_NAMES[id] || activeQuest.title);
+      return at(id, PLACE_NAMES[id] || activeQuest.title, activeQuest.id);
     }
-    var job = RC.jobs && (RC.jobs.target() || RC.jobs.pickup());
+    /* an accepted job leads; an offer waiting to be taken (pickup)
+       never feeds the route */
+    var job = RC.jobs && RC.jobs.target();
     return job ? { key: job.x + ',' + job.z, x: job.x, z: job.z, name: job.name || 'Objective',
-      radius: 6 } : null;
+      radius: 6, mission: jobMission() } : null;
+  }
+
+  /* the stable id of an accepted job, as the map's list names it */
+  function jobMission() {
+    var active = RC.jobs && RC.jobs.active;
+    if (active && active === RC.ambulanceJobs) return 'ambulanceCalls';
+    if (active && active === RC.taxi) return 'taxiFare';
+    return 'job';
+  }
+
+  /* Where tracking a mission from the Missions list or the map leads:
+     the running mission at its current step, an available one to its
+     giver (giver: true) without starting it. Null when there is nothing
+     to lead to — another mission is running, or it cannot be taken. */
+  function trackTarget(id) {
+    if (!solo()) return null;
+    var p = pois();
+    if (!p) return null;
+    function at(poiId, name, mission, giver) {
+      var q = p[poiId];
+      return q ? { key: poiId, x: q.x, z: q.z, name: name, radius: q.radius,
+        mission: mission, giver: !!giver } : null;
+    }
+    var running = objectiveTarget();
+    var runningId = running && (running.mission || running.key);
+    if (runningId && runningId !== id) return null;   /* one mission at a time */
+    if (id === 'hospitalDrive') {
+      return storyDue() ? at('hospital', 'Hospital', 'hospitalDrive') : null;
+    }
+    var q = questById(id);
+    if (q) {
+      if (activeQuest === q) return running;         /* its current step */
+      if (activeQuest || card5 || cardQuest || !available(q)) return null;
+      return at(q.giver, q.giverName || q.title, q.id, true);
+    }
+    if (id === 'ambulanceCalls' || id === 'taxiFare') {
+      if (runningId === id) return running;          /* the job is running */
+      if (runningId) return null;
+      if (id === 'ambulanceCalls') {
+        return at('hospital', 'Dispatch at the hospital', id, true);
+      }
+      var fare = RC.jobs && typeof RC.jobs.pickup === 'function' ? RC.jobs.pickup() : null;
+      return fare ? { key: 'fare', x: fare.x, z: fare.z, name: fare.name || 'Taxi fare',
+        radius: 6, mission: id, giver: true } : null;
+    }
+    return null;
   }
 
   function isActive() {
@@ -792,6 +901,10 @@ RC.missions = (function () {
     closeCard();
     pickedUp = false;
     activeQuest = quest;
+    /* starting a mission tracks it, whatever was switched off */
+    if (RC.missionGuide && typeof RC.missionGuide.follow === 'function') {
+      RC.missionGuide.follow();
+    }
     if (quest.id === 'ambulanceEscort') spawnAmbulance();
   }
 
@@ -897,6 +1010,8 @@ RC.missions = (function () {
     if (!scene || !carState) return;
     var st = appState();
     if (st !== 'play') return;
+    var interact = interactPressed();
+    showGiverLine();
     var isSolo = solo();
     if (isSolo !== wasSolo) {
       /* joining or leaving a shared game: the markers and the arrow change */
@@ -974,16 +1089,14 @@ RC.missions = (function () {
       return;
     }
 
-    /* givers: stop inside one to open its card; a card closed with
-       Not now stays closed until the car leaves that marker */
-    var list = quests();
-    for (var i = 0; i < list.length; i++) {
-      var q = list[i];
-      if (q.giver === dismissedPoi || !inside(pos, p[q.giver])) continue;
-      if (available(q) && (foot || speed < STOP_KMH)) {
-        openCard(q);
-        return;
-      }
+    /* givers: the interact key inside one opens its card; stopping
+       alone opens nothing, and another control owns the key when it
+       shows one. A card closed with Not now stays closed until the
+       car leaves that marker. */
+    var offer = offerHere();
+    if (offer && interact && !keyTaken()) {
+      openCard(offer);
+      return;
     }
   }
 
@@ -995,7 +1108,11 @@ RC.missions = (function () {
     isActive: isActive,
     getMarker: getMarker,
     objectiveTarget: objectiveTarget,
+    trackTarget: trackTarget,
     getObjective: getObjective,
+    objectiveLine: objectiveLine,
+    /* markers, dot and arrow follow a tracking change at once */
+    refresh: refreshMarkers,
     listed: listed,
     /* for a job that stops at a giver: its card waits until he has left */
     passBy: function (id) { dismissedPoi = id; },
@@ -1004,6 +1121,8 @@ RC.missions = (function () {
     busy: function () { return !!(activeQuest || cardQuest || card5) || storyDue(); },
     paid: paid,
     makeMarker: makeMarkerGroup,
+    /* what the interact key would open here, for the HUD button */
+    prompt: prompt,
     restartActive: restartActive
   };
 })();

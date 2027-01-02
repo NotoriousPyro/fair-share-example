@@ -40,6 +40,7 @@ function boot(homes, groundHeight) {
   context.document = { createElement: () => canvasStub() };
   loadScript.run(read('js/vendor/three.min.js'), context);
   const THREE = context.THREE;
+  loadScript.run(read('js/shadow-stability.js'), context);
   loadScript.run(read('js/ultra-lighting.js'), context);
   const RC = context.RC;
   const scene = new THREE.Scene();
@@ -252,6 +253,7 @@ function bootCore(scripts) {
   THREE.WebGLRenderer = FakeRenderer;
   loadScript.run(read('js/core.js'), context);
   (scripts || []).forEach(f => loadScript.run(read(f), context));
+  loadScript.run(read('js/shadow-stability.js'), context);
   loadScript.run(read('js/ultra-lighting.js'), context);
   const RC = context.RC;
   let listener = null;

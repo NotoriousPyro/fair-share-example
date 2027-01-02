@@ -87,6 +87,7 @@ test('a struck pane comes out of the visible glass, and clear puts it back', () 
   assert.strictEqual(fittings.struck(clinic, win, 0), false, 'a blow that only cracks leaves the pane');
   assert.strictEqual(triangles(mesh.geometry), before, 'cracked glass is not cut out');
   assert.strictEqual(fittings.struck(clinic, win, 1), true, 'the blow lands on the pane');
+  RC.models.paneFittings.flush();   /* the cut is batched per glass mesh */
   assert.ok(triangles(mesh.geometry) < before, 'its triangles are cut out');
   /* the glass is drawn with vertexColors: the surviving panes keep their
      colour, or they would turn black */
