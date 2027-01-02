@@ -74,3 +74,23 @@ test('a flat or lost wheel slows the figures as it slows the driven car', () => 
   assert.ok(at(flat) < 0.5 && drive(flat).top > 22 * 3.6, 'no cap on a flat');
   assert.ok(drive(lost).top < drive(flat).top);
 });
+
+test('the panel follows the visit, and is empty once it is over', () => {
+  const node = () => ({ children: [], appendChild(n) { this.children.push(n); },
+    getContext: () => new Proxy({}, { get: () => () => {} }), addEventListener() {},
+    set textContent(t) { this.text = t; this.children = []; }, get textContent() { return this.text || ''; } });
+  context.document = { createElement: node };
+  let tell;
+  RC.workshop = { subscribe: fn => { tell = fn; } };
+  const host = node();
+  RC.workshopGraphs.mount(host);
+  const visit = { open: true, car: { id: 'own' }, system: 'Chassis', slot: 'tyres', base,
+    fitted: {}, proposed: { tyres: 'tyres-race' }, settings: {}, condition: 100, wear: null };
+  tell(visit);
+  assert.strictEqual(host.children.length, 1, 'the table of a chassis part');
+  tell(Object.assign({}, visit, { system: 'Engine' }));
+  assert.strictEqual(host.children.length, 0, 'a part of another system is not compared');
+  tell(visit);
+  tell(Object.assign({}, visit, { open: false }));
+  assert.strictEqual(host.children.length, 0);
+});

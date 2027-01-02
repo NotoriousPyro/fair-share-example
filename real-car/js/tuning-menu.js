@@ -101,7 +101,7 @@ RC.tuningMenu = (function () {
       var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull *
         (wear ? wear.drive : 1) - 0.0009 * m.kind.drag * v * v - 0.14;
       /* what the driven car loses to its wheels (js/car.js), at rest loads;
-         wear.drag and wear.maxSpeed are for AI drivers only */
+         wear.drag and a top-speed cap are for AI drivers only */
       if (wear) {
         var loads = RC.data.physicsTuning.weightTransfer;
         gain -= RC.models.wheelDamage.resistance(wear, v, loads.staticFrontLoadN, loads.staticRearLoadN);
