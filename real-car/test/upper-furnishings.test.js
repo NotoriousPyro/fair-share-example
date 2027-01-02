@@ -366,3 +366,11 @@ test('every house has a bed on its first floor up', () => {
     }
   }
 });
+
+test('nothing of a floor reaches the outer wall, where it would show through', () => {
+  for (let v = 0; v < 4; v++) {
+    build(makePlan(v, 12, 8, 5.6, 2), 1, (x, y, z, w, h, d) => {
+      assert.ok(Math.abs(x) + w / 2 < 5.995 && Math.abs(z) + d / 2 < 3.995, 'at ' + [x, y, z, w, d]);
+    });
+  }
+});
