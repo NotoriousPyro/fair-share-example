@@ -3988,6 +3988,9 @@ RC.car = (function () {
     groundHeight: groundHeight,
     surfaceAt: surfaceAt,
     state: state,
+    /* the brake lamps of the vehicle he drives, as his own screen shows
+       them (lightBrakes above): what a friend's copy should show too */
+    braking: function () { return !!atWheel.braking; },
     mesh: null,
     maxSpeed: DEFAULTS.maxSpeed
   };

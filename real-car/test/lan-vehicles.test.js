@@ -99,6 +99,25 @@ test('only well formed messages are taken', () => {
   assert.ok(g.types.car.valid(resprayed), 'a resprayed car still gets through');
   assert.strictEqual(g.types.ride.valid([7, 0, 0]), null);
   assert.strictEqual(g.types.seats.valid([[1, 2]]), null);
+  const lamps = g.car(0);
+  lamps[10] = 2;                                     /* brake lamps on bit 1 */
+  assert.ok(g.types.car.valid(lamps), 'a braking car gets through');
+  lamps[10] = 3;                                     /* siren and brake packed */
+  assert.ok(g.types.car.valid(lamps), 'both lamps packed still get through');
+});
+
+test('a braking row reaches the friends with its lamps packed', () => {
+  const g = game();
+  const row = g.car(3);
+  row[10] = 2;                                       /* guest 2 holds the pedal */
+  g.on.car(row, 2);
+  const drive = g.last('drive');
+  assert.ok(drive, 'the host tells the others');
+  assert.strictEqual(drive[1][0], 2);
+  assert.strictEqual(drive[1][11], 2, 'the brake bit rides along verbatim');
+  row[10] = 0;                                       /* pedal released */
+  g.on.car(row, 2);
+  assert.strictEqual(g.last('drive')[1][11], 0, 'and clears when he lets go');
 });
 
 test('a car reported parked leaves its owner where he stands; stepping out puts him there', () => {
