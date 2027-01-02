@@ -85,7 +85,8 @@ RC.lanVehicleCondition = (function () {
 
   function init() {
     var lan = RC.lan;
-    lan.define('wear', { valid: valid });
+    /* the text, and the message round it with its quotes escaped */
+    lan.define('wear', { valid: valid, long: LONGEST * 1.5 });
     lan.on('wear', function (d, from) {
       if (host()) {
         if (api.netOf(from) !== d[0]) return;    /* only its driver may say */

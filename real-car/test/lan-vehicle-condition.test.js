@@ -105,3 +105,41 @@ test('a friend’s copy is put into the state told, and only its driver is heard
   town.hear([7, '{"health":20}'], 2);
   assert.deepStrictEqual(town.sent().map(s => s[0]), [[7, '{"health":20}']]);
 });
+
+test('a badly dented vehicle still gets through a game hosted from a browser', async () => {
+  const channels = [];
+  const game = { setTimeout, clearTimeout, crypto, btoa, performance,
+    RTCPeerConnection: class {
+      createDataChannel() {
+        const c = { readyState: 'open', bufferedAmount: 0, send() {} };
+        channels.push(c);
+        return c;
+      }
+      createOffer() { return Promise.resolve({}); }
+      setLocalDescription() {
+        this.localDescription = { type: 'offer', sdp: 'x' };
+        this.iceGatheringState = 'complete';
+        return Promise.resolve();
+      }
+      close() {}
+    } };
+  game.window = game;
+  game.RC = { player: { state: {} }, car: { health: { isCondition: () => true } } };
+  vm.createContext(game);
+  vm.runInContext(read('js/lan/session.js'), game);
+  vm.runInContext(read('js/lan/vehicle-condition.js'), game);
+  const heard = [];
+  game.RC.lan.define('chat', { valid: d => d });
+  game.RC.lan.on('chat', d => heard.push('chat'));
+  game.RC.lanVehicleCondition.init();
+  game.RC.lanVehicleCondition.netOf = () => 7;
+  game.RC.lan.on('wear', () => heard.push('wear'));
+  await game.RC.lan.invite();
+  channels[0].onopen();
+  const skin = { folds: Array(32).fill([-0.812, 0.513, -2.103, -0.123, 0, 0.992, 52000]) };
+  const say = (t, d) => channels[0].onmessage({ data: JSON.stringify({ t, d }) });
+  say('wear', [7, JSON.stringify({ skin })]);
+  say('chat', 'x'.repeat(700));
+  assert.deepStrictEqual(heard, ['wear'], 'and nothing else may be that long');
+  game.RC.lan.leave();
+});
