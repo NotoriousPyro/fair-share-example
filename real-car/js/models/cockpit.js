@@ -832,6 +832,9 @@ RC.models.cockpit = (function () {
     });
     weld(spin);
     g.userData.wheel = spin;
+    /* the side group carries the driver-side offset; a fitted cabin may
+       counter its own sideways squash here so the wheel stays round */
+    g.userData.side = side;
     g.userData.size = { x: 0.45, z: 0.24, height: 0.42 };
     return g;
   }
