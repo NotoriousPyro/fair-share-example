@@ -526,8 +526,12 @@ RC.missions = (function () {
     var park = tall ? at(9.5, -1.6) : at(outside ? 6.5 : 9, -3);
     /* from outside he sees a whole car, also if he drove from inside it */
     st.cockpit = RC.camera.getMode() === 'cockpit';
-    if (st.cockpit) RC.car.setCockpitView(false);
+    if (st.cockpit) {
+      RC.camera.setMode('chase', true);
+      RC.car.setCockpitView(false);
+    }
     RC.car.reset({ x: park.x, y: 0, z: park.z }, Math.atan2(-side.x, -side.z));
+    RC.player.update(0);       /* nobody else takes him along while this plays */
 
     var bed = tall ? at(5, 3) : at(6, 4.5);
     st.cot = RC.models.patientStretcher.create('dad');
@@ -630,7 +634,10 @@ RC.missions = (function () {
     st.crew.dispose();
     st.cot.dispose();
     if (RC.camera && st.savedCamera) RC.camera.camera = st.savedCamera;
-    if (st.cockpit) RC.car.setCockpitView(true);
+    if (st.cockpit) {
+      RC.camera.setMode('cockpit', true);
+      RC.car.setCockpitView(true);
+    }
   }
 
   function rewardText(text) {
