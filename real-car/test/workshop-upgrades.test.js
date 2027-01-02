@@ -18,7 +18,7 @@ function modelGame() {
   const context = { THREE, console };
   context.window = context;
   vm.createContext(context);
-  load(context, ['models/workshop-engine.js', 'models/workshop-upgrades.js', 'models/workshop-hood.js']);
+  load(context, ['models/workshop-engine-detail.js', 'models/workshop-engine.js', 'models/workshop-upgrades.js', 'models/workshop-hood.js']);
   return context;
 }
 function bay() {
