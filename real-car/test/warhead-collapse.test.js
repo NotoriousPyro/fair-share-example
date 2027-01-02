@@ -48,13 +48,36 @@ test('walls taller than a storey come down in sections, the ground storey first'
   collapse.sink(f, 0.5);
   const early = collapse.poses(f);
   assert.strictEqual(early.length, 3);
-  assert.ok(early[0].height < 3 && early[2].height === 3, 'the roof storey waits');
+  assert.ok(early[0].walls[0].tiltX > 0 && early[2].walls.every(w => !w.tiltX && !w.tiltZ),
+    'the roof storey waits');
   assert.ok(Math.abs(early[1].base - early[0].height) < 1e-9, 'resting on the one below');
   collapse.sink(f, 10);
   assert.ok(highest(f.body) < 4, 'nothing left standing: ' + highest(f.body));
   f.near.visible = false;
   f.far.visible = true;
   assert.ok(highest(f.body) < 4, 'nor does another level of detail stand it up');
+});
+
+test('the walls tip about their feet, one after another', () => {
+  const f = house();
+  collapse.sink(f, 1);
+  const angles = collapse.poses(f)[0].walls.map(w => Math.abs(w.tiltX + w.tiltZ));
+  assert.strictEqual(new Set(angles.map(a => a.toFixed(4))).size, 4, 'each at its own time: ' + angles);
+  collapse.sink(f, 10);
+  const [ground, first] = collapse.poses(f).map(p => p.walls);
+  assert.deepStrictEqual([ground[0].z, ground[1].z, ground[2].x, ground[3].x], [4, -4, 5, -5],
+    'hinged where they stood');
+  const lean = ([front, back, right, left]) => [front.tiltX, -back.tiltX, -right.tiltZ, left.tiltZ];
+  assert.ok(lean(ground).every(a => a > 1.5), 'flat beside the house');
+  assert.ok(lean(first).every(a => a < -1), 'in upon the floor below');
+});
+
+test('a floor hangs from the walls under it that still stand', () => {
+  const f = house();
+  collapse.sink(f, 1.4);
+  const [ground, first] = collapse.poses(f);
+  assert.ok(Math.abs(first.tiltX) + Math.abs(first.tiltZ) > 0.01, 'it leans to the side that gave way');
+  assert.ok(first.base > ground.base, 'above the storey below');
 });
 
 test('it is as it was whenever it is worked on, and falls on from where it was', () => {
