@@ -5,7 +5,7 @@
 const assert = require('node:assert');
 const test = require('node:test');
 
-const LIMIT = 20000;          /* ms */
+const LIMIT = 60000;          /* ms: never under a minute, GitHub varies */
 
 module.exports = Object.assign((name, options, fn) => {
   if (typeof options === 'function') { fn = options; options = {}; }

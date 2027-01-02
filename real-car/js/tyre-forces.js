@@ -13,7 +13,8 @@
  * driven is the axle the engine turns, 'front' (default) or 'rear'. diff is
  * its locking unit (js/parts/differential.js), none for an open one. sides
  * is each driven tyre's grip over their mean, [left, right], and trackM the
- * distance between them.
+ * distance between them. setup is the chassis set-up (js/tuning-chassis.js):
+ * anti-roll balance, camber and toe.
  * fade (a factor, 1 = stock) is how well the fitted pads and kits resist
  * brake fade on repeated stops (js/tuning-chassis.js).
  *
@@ -36,6 +37,14 @@ RC.tyreForces = (function () {
   /* rad/s of yaw at which a locking unit resists with all it has */
   var LOCKED_YAW = 0.15;
   var EVEN = [1, 1];
+  var SQUARE = { barShare: 0.5, roll: 1, camber: [0, 0], toe: [0, 0] };
+  /* cornering grip at 1 g: lost per share of roll stiffness moved onto an
+     axle, and gained by the camber that stands its loaded tyre flat */
+  var BAR_GRIP = 0.3, CAMBER_GRIP = 0.06, BEST_CAMBER = -2.5;
+  /* a leaning tyre puts less down in a straight line, per degree */
+  var CAMBER_LOSS = 0.008;
+  /* per degree of toe-in: change of cornering stiffness, and m/s² of scrub */
+  var TOE_STIFF = 0.3, TOE_DRAG = 0.15;
 
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
   function resist(v, loss) { return Math.sign(v) * Math.max(0, Math.abs(v) - loss); }
@@ -86,6 +95,8 @@ RC.tyreForces = (function () {
       var rearDrive = input.driven === 'rear';
       var diff = input.diff, sides = input.sides || EVEN;
       var track = input.trackM || 1.5;
+      var setup = input.setup || SQUARE;
+      var best = BEST_CAMBER * setup.roll;
       var cg = input.cgHeightM || car.cgHeightM;
       var count = Math.max(1, Math.ceil(dt * 120)), h = dt / count;
       var yaw = 0, ax = 0, ay = 0;
@@ -108,7 +119,8 @@ RC.tyreForces = (function () {
         var side = lateral - yawRate * arm;
         var along = speed * cos + side * sin, cross = side * cos - speed * sin;
         var rim = fresh ? along : w.omega * radius;
-        var limit = Math.max(0, normal * friction);
+        var axleAt = arm > 0 ? 0 : 1, camber = setup.camber[axleAt];
+        var limit = Math.max(0, normal * friction) * (1 - CAMBER_LOSS * Math.abs(camber));
         var reference = Math.max(1, Math.abs(along));
         // Solve the stiff wheel/ground speed difference implicitly. Torque
         // builds slip; the road force spins a coasting wheel back up.
@@ -131,7 +143,8 @@ RC.tyreForces = (function () {
         // At combined slip, braking or wheelspin consumes cornering grip.
         // Rear tyres carry less weight per wheel and build lateral
         // force sooner, giving the sedan mild understeer.
-        var corner = normal * (arm > 0 ? 11 : 17) * (input.stiffness || 1);
+        var corner = normal * (arm > 0 ? 11 : 17) * (input.stiffness || 1) *
+          (1 + TOE_STIFF * setup.toe[axleAt] * (arm > 0 ? -1 : 1));
         var lateralMassInv = 1 / mass + arm * arm / inertia;
         var demand = -corner * w.slipAngle / (1 + h * corner * lateralMassInv / reference);
         /* A pulling wheel asks for both at once and shares the one limit
@@ -150,6 +163,10 @@ RC.tyreForces = (function () {
           var help = 0.42 * (input.recovery || 1);
           available *= 1 - help * drift * Math.min(1, rear.loadN / (weight * (1 - share)));
         }
+        var cornering = Math.min(1, Math.abs(side2side) / 9.81);
+        var off = (camber - best) / best;
+        available *= 1 + cornering * (CAMBER_GRIP * Math.max(-1, 1 - off * off) -
+          BAR_GRIP * (setup.barShare - 0.5) * (arm > 0 ? 1 : -1));
         var y = available ? available * Math.tanh(demand / available) : 0;
         if (pulling) {
           var over = Math.hypot(x, y) / (limit || 1);
@@ -207,6 +224,7 @@ RC.tyreForces = (function () {
         var x = (front.fx + rear.fx) / mass, y = (front.fy + rear.fy) / mass;
         var drag = 0.0009 * (input.drag || 1) * speed * speed + (drive ? 0.14 : 0.4);
         drag += (+input.grass || 0) * (0.55 + 0.025 * Math.abs(speed));
+        drag += TOE_DRAG * (Math.abs(setup.toe[0]) + Math.abs(setup.toe[1]));
         var v = resist(speed + x * h, drag * h);
         if (!drive && v * speed < 0) v = 0;
         out.heat = clamp(out.heat +
