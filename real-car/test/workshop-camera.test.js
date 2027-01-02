@@ -129,6 +129,18 @@ test('a taken car is shown whole and no unrelated car stands in for it', () => {
   assert.strictEqual(t.root.visible, false);
 });
 
+test('a fleet-fitted taken car stays visible when the workshop closes', () => {
+  const t = shop();
+  t.RC.models = { fleetCabins: { of: mesh => mesh === t.taken ? { mesh } : null } };
+  t.drive('cockpit');
+  t.root.visible = true;
+  t.taken.visible = false;
+  t.open(t.taken);
+  t.close();
+  assert.strictEqual(t.taken.visible, true);
+  assert.strictEqual(t.root.visible, false);
+});
+
 test('losing the car or leaving the bay restores the view on that path too', () => {
   const t = shop();
   t.drive('cockpit');

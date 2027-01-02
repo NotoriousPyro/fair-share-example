@@ -53,4 +53,11 @@ test('the cockpit is built into the car: lined, plain seats away, no head at the
   assert.equal(old.visible, false, 'no second card in front of it');
   const eye = RC.fittedCabin.anchors.eye;
   assert.ok(Math.abs(eye.x) < 0.5 && eye.y > 0.3 && eye.y < 0.7, 'the eye is inside the car, under its roof');
+  RC.fittedCabin.dispose(model);
+  assert.strictEqual(RC.fittedCabin.of(model), null);
+  assert.strictEqual(plain.visible, true);
+  assert.strictEqual(old.visible, true);
+  assert.strictEqual(model.getObjectByName('fitted-cabin'), undefined);
+  assert.strictEqual(skin.children.length, 0, 'the shared skin geometry is not disposed with its lining');
+  assert.notStrictEqual(RC.fittedCabin.fit(model), cabin, 'a later fit starts clean');
 });

@@ -83,6 +83,22 @@ test('hips follow a sprung cabin that moves inside a taken car', () => {
   }
 });
 
+test('a fleet cabin puts both hands on its own rim', () => {
+  const car = new THREE.Group(), f = figure();
+  RC.models.fleetCabins = { place: mesh => ({
+    point: new THREE.Vector3(-0.4, 0.55, -0.1), frame: mesh,
+    rim: { x: -0.4, y: 1.0, z: -0.6, r: 0.2, tilt: -0.35 }
+  }) };
+  try {
+    assert.ok(RC.models.driveByArm.seat(f.root, f.rig, car, 0));
+    const centre = car.localToWorld(new THREE.Vector3(-0.4, 1.0, -0.6));
+    for (const hand of hands(f)) assert.ok(Math.abs(hand.distanceTo(centre) - 0.2) < 0.03);
+  } finally {
+    delete RC.models.fleetCabins;
+    RC.models.driveByArm.forget(car);
+  }
+});
+
 test('aiming leans the torso out of the window, fits the gun hand and kicks the arm', () => {
   const car = new THREE.Group(), f = figure();
   let gripped = null, fisted = null, reached = null;

@@ -49,4 +49,41 @@ test('the town is left out only while no opening is in view', () => {
   assert.strictEqual(drawn(), 'barn,bulb,smoke,yard', 'a wall: lights, the yard and what is about stay');
   harmed = true;
   assert.strictEqual(drawn(), all, 'a damaged barn may have holes');
+  harmed = false;
+  RC.farm.shelter = () => ({ building: barn, keep: [], openings: [window_], shade: 5 });
+  const next = things.next = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+  next.position.x = 13;
+  world.add(next);
+  assert.strictEqual(drawn(), 'barn,bulb,smoke,yard,next', 'a neighbour close by still shades the room');
+});
+
+test('a home tells its windows, its glass and its door, from its ground floor only', () => {
+  const context = { THREE, RC: { models: {} } };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/homes.js'), 'utf8'), context);
+  const homes = context.RC.homes;
+  const shell = new THREE.Group();
+  shell.position.set(100, 0, 0);
+  shell.userData = { floorY: 0, plan: { outline: [[-5, 4], [5, 4], [5, -4], [-5, -4]],
+    front: { x: 0, z: 4 }, windows: [[-5, 0, 2, 1, 1]], stairs: null } };
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1));
+  pane.name = 'window-glass';
+  pane.position.set(2, 1.5, -4);
+  shell.add(pane);
+  homes.add('100,0', 'cottage', shell);
+  const eye = new THREE.Vector3(100, 1.7, 0);
+  assert.strictEqual(homes.shelter(eye), null, 'its rooms are not ready');
+  const inside = homes.list[0].inside = new THREE.Group();
+  const spot = homes.shelter(eye);
+  assert.strictEqual(spot.building, shell);
+  assert.strictEqual(spot.keep[0], inside);
+  const open = (x, y, z) => spot.openings.some(box => box.containsPoint(new THREE.Vector3(100 + x, y, z)));
+  assert.ok(open(-5, 1.5, 0), 'the window of the plan');
+  assert.ok(open(2, 1.5, -4), 'glass the plan does not tell of');
+  assert.ok(open(0, 1, 4), 'the front door');
+  assert.ok(!open(5, 1.5, 0), 'a bare wall');
+  assert.strictEqual(homes.shelter(new THREE.Vector3(100, 4, 0)), null, 'above the ceiling');
+  assert.strictEqual(homes.shelter(new THREE.Vector3(104.9, 1.7, 0)), null, 'in the wall');
+  assert.strictEqual(homes.shelter(new THREE.Vector3(100, 1.7, 6)), null, 'outdoors');
 });

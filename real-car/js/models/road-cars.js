@@ -866,6 +866,17 @@ RC.models.roadCars = (function () {
     });
   };
 
+  /* The actual glass and front pillar, sampled for a fitted interior. Each
+     sample is x, y, z at mid-glass and dz/dy towards the roof. */
+  function screen(cabin) {
+    var samples = [];
+    for (var p = 0; p <= 1.0001; p += 0.25) {
+      var a = cabin.at(p, 0.25), b = cabin.at(p, 0.75);
+      samples.push([a[0], a[1], a[2], (b[2] - a[2]) / (b[1] - a[1]), b[0], b[1], b[2]]);
+    }
+    return { samples: samples, post: [cabin.at(1, 0), cabin.at(1, 1)] };
+  }
+
   /* The ledge between the shoulder and the foot of the cabin. */
   function ledge(part, skin, cabin, art) {
     var a = cabin.spec.beltZ;
@@ -1197,7 +1208,7 @@ RC.models.roadCars = (function () {
     b.patch(t, b.last, b.tail(0.15), 0.52, 0.62, 'plate', { cols: 1, lift: 0.012, sides: [-1] });
     t.box([1.96, 0.13, 0.22], [0, 0.40, 2.56], 'steel', 0.03);
     t.box([1.86, 0.012, 0.18], [0, 0.468, 2.56], 'trim', 0.004);
-    return { part: car.part, axles: [-1.66, 1.42], track: 0.86, bar: [2.46, -0.30], barHalf: 0.72, width: 2.12,
+    return { part: car.part, screen: screen(car.cabin), axles: [-1.66, 1.42], track: 0.86, bar: [2.46, -0.30], barHalf: 0.72, width: 2.12,
       wheel: [0.37, 0.24, 0.225, 'wheelCruiser'] };
   };
 
@@ -1228,9 +1239,10 @@ RC.models.roadCars = (function () {
     mirrors(part, [1.13, 1.78, -2.94], 'chrome', 1.5);
     t.box([2.2, 0.27, 0.32], [0, 0.55, -3.30], 'chrome', 0.05);
     t.box([1.1, 0.02, 0.24], [0, 0.69, -3.30], 'steel', 0.004);
+    var step = [1.0, 0.42, -1.58], rail = [1.10, 1.75, -1.68];
     BOTH.forEach(function (side) {
-      t.box([0.02, 0.9, 0.03], [side * 1.10, 1.75, -1.68], 'chrome', 0.008);
-      t.box([0.24, 0.05, 0.40], [side * 1.0, 0.42, -1.58], 'steel', 0.01);
+      t.box([0.02, 0.9, 0.03], [side * rail[0], rail[1], rail[2]], 'chrome', 0.008);
+      t.box([0.24, 0.05, 0.40], [side * step[0], step[1], step[2]], 'steel', 0.01);
       t.rod([side * 0.52, 1.45, -3.21], [side * 0.05, 1.50, -3.205], 0.011, 'gap', 5);
     });
 
@@ -1269,7 +1281,8 @@ RC.models.roadCars = (function () {
     }
     [-0.5, 2.3].forEach(function (z) { t.box([0.75, 0.5, 0.14], [0, 2.32, z], 'trim', 0.02); });
     t.rod([0, 2.05, 2.3], [0, 2.38, 2.3], 0.34, 'steel', 14);
-    return { part: part, axles: [-2.36, 1.72], track: 0.90, width: 2.18, beacon: [2.45, -2.72],
+    return { part: part, screen: screen(cabin), access: { step: step, handhold: [rail[0], rail[1] - 0.30, rail[2]] },
+      axles: [-2.36, 1.72], track: 0.90, width: 2.18, beacon: [2.45, -2.72],
       wheel: [0.47, 0.30, 0.285, 'wheelTruck'] };
   };
 
@@ -1305,7 +1318,7 @@ RC.models.roadCars = (function () {
     t.rod([0.52, 0.235, spec.rear - 0.16], [0.52, 0.235, spec.rear - 0.04], 0.028, 'chrome');
     return {
       part: car.part, paint: car.part.paint !== t, width: 2 * Math.max.apply(null, spec.width.map(function (w) { return w[1]; })) + 0.02,
-      axles: spec.axles, track: o.track,
+      screen: screen(car.cabin), axles: spec.axles, track: o.track,
       wheel: [o.radius, o.tyre, o.rim, o.wheel]
     };
   }
@@ -1321,7 +1334,8 @@ RC.models.roadCars = (function () {
     return (built[kind] = {
       body: m.part.trim.geometry(), paint: m.paint ? m.part.paint.geometry() : null,
       tail: m.part.tail.geometry(), wheel: wheelGeometry.apply(null, m.wheel),
-      radius: m.wheel[0], axles: m.axles, track: m.track, bar: m.bar, barHalf: m.barHalf, beacon: m.beacon, width: m.width
+      radius: m.wheel[0], axles: m.axles, track: m.track, bar: m.bar, barHalf: m.barHalf, beacon: m.beacon, width: m.width,
+      screen: m.screen, access: m.access
     });
   }
 
@@ -1355,7 +1369,7 @@ RC.models.roadCars = (function () {
     if (RC.models.exhaustTips) RC.models.exhaustTips.mark(group, kind);
     group.userData.wheels = wheels;
     group.userData.headlights = [group.children[0]];
-    ['bar', 'barHalf', 'beacon', 'width'].forEach(function (k) { group.userData[k] = g[k]; });
+    ['bar', 'barHalf', 'beacon', 'width', 'screen', 'access'].forEach(function (k) { group.userData[k] = g[k]; });
     var paint = new THREE.Color(g.paint ? color : SWATCH[{ van: 'navy', cruiser: 'black',
       ambulance: 'white', firetruck: 'red' }[kind]][0]);
     group.userData.paint = [paint.r, paint.g, paint.b];

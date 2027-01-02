@@ -1034,9 +1034,11 @@ RC.models.cockpit = (function () {
     /* rear-view mirror hanging from the header */
     var stalkGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.09, 8);
     var stalk = new THREE.Mesh(stalkGeo, trim);
+    stalk.name = 'cockpit-mirror-stalk';
     stalk.position.set(0, 1.465, -0.8);
     g.add(stalk);
     var mirror = new THREE.Group();
+    mirror.name = 'cockpit-mirror';
     mirror.position.set(0, 1.4, -0.785);
     mirror.rotation.y = -0.18;            /* turned to the driver */
     g.add(mirror);

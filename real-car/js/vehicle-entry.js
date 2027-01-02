@@ -81,7 +81,8 @@ RC.vehicleEntry = (function () {
       var door = s < 0 ? driver : RC.models.vehicleAccess.get(car, s);
       if (!door) return;
       var half = lie ? lie.half : Math.max(Math.abs(door.hinge.x), car.userData.size ? car.userData.size.x / 2 : 0.9);
-      var t = { car: car, door: door, seat: driver.seat, side: s, right: right, back: back,
+      var t = { car: car, door: door, seat: driver.seat, rim: driver.rim,
+        step: driver.step, handhold: driver.handhold, side: s, right: right, back: back,
         middle: middle, half: half, heading: h, lie: lie };
       var normal = new V(s, 0, 0).transformDirection(car.matrixWorld);
       if (normal.y < -0.4) return; // pinned under the wreck
@@ -181,7 +182,11 @@ RC.vehicleEntry = (function () {
         // Step over the sill before extending the shin into the footwell.
         var threshold = world(t, d.sill.clone().add(new V(0, 0.18, first ? -0.17 : 0)));
         var well = world(t, t.seat.clone().add(new V(side * 0.12, -0.17, -0.48)));
-        ankle.lerp(threshold, ease(lift, 0, 0.54)).lerp(well, ease(lift, 0.54, 1));
+        if (t.step) {
+          var step = world(t, t.step.clone().add(new V(0, 0.09, 0)));
+          ankle.lerp(step, ease(lift, 0, 0.38)).lerp(threshold, ease(lift, 0.38, 0.68))
+            .lerp(well, ease(lift, 0.68, 1));
+        } else ankle.lerp(threshold, ease(lift, 0, 0.54)).lerp(well, ease(lift, 0.54, 1));
         plant(leg, knee, foot, ankle, 1);
       } else plant(leg, knee, foot, ankle, 1 - lift);
       var arm = rig['arm' + name], elbow = rig['elbow' + name];
@@ -199,6 +204,12 @@ RC.vehicleEntry = (function () {
         RC.models.characters.reachGrip(arm, elbow, rig['palm' + name],
           rig.spine.worldToLocal(grip), side, Math.max(hand, pull));
       }
+      if (t.handhold && side === s) {
+        var rail = world(t, t.handhold);
+        var hold = ease(k, 0.18, 0.36) * (1 - ease(k, 0.72, 0.90));
+        RC.models.characters.reachGrip(arm, elbow, rig['palm' + name],
+          rig.spine.worldToLocal(rail), side, hold);
+      }
       if (brace) {
         var ledge = shift(t, t.middle, t.out * t.half, d.sill.z + side * 0.22);
         ledge.y = edge.y - 0.42;
@@ -207,7 +218,8 @@ RC.vehicleEntry = (function () {
       }
       var steer = ease(k, side === s ? 0.92 : 0.57, 1);
       if (steer) {
-        var wheel = world(t, t.seat.clone().add(new V(side * 0.15, 0.35, -0.42)));
+        var wheel = world(t, t.rim ? t.rim.clone().add(new V(side * 0.15, 0, 0)) :
+          t.seat.clone().add(new V(side * 0.15, 0.35, -0.42)));
         RC.models.characters.reachGrip(arm, elbow, rig['palm' + name],
           rig.spine.worldToLocal(wheel), side, steer);
       }
