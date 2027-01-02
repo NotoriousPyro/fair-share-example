@@ -232,3 +232,66 @@ test('a shell too big for one frame is cut across frames, and falls meanwhile', 
   collapse.end(f);
   assert.ok(drawn(f.walls) && drawn(extra), 'and back as it was');
 });
+
+/* every corner of the cut sections, as one sorted list of numbers */
+function sectionSignature(f) {
+  const nums = [];
+  f.body.traverseVisible(o => {
+    if (!o.isMesh || !o.userData.heapPart) return;
+    const at = o.geometry.attributes.position;
+    for (let i = 0; i < at.count; i++) {
+      nums.push(+at.getX(i).toFixed(3), +at.getY(i).toFixed(3), +at.getZ(i).toFixed(3));
+    }
+  });
+  nums.sort((a, b) => a - b);
+  return nums.join(',');
+}
+
+test('a geometry swapped between slices starts its division over', () => {
+  const heavy = () => new THREE.BoxGeometry(10, 9, 8, 40, 40, 4).translate(0, 4.5, 0);
+  const plain = () => new THREE.BoxGeometry(10, 9, 8).translate(0, 4.5, 0);
+  /* one slice of a heavy wall, then the mesh is re-cut while it sinks
+     (a notch does this): the new geometry is much smaller, so a division
+     resumed from the old cursor would keep the old triangles */
+  const f = house();
+  f.walls.geometry = heavy();
+  collapse.sink(f, 1, [], true, performance.now());
+  assert.ok(f.sinking.heap.items, 'the first slice stopped mid-division');
+  f.walls.geometry = plain();
+  for (let i = 0; i < 50 && f.sinking.heap.items; i++) {
+    collapse.sink(f, 1, [], true, performance.now() + 1000);
+  }
+  assert.ok(!f.sinking.heap.items, 'the division finished');
+  /* a house cut from scratch with the same new geometry comes out the same */
+  const g = house();
+  g.walls.geometry = plain();
+  collapse.sink(g, 1, [], true, performance.now() + 1000);
+  assert.ok(sectionSignature(g).length > 0, 'the control has cut sections');
+  assert.strictEqual(sectionSignature(f), sectionSignature(g),
+    'the swapped shell keeps triangles of the old geometry');
+  collapse.end(f);
+  collapse.end(g);
+});
+
+test('kept sections are released when their source geometry is disposed', () => {
+  const f = house();
+  collapse.sink(f, 1);
+  const geo = f.walls.geometry;
+  let disposed = 0;
+  const disp = THREE.BufferGeometry.prototype.dispose;
+  THREE.BufferGeometry.prototype.dispose = function () { disposed++; return disp.call(this); };
+  try {
+    geo.dispose();
+  } finally { THREE.BufferGeometry.prototype.dispose = disp; }
+  assert.ok(disposed > 1, 'the source and its kept sections are disposed: ' + disposed);
+  /* and a fall after that cuts again rather than using released sections */
+  const g = house();
+  g.walls.geometry = geo;
+  const spy = clipSpy();
+  try {
+    collapse.sink(g, 1);
+    assert.ok(spy.clips > 0, 'cut again after the release');
+  } finally { spy.restore(); }
+  collapse.end(f);
+  collapse.end(g);
+});

@@ -104,6 +104,14 @@ RC.models.warheadCollapse = (function () {
      finishes it — so even one huge mesh never stalls a frame. */
   function divide(mesh, toBody, range, edges, half, state, until) {
     var index = mesh.geometry.index;
+    /* the geometry may be swapped between slices (a notch cuts it while the
+       building sinks): start the division over rather than mix old and new
+       triangles into one cache entry */
+    if (state.geo !== mesh.geometry) {
+      state.geo = mesh.geometry;
+      state.i = range.start;
+      state.parts = null;
+    }
     if (state.i === undefined) state.i = range.start;
     if (!state.parts) state.parts = edges.slice(1).map(function () { return [[], [], [], [], []]; });
     var parts = state.parts;
@@ -145,7 +153,7 @@ RC.models.warheadCollapse = (function () {
      triangles again. Keyed weakly by the source geometry, so when a model
      is unloaded its sections are released with it; materials are the
      source mesh's own, retained. */
-  var cutCache = new WeakMap();
+  var cutCache = new WeakMap(), released = new WeakSet();
 
   function signature(toBody, range, edges, half) {
     return toBody.elements.join(',') + '|' + range.start + ',' + range.count + ',' +
@@ -168,7 +176,22 @@ RC.models.warheadCollapse = (function () {
           return corners.length ? geometry(geo, corners) : null;
         });
       }) };
-    if (!bySig) cutCache.set(geo, bySig = new Map());
+    if (!bySig) {
+      bySig = new Map();
+      cutCache.set(geo, bySig);
+      /* when the source geometry is disposed (carving, streaming), its kept
+         sections go with it, off the graphics card */
+      geo.addEventListener('dispose', function () {
+        bySig.forEach(function (entry) {
+          entry.parts.forEach(function (storey) {
+            storey.forEach(function (g) { if (g) g.dispose(); });
+          });
+        });
+        bySig.clear();
+        cutCache.delete(geo);
+        released.add(geo);
+      });
+    }
     bySig.set(sig, entry);
     return entry;
   }
@@ -246,8 +269,18 @@ RC.models.warheadCollapse = (function () {
          frame's time is up */
       if (until && heap.at > entered && performance.now() >= until) return heap;
       var item = items[heap.at];
+      /* the geometry may have been swapped since this mesh was last cut:
+         drop what was placed from the old one and start over */
+      if (item.geo !== undefined && item.geo !== item.mesh.geometry) {
+        (item.parts || []).forEach(function (p) { if (p.parent) p.parent.remove(p); });
+        item.parts = [];
+        item.placed = {};
+        item.states = [];
+      }
+      item.geo = item.mesh.geometry;
       item.states = item.states || [];
       item.placed = item.placed || {};
+      item.parts = item.parts || [];
       var done = true;
       for (var ri = 0; ri < item.ranges.length; ri++) {
         if (item.placed[ri]) continue;
@@ -266,6 +299,7 @@ RC.models.warheadCollapse = (function () {
             part.matrixAutoUpdate = false;
             part.matrix.makeTranslation(-to.pivot.x, -to.pivot.y, -to.pivot.z).multiply(item.toBody);
             to.group.add(part);
+            item.parts.push(part);
           });
         });
         item.placed[ri] = true;
@@ -391,7 +425,8 @@ RC.models.warheadCollapse = (function () {
     var inverse = new THREE.Matrix4().copy(body.matrixWorld).invert();
     var box = new THREE.Box3(), meshes = [];
     body.traverseVisible(function (o) {
-      if (!o.isMesh || o.isInstancedMesh || o.name === 'window-glass' || o.userData.heapPart) return;
+      if (!o.isMesh || o.isInstancedMesh || o.name === 'window-glass' || o.userData.heapPart ||
+          released.has(o.geometry)) return;
       var position = o.geometry.attributes.position;
       if (!position || !position.count) return;
       var toBody = new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld);
@@ -432,6 +467,12 @@ RC.models.warheadCollapse = (function () {
     while (queue.length && (first || performance.now() < until)) {
       first = false;
       var item = queue[0];
+      if (released.has(item.mesh.geometry)) {   /* disposed meanwhile: drop it */
+        queue.shift();
+        var gone = queued.get(item.mesh.geometry);
+        if (gone) gone.delete(item.sig);
+        continue;
+      }
       var entry = partsOf(item.mesh, item.toBody, item.range, item.edges, item.half,
         item.state || (item.state = {}), until);
       if (!entry) return;
