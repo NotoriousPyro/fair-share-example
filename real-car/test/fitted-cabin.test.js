@@ -239,3 +239,48 @@ test('the door card is measured on the closed door, through any swing and headin
     });
   }
 });
+
+test('the A-pillar trim sits outboard of the post line, clear of the eye', () => {
+  const context = vm.createContext({});
+  context.window = context;
+  for (const file of ['vendor/three.min', 'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin']) {
+    loadScript.run((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+      fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
+  }
+  const { RC, THREE } = context;
+  const part = name => () => { const g = new THREE.Group(); g.name = name; g.add(new THREE.Mesh(new THREE.BoxGeometry())); return g; };
+  RC.models = { cockpit: { dashboard: part('dash'), wheel: part('wheel'), seat: part('seat'),
+    frame: part('frame'), driver: part('driver'), weld: () => {}, footwell: 0.12, rim: { y: 0.945, z: -0.5 },
+    rounded: (w, h, d, r, material, x, y, z) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+      m.position.set(x || 0, y || 0, z || 0);
+      return m;
+    } },
+    /* the coupe's own post: foot outboard at the dash, head inboard at
+       the roof, so the trim leans across the cabin */
+    sedan: { windscreenPost: { ends: [[0.82, 0.905, -0.5], [0.56, 1.293, 0.22]], radius: 0.022 } } };
+  const model = new THREE.Group();
+  model.add(new THREE.Mesh(new THREE.BoxGeometry()));
+  /* the coupe's own eye anchor, close to the A-pillar */
+  const anchors = { eye: { x: -0.4576, y: 1.12, z: 0.28 } };
+  const cabin = RC.fittedCabin.fit(model, { anchors });
+  model.updateMatrixWorld(true);
+  for (const pillar of cabin.pillars) {
+    const side = pillar.position.x < 0 ? -1 : 1;
+    /* the post midpoint (where an unoffset cylinder would sit) */
+    const midX = side * (0.82 + 0.56) / 2;
+    /* the trim must sit outboard of the post midpoint by about the mean
+       radius, so its inner face is on the post line rather than
+       protruding into the cabin beside the driver */
+    const offset = Math.abs(pillar.position.x) - Math.abs(midX);
+    assert.ok(offset > 0.015, 'side ' + side + ' trim offset outboard by ' +
+      offset.toFixed(3) + ', expected about ' + (0.022 * 1.425).toFixed(3));
+    /* the inner face must clear the eye anchor by a visible margin */
+    const box = new THREE.Box3().setFromObject(pillar);
+    const inner = side < 0 ? box.max.x : box.min.x;
+    const eye = side < 0 ? anchors.eye.x : -anchors.eye.x;
+    const gap = side < 0 ? eye - inner : inner - eye;
+    assert.ok(gap > 0.05, 'side ' + side + ' inner face at ' + inner.toFixed(3) +
+      ' vs eye at ' + eye.toFixed(3) + ': gap ' + gap.toFixed(3));
+  }
+});
