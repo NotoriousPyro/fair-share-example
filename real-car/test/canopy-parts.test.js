@@ -1,8 +1,9 @@
-/* node --test real-car/test/canopy-parts.test.js — the station's platform
- * canopy is a structure of its own, read off the shared parts graph.
- * clinic-rooms.js open() turns the station (its levels sit in an inner
- * group turned -PI/2), so the frame and the drawn pieces are both read in
- * that turned frame, as the game has them. */
+/* node --test real-car/test/canopy-parts.test.js — the canopies of the civic
+ * buildings (the station's platform, the hospital's emergency entrance) are
+ * one structure each, run by one engine off the frame civic-structure.js
+ * registers. clinic-rooms.js open() turns the station (its levels sit in an
+ * inner group turned -PI/2), so its frame and drawn pieces are both read in
+ * that turned frame, as the game has them; the hospital is not turned. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -108,7 +109,7 @@ test('a struck post routes its load, and the unsupported span comes down locally
   const posts = C.posts(body);
   eq(posts.map(p => [p.x, p.z]), [[8, 18.5], [0, 18.5], [-8, 18.5]]);
   assert.ok(posts.every(p => p.r === 0.35 && !p.gone));
-  assert.strictEqual(posts[0].joules, 60000, 'the holds of its material in the shared table');
+  assert.strictEqual(posts[0].joules, 60000, 'what the frame says one column takes');
 
   const intact = walls();
   assert.strictEqual(D.post(body, 0, 30000, { nx: 0, nz: 1 }), 0, 'a light bump leaves it standing');
@@ -157,4 +158,24 @@ test('a burst out on the deck, beyond the walls, breaks the canopy', () => {
   assert.ok(C.gone(body, 2), 'the blast reaches the column beyond the walls');
   assert.ok(!C.standing(body, 'roof1'), 'with no column under it the span comes down');
   assert.ok(C.standing(body, 'roof0'), 'the far bay still stands on its columns');
+});
+
+test('one engine owns both canopies, each driven by its own frame', () => {
+  const t = town(), C = t.RC.models.canopyParts;
+  const station = rig(t), hospital = t.RC.models.buildings.hospital();
+  t.scene.add(hospital);
+  assert.ok(C.owns(station) && C.owns(hospital), 'both civic canopies');
+  assert.ok(!C.owns(t.RC.models.buildings.clinic()), 'no canopy, no engine');
+  const hp = C.posts(hospital), sp = C.posts(station);
+  assert.strictEqual(hp.length, 4);
+  assert.strictEqual(sp.length, 3);
+  assert.ok(hp.every(p => p.joules === 90000), 'the emergency entrance columns');
+  assert.ok(sp.every(p => p.joules === 60000), 'the platform columns');
+  eq(hp.map(p => [p.x, p.z]), [[-11, 26], [-11, 33], [11, 26], [11, 33]]);
+  /* the hospital's extras hang from its spans: the sign blasts down on its
+     own, the lamps only go with a span */
+  const f = hospital.userData.structure.canopy;
+  eq(f.extras.map(e => e.id), ['sign', 'lamps']);
+  assert.strictEqual(f.extras[0].j, 15000);
+  assert.strictEqual(f.extras[1].j, undefined);
 });

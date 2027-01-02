@@ -1934,9 +1934,7 @@ RC.buildingDamage = (function () {
         outside(at.y, 0, roof || size.height || 5)) < radius;
     });
     /* a canopy stands out well beyond the walls, in the open */
-    var under = body.name === 'hospital' && !!RC.models.landmarkDamage &&
-      RC.models.landmarkDamage.reaches(body, point, radius) ||
-      !!(RC.models.canopyParts && RC.models.canopyParts.owns(body)) &&
+    var under = !!(RC.models.canopyParts && RC.models.canopyParts.owns(body)) &&
       RC.models.canopyParts.reaches(body, point, radius);
     /* not what another building stands in front of */
     if (sees) near = near.filter(function (o) {
@@ -1964,9 +1962,7 @@ RC.buildingDamage = (function () {
             RC.structuralParts.blast(body, point, radius, joules)) changes++;
         if (RC.residentialExtensions && joules > SHRUG && !fallen(body) &&
             RC.residentialExtensions.blast(body, point, radius, joules)) changes++;
-        if (under && joules > SHRUG && body.name === 'hospital' &&
-            RC.models.landmarkDamage.blast(body, point, radius, joules)) changes++;
-        if (under && joules > SHRUG && body.name !== 'hospital' && RC.models.canopyParts &&
+        if (under && joules > SHRUG && RC.models.canopyParts &&
             RC.models.canopyParts.blast(body, point, radius, joules)) changes++;
         blastFrame(body, point, radius, joules);
       });
@@ -3373,7 +3369,6 @@ RC.buildingDamage = (function () {
     RC.models.interiorDamage.update();
     if (RC.structuralParts) RC.structuralParts.update(dt);
     if (RC.residentialExtensions) RC.residentialExtensions.update(dt);
-    if (RC.models.landmarkDamage) RC.models.landmarkDamage.update(dt);
     if (RC.models.canopyParts) RC.models.canopyParts.update(dt);
     var deformation = RC.models.structuralDeformation;
     for (var i = falling.length - 1; i >= 0; i--) {
@@ -3463,10 +3458,9 @@ RC.buildingDamage = (function () {
   /* A bumper on porch post i: the J it took to break it, or 0 if it holds. */
   function post(home, i, joules, contact) {
     /* a canopy stands when the walls are gone */
-    var landmark = home.name === 'hospital';
-    var canopy = !landmark && !!(RC.models.canopyParts && RC.models.canopyParts.owns(home));
-    var parts = landmark ? RC.models.landmarkDamage : canopy ? RC.models.canopyParts : RC.structuralParts;
-    if (!parts || !landmark && !canopy && fallen(home)) return 0;
+    var canopy = !!(RC.models.canopyParts && RC.models.canopyParts.owns(home));
+    var parts = canopy ? RC.models.canopyParts : RC.structuralParts;
+    if (!parts || !canopy && fallen(home)) return 0;
     var cost = 0;
     straight(home, function () {
       cost = parts.strike(home, i, joules, { x: -contact.nx, z: -contact.nz });
@@ -3616,7 +3610,6 @@ RC.buildingDamage = (function () {
     rebuild();     /* first: a railing was taken before any of it fell */
     if (RC.structuralParts) RC.structuralParts.clear();
     if (RC.residentialExtensions) RC.residentialExtensions.clear();
-    if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear();
     if (RC.models.canopyParts) RC.models.canopyParts.clear();
     RC.models.fracturedWall.clear();
     if (RC.vehicleBreach) RC.vehicleBreach.clear();
@@ -3663,7 +3656,6 @@ RC.buildingDamage = (function () {
     RC.models.interiorDamage.clear(body);
     if (RC.structuralParts) RC.structuralParts.clear(body);
     if (RC.residentialExtensions) RC.residentialExtensions.clear(body);
-    if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear(body);
     if (RC.models.canopyParts) RC.models.canopyParts.clear(body);
     RC.models.fracturedWall.restore(body);
     if (RC.vehicleBreach) RC.vehicleBreach.clear(body);

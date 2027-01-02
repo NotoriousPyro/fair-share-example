@@ -1,30 +1,34 @@
-/* Real Car — js/models/canopy-parts.js: the platform canopy of the station,
- * the same kind of structure as the hospital's emergency canopy (which
- * js/models/landmark-damage.js keeps its own). Its columns break one by one,
+/* Real Car — js/models/canopy-parts.js: the canopies of the civic buildings
+ * — the hospital's emergency entrance and the station's platform — as one
+ * structure each, driven by the frame js/models/civic-structure.js registers
+ * on the building (userData.structure.canopy). Its columns break one by one,
  * what a broken column carried goes to the columns still standing, and a
- * roof span comes down locally once no column carries its outer edge. The
- * rest of the building, the deck and the entrance stay as they are.
+ * roof span comes down locally once no column carries its outer edge; what
+ * hangs from the spans (the emergency sign and lamps) goes with the first
+ * span that falls. The rest of the building, the deck and the entrance stay
+ * as they are.
  *
  * The parts themselves — the columns, the spans, the joints between them
  * and the box each one owns of the drawn canopy — are built by
- * RC.buildingParts.canopy from the frame js/models/civic-structure.js
- * registers on the building (userData.structure.canopy), so whatever
- * breaks the canopy works on the geometry that is really drawn.
+ * RC.buildingParts.canopy from the same frame, so whatever breaks a canopy
+ * works on the geometry that is really drawn. Both canopies run through
+ * this one engine; js/models/landmark-damage.js keeps only the painted
+ * windows of the big landmarks.
  *
- * RC.models.canopyParts.owns(body)     this module engines this body
+ * RC.models.canopyParts.owns(body)     a body with a canopy frame
  * .posts(body) -> [{ x, z, r, joules, gone }] the columns, in its own frame
  * .gone(body, i)      .resist(body, i)   the J needed to break it now
  * .strike(body, i, joules, dir) -> the J it took, or 0; dir is the world
  *   direction of the blow
  * .blast(body, point, radius, joules)    .reaches(body, point, radius)
- * .standing(body, name)  'column0'-'2', 'roof0', 'roof1'
+ * .standing(body, name)  a column, span or extra piece name
  * .update(dt)  what is falling         .clear(body)  stands it up again */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.canopyParts = (function () {
   'use strict';
 
-  var ROOF_J = 200000, GRAVITY = 9.8;
+  var GRAVITY = 9.8;
   var broken = new Map(), loose = [];       /* body -> { gone, scraps, hidden } */
 
   /* the canopy frame of a body, in its own frame; null for the rest */
@@ -33,11 +37,7 @@ RC.models.canopyParts = (function () {
     return s && s.canopy || null;
   }
 
-  /* the emergency canopy is js/models/landmark-damage.js's own; this module
-     engines a canopy that has no module of its own */
-  function owns(body) {
-    return !!frame(body) && body.name === 'station';
-  }
+  function owns(body) { return !!frame(body); }
 
   function parts(body) {
     return RC.buildingParts ? RC.buildingParts.canopy(body) : null;
@@ -61,18 +61,30 @@ RC.models.canopyParts = (function () {
     return body.localToWorld(new THREE.Vector3(p.x, p.y, p.z));
   }
 
-  /* the columns and the middles of the spans, with the names of their
-     drawn pieces */
+  /* the way out from the wall the canopy roots in: the axis of its side
+     and the sign along it — where the outer edge and the weather lie */
+  function outward(f) {
+    return { axis: f.side.charAt(1) === 'z' ? 'z' : 'x',
+      sign: f.side.charAt(0) === '+' ? 1 : -1 };
+  }
+
+  /* the columns, the middles of the spans and the extras that a blast can
+     bring down on their own, with the names of their drawn pieces */
   function spots(body) {
     var f = frame(body), list = [];
     f.columns.forEach(function (c, i) {
-      list.push({ name: 'column' + i, index: i, kind: 'column',
+      list.push({ name: 'column' + i, index: i, kind: 'column', j: f.columnJ,
         at: { x: c.x, y: (c.y0 + c.y1) / 2, z: c.z } });
     });
     f.roof.forEach(function (span, j) {
       var b = span.box;
-      list.push({ name: span.id || 'roof' + j, index: j, kind: 'roof',
+      list.push({ name: span.id || 'roof' + j, index: j, kind: 'roof', j: f.roofJ,
         at: { x: (b[0] + b[1]) / 2, y: (b[2] + b[3]) / 2, z: (b[4] + b[5]) / 2 } });
+    });
+    (f.extras || []).forEach(function (extra, k) {
+      if (!extra.j) return;                 /* the lamps are not blasted directly */
+      list.push({ name: extra.id, index: k, kind: 'extra', j: extra.j,
+        at: { x: extra.x, y: extra.y, z: extra.z } });
     });
     return list;
   }
@@ -96,13 +108,11 @@ RC.models.canopyParts = (function () {
     return load;
   }
 
-  /* the J that breaks column i now: the holds of its material in the
-     shared parts graph, shared out over what still stands */
+  /* the J that breaks column i now: what the frame says one column takes,
+     shared out over what still stands */
   function resist(body, i) {
     if (gone(body, i)) return 0;
-    var graph = parts(body), part = graph && graph.parts[i];
-    var holds = part && part.holds || 60000;
-    return holds / loads(body)[i];
+    return (frame(body).columnJ || 60000) / loads(body)[i];
   }
 
   function posts(body) {
@@ -147,9 +157,9 @@ RC.models.canopyParts = (function () {
 
   /* A column: its stump, and the shaft in two lengths. */
   function breakColumn(body, i, dir) {
-    var c = frame(body).columns[i], name = 'column' + i, s = hide(body, name);
+    var f = frame(body), c = f.columns[i], name = 'column' + i, s = hide(body, name);
     if (!s) return false;
-    var colour = '#5a4a3a';
+    var colour = f.colours && f.colours.column || '#8a8a8a';
     rubble(body, s, [0.55, 0.5, 0.55], colour, { x: c.x, y: c.y0 + 0.25, z: c.z }, { x: 0, z: 0 });
     var turn = body.getWorldQuaternion(new THREE.Quaternion()).invert();
     var push = new THREE.Vector3(dir.x, 0, dir.z).applyQuaternion(turn).setY(0).normalize();
@@ -158,31 +168,72 @@ RC.models.canopyParts = (function () {
     [c.y0 + stump + len / 2, c.y0 + stump + len * 1.5].forEach(function (y) {
       rubble(body, s, [0.55, len, 0.55], colour, { x: c.x, y: y, z: c.z }, push);
     });
-    dust(body, { x: c.x, y: c.y0 + 0.7, z: c.z }, 'timber');
+    dust(body, { x: c.x, y: c.y0 + Math.min(1, (c.y1 - c.y0) / 2), z: c.z }, f.debris || 'masonry');
     support(body);
     return true;
   }
 
-  /* A roof span, in slabs that come down over the deck. */
+  /* A roof span, in slabs that come down where it stands, its outer trim
+     in strips, and whatever hangs from the spans with it. */
   function dropSpan(body, j) {
-    var span = frame(body).roof[j], name = span.id || 'roof' + j;
+    var f = frame(body), span = f.roof[j], name = span.id || 'roof' + j;
     var s = hide(body, name);
     if (!s) return false;
     var b = span.box;
-    var nx = Math.max(1, Math.round((b[1] - b[0]) / 2.5));
+    var colours = f.colours && f.colours.span || ['#8a8a8a', '#9a9a9a'];
+    var nx = Math.max(1, Math.round((b[1] - b[0]) / 3));
     var nz = Math.max(1, Math.round((b[5] - b[4]) / 3));
+    var thick = Math.max(0.2, b[3] - b[2] - 0.05);
     for (var i = 0; i < nx; i++) {
       for (var k = 0; k < nz; k++) {
-        rubble(body, s, [(b[1] - b[0]) / nx - 0.15, 0.35, (b[5] - b[4]) / nz - 0.15],
-          (i + k) % 2 ? '#7a6a4a' : '#8a7a5a',
+        rubble(body, s, [(b[1] - b[0]) / nx - 0.15, thick, (b[5] - b[4]) / nz - 0.15],
+          colours[(i + k) % colours.length],
           { x: b[0] + (b[1] - b[0]) * (i + 0.5) / nx,
             y: (b[2] + b[3]) / 2,
             z: b[4] + (b[5] - b[4]) * (k + 0.5) / nz },
           { x: 0, z: 0 });
       }
     }
-    dust(body, { x: (b[0] + b[1]) / 2, y: b[2], z: (b[4] + b[5]) / 2 }, 'timber');
+    if (span.trim && f.colours && f.colours.trim) {
+      var out = outward(f), along = out.axis === 'z' ? 'x' : 'z';
+      var lo = along === 'x' ? b[0] : b[4], hi = along === 'x' ? b[1] : b[5];
+      var edge = out.axis === 'z' ? (out.sign > 0 ? b[5] : b[4]) : (out.sign > 0 ? b[1] : b[0]);
+      var n = Math.max(1, Math.round((hi - lo) / 4.3));
+      for (var t = 0; t < n; t++) {
+        var mid = lo + (hi - lo) * (t + 0.5) / n, len = (hi - lo) / n - 0.1;
+        var size = along === 'x' ? [len, 0.24, 1.2] : [1.2, 0.24, len];
+        var at = along === 'x'
+          ? { x: mid, y: b[3] + 0.1, z: edge - out.sign * 0.1 }
+          : { x: edge - out.sign * 0.1, y: b[3] + 0.1, z: mid };
+        var push = out.axis === 'z' ? { x: 0, z: out.sign * 1.5 } : { x: out.sign * 1.5, z: 0 };
+        rubble(body, s, size, f.colours.trim, at, push);
+      }
+    }
+    dust(body, { x: (b[0] + b[1]) / 2, y: (b[2] + b[3]) / 2, z: (b[4] + b[5]) / 2 }, f.debris || 'masonry');
+    (f.extras || []).forEach(function (extra, k) { dropExtra(body, k); });
     if (RC.audio && RC.audio.crash) RC.audio.crash(0.8);
+    return true;
+  }
+
+  /* What hangs from the spans: the sign breaks across its middle, the lamps
+     only raise their glass dust — both are hidden with their piece. */
+  function dropExtra(body, k) {
+    var f = frame(body), extra = f.extras[k], s = hide(body, extra.id);
+    if (!s) return false;
+    if (extra.kind === 'sign') {
+      var out = outward(f), w = extra.w || 8;
+      [-1, 1].forEach(function (side) {
+        var at = { x: extra.x, y: extra.y, z: extra.z };
+        at[out.axis] += out.sign * 0.1;
+        at[out.axis === 'z' ? 'x' : 'z'] += side * w / 4;
+        var push = { x: 0, z: 0 };
+        push[out.axis] = out.sign * 1.2;
+        var size = out.axis === 'z' ? [w / 2 - 0.15, 0.1, 1.2] : [1.2, 0.1, w / 2 - 0.15];
+        rubble(body, s, size, extra.colour || '#b21727', at, push);
+      });
+    } else {
+      dust(body, { x: extra.x, y: extra.y, z: extra.z }, extra.debris || 'glass');
+    }
     return true;
   }
 
@@ -231,7 +282,8 @@ RC.models.canopyParts = (function () {
       var hit = from(body, p.at, point, radius), load = joules * hit.near * hit.near;
       if (p.kind === 'column') {
         if (strike(body, p.index, load, hit.away)) any = true;
-      } else if (load >= ROOF_J && dropSpan(body, p.index)) any = true;
+      } else if (load >= p.j &&
+          (p.kind === 'roof' ? dropSpan(body, p.index) : dropExtra(body, p.index))) any = true;
     });
     return any;
   }

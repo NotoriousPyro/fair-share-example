@@ -45,7 +45,17 @@
  *     hinge: [at, y]               where the spans meet the wall: the face
  *                                   coordinate (z on a +/-z side, x on a
  *                                   +/-x side) and the height of the root
- *     sign, lamps                  what hangs from the spans, hospital only
+ *     columnJ, roofJ              the joules that break one column, or
+ *                                   bring one span down in one blast
+ *     debris                      what the falling pieces raise as dust
+ *     colours: { column, span: [a, b], trim? }  what the rubble is painted
+ *     roof spans may carry trim: true — a fascia strip along their outer
+ *                                   edge, in colours.trim, that comes away
+ *                                   with the span
+ *     extras: [{ id, kind, x, y, z, ... }]  what hangs from the spans and
+ *                                   goes with the first span that falls;
+ *                                   an extra with j (joules) can also be
+ *                                   blasted down on its own
  *   }
  *
  * The frame is the one the building's own userData speaks (size, doorSide,
@@ -72,24 +82,35 @@ RC.models.civicStructure = (function () {
       /* stairs and lifts: the central block hospital-floors.js walled off */
       core: { x0: -19.2, x1: 19.2, z0: -16.4, z1: 16.4 },
       /* the ER canopy of buildings.js emergencyEntrance, on the +z wall:
-         four 0.35 m posts at x = +/-11 hold the outer edge of two roof
-         halves, and the sign and lamps hang from them */
+         four posts at x = +/-11 (0.35 m shafts on 0.36 m bases, so the
+         frame's r is the base) hold the outer edge of two roof halves,
+         and the sign and lamps hang from them */
       canopy: {
         side: '+z', face: 25, depth: 9,
+        columnJ: 90000, roofJ: 220000,
+        debris: 'masonry',
+        colours: { column: '#dfded7', span: ['#dfded7', '#b4b8b6'], trim: '#a9202b' },
         columnsMaterial: 'masonry', roofMaterial: 'masonry',
         columns: [
-          { x: -11, z: 26, r: 0.35, y0: 0, y1: 5.5 },
-          { x: -11, z: 33, r: 0.35, y0: 0, y1: 5.5 },
-          { x: 11, z: 26, r: 0.35, y0: 0, y1: 5.5 },
-          { x: 11, z: 33, r: 0.35, y0: 0, y1: 5.5 }
+          { x: -11, z: 26, r: 0.36, y0: 0, y1: 5.5 },
+          { x: -11, z: 33, r: 0.36, y0: 0, y1: 5.5 },
+          { x: 11, z: 26, r: 0.36, y0: 0, y1: 5.5 },
+          { x: 11, z: 33, r: 0.36, y0: 0, y1: 5.5 }
         ],
         roof: [
-          { id: 'roofL', box: [-13, 0, 5.5, 6, 25, 34], columns: [0, 1] },
-          { id: 'roofR', box: [0, 13, 5.5, 6, 25, 34], columns: [2, 3] }
+          { id: 'roofL', box: [-13, 0, 5.5, 6, 25, 34], columns: [0, 1], trim: true },
+          { id: 'roofR', box: [0, 13, 5.5, 6, 25, 34], columns: [2, 3], trim: true }
         ],
         hinge: [25, 5.5],
-        sign: { x: 0, y: 6.1, z: 34 },
-        lamps: true
+        extras: [
+          /* the emergency sign over the entrance: blasted down on its own
+             or gone with the first roof half, breaks across its middle */
+          { id: 'sign', kind: 'sign', x: 0, y: 6.1, z: 34, w: 8.1,
+            colour: '#b21727', j: 15000 },
+          /* the light panels under the roof: no blast of their own, their
+             glass dust rises when a span comes down */
+          { id: 'lamps', kind: 'lamps', x: 0, y: 5.4, z: 29.5, debris: 'glass' }
+        ]
       }
     },
     clinic: {
@@ -108,6 +129,9 @@ RC.models.civicStructure = (function () {
          with posts at (8/0/-8, 18.5), which is where the drawn pieces land */
       canopy: {
         side: '+z', face: 14, depth: 5,
+        columnJ: 60000, roofJ: 200000,
+        debris: 'timber',
+        colours: { column: '#5a4a3a', span: ['#7a6a4a', '#8a7a5a'] },
         columnsMaterial: 'steel', roofMaterial: 'timber',
         columns: [
           { x: 8, z: 18.5, r: 0.35, y0: 0.3, y1: 4.5 },

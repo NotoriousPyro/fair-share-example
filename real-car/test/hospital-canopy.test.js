@@ -16,8 +16,9 @@ function town() {
   vm.createContext(context);
   const load = file => loadScript(context, path.join(__dirname, '..', file));
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
-    'js/models/nature.js', 'js/models/civic-detail.js',
-    'js/models/landmark-damage.js', 'js/models/exposed-room.js', 'js/models/roof-debris.js',
+    'js/models/nature.js', 'js/models/civic-detail.js', 'js/models/civic-structure.js',
+    'js/models/building-parts.js', 'js/models/landmark-damage.js', 'js/models/canopy-parts.js',
+    'js/models/exposed-room.js', 'js/models/roof-debris.js',
     'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(load);
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
@@ -35,7 +36,7 @@ function town() {
 
 test('the emergency canopy outlives the hospital, breaks by itself and stands again', () => {
   const t = town(), body = t.RC.models.buildings.hospital(), D = t.RC.buildingDamage;
-  const C = t.RC.models.landmarkDamage;
+  const C = t.RC.models.canopyParts;
   t.scene.add(body);
   t.RC.rotorStrike = t.RC.structuralParts = t.RC.models.interiorDamage = { update() {}, clear() {}, blast() {} };
   t.RC.models.fracturedWall.restore = () => {};
