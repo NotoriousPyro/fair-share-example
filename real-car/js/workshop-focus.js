@@ -6,7 +6,8 @@
  *   min, max   [forward, side, up] of the box to fit into the picture
  *   az, el     degrees: 0 looks at the nose, 90 from the side, 180 at the tail
  *   fov }      degrees
- * frame(node) gives a node's place in the same metres. */
+ *   inside     true when the local cutaway lets the camera between the panels
+ * frame(node, worldPoint) gives a node centre or world point in the same metres. */
 window.RC = window.RC || {};
 RC.workshopFocus = (function () {
   'use strict';
@@ -36,8 +37,24 @@ RC.workshopFocus = (function () {
     return { min: min, max: max };
   }
 
-  function view(box, az, el, fov) {
-    return { min: box.min, max: box.max, az: az, el: el, fov: fov };
+  function view(box, az, el, fov, inside) {
+    return { min: box.min, max: box.max, az: az, el: el, fov: fov, inside: !!inside };
+  }
+
+  /* Measure world-box corners through the same car frame as a node centre.
+     The padding keeps the mounts around a small part in the picture. */
+  function measure(nodes, frame, pad) {
+    var points = [];
+    nodes.forEach(function (node) {
+      var box = new THREE.Box3().setFromObject(node);
+      if (box.isEmpty()) return;
+      for (var i = 0; i < 8; i++) {
+        var at = new THREE.Vector3(i & 1 ? box.max.x : box.min.x,
+          i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+        points.push(frame(node, at));
+      }
+    });
+    return points.length ? around(points, pad) : null;
   }
 
   function of(mesh, state, frame) {
@@ -49,17 +66,34 @@ RC.workshopFocus = (function () {
     }
     if (what === 'engine') return view(box(0.18, 0.5, -0.5, 0.5, 0.4, 0.72), 28, 34, 40);
     if (what === 'turbo') return view(box(0.22, 0.48, -0.15, 0.5, 0.38, 0.68), 55, 38, 38);
-    if (what === 'transmission') return view(box(-0.08, 0.24, -0.3, 0.5, 0, 0.35), 88, 5, 40);
+    if (what === 'transmission') {
+      var housings = find(mesh, function (n) { return n.name === 'workshop-gearbox'; });
+      var gearBox = measure(housings, frame, 0.16);
+      return gearBox ? view(gearBox, 88, 8, 38, true) :
+        view(box(-0.08, 0.24, -0.3, 0.5, 0, 0.35), 88, 5, 40, true);
+    }
     if (what === 'body') return view(box(-0.5, 0.5, -0.5, 0.5, 0, 1), 64, 12, 42);
     if (what === 'exhaust') {
-      var pipes = find(mesh, function (n) { return n.name === 'exhaust-outlet'; }).map(frame);
+      var pipes = find(mesh, function (n) { return n.name === 'exhaust-outlet'; })
+        .map(function (n) { return frame(n); });
       return view(pipes.length ? around(pipes, 0.4) : box(-0.52, -0.4, -0.4, 0.4, 0.05, 0.4),
         156, 7, 40);
     }
     if (what === 'tyres' || what === 'suspension') {
+      if (what === 'suspension') {
+        /* the front spring on the camera's side, with its hub and arch */
+        var chosen = null, springAt = null;
+        find(mesh, function (n) { return n.name === 'workshop-spring'; }).forEach(function (n) {
+          var p = frame(n);
+          if (!springAt || p[0] + p[1] > springAt[0] + springAt[1]) { chosen = n; springAt = p; }
+        });
+        var springBox = chosen && measure([chosen], frame, 0.10);
+        if (springBox) return view(springBox, 52, 8, 32, true);
+      }
       /* the front wheel on the camera's side */
       var wheel = null, at = null;
-      find(mesh, function (n) { return n.userData && n.userData.spin && n.userData.radius; })
+      find(mesh, function (n) { return n.userData && n.userData.radius &&
+        (n.userData.spin || n.userData.front !== undefined); })
         .forEach(function (n) {
           var p = frame(n);
           if (!at || p[0] + p[1] > at[0] + at[1]) { wheel = n; at = p; }
@@ -67,7 +101,7 @@ RC.workshopFocus = (function () {
       var r = wheel ? wheel.userData.radius : 0.33;
       if (!at) at = [0.31 * L, 0.45 * W, r];
       return what === 'tyres' ? view(around([at], r * 1.15), 74, 6, 38) :
-        view(around([at], r * 1.9), 52, 3, 38);
+        view(around([at], r * 1.9), 52, 3, 38, true);
     }
     /* driving in: the near corner, both lamps, the roofline and a whole wheel */
     return view(box(-0.42, 0.5, -0.5, 0.5, 0, 1), 38, 9, 42);
