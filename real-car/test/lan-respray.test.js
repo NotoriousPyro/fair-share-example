@@ -1,19 +1,20 @@
 /* node --test real-car/test/*.test.js — in a LAN game only the host clears a
  * guest's stars, and only when its police did not see him drive in. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function machine(role) {
   const context = { THREE };
   context.window = context;
   vm.createContext(context);
   ['data/pois.js', 'garage-sighting.js', 'lan/respray.js'].forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, on = {}, sent = [], valid = {};
   RC.lan = { role, peers: role === 'host' ? [2, 3] : [], dedicated: false,
     define: (type, d) => { valid[type] = d.valid; }, on: (type, fn) => { on[type] = fn; },

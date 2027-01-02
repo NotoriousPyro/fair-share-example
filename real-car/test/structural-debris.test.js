@@ -1,18 +1,19 @@
 /* node --test — broken-off slabs fall, rest on what is under them, and block
  * only where they stand too high to climb. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = { console };
   context.window = context.self = context;
   vm.createContext(context);
   for (const file of ['js/vendor/three.min.js', 'js/structural-debris.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   return context;
 }
@@ -96,7 +97,7 @@ test('a long fall is not cut short in the air', () => {
 function detail(choice) {
   const game = load(), saved = { physicsDetail: choice };
   game.RC.save = { load: () => saved, save() {} };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/physics-detail.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/physics-detail.js'), 'utf8'), game);
   return game;
 }
 

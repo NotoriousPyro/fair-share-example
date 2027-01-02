@@ -2,17 +2,18 @@
 /* The high country round the map (js/models/backdrop.js range()): it stands
  * clear of the town and the ridges, and hides the far end of the flat
  * ground from a low flyer in every direction. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = { console };
 window.window = window.self = window;
 const context = vm.createContext(window);
 for (const file of ['js/vendor/three.min.js', 'js/models/backdrop.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 }
 const mesh = window.RC.models.backdrop.range();
 const position = mesh.geometry.getAttribute('position');

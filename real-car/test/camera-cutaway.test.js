@@ -1,7 +1,8 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* The real camera and three.js, in a house that is all air but for the
    room cameraRoom() reports behind and beside him. */
@@ -11,7 +12,7 @@ function house(room) {
     document: { addEventListener() {} } };
   const window = context.window = context.self = context;
   vm.createContext(context);
-  const run = f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
+  const run = f => loadScript.run(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
   run('vendor/three.min.js');
   run('data/tuning.js');
   const RC = window.RC;

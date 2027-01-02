@@ -1,7 +1,9 @@
 /* A wall that fails under its load stops being in the way of car and walker,
    so it is seen to go: nothing of it is left drawn across the ground floor. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 const game = { console: { log: console.log, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
@@ -11,7 +13,7 @@ vm.createContext(game);
   'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage'].forEach(name => {
   const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
     .replace('return { carve: carve,', 'return { frameOf: frameOf, give: give, carve: carve,');
-  vm.runInContext(source, game);
+  loadScript.run(source, game);
 });
 const { THREE, RC } = game;
 RC.models.brokenPane = { create: () => { const g = new THREE.Group(); g.userData.hit = () => {}; g.userData.dispose = () => {}; return g; } };

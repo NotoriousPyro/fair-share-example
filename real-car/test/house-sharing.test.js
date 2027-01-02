@@ -1,17 +1,18 @@
 /* node --test — houses that look the same draw the same shapes, once. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 test('two houses of one look share their geometry, tinted once; another look does not', () => {
   const context = { console, performance };
   context.window = context.self = context;
   vm.createContext(context);
   for (const file of ['js/vendor/three.min.js', 'js/models/buildings.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   const b = context.RC.models.buildings;
   const merged = house => {

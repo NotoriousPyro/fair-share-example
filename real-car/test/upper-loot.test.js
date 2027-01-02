@@ -1,7 +1,7 @@
 /* Valuables upstairs: on every floor, clear of one another, the same each
    time, and one thing for one thief in a LAN game. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');

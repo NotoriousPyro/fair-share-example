@@ -3,7 +3,9 @@
  * only source: where one is struck the plaster cracks and spalls, where one
  * is gone the wall, skirting, trim and floor edge behind it are cut away.
  * Furnished rooms, the simple ones behind the windows and the copy left
- * after a storey fell are all cut, whenever they appear.
+ * after a storey fell are all cut, whenever they appear. A shell that
+ * carries its room side in its own levels (userData.roomSide, as the town
+ * workshop sets) is cut the same way, into the layers its marker names.
  *
  * RC.models.interiorDamage.update() once a frame, clear() after a rebuild */
 window.RC = window.RC || {};
@@ -298,7 +300,8 @@ RC.models.interiorDamage = (function () {
       if (p.detached || p.removed) gone.push(p);
       else if (p.damage > 0.22) { hurt.push(p); total += p.damage; }
     });
-    var home = homeOf(body), rooms = home && home.inside && home.inside.userData.rooms;
+    var home = homeOf(body), side = roomSideOf(body);
+    var rooms = home ? home.inside && home.inside.userData.rooms : side ? [side] : undefined;
     var stamp = gone.length + '/' + hurt.length + '/' + total.toFixed(2) + (rooms ? '' : ' empty');
     if (stamp === h.stamp || (!gone.length && !hurt.length)) return;
     h.stamp = stamp;
@@ -338,16 +341,31 @@ RC.models.interiorDamage = (function () {
     return RC.homes.list.filter(function (h) { return h.shell === body; })[0];
   }
 
-  function targets(body) {
+  /* a shell whose own levels carry its room side (the town workshop): the
+     marker gives the room rectangle and the name its cuttable meshes share,
+     so the blow is read off the same pieces and cut into its own layers */
+  function roomSideOf(body) {
+    return body.userData && body.userData.roomSide ? body.userData.roomSide : null;
+  }
+
+  function targets(body, cuttable) {
     var list = [];
     function take(o) { if (o.isMesh && !o.isInstancedMesh && !o.userData.edges) list.push(o); }
-    var home = homeOf(body);
+    var home = homeOf(body), side = roomSideOf(body);
     if (home && home.inside) home.inside.children[0].children.forEach(take);
     if (home && home.upper) home.upper.forEach(function (room) { if (room) room.traverse(take); });
     var real = RC.buildingDamage.indoors(body);
     if (real) real.children.forEach(take);
     if (RC.buildingStream) RC.buildingStream.ensure(body);
     body.children.forEach(function (o) { if (o.name === 'distant-rooms') take(o); });
+    if (side) {
+      var near = body.levels && body.levels[0] ? body.levels[0].object : body;
+      near.traverse(function (o) {
+        if (o.userData.ruin) return;
+        if (cuttable && o.name.indexOf(side.inner) !== 0) return;
+        take(o);
+      });
+    }
     return list;
   }
 
@@ -382,7 +400,8 @@ RC.models.interiorDamage = (function () {
   function cut(body, h) {
     var boxes = h.boxes.concat(h.gaps);
     if (!boxes.length) return false;
-    var list = targets(body), home = homeOf(body);
+    var side = roomSideOf(body);
+    var list = targets(body, !!side), home = homeOf(body);
     /* the light of a room is baked after it appears: cut again then */
     var key = h.key + '/' + h.gaps.length + (home && home.job ? 'unlit' : '');
     for (var i = 0; i < list.length; i++) {
@@ -475,8 +494,9 @@ RC.models.interiorDamage = (function () {
     return body.userData.floorY || body.userData.plan && body.userData.plan.floorY || 0.3;
   }
 
-  /* A blow to this house; only those one can walk into have rooms. */
-  function struck(body) { if (homeOf(body)) house(body); }
+  /* A blow to this house; only those one can walk into have rooms, and the
+     shells that carry their room side in their own levels. */
+  function struck(body) { if (homeOf(body) || roomSideOf(body)) house(body); }
 
   /* What is left round a hole through a wall between rooms: torn plasterboard
      on both faces, snapped studs, and the pieces on the floor. */

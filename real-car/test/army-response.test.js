@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — the tanks of a five-star chase. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 /* One long street, the player at its end, tanks that are only a position. */
 function start() {
@@ -55,7 +56,7 @@ function start() {
   const document = { createElement: () => element, body: { appendChild() {} } };
   const context = vm.createContext({ window, RC, THREE, document });
   for (const name of ['tank-shells', 'army-response']) {
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context);
     RC.tankShells = window.RC.tankShells;
   }
   const army = window.RC.armyResponse;

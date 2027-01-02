@@ -1,16 +1,17 @@
 /* node --test — upper floors and stairs: what still has a wall under it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = { console: { warn() {} } };
 game.window = game.self = game;
 vm.createContext(game);
 for (const name of ['residential-parts', 'residential-spans', 'residential-stairs']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', name + '.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models', name + '.js'), 'utf8'), game);
 }
 const { residentialParts: parts, residentialSpans: spans, residentialStairs: stairs } = game.RC.models;
 
@@ -61,7 +62,7 @@ test('he is kept off a floor that has gone, and is not left standing where it wa
   game.RC = {};
   vm.createContext(game);
   for (const name of ['models/house-stairs', 'homes']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
   }
   const { RC, THREE } = game;
   const up = { levels: plan.levels, flights: plan.stairs.flights, side: -1 };

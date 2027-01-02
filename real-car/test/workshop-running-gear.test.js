@@ -6,12 +6,13 @@
  * the local cutaway, and that leaving or changing the car takes it all off
  * and gives the car back exactly as it was. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function rig() {
   const context = { console, THREE, window: null, RC: {} };
@@ -20,7 +21,7 @@ function rig() {
   ['js/data/transmissions.js', 'js/tuning-chassis.js', 'js/tuning-parts.js',
     'js/models/workshop-engine.js', 'js/models/workshop-running-gear.js',
     'js/models/workshop-drivetrain.js'].forEach(f => {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), context,
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), context,
       { filename: f });
   });
   return context.RC;

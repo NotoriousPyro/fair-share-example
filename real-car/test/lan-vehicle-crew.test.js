@@ -1,6 +1,6 @@
 /* node --test — friends see a town vehicle's people as the host does. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

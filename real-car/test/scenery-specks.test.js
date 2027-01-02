@@ -1,12 +1,13 @@
 'use strict';
 /* What is too small to be seen is not drawn, and is back right after
  * (js/scenery-quality.js). */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('parts under about two pixels are left out of the picture, lamps are not', () => {
   const context = { THREE, RC: { core: {} } };
@@ -14,7 +15,7 @@ test('parts under about two pixels are left out of the picture, lamps are not', 
   let quality;
   context.RC.graphicsQuality = { onChange: fn => { quality = fn; } };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/scenery-quality.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/scenery-quality.js'), 'utf8'), context);
   const RC = context.RC;
   const scene = RC.core.scene = new THREE.Scene();
   function part(size, z, material = new THREE.MeshStandardMaterial()) {

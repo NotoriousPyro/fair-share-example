@@ -1,17 +1,18 @@
 /* node --test real-car/test/ — a jet carries into the hospital's upper floors:
  * the ward's walls and the edge of its floor are gone, and he can walk to it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const RC = {};
 const game = { window: { RC }, RC, THREE };
 vm.createContext(game);
 ['jet-breach', 'hospital-floors'].forEach(name =>
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game));
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game));
 
 const size = { x: 60, z: 50 };
 const plan = (y, half) => RC.jetBreach.plan({ x: -12, y, z: 25.3 }, 0, 1, half, size);
@@ -58,7 +59,7 @@ test('he walks into the ward as far as the broken floor, and through its broken 
 
 /* from far off too: without those floors the sky shows through the building */
 test('a broken hospital has its floors drawn from any distance', () => {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'), game);   /* anew */
+  loadScript.run(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'), game);   /* anew */
   const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';

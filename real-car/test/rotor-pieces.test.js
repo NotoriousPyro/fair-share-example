@@ -1,14 +1,15 @@
 /* node --test real-car/test/*.test.js — what breaks off a rotor blade. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = vm.createContext({ console });
 context.window = context;
 for (const file of ['vendor/three.min.js', 'rotor-strike.js']) {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
 }
 const { rotorStrike } = context.RC;
 const blade = { tail: false, full: 5.2, panel: { material: {} }, tip: { material: {} } };

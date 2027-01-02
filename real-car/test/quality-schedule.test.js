@@ -1,17 +1,18 @@
 /* node --test real-car/test/*.test.js — expensive graphics changes are
  * spread over quiet frames, one per frame, newest value per kind. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = { console };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'quality-schedule.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'quality-schedule.js'), 'utf8'), context);
   return context.RC.qualitySchedule;
 }
 

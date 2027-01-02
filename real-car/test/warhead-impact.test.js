@@ -1,6 +1,7 @@
 /* node --test real-car/test/ — the warhead's flash takes people at once. */
-const test = require('node:test'), assert = require('node:assert/strict');
+const test = require('./helpers/test.js'), assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load(cheats) {
   const player = { mode: 'foot', pos: { x: 10, y: 0, z: 0 } };
@@ -15,7 +16,7 @@ function load(cheats) {
     satnavHealth: { hurt: n => { game.harm.push(n); game.app = 'dead'; } },
   };
   for (const name of ['warhead-impact', 'blast-effects']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
   }
   return game;
 }
@@ -55,7 +56,7 @@ test('passers-by die with it, the lying hurt too, and only once', () => {
   const game = load({ invincible: true });
   const source = fs.readFileSync(path.join(__dirname, '../js/pedestrians.js'), 'utf8')
     .replace('function removeWalker(', 'window.walkers = walkers;\n  function removeWalker(');
-  vm.runInContext(source, game);
+  loadScript.run(source, game);
   const walker = (x, down) => {
     const w = { x, z: 0, down, shot: 0, root: { position: { y: 0 }, userData: { downed: down } } };
     w.root.userData.onShot = () => { w.shot++; };

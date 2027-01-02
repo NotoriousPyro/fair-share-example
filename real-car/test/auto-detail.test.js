@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — Auto sheds scene work quickly, and
  * the detail distance is a saved choice that rebuilds nothing by itself. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

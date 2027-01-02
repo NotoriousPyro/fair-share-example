@@ -2,12 +2,13 @@
  * door and authored premises, and the legacy room module registers both shops,
  * dresses their aisles around a known counter and answers inside/counter. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8');
 
@@ -34,7 +35,7 @@ test('the cash and carry is hollow, with a hinged door and authored premises', (
     }
   } } } };
   vm.createContext(context);
-  vm.runInContext(read('models/shops.js'), context);
+  loadScript.run(read('models/shops.js'), context);
   const root = context.RC.models.shops.cashAndCarry();
   assert.strictEqual(root.name, 'cash-and-carry');
   const p = root.userData.premises;
@@ -65,7 +66,7 @@ test('the corner shop is hollow, with a hinged door, premises and a stable world
   const context = { THREE, document: { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(read('models/buildings.js'), context);
+  loadScript.run(read('models/buildings.js'), context);
   const lod = context.RC.models.buildings.shop();
   assert.strictEqual(lod.name, 'shop');
   const full = lod.levels[0].object;
@@ -106,7 +107,7 @@ test('the legacy room module provides both shops, dresses aisles and answers ins
     shopInteriors: { dress(trade, fn) { dressed[trade] = fn; } }
   };
   vm.createContext(context);
-  vm.runInContext(read('models/legacy-shop-rooms.js'), context);
+  loadScript.run(read('models/legacy-shop-rooms.js'), context);
   const L = context.RC.legacyShopRooms;
   assert.ok(L, 'module registers');
   assert.ok(provided['shops.cashAndCarry'] && provided['buildings.shop'], 'both models provided');
@@ -166,8 +167,8 @@ test('the till answers only inside the corner shop, at its counter, while aiming
     models: { bank: { inside: () => false } }
   };
   vm.createContext(context);
-  vm.runInContext(read('models/legacy-shop-rooms.js'), context);
-  vm.runInContext(read('bank-robbery.js'), context);
+  loadScript.run(read('models/legacy-shop-rooms.js'), context);
+  loadScript.run(read('bank-robbery.js'), context);
   const RC = context.RC;
 
   /* the corner shop shell, turned as placements.js turns it */

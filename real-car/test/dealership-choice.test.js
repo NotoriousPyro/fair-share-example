@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the real dealership on a page that knows only rows 30 px high in a list
    that shows 160 px */
@@ -24,7 +25,7 @@ function lot() {
   const player = { mode: 'foot', pos: { x: 0, z: 0 } };
   game.RC = { player: { state: player }, models: { townDealer: { forecourt: () => ({ position: {}, children: [] }) } },
     core: { scene: { getObjectByName: () => world } } };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/dealership.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/dealership.js'), 'utf8'), game);
   const shop = game.RC.dealership;
   shop.init();
   shop.stock.forEach(s => world.children.push({ position: { x: s.x, z: s.z }, children: [1] }));

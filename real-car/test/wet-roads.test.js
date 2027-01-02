@@ -1,10 +1,11 @@
 /* node --test — rainwater runs along the gutters and the road looks wet. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function loadWetRoads(wetness) {
   const math = Object.create(Math);
@@ -45,7 +46,7 @@ function loadWetRoads(wetness) {
     precipitation: { sheltered: () => false }
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/wet-roads.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/wet-roads.js'), 'utf8'), context);
   const api = context.RC.wetRoads;
   api.context = context;
   api.scene = scene;
@@ -156,7 +157,7 @@ test('road-runoff: module loads and has the expected API', () => {
     camera: { camera: { position: { x: 0, y: 0, z: 0 } } }
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/world/road-runoff.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/world/road-runoff.js'), 'utf8'), context);
   const rr = context.RC.roadRunoff;
   assert.strictEqual(typeof rr.init, 'function');
   assert.strictEqual(typeof rr.update, 'function');

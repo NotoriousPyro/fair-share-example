@@ -2,11 +2,12 @@
  * on a house breaks the studs and boards where it lands, at its own height,
  * and spares what is out of reach or behind an intact wall. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const context = { console, performance };
@@ -15,7 +16,7 @@ function town() {
   ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/models/support-motion.js',
     'js/models/residential-parts.js', 'js/models/house-structure.js', 'js/building-damage.js'
   ].forEach(file =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
   RC.core = { scene };
