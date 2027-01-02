@@ -470,7 +470,9 @@ RC.models.workshopRunningGear = (function () {
     }
     var family = RC.tuningParts && RC.tuningParts.family(slot);
     if (family && family.hardware && parts[slot]) {
-      var fitted = family.hardware(state.settings || {}, builder(material), now);
+      /* parts: the candidate map, so a family with levels knows which
+       * one to draw (js/parts/cage.js); older families ignore it */
+      var fitted = family.hardware(state.settings || {}, builder(material), now, parts);
       now.mesh.add(fitted);
       now.groups.push(fitted);
     }

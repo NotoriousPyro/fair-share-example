@@ -521,11 +521,14 @@ RC.models.rollCage = (function () {
     model.add(group);
     root.updateWorldMatrix(true, true);
     Object.keys(parts).forEach(function (name) { weldPart(parts[name]); });
-    /* nothing here stops a bullet or takes a dent: the skin round it does */
+    /* nothing here stops a bullet or takes a dent: the skin round it does.
+     * workshopHardware keeps the workshop's cutaway from turning the cage
+     * itself to glass — it is what the cutaway exists to show */
     group.traverse(function (o) {
       if (!o.isMesh) return;
       o.raycast = function () {};
       o.userData.noDent = true;
+      o.userData.workshopHardware = true;
     });
     /* the cheap distance view: every bar in one draw, shared by cars whose
      * measured layout is the same */
@@ -558,6 +561,7 @@ RC.models.rollCage = (function () {
       var farMesh = new THREE.Mesh(geo, steel);
       farMesh.raycast = function () {};
       farMesh.userData.noDent = true;
+      farMesh.userData.workshopHardware = true;
       farGroup.add(farMesh);
     }
     farGroup.visible = false;
