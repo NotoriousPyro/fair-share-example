@@ -107,3 +107,23 @@ test('where one render already takes long, more things still go in each, into on
   assert.ok(calls < 20, 'not one by one: ' + calls);
   assert.strictEqual(clipped, false, 'and the picture is whole again');
 });
+
+test('only one triangle of each thing is drawn, and the whole of it again after', () => {
+  const window = { RC: {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/first-draw.js', 'utf8'),
+    { window, RC: window.RC, performance });
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera();
+  const sun = new THREE.DirectionalLight();
+  const shared = new THREE.BoxGeometry(), part = new THREE.BoxGeometry();
+  part.setDrawRange(6, 12);
+  scene.add(new THREE.Mesh(shared), new THREE.Mesh(shared), new THREE.Mesh(part));
+  const renderer = { ...scissor, render() {
+    scene.children.filter(o => o.layers.test(cam.layers)).forEach(o => {
+      assert.strictEqual(o.geometry.drawRange.count, 3);
+    });
+  } };
+  const step = window.RC.firstDraw.create();
+  while (!step(renderer, scene, sun, cam));
+  assert.deepStrictEqual([shared.drawRange.start, shared.drawRange.count], [0, Infinity]);
+  assert.deepStrictEqual([part.drawRange.start, part.drawRange.count], [6, 12]);
+});
