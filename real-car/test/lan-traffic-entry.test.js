@@ -19,8 +19,10 @@ function town() {
     lan: { role: 'host', id: 1, send: (type, data, to) => said.push([to, data[1]]),
       define: (type, spec) => { specs[type] = spec; }, on: (type, fn) => { on[type] = fn; } },
     lanMotion: { player: id => feet[id] || null },
+    hud: { flash() {} },
     lanVehicleCrew: { pulled: (v, side) => pulls.push([v.net, side]) },
     traffic: { vehicles: [truck] },
+    police: { roadblocks: [], guarded: v => !!v.manned, driveOff: v => pulls.push(['driven', v.net]) },
     vehicleEntry: { vehicle: null },
     vehicleCabins: { board() {} },
     driverExtraction: { watch() {} },
@@ -29,7 +31,7 @@ function town() {
   vm.runInNewContext(source, { window: { RC }, RC, performance: { now: () => now } });
   RC.lanTrafficEntry.init();
   return { RC, truck, feet, said, pulls, entry: RC.lanTrafficEntry,
-    ask: from => on.hijack(specs.hijack.valid([7, 0]), from),
+    ask: (from, id = 7) => on.hijack(specs.hijack.valid([id, 0]), from),
     grab: from => on.hijack(specs.hijack.valid([7, -1]), from),
     leave: from => on.leave(from),
     pass: ms => { now += ms; RC.lanTrafficEntry.update(); },
@@ -49,7 +51,7 @@ test('of two friends at one fire engine exactly one takes the wheel', () => {
   assert.deepStrictEqual(t.pulls, [[7, -1]], 'once');
 });
 
-test('out of reach, on the move, in a car, a police car or the host’s: refused', () => {
+test('out of reach, on the move, in a car or the host’s: refused', () => {
   const t = town();
   const refused = (how, undo) => {
     how();
@@ -60,7 +62,6 @@ test('out of reach, on the move, in a car, a police car or the host’s: refused
   refused(() => { t.feet[2].x = -10; }, () => { t.feet[2].x = 7; });
   refused(() => { t.truck.speed = 8; }, () => { t.truck.speed = 0; });
   refused(() => { t.feet[2].m = 0; }, () => { t.feet[2].m = 1; });
-  refused(() => { t.truck.type = 'cruiser'; }, () => { t.truck.type = 'firetruck'; });
   refused(() => { t.RC.vehicleEntry.vehicle = t.truck; }, () => { t.RC.vehicleEntry.vehicle = null; });
   assert.ok(!t.truck.pulled, 'and it drives on');
 });
@@ -87,4 +88,28 @@ test('given up after the pull, it stays, and its theft is told only once', () =>
   t.ask(3);
   assert.ok(t.truck.pulled);
   assert.deepStrictEqual(t.answers(), [[3, 2]]);
+});
+
+test('a police car is theirs only once its officer has left it', () => {
+  const t = town();
+  t.truck.type = 'cruiser';
+  t.truck.manned = true;
+  t.ask(2);
+  assert.deepStrictEqual(t.answers(), [[2, 3]]);
+  assert.ok(!t.truck.pulled && !t.entry.held(t.truck), 'nothing is held for them');
+  t.truck.manned = false;
+  t.ask(2);
+  assert.deepStrictEqual(t.answers(), [[2, 1]]);
+  assert.deepStrictEqual(t.pulls, [], 'still a police car while they get in');
+  t.entry.driven(7);
+  assert.deepStrictEqual(t.pulls, [['driven', 7]]);
+  assert.ok(!t.entry.held(t.truck));
+});
+
+test('a road block car, which stands outside the traffic, can be asked for', () => {
+  const t = town();
+  t.RC.police.roadblocks.push({ net: 8, mesh: { position: { x: 7, z: 0 } } });
+  t.RC.lanTrafficEntry.init();
+  t.ask(2, 8);
+  assert.deepStrictEqual(t.answers(), [[2, 1]]);
 });

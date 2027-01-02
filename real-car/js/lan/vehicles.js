@@ -309,6 +309,7 @@ RC.lanVehicles = (function () {
     }
     said[driver] = { row: r, at: now, seatAt: old && old.seatAt };
     if (r[6]) {
+      if (r[7] && RC.lanTrafficEntry) RC.lanTrafficEntry.driven(r[7]);
       var list = RC.traffic.vehicles;
       for (var i = list.length - 1; i >= 0; i--) {
         if (r[7] && list[i].net === r[7]) {
