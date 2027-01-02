@@ -115,7 +115,8 @@ function roadGame() {
   context.window = context;
   vm.createContext(context);
   ['models/workshop-engine-detail.js', 'models/workshop-engine.js', 'models/workshop-cooling.js',
-    'models/workshop-upgrades.js', 'models/workshop-hood.js', 'models/road-cars.js']
+    'models/workshop-upgrades.js', 'models/workshop-hood.js', 'models/road-cars.js',
+    'models/street-variants.js', 'models/vehicles.js']
     .forEach(file => loadScript.run(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8')
       .replace(/^/, file.includes('vendor') ? 'var module, exports, define;\n' : ''), context));
   context.RC.models.sedan = () => new THREE.Group();
@@ -123,11 +124,18 @@ function roadGame() {
   return context;
 }
 
+/* the cars the workshop actually serves, built by the constructors the game
+ * uses (world/placement.js park): the dealership's stock colours. The raw
+ * roadCars.build shortcut omits roadFinish's recentring and leaves car.name
+ * empty, which selects the wrong bonnet cut in sedan-parts.js. */
+function stock(RC) {
+  return { van: () => RC.models.vehicles.van(), sedan: () => RC.models.vehicles.sedan(0x8c3a3a),
+    hatch: () => RC.models.vehicles.hatch(0x8c3a3a), estate: () => RC.models.vehicles.estate(0xb8bcc0),
+    coupe: () => RC.models.vehicles.coupe(0x2e3438) };
+}
 function roadCar(RC, kind) {
-  const car = RC.models.roadCars.build(kind, 0x223344);
+  const car = stock(RC)[kind]();
   car.updateWorldMatrix(true, true);
-  const size = new THREE.Box3().setFromObject(car).getSize(new THREE.Vector3());
-  car.userData.size = { x: size.x, z: size.z, height: size.y };
   const pivot = RC.models.sedanParts.attachRoad(car).hood;
   car.updateWorldMatrix(true, true);
   return { car, pivot, model: pivot.parent, bay: RC.workshopHood.measure(pivot) };
@@ -135,14 +143,22 @@ function roadCar(RC, kind) {
 
 test('measure reads the real skin and keeps its promises', () => {
   const { RC } = roadGame();
-  for (const kind of ['van', 'sedan']) {
+  for (const kind of ['van', 'sedan', 'hatch', 'estate', 'coupe']) {
     const { car, pivot, bay } = roadCar(RC, kind);
     assert.equal(typeof bay.front, 'function', kind + ' has a front limit');
+    assert.equal(typeof bay.sideAt, 'function', kind + ' has a sideways limit by height');
     const floor = Math.min(bay.top(bay.cowl), bay.top((bay.cowl + bay.nose) / 2), bay.top(bay.nose)) - 0.4;
     for (let x = -bay.half; x <= bay.half + 1e-9; x += 0.1) {
       for (let y = floor; y <= bay.top(bay.nose); y += 0.1) {
         assert.ok(bay.front(x, y) >= bay.nose - 1e-9,
           kind + ' front ahead of the opening plane at ' + [x, y].join(','));
+      }
+    }
+    /* the sideways limit never reaches past the opening's plan width */
+    for (let z = bay.nose; z <= bay.cowl + 1e-9; z += 0.15) {
+      for (let y = floor; y <= bay.top(z); y += 0.15) {
+        assert.ok(bay.sideAt(y, z) <= bay.side(z) + 1e-9,
+          kind + ' sideAt wider than the plan at ' + [y.toFixed(2), z.toFixed(2)].join(','));
       }
     }
     /* the limit follows the curve: the centre of the nose reaches further
@@ -161,16 +177,18 @@ test('measure reads the real skin and keeps its promises', () => {
   }
 });
 
-/* every fitting vertex in the nose region, rayed at the real skin: a vertex
- * ahead of the paint round it is a crossing; a column through an opening is
- * judged by its rim, so a cooler face seen through a grille is no fault */
-function frontCrossings(RC, kind, parts) {
-  const { car, pivot, model, bay } = roadCar(RC, kind);
+/* every fitting vertex near the skin, rayed at it: a vertex outside the
+ * first thing a ray from outside meets is a crossing; a column through an
+ * opening (grille, wheel arch) is judged by its rim, so a cooler face seen
+ * through a grille or a wall hidden behind a wheel is no fault. Wheels stay
+ * in the targets: what they hide is not seen from outside. */
+function crossings(RC, kind, parts) {
+  const { car, bay } = roadCar(RC, kind);
   const group = RC.models.workshopEngine.build(bay, parts, null);
   const skip = { 'engine-block': 1, 'sedan-interior': 1, 'front-furniture': 1 };
   const targets = [];
   car.traverse(o => {
-    if (!o.isMesh || !o.visible || skip[o.name] || /^wheel-/.test(o.name)) return;
+    if (!o.isMesh || !o.visible || skip[o.name]) return;
     for (let p = o; p; p = p.parent) if (p !== car && !p.visible) return;
     targets.push(o);
   });
@@ -178,14 +196,14 @@ function frontCrossings(RC, kind, parts) {
   const ray = new THREE.Raycaster();
   ray.far = 60;
   const cache = new Map();
-  function skinZ(x, y) {
-    const key = x.toFixed(3) + ',' + y.toFixed(3);
+  function cast(ox, oy, oz, dx, dy, dz) {
+    const key = [ox, oy, oz, dx, dy, dz].map(n => n.toFixed(3)).join(',');
     if (cache.has(key)) return cache.get(key);
-    ray.set(new THREE.Vector3(x, y, z0), new THREE.Vector3(0, 0, 1));
+    ray.set(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(dx, dy, dz).normalize());
     const h = ray.intersectObjects(targets, false)[0];
-    const z = h ? h.point.z : null;
-    cache.set(key, z);
-    return z;
+    const p = h ? h.point.clone() : null;
+    cache.set(key, p);
+    return p;
   }
   const TOL = 0.006, out = [];
   const v = new THREE.Vector3();
@@ -197,21 +215,45 @@ function frontCrossings(RC, kind, parts) {
       const key = v.x.toFixed(3) + ',' + v.y.toFixed(3) + ',' + v.z.toFixed(3);
       if (seen.has(key)) continue;
       seen.add(key);
-      if (v.z > bay.nose + 0.2) continue;
-      const own = skinZ(v.x, v.y);
-      if (own === null || v.z >= own - TOL) continue;
-      let rim = own;
-      for (let dx = -0.04; dx <= 0.041; dx += 0.04) {
-        for (let dy = -0.04; dy <= 0.041; dy += 0.04) {
-          if (!dx && !dy) continue;
-          const h = skinZ(+(v.x + dx).toFixed(3), +(v.y + dy).toFixed(3));
-          if (h !== null && h < rim) rim = h;
+      let depth = 0, how = '';
+      /* front: only the nose region can cross the leading skin */
+      if (v.z < bay.nose + 0.2) {
+        const own = cast(v.x, v.y, z0, 0, 0, 1);
+        if (own && v.z < own.z - TOL) {
+          let rim = own.z;
+          for (let dx = -0.04; dx <= 0.041; dx += 0.04) {
+            for (let dy = -0.04; dy <= 0.041; dy += 0.04) {
+              if (!dx && !dy) continue;
+              const h = cast(v.x + dx, v.y + dy, z0, 0, 0, 1);
+              if (h && h.z < rim) rim = h.z;
+            }
+          }
+          const plane = own.z > rim + 0.06 ? rim : own.z;
+          if (v.z < plane - TOL) { depth = plane - v.z; how = 'front'; }
         }
       }
-      const plane = own > rim + 0.06 ? rim : own;
-      if (v.z < plane - TOL) {
+      /* sideways: only vertices near the flank can cross it */
+      if (!depth && Math.abs(v.x) > bay.half - 0.25 &&
+          v.z > bay.nose - 0.1 && v.z < bay.cowl + 0.1) {
+        const s = Math.sign(v.x);
+        const own = cast(v.x + s * 3, v.y, v.z, -s, 0, 0);
+        if (own && Math.sign(own.x) === s && Math.abs(v.x) > Math.abs(own.x) + TOL) {
+          let rim = Math.abs(own.x);
+          for (let dy = -0.04; dy <= 0.041; dy += 0.04) {
+            for (let dz = -0.04; dz <= 0.041; dz += 0.04) {
+              if (!dy && !dz) continue;
+              const h = cast(v.x + s * 3, v.y + dy, v.z + dz, -s, 0, 0);
+              if (h && Math.sign(h.x) === s && Math.abs(h.x) > rim) rim = Math.abs(h.x);
+            }
+          }
+          const ownX = Math.abs(own.x);
+          const plane = ownX < rim - 0.06 ? rim : ownX;
+          if (Math.abs(v.x) > plane + TOL) { depth = Math.abs(v.x) - plane; how = 'side'; }
+        }
+      }
+      if (depth > 0) {
         out.push(m.name + ' at ' + [v.x, v.y, v.z].map(n => n.toFixed(3)).join(',') +
-          ' crosses by ' + (plane - v.z).toFixed(4));
+          ' crosses the ' + how + ' skin by ' + depth.toFixed(4));
       }
     }
   });
@@ -220,18 +262,19 @@ function frontCrossings(RC, kind, parts) {
 }
 
 for (const kind of ['van', 'sedan']) {
-  test('no fitting crosses the real ' + kind + ' skin at the nose', { timeout: 120000 }, () => {
-    const { RC } = roadGame();
-    for (const parts of PARTS) {
-      const crossings = frontCrossings(RC, kind, parts);
-      assert.deepEqual(crossings, [], kind + ' ' + JSON.stringify(parts) + ': ' + crossings.join('; '));
-    }
-  });
+  test('no fitting crosses the real ' + kind + ' skin, front or flank',
+    { timeout: 120000 }, () => {
+      const { RC } = roadGame();
+      for (const parts of PARTS) {
+        const found = crossings(RC, kind, parts);
+        assert.deepEqual(found, [], kind + ' ' + JSON.stringify(parts) + ': ' + found.join('; '));
+      }
+    });
 }
 
 test('a bonnet with few vertices along its edge does not pinch the bay', () => {
   const { RC } = roadGame();
-  for (const kind of ['ambulance', 'firetruck', 'cruiser']) {
+  for (const kind of ['van', 'sedan', 'hatch', 'estate', 'coupe']) {
     const { bay } = roadCar(RC, kind);
     const sides = [];
     for (let i = 0; i <= 24; i++) sides.push(bay.side(bay.nose + (bay.cowl - bay.nose) * i / 24));

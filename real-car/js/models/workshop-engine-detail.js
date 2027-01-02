@@ -308,6 +308,7 @@ RC.models.workshopEngineDetail = (function () {
   function battery(k, r) {
     var qx = r.qx, qy = r.qy, qz = r.qz, W = r.W, L = r.L, floor = r.floor;
     var x = r.x, z = r.z, under = r.under, bay = r.bay;
+    var sideAt = r.sideAt || function (y, z) { return bay.side(z); };
     var cw = 0.34 * W, cd = 0.28 * L;
     k.box('steel', cw + 0.02, 0.02, cd + 0.02, qx, qy - 0.19, qz);
     [-1, 1].forEach(function (s) {
@@ -332,11 +333,11 @@ RC.models.workshopEngineDetail = (function () {
     var fy = under(0.38, 0.14);
     k.box('plastic', 0.22 * W, 0.07, 0.15 * L, x(0.74), fy, z(0.38));
     k.box('black', 0.2 * W, 0.012, 0.13 * L, x(0.74), under(0.38, 0.1), z(0.38));
-    var edge = x(0.74) + 0.11 * W, wall = bay.side(z(0.38)) - 0.0125;
+    var edge = x(0.74) + 0.11 * W, wall = sideAt(fy, z(0.38)) - 0.0125;
     var gap = Math.max(0.015, wall - edge);
     k.box('steel', gap, 0.025, 0.06, edge + gap / 2, fy, z(0.38));
     /* the ground lead to its lug on the wall */
-    var lw = bay.side(z(0.74)) - 0.0125;
+    var lw = sideAt(floor + 0.1, z(0.74)) - 0.0125;
     k.pipe('black', 0.012, [[qx - 0.09 * W, qy + 0.055, qz + 0.08 * L], [x(0.86), qy - 0.03, z(0.72)],
       [lw - 0.006, floor + 0.1, z(0.74)]]);
     k.box('steel', 0.012, 0.04, 0.03, lw - 0.006, floor + 0.1, z(0.74));
@@ -350,6 +351,7 @@ RC.models.workshopEngineDetail = (function () {
    * r carries ky, wy, my, mx, hy, floor, W, L, bay, rTop, rz, x, z, under. */
   function fluids(k, r) {
     var x = r.x, z = r.z, under = r.under, floor = r.floor, bay = r.bay;
+    var sideAt = r.sideAt || function (y, z) { return bay.side(z); };
     var ky = r.ky, wy = r.wy, my = r.my, mx = r.mx, hy = r.hy;
     /* coolant bottle on its cradle, with the level sensor and steam hose */
     var bx = x(0.72), bz = z(0.79);
@@ -357,7 +359,7 @@ RC.models.workshopEngineDetail = (function () {
     k.can('coolant', 0.062, 0.05, bx, ky - 0.055, bz);
     k.can('black', 0.032, 0.025, bx, ky + 0.033, bz, 0, 0, 12);
     k.box('steel', 0.14, 0.015, 0.05, bx, ky - 0.072, bz);
-    var edge = bx + 0.06, wall = bay.side(bz) - 0.0125;
+    var edge = bx + 0.06, wall = sideAt(ky - 0.072, bz) - 0.0125;
     var gap = Math.max(0.015, wall - edge);
     k.box('steel', gap, 0.02, 0.04, edge + gap / 2, ky - 0.072, bz);
     k.can('black', 0.012, 0.02, bx + 0.045, ky - 0.04, bz + 0.045);
