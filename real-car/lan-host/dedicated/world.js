@@ -28,7 +28,7 @@ function thing(d) {
 function create(rules, now = Date.now) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
-  let cheats = null, number = 0;
+  let cheats = null, weather = null, number = 0;
   const city = cities.create(rules, now);
   const where = places.create(rules);
   const cans = rules.ammoCaches ? rules.ammoCaches.layout(seed) : [];
@@ -59,7 +59,6 @@ function create(rules, now = Date.now) {
     });
     if (changed) session.broadcast(type, list.map(Math.ceil), player);
   }
-  /* since when each player has stood at the vault door */
   /* who is drilling the vault door, and since when */
   const cracking = new Map();
   function watch(walkers) {
@@ -118,6 +117,7 @@ function create(rules, now = Date.now) {
     doors.forEach(d => session.send(player, 'leaf', d));
     things.forEach(t => session.send(player, 'spawn', t));
     if (cheats) session.send(player, 'cheats', cheats);
+    if (weather) session.send(player, 'weather', weather);
     enclosures(session, player);
     city.welcome(session, player);
     emptied.forEach(id => session.send(player, 'cachegone', [id, 0]));
@@ -210,6 +210,14 @@ function create(rules, now = Date.now) {
           !d.every(v => typeof v === 'boolean')) return;
       cheats = [d[0], d[1], false];
       session.broadcast('cheats', d, player);
+    },
+    /* and the sky he has chosen, as js/lan/weather-choice.js sends it */
+    weather(session, player, d) {
+      if (!player.owner || !Array.isArray(d) || d.length !== 12 ||
+          !/^(auto|clear|rain|storm|fog|snow)$/.test(d[0]) || !/^(clear|rain|storm|fog|snow)$/.test(d[2]) ||
+          ![d[1], ...d.slice(3)].every(v => typeof v === 'number' && Math.abs(v) <= 1e8)) return;
+      weather = d;
+      session.broadcast('weather', d, player);
     },
     spawnput(session, player, d) {
       if (!player.owner || !Array.isArray(d) || d.length !== 4 || things.size >= LYING ||
