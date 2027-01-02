@@ -9,6 +9,7 @@
  *   turnIn        yaw inertia: under 1 turns in quicker
  *   front, rear   ride height, metres from stock
  *   spring, damping, roll   body springs, their damping, roll angle
+ *                 (a part family's flex() scales the roll, js/parts/)
  *   fade          how well the fitted pads and kits resist brake fade
  *                 on repeated stops (1 = stock, higher resists more)
  *   setup         for the tyre solver: front anti-roll bar's share of both
@@ -61,6 +62,15 @@ RC.tuningChassis = (function () {
     var aligned = parts && parts.alignment ? settings || {} : {};
     function angles(a, b) { return [aligned[a] || 0, aligned[b] || 0]; }
     var fade = (FADE[parts && parts.pads] || 1) * (FADE[parts && parts.brakes] || 1);
+    /* a braced shell rolls less: part families say their share of stock
+     * body roll (js/parts/cage.js); 1 is stock */
+    var flex = 1;
+    if (RC.tuningParts && RC.tuningParts.families) {
+      RC.tuningParts.families().forEach(function (f) {
+        if (f.flex) flex *= f.flex(parts || {}, settings || {});
+      });
+    }
+    roll *= flex;
     /* the balance moves only once the race kit is on and only as far as
        the setting was actually dialled */
     var biasShift = parts && parts.brakes === 'brakes-race' &&
