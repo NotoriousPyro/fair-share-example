@@ -113,6 +113,13 @@ RC.app = (function () {
         };
       };
       playParts = [
+        /* the forecourt joins the world here, behind the loading screen,
+           not on the first play frame, where building it stopped the car;
+           first, so the warm views below draw it and the lawn survey sees
+           its paving */
+        function () {
+          if (RC.dealership && typeof RC.dealership.build === 'function') RC.dealership.build();
+        },
         /* a few things a call until the view has been sent */
         function () {
           var sent = false;
@@ -120,6 +127,10 @@ RC.app = (function () {
           return !sent;
         },
         view(function (cam) { RC.core.renderer.render(RC.core.scene, cam); }),
+        /* the map's first render compiles its shaders here too */
+        function () {
+          if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(RC.car.state, true);
+        },
         slices(RC.arrest.warmUp),
         view(function (cam) { RC.models.patientStretcher.warmUp(cam); }),
         view(function (cam) { RC.armyResponse.warmUp(cam); }),
@@ -129,6 +140,13 @@ RC.app = (function () {
       ];
     }
     if (playParts.length && !playParts[0]()) playParts.shift();
+    /* all that startRound would warm again is done; while the car still
+       stands at the start pose the round must not do it a second time */
+    if (!playParts.length && !arrestWarmed && RC.car && RC.car.state && RC.car.state.pos &&
+        RC.world && typeof RC.world.startPose === 'function') {
+      var spot = RC.world.startPose().pos, at = RC.car.state.pos;
+      if (Math.abs(at.x - spot.x) < 0.5 && Math.abs(at.z - spot.z) < 0.5) arrestWarmed = true;
+    }
     return !playParts.length;
   }
 
