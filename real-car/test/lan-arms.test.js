@@ -15,7 +15,8 @@ function load(role, id) {
     player: { heldPistol: null, state: { mode: 'foot', pos: { x: 0, y: 0, z: 0 } } },
     lanWorld: { avatar: () => null },
     weapons: { impact: (at, normal, flesh, car) => impacts.push([Math.round(at.z), !!flesh, !!car]) },
-    core: { scene: { add: o => lines.push(o) } }
+    core: { scene: { add: o => lines.push(o) } },
+    lanDriveBy: { init: () => {}, update: () => {}, shot: () => false, leave: () => {} }
   };
   const window = { RC };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/lan/arms.js', 'utf8'), { window, RC, THREE });
