@@ -43,14 +43,17 @@ RC.satnavUI = (function () {
     dialog.id = 'trip';
     dialog.setAttribute('aria-label', 'Plan a trip');
     dialog.innerHTML =
-      '<header><strong>Plan a trip</strong><button id="trip-mission">To mission</button><button id="trip-stop">Stop navigation</button>' +
+      '<header><strong>Plan a trip</strong><button id="trip-stop">Stop navigation</button>' +
       '<button id="trip-close">Close</button></header>' +
       '<div id="trip-pane">' +
+      /* the Missions list: what is offered, running and tracked */
+      '<div id="trip-missions"></div>' +
       /* the place for typing coordinates in, and what is selected */
       '<div id="trip-coords"></div><div id="trip-readout" role="status" hidden></div>' +
       '<div id="trip-search"></div>' +
       '<div id="trip-job" class="satnav-pin" role="status" hidden>' +
       '<div class="satnav-pin-title"></div><div class="satnav-pin-text" style="white-space:pre-line"></div>' +
+      '<div class="satnav-pin-missions"></div>' +
       '<div class="satnav-pin-buttons"><button id="trip-job-close">Back</button></div></div>' +
       '<div id="trip-preview" class="satnav-pin" hidden>' +
       '<div class="satnav-pin-title"></div><div class="satnav-pin-text"></div>' +
@@ -63,7 +66,6 @@ RC.satnavUI = (function () {
 
     var live = RC.satnav.state;
     var stop = dialog.querySelector('#trip-stop');
-    var mission = dialog.querySelector('#trip-mission');
     var heading = dialog.querySelector('strong');
     var list = dialog.querySelector('#trip-search');
     var card = dialog.querySelector('#trip-preview');
@@ -73,6 +75,12 @@ RC.satnavUI = (function () {
     var readout = dialog.querySelector('#trip-readout');
     var pin = RC.satnavPin.mount(list.parentNode, { onChange: refresh, onStart: start, onClear: unpin });
     var search = RC.satnavSearch.mount(list, select);
+    /* the Missions list: tracking from the list, and browsing that
+       starts nothing */
+    var overview = RC.missionOverview.mount(dialog.querySelector('#trip-missions'), {
+      onLook: function (m) { look([m]); },
+      onChange: refresh
+    });
     var map = RC.satnavMap.mount(dialog.querySelector('#trip-map'), {
       draw: draw,
       onTap: function (world, pixel) {
@@ -107,12 +115,18 @@ RC.satnavUI = (function () {
         return looked.indexOf(m.id) >= 0;
       }) : [];
       job.hidden = !missions.length;
+      var actions = job.querySelector('.satnav-pin-missions');
+      actions.innerHTML = '';
       if (job.hidden) return;
       var one = missions.length === 1;
       job.querySelector('.satnav-pin-title').textContent = one ? missions[0].title : missions.length + ' missions here';
       job.querySelector('.satnav-pin-text').textContent = one ?
         [missions[0].status, missions[0].giver].filter(Boolean).join('\n') :
         missions.map(function (m) { return m.title + ' \u00b7 ' + m.status; }).join('\n');
+      /* tracking from the map too: the same buttons as the list */
+      missions.forEach(function (m) {
+        actions.appendChild(RC.missionOverview.actionRow(m, refresh));
+      });
     }
 
     function drop(world) {
@@ -155,19 +169,32 @@ RC.satnavUI = (function () {
         pin.target || selected ? false : undefined);
       if (!route && pin.target) pin.draw(ctx, view);
       RC.missionGuide.draw(ctx, view.project, view.width, view.height);
+      var trackedId = RC.missionGuide.tracked();
       symbols.forEach(function (s) {
         RC.satnavIcons.mission(ctx, s.x, s.y, s.missions.length,
           s.missions.some(function (m) { return m.status === 'Active'; }),
           !!looked && s.missions.some(function (m) { return looked.indexOf(m.id) >= 0; }));
+        if (trackedId && s.missions.some(function (m) { return m.id === trackedId; })) {
+          /* the tracked mission's symbol stands out from the place
+             badges, with a dark rim so a route under it stays legible */
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 17, 0, Math.PI * 2);
+          ctx.strokeStyle = '#071621';
+          ctx.lineWidth = 5;
+          ctx.stroke();
+          ctx.strokeStyle = '#b388ff';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
       });
     }
 
     function refresh() {
       showJob();
+      overview.refresh();
       list.hidden = !!(pin.target || selected || looked);
       card.hidden = !selected;
       stop.hidden = live.status !== 'driving';
-      mission.hidden = !RC.missionGuide.canResume();
       /* a pin's card says where it is itself */
       var at = selected;
       readout.hidden = !at;
@@ -209,6 +236,7 @@ RC.satnavUI = (function () {
       search.destroy();
       typed.destroy();
       pin.destroy();
+      overview.destroy();
       dialog.close();
       dialog.remove();
       clearInput();
@@ -228,10 +256,6 @@ RC.satnavUI = (function () {
       RC.satnav.stop();
       RC.satnavGuidance.dismiss();
       refresh();
-    };
-    mission.onclick = function () {
-      RC.missionGuide.resume();
-      close();
     };
     shut = close;
     dialog.querySelector('#trip-close').onclick = close;
