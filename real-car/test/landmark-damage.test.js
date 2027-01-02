@@ -23,7 +23,7 @@ function town() {
   const scene = new THREE.Scene();
   RC.core = { scene };
   RC.car = { groundHeight: () => 0 };
-  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, shatter() {}, clear() {}, update() {},
+  RC.models.fracturedWall = { pieces: () => null, strike() {}, collapse() {}, cut: () => () => 0, clear() {}, update() {},
     register() {} };
   RC.models.brokenPane = { create(pane) {
     const mesh = new THREE.Group();
