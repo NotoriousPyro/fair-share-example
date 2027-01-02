@@ -74,6 +74,17 @@ test('every stock slot and catalogue part has a shaded render of its own', () =>
   });
 });
 
+test('the clutch and brake parts have a line drawing and three tiers that look different', () => {
+  const art = load(['workshop-art.js']).workshopArt;
+  const strip = (s) => s.replace(/wr\d+-/g, '');
+  ['flywheel', 'clutch', 'pads', 'brakes'].forEach(slot => {
+    assert.ok(art.partNames().indexOf(slot) >= 0, 'part art for ' + slot);
+    const tiers = [0, 1, 2].map(level => strip(art.render(slot, level)));
+    assert.strictEqual(new Set(tiers).size, 3, 'stock, sports and race differ: ' + slot);
+    tiers.forEach(svg => assert.ok(!/NaN|undefined/.test(svg), 'sound numbers: ' + slot));
+  });
+});
+
 test('renders keep gradient ids unique and navigation stays line art', () => {
   const RC = load(['workshop-art.js']);
   const art = RC.workshopArt;
