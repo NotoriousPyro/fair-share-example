@@ -42,3 +42,14 @@ test('the garage office, open bay and third bay can be walked into', () => {
   assert.ok(blocked(p, [[-8.4, 8], [-8.4, 3]]), 'the office window stops him');
   assert.ok(blocked(p, [[-2.9, -2], [-2.9, -5]]), 'so does the bench');
 });
+
+test('both tell where one sees out, for leaving the town out of the picture', () => {
+  const showroom = provided['townDealer.showroom'](shell).premises.plan.openings;
+  const garage = provided['buildings.townGarage'](shell).premises.plan.openings;
+  const sees = (boxes, x, y, z) => boxes.some(b =>
+    x >= b[0] && y >= b[1] && z >= b[2] && x <= b[3] && y <= b[4] && z <= b[5]);
+  assert.ok(sees(showroom, 7, 3, 5.9) && sees(showroom, 14.85, 2, 1), 'glass front and corners');
+  assert.ok(!sees(showroom, 0, 2, -5.9) && !sees(showroom, -14.85, 2, -4), 'the back is solid');
+  assert.ok(sees(garage, -2.9, 2, 4.9) && sees(garage, -8, 2, 4.9), 'open bay and office window');
+  assert.ok(!sees(garage, 0, 2, -5), 'the back wall');
+});

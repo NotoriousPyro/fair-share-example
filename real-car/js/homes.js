@@ -168,6 +168,96 @@ RC.homes = (function () {
 
   /* ---- in and out ---- */
 
+  /* ---- what shows outdoors from inside (world/indoor-visibility.js) ---- */
+
+  var NEAR_WALL = 0.25;   /* m: closer to an outer wall, the camera may see past it */
+  var FRAME = 0.15;       /* m more than an opening's own size, to be sure of it */
+  var REVEAL = 0.6;       /* m of wall, sill and bay on each side of an opening */
+  var SHADE = 5;          /* m: a neighbour this close shades a room */
+
+  /* well inside the outline [[x, z]] */
+  function wellInside(outline, x, z) {
+    var inside = false;
+    for (var i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+      var a = outline[i], b = outline[j];
+      var dx = b[0] - a[0], dz = b[1] - a[1];
+      var t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)));
+      if (Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < NEAR_WALL) return false;
+      if (a[1] > z !== b[1] > z && x < a[0] + dx * (z - a[1]) / dz) inside = !inside;
+    }
+    return inside;
+  }
+
+  /* A box round each triangle of glass up to the ceiling: not every pane the
+     building was drawn with is a window of its plan. */
+  function glassBoxes(root, ceiling, list) {
+    root.updateWorldMatrix(true, true);
+    root.traverse(function (mesh) {
+      if (!mesh.isMesh || mesh.name !== 'window-glass') return;
+      var at = mesh.geometry.attributes.position, index = mesh.geometry.index;
+      var total = index ? index.count : at.count;
+      for (var i = 0; i + 2 < total; i += 3) {
+        var box = new THREE.Box3();
+        for (var k = i; k < i + 3; k++) {
+          box.expandByPoint(new THREE.Vector3().fromBufferAttribute(at, index ? index.getX(k) : k)
+            .applyMatrix4(mesh.matrixWorld));
+        }
+        if (box.min.y < ceiling) list.push(box.expandByScalar(FRAME));
+      }
+    });
+  }
+
+  function ceilingOf(home) {
+    var shell = home.shell, plan = shell.userData.plan, st = stairsOf(home);
+    return st ? st.levels[1] : shell.userData.wallHeight || plan.height || 2.4;
+  }
+
+  /* the windows, the glass, the front doorway and the way up the stairs, in
+     the world */
+  function openings(home) {
+    var plan = home.shell.userData.plan, floor = home.shell.userData.floorY;
+    var list = [];
+    function add(x0, y0, z0, x1, y1, z1) {
+      list.push(new THREE.Box3(new THREE.Vector3(x0, floor + y0, z0),
+        new THREE.Vector3(x1, floor + y1, z1)).applyMatrix4(home.shell.matrixWorld));
+    }
+    plan.windows.forEach(function (w) {
+      var side = plan.outline.some(function (c, i, all) {
+        return c[0] === w[0] && all[(i + 1) % all.length][0] === w[0];
+      });
+      var half = w[2] / 2 + FRAME, dx = side ? REVEAL : half, dz = side ? half : REVEAL;
+      add(w[0] - dx, w[4] - FRAME, w[1] - dz, w[0] + dx, w[4] + w[3] + FRAME, w[1] + dz);
+    });
+    add(plan.front.x - 0.8, -FRAME, plan.front.z - REVEAL, plan.front.x + 0.8, 2.4, plan.front.z + REVEAL);
+    (plan.openings || []).forEach(function (o) { add.apply(null, o); });
+    var st = stairsOf(home);
+    if (st) {
+      var well = st.openings[0];
+      add(well.x0, st.levels[1] - 0.5, well.z0, well.x1, st.levels[1], well.z1);
+    }
+    /* the near level: the farther ones are not drawn round him */
+    var near = home.shell.levels ? home.shell.levels[0].object : home.shell;
+    var ceiling = home.shell.localToWorld(new THREE.Vector3(0, floor + ceilingOf(home), 0)).y;
+    glassBoxes(near, ceiling, list);
+    glassBoxes(home.inside, ceiling, list);
+    return list;
+  }
+
+  /* On the ground floor of a furnished home or premises: what is its own,
+     and where one can see out. Null anywhere else, or if unsure. */
+  function shelter(eye) {
+    var home = nearest(eye.x, eye.z, 12);
+    if (!home || !home.inside || !home.inside.visible || ruin(home)) return null;
+    /* a front that tells of no way to see out may be all glass */
+    if (!home.shell.userData.plan.windows.length && !home.shell.userData.plan.openings) return null;
+    var shell = home.shell, plan = shell.userData.plan;
+    var at = shell.worldToLocal(new THREE.Vector3(eye.x, eye.y, eye.z));
+    var up = at.y - shell.userData.floorY;
+    if (!(up > 0 && up < ceilingOf(home) && wellInside(plan.outline, at.x, at.z))) return null;
+    return { building: shell, keep: [home.inside], shade: SHADE,
+      openings: home.openings || (home.openings = openings(home)) };
+  }
+
   function sound(name) {
     try {
       if (RC.synth && RC.synth[name]) RC.synth[name]();
@@ -1059,7 +1149,7 @@ RC.homes = (function () {
     /* does move() look after this house, or is it just a solid ruin? */
     open: function (shell) { return list.some(function (h) { return h.shell === shell && !shut(h); }); },
     remoteStep: remoteStep, aside: aside,
-    add: add, survey: survey, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
+    add: add, shelter: shelter, survey: survey, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
     data: data, level: level, looted: looted, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
     upstairs: function () { return !!active && upstairs(active); },
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,

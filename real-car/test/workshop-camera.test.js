@@ -129,6 +129,18 @@ test('a taken car is shown whole and no unrelated car stands in for it', () => {
   assert.strictEqual(t.root.visible, false);
 });
 
+test('a fleet-fitted taken car stays visible when the workshop closes', () => {
+  const t = shop();
+  t.RC.models = { fleetCabins: { of: mesh => mesh === t.taken ? { mesh } : null } };
+  t.drive('cockpit');
+  t.root.visible = true;
+  t.taken.visible = false;
+  t.open(t.taken);
+  t.close();
+  assert.strictEqual(t.taken.visible, true);
+  assert.strictEqual(t.root.visible, false);
+});
+
 test('losing the car or leaving the bay restores the view on that path too', () => {
   const t = shop();
   t.drive('cockpit');
@@ -198,5 +210,86 @@ test('an offset view follows a moving component anchor', () => {
   assert.ok(t.camera.position.distanceTo(first) > 0.1, 'the eye follows the part');
   const ahead = t.camera.getWorldDirection(new THREE.Vector3());
   assert.ok(ahead.angleTo(part.clone().sub(t.camera.position)) < 0.02, 'it keeps looking at the part');
+  t.close();
+});
+
+function hardwareFrame(node, world) {
+  const p = (world || node.getWorldPosition(new THREE.Vector3())).clone();
+  return [-p.z, p.x, p.y];
+}
+
+test('suspension and transmission focus use the actual hardware bounds', () => {
+  const t = shop();
+  t.root.position.set(0, 0, 0);
+  const spring = new THREE.Group();
+  spring.name = 'workshop-spring';
+  spring.position.set(-0.55, 0.3, -1.2);
+  spring.add(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.3, 0.12), new THREE.MeshBasicMaterial()));
+  t.root.add(spring);
+  const gearbox = new THREE.Group();
+  gearbox.name = 'workshop-gearbox';
+  gearbox.position.set(0, 0.25, -0.36);
+  gearbox.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.58), new THREE.MeshBasicMaterial()));
+  t.root.add(gearbox);
+  t.root.updateMatrixWorld(true);
+
+  const suspension = t.RC.workshopFocus.of(t.root, { slot: 'suspension' }, hardwareFrame);
+  assert.strictEqual(suspension.inside, true, 'the spring can be inspected between the panels');
+  assert.ok(suspension.max[0] - suspension.min[0] < 0.7, 'the coil fills the view, not a wheel-sized box');
+  assert.ok(suspension.min[2] > -0.1 && suspension.max[2] < 0.7, 'the measured coil height and attachments');
+
+  const transmission = t.RC.workshopFocus.of(t.root, { slot: 'transmission' }, hardwareFrame);
+  assert.strictEqual(transmission.inside, true, 'the gearbox can be inspected between the panels');
+  assert.ok(transmission.max[0] - transmission.min[0] < 1, 'the housing, not the whole driveline or car');
+  assert.ok(Math.abs((transmission.min[2] + transmission.max[2]) / 2 - 0.25) < 1e-6,
+    'the camera centres on the actual housing');
+});
+
+test('the transmission camera moves inside the cutaway to the measured housing', () => {
+  const t = shop(), mesh = t.root;
+  assert.strictEqual(t.RC.workshopCamera.cutaway(), false, 'no cutaway before the workshop opens');
+  mesh.position.set(0, 0, -2.9);
+  mesh.rotation.y = 0;
+  mesh.userData.size = { x: 1.8, z: 4.5, height: 1.45 };
+  const gearbox = new THREE.Group();
+  gearbox.name = 'workshop-gearbox';
+  gearbox.position.set(0, 0.25, -0.36);
+  gearbox.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.58), new THREE.MeshBasicMaterial()));
+  mesh.add(gearbox);
+  mesh.updateMatrixWorld(true);
+  for (let i = 0; i <= 60; i++) {
+    t.RC.workshopCamera.update(mesh, { x: 0, z: 0 }, null, { slot: 'transmission' }, i / 30);
+  }
+  assert.strictEqual(t.RC.workshopCamera.cutaway(), true, 'the internal view reports its cutaway');
+  const target = new THREE.Vector3(0, 0.25, -3.26);
+  const distance = t.camera.position.distanceTo(target);
+  assert.ok(distance < 1.6, 'close enough to read the gears: ' + distance);
+  const ahead = t.camera.getWorldDirection(new THREE.Vector3());
+  assert.ok(ahead.angleTo(target.clone().sub(t.camera.position)) < 0.02, 'the housing stays centred');
+  t.close();
+  assert.strictEqual(t.RC.workshopCamera.cutaway(), false, 'leaving clears the cutaway');
+});
+
+test('leaving an internal view eases back outside without a camera jump', () => {
+  const t = shop(), mesh = t.root;
+  mesh.position.set(0, 0, -2.9);
+  mesh.rotation.y = 0;
+  mesh.userData.size = { x: 1.8, z: 4.5, height: 1.45 };
+  const gearbox = new THREE.Group();
+  gearbox.name = 'workshop-gearbox';
+  gearbox.position.set(0, 0.25, -0.36);
+  gearbox.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.58), new THREE.MeshBasicMaterial()));
+  mesh.add(gearbox);
+  mesh.updateMatrixWorld(true);
+  for (let i = 0; i <= 60; i++) {
+    t.RC.workshopCamera.update(mesh, { x: 0, z: 0 }, null, { slot: 'transmission' }, i / 30);
+  }
+  let previous = t.camera.position.clone(), longest = 0;
+  for (let i = 61; i <= 120; i++) {
+    t.RC.workshopCamera.update(mesh, { x: 0, z: 0 }, null, { system: 'service' }, i / 30);
+    longest = Math.max(longest, t.camera.position.distanceTo(previous));
+    previous = t.camera.position.clone();
+  }
+  assert.ok(longest < 0.75, 'the return is a glide, not a jump: ' + longest);
   t.close();
 });

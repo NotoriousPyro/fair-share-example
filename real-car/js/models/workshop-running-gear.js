@@ -38,7 +38,7 @@ RC.models.workshopRunningGear = (function () {
     /* nearly no tread: a slick with one centre groove */
     race: { rim: 0.76, rows: 0, cols: 0, depth: 0, wide: 1.16 }
   };
-  var SPRING = { stock: 'black', 'suspension-sports': 'yellow', 'suspension-race': 'blue' };
+  var SPRING = { stock: 'steel', 'suspension-sports': 'yellow', 'suspension-race': 'blue' };
   var EXHAUST = {
     stock: { tip: 1.0, tipLen: 0.07, pipe: 0.030, can: 0.055, canLen: 0.22 },
     sports: { tip: 1.3, tipLen: 0.11, pipe: 0.038, can: 0.085, canLen: 0.34 },
@@ -46,7 +46,7 @@ RC.models.workshopRunningGear = (function () {
     race: { tip: 1.5, tipLen: 0.15, pipe: 0.046, can: 0, canLen: 0 }
   };
   /* what turns to glass for each slot, to show what is behind it */
-  var CUTAWAY = { suspension: 'body+wheel', transmission: 'body', exhaust: 'body' };
+  var CUTAWAY = { suspension: 'body+wheel', transmission: 'body+wheel', exhaust: 'body' };
 
   var now = null;
 
@@ -61,14 +61,15 @@ RC.models.workshopRunningGear = (function () {
     return mesh.worldToLocal(node.getWorldPosition(new THREE.Vector3()));
   }
 
-  /* the wheel pivots: userData.spin and userData.radius mark them */
+  /* Packed cars mark a separate spinning group; road-car pivots spin themselves. */
   function wheels(mesh) {
     var out = [];
     if (!mesh || !mesh.traverse) return out;
     mesh.traverse(function (n) {
-      if (!n.userData || !n.userData.spin || !n.userData.radius) return;
+      if (!n.userData || !n.userData.radius ||
+          !n.userData.spin && n.userData.front === undefined) return;
       var p = localOf(mesh, n);
-      out.push({ node: n, spin: n.userData.spin, radius: n.userData.radius,
+      out.push({ node: n, spin: n.userData.spin || n, radius: n.userData.radius,
         axle: n.userData.axle, side: n.userData.side, x: p.x, y: p.y, z: p.z });
     });
     return out;
@@ -145,7 +146,7 @@ RC.models.workshopRunningGear = (function () {
       }));
       put(name, new THREE.TubeGeometry(curve, points.length * 8, r, 8, false));
     }
-    function group(name) {
+    function group(name, meshPrefix) {
       var g = new THREE.Group();
       g.name = name;
       Object.keys(bins).forEach(function (key) {
@@ -158,9 +159,13 @@ RC.models.workshopRunningGear = (function () {
         var merged = new THREE.BufferGeometry();
         merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
         merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-        var mesh = new THREE.Mesh(merged, resolve(key));
-        mesh.name = name + '-' + key;
+        /* Light only this visit's hardware, never the shared bay or paint. */
+        var source = resolve(key), local = source.clone();
+        local.emissiveIntensity = (source.emissiveIntensity === undefined ? 1 : source.emissiveIntensity) * 1.35;
+        var mesh = new THREE.Mesh(merged, local);
+        mesh.name = (meshPrefix || name) + '-' + key;
         mesh.userData.workshopHardware = true;
+        mesh.userData.ownMaterial = true;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         g.add(mesh);
@@ -251,6 +256,8 @@ RC.models.workshopRunningGear = (function () {
     outlets(now.mesh).forEach(function (o) {
       var tipR = o.radius * e.tip;
       b.can('steel', tipR, e.tipLen, o.x, o.y, o.z - e.tipLen / 2 + 0.02, Math.PI / 2, 0, 18);
+      /* the dark of the pipe inside the tip's rim, or it reads as a plug */
+      b.put('black', new THREE.CircleGeometry(tipR * 0.82, 18), o.x, o.y, o.z + 0.021);
       if (level === 'race') {
         b.put('heat', new THREE.TorusGeometry(tipR, 0.008, 8, 20), o.x, o.y, o.z + 0.015);
       }
@@ -342,7 +349,11 @@ RC.models.workshopRunningGear = (function () {
   function remove(group) {
     if (!group) return;
     if (group.parent) group.parent.remove(group);
-    group.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
+    group.traverse(function (o) {
+      if (!o.isMesh) return;
+      o.geometry.dispose();
+      if (o.userData.ownMaterial) o.material.dispose();
+    });
   }
 
   function clearHardware() {

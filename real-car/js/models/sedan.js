@@ -1227,7 +1227,7 @@
         'float rim = 1.0 - smoothstep(0.0, 0.32, abs(ray.y - 0.16));\n' +
         /* the roof, bonnet and boot catch the sky face-on too */
         'float shine = 0.1 * smoothstep(0.0, 0.3, ray.y);\n' +
-        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + shine + 0.052 * rim * smoothstep(-0.18, 0.12, vBodyPos.y));\n' +
+        'outgoingLight = mix(outgoingLight * (0.68 + 0.28 * ray.y), env, coat + shine + 0.052 * rim * smoothstep(-0.18, 0.12, vBodyPos.y));\n' +
         '#include <output_fragment>');
   }
 
@@ -1316,8 +1316,11 @@
       pivot.position.copy(holder.position);
       var spin = new THREE.Group();
       spin.name = d[0] + '-spin';
-      while (holder.children.length) spin.add(holder.children[0]);
-      pivot.add(spin);
+      /* the scanned wheel gives its size, and authored parts take its place */
+      var scanned = new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3());
+      var parts = RC.models.starterDetail.wheel(scanned.y / 2, d[3] === 'left' ? -1 : 1);
+      parts.spin.forEach(function (part) { spin.add(part); });
+      pivot.add(spin, parts.caliper);
       model.add(pivot);
       model.remove(holder);
       model.updateMatrixWorld(true);
@@ -1463,7 +1466,41 @@
     group.userData.headlightSpots = spots;
     group.userData.taillights = taillights;
     group.userData.licensePlate = plates;
+    fitSignals(group, model, body.plates.rear);
     return group;
+  }
+
+  /* The lamps at the tail other than the red ones, and the plate's own.
+     userData.signals(reversing) lights them. The indicators stay dark: the
+     driver has no way to say where he will turn. */
+  function fitSignals(group, model, plate) {
+    var shape = RC.models.starterBody.build();
+    function lens(name, geometry, color, emissive) {
+      var mesh = new THREE.Mesh(geometry, standard({ color: color, emissive: emissive,
+        emissiveIntensity: 0, roughness: 0.15, metalness: 0.2, side: THREE.DoubleSide }));
+      mesh.name = name;
+      mesh.userData.onBody = true;
+      model.add(mesh);
+      return mesh;
+    }
+    var reverse = lens('lamp-reverse', shape.reverse, 0xd9dde2, 0xffffff);
+    lens('lamp-indicator_left', shape.indicatorLeft, 0xc96a10, 0xff8c1a);
+    lens('lamp-indicator_right', shape.indicatorRight, 0xc96a10, 0xff8c1a);
+    var reflectors = lens('reflectors', shape.reflectors, 0x8c0d12, 0xff2018);
+    reflectors.material.emissiveIntensity = 0.12;
+    var light = standard({ color: 0xcfd4da, emissive: 0xfff3dc, emissiveIntensity: 0 });
+    [-0.13, 0.13].forEach(function (x) {
+      var mesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.014, 0.016), light);
+      mesh.name = 'plate-light';
+      mesh.position.set(x, plate.y + 0.096, plate.z + 0.018);
+      /* on the body, not among the plates: those are all lettered */
+      mesh.userData.onBody = true;
+      model.add(mesh);
+    });
+    group.userData.signals = function (reversing) {
+      reverse.material.emissiveIntensity = reversing ? 0.9 : 0;
+      light.emissiveIntensity = headlightsAreOn() ? 1 : 0;
+    };
   }
 
   function sedan(options) {
