@@ -130,7 +130,15 @@ RC.indoorVisibility = (function () {
   /* The town is static, so each thing is measured once. */
   function boxOf(object) {
     var box = boxes.get(object);
-    if (!box) boxes.set(object, box = new THREE.Box3().setFromObject(object));
+    if (!box) {
+      boxes.set(object, box = new THREE.Box3().setFromObject(object));
+      var size = object.isLOD && object.userData.size;
+      /* a shop far off wears only its front: its whole footprint counts */
+      if (size) {
+        box.union(new THREE.Box3(new THREE.Vector3(-size.x / 2, 0, -size.z / 2),
+          new THREE.Vector3(size.x / 2, size.height || 0, size.z / 2)).applyMatrix4(object.matrixWorld));
+      }
+    }
     return box;
   }
 
