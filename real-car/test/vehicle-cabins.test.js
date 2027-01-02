@@ -189,3 +189,26 @@ test('with no time to spare, a driver who got out is still hidden at once', () =
   RC.vehicleCabins.update();
   assert.ok(crews.every(c => !c[0].visible));
 });
+
+test('a close car is seated before the round reaches it, and no car starves', () => {
+  /* no time to spare, and the close cars sit late in the list */
+  const cam = new THREE.PerspectiveCamera();
+  cam.position.set(0, 1.6, 0);
+  const RC = cabins({ camera: { camera: cam }, frameBudget: { run: (most, work) => work(-1) } });
+  const far = fitted(RC, 'sedan').crew, near = fitted(RC, 'sedan').crew, nearer = fitted(RC, 'sedan').crew;
+  const car = (crew, x, z) => ({ mesh: { crew, position: new THREE.Vector3(x, 0, z) }, parked: false });
+  const farCar = car(far, 200, 0), nearCar = car(near, 10, 0), nearerCar = car(nearer, 0, 20);
+  RC.traffic = { vehicles: [farCar, nearCar, nearerCar] };
+  RC.vehicleCabins.update();
+  assert(!far[0].children.length, 'the far car waits for the round');
+  assert(near[0].children.length && near[0].visible, 'the close car is seated at once');
+  assert(!nearer[0].children.length, 'one build when there is no time');
+  RC.vehicleCabins.update();
+  assert(nearer[0].children.length, 'the next close car the frame after');
+  assert(!far[0].children.length, 'still no time for the far car');
+  RC.vehicleCabins.update();
+  assert(far[0].children.length && far[0].visible, 'the round still reaches the far car');
+  nearCar.driverOut = true;
+  RC.vehicleCabins.update();
+  assert(!near[0].visible, 'a close driver who got out is hidden at once');
+});
