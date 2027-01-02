@@ -472,6 +472,7 @@ RC.buildingDamage = (function () {
   /* concrete frame and floors: the large buildings with storeys in them */
   function framed(body) { return !!LARGE[body.name] && !HOLLOW[body.name]; }
   function isTimber(body) {
+    if (RC.models.wallCourses) return RC.models.wallCourses.timber(body);
     return body.name === 'barn' || body.name === 'outbuilding' ||
       body.name === 'home' && !!TIMBER[body.userData.kind];
   }
@@ -815,6 +816,7 @@ RC.buildingDamage = (function () {
         }
         var at = p.center;
         ground.forEach(function (w) {
+          if (at.y >= 1.65) return;   /* upper courses bear through their joints */
           if (Math.abs(at.x - (w.ax + w.bx) / 2) > Math.abs(w.ax - w.bx) / 2 + 0.16 ||
               Math.abs(at.z - (w.az + w.bz) / 2) > Math.abs(w.az - w.bz) / 2 + 0.16) return;
           var course = w.courses[p.row] || (w.courses[p.row] = { total: 0, held: 0 });
@@ -1645,7 +1647,7 @@ RC.buildingDamage = (function () {
   /* All is cut first, over as many frames as it takes, and put up at once:
      until then the building shows as it did, bend and all. */
   /* of boards on studs, whatever it is held up by */
-  function boarded(body) { return isTimber(body) || /^(lap|batten)$/.test(body.userData.wallFinish); }
+  function boarded(body) { return isTimber(body); }
 
   /* ---- the members of a house wall (models/residential-parts.js) ---- */
 
@@ -2152,7 +2154,8 @@ RC.buildingDamage = (function () {
     if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
     var f = frameOf(body), broke = false;
     var at = body.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
-    var facing = {};    /* each side turned to the blast: its nearest ground wall */
+    var fractureHeight = RC.models.wallCourses ? RC.models.wallCourses.height(body) : 1.65;
+    var facing = {};    /* each side turned to the blast: its nearest wall */
     f.walls.forEach(function (w) {
       if (!live(w)) return;
       var dx = w.bx - w.ax, dz = w.bz - w.az;
@@ -2160,7 +2163,8 @@ RC.buildingDamage = (function () {
       var x = w.ax + dx * t, z = w.az + dz * t;
       var d = Math.hypot(at.x - x, at.z - z, outside(at.y, w.level * f.storey, (w.level + 1) * f.storey));
       var side = w.nx + '/' + w.nz;
-      if (!w.level && d < Math.min(radius, BRICK_REACH) && (at.x - x) * w.nx + (at.z - z) * w.nz > 0 &&
+      if ((!w.level || fractureHeight > 1.65) && d < Math.min(radius, BRICK_REACH) &&
+          (at.x - x) * w.nx + (at.z - z) * w.nz > 0 &&
           (!facing[side] || d < facing[side].d)) facing[side] = { w: w, t: t, d: d };
       var load = joules * (1 - d / radius) - SHRUG;
       if (load <= 0) return;
@@ -2193,15 +2197,20 @@ RC.buildingDamage = (function () {
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
       var hit = facing[side], w = hit.w, speed = 20 * (1 - hit.d / radius);
-      if (speed < PATCH_SPEED || !live(w)) return;
+      if (speed < PATCH_SPEED || (w.level ? w.level >= w.bay.top : !live(w))) return;
       var long = Math.hypot(w.bx - w.ax, w.bz - w.az), done = [];
       [0, -1.1, 1.1].forEach(function (along) {
         var t = Math.max(0, Math.min(1, hit.t + along / long));
         if (done.indexOf(t) >= 0) return;
         done.push(t);
-        var spot = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, 0, w.az + (w.bz - w.az) * t));
-        var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
-        breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
+        var y = 0;
+        if (w.level) y = Math.max(w.level * f.storey + 0.55,
+          Math.min((w.level + 1) * f.storey - 0.15, at.y));
+        var spot = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, y, w.az + (w.bz - w.az) * t));
+        var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld),
+          contact = { x: spot.x, z: spot.z, nx: out.x, nz: out.z };
+        if (w.level) contact.y = spot.y;
+        breakWall(body, contact, speed);
       });
     });
   }
@@ -2933,10 +2942,9 @@ RC.buildingDamage = (function () {
   }
 
   function buildRuin(f) {
-    var body = f.body, finish = body.userData.wallFinish;
+    var body = f.body;
     /* what the wall is clad in says what a break shows, whatever the house */
-    var timber = finish ? finish === 'lap' || finish === 'batten' :
-      isTimber(body);
+    var timber = isTimber(body);
     var colours = timber ? ['#8a6a48', '#b9ae97', '#5a4a3a', '#cfc6b0'] :
       ['#9a5a46', '#8d877c', '#b7ad9d', '#6f4a3c'];
     var roofColour = body.userData.plan ? '#4d4845' : '#5b514a';

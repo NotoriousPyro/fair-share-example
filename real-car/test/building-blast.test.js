@@ -11,7 +11,7 @@ function town() {
   const context = { console, performance };
   context.window = context.self = context;
   vm.createContext(context);
-  ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(file =>
+  ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/models/support-motion.js', 'js/models/wall-courses.js', 'js/building-damage.js'].forEach(file =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
@@ -86,4 +86,23 @@ test('a burst upstairs opens a hole in that floor\'s wall', () => {
   for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
   assert.strictEqual(ray(7.5), 0, 'through');
   assert.ok(ray(1.5), 'the ground floor stands');
+});
+
+test('a burst upstairs gives the facing courses that height', () => {
+  const { RC, THREE, solid } = town();
+  const house = solid('house', 0, { x: 10, z: 8, height: 9 });
+  house.userData.storeys = 3;
+  house.userData.wallHeight = 9;
+  house.userData.floorY = 0;
+  house.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 9).translate(0, 4.5, 4),
+    new THREE.MeshBasicMaterial()));
+  RC.car = { groundHeight: () => 0 };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  const calls = [];
+  RC.models.fracturedWall = { pieces: () => null, register() {}, clear() {},
+    strike: (body, contact) => { calls.push(contact); return 1; } };
+  RC.buildingDamage.blast(new THREE.Vector3(0, 7.5, 5), 4, 500000);
+  assert.ok(calls.length > 0, 'the upper facing courses are struck');
+  assert.ok(calls.every(contact => contact.y > 6), 'the blast height reaches the fracture caller');
 });

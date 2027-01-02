@@ -199,6 +199,7 @@ RC.models.interiorDamage = (function () {
   }
 
   function timber(body) {
+    if (RC.models.wallCourses) return RC.models.wallCourses.timber(body);
     var data = body.userData, finish = data.wallFinish;
     if (finish) return finish === 'lap' || finish === 'batten';
     if (data.construction) return data.construction.walls === 'timber';

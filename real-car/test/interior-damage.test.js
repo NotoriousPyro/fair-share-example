@@ -9,7 +9,7 @@ const vm = require('vm');
 const context = { console, performance };
 context.window = context.self = context;
 vm.createContext(context);
-['js/vendor/three.min.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
+['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 });
 const { RC, THREE } = context;

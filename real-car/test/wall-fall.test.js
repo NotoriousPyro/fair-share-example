@@ -9,7 +9,7 @@ const THREE = require('../js/vendor/three.min.js');
 test('the cut wall breaks into pieces from where it was, windows stay holes, a restart clears them', () => {
   const RC = { core: { scene: new THREE.Scene() }, car: { state: { pos: new THREE.Vector3() } } };
   const window = { RC };
-  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInNewContext(
     fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
     { window, RC, THREE, performance }));
   const wall = RC.models.fracturedWall;
@@ -45,7 +45,7 @@ test('pieces of a boarded house are long boards in the colour its picture shows'
   const green = new Uint8ClampedArray(16 * 16 * 4).map((v, i) => [120, 160, 110, 255][i % 4]);
   const document = { createElement: () => ({ getContext: () => ({
     drawImage() {}, getImageData: () => ({ data: green }) }) }) };
-  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInNewContext(
     fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
     { window: { RC }, RC, THREE, performance, document }));
   const body = new THREE.Group();
@@ -68,7 +68,7 @@ test('loose wall pieces use oriented support, discard cut slivers and wake on a 
     buildingDamage: { wallChanged() {} } };
   const context = { window: { RC }, RC, THREE, performance };
   vm.createContext(context);
-  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInContext(
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInContext(
     fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context));
   const wall = RC.models.fracturedWall, body = new THREE.Group();
   body.name = 'home';

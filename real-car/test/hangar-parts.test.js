@@ -12,7 +12,7 @@ function game() {
   vm.createContext(context);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/house-structure', 'models/airfield-structure', 'models/hangar-parts', 'models/structural-parts',
-    'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion',
     'structural-debris', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
