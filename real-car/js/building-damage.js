@@ -4065,6 +4065,7 @@ RC.buildingDamage = (function () {
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
       return false;
     });
+    panesOfBody.delete(body);
     /* newest first, as taken */
     for (var i = rails.length - 1; i >= 0; i--) {
       if (rails[i].home !== body) continue;
