@@ -241,6 +241,7 @@ RC.worldParts.placement = function (W) {
     }
     W.root.add(obj);
     if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
+    if (RC.interiorColumns) RC.interiorColumns.add(obj);
     if (isBuilding) {
       RC.sceneryQuality.add(obj, false);
       RC.blockBatches.add(obj);
@@ -602,6 +603,7 @@ RC.worldParts.placement = function (W) {
     obj.position.set(x, 0, z);
     W.root.add(obj);
     RC.buildingPlacements.register({ model: model, x: x, z: z }, obj);
+    if (RC.interiorColumns) RC.interiorColumns.add(obj);
   }
 
   function decal(fn, args, x, z, rotY) {

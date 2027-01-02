@@ -89,14 +89,17 @@ function town() {
   RC.save = { load: () => save, save() {}, wallet: () => wallet,
     spendWallet: n => n <= wallet && (wallet -= n, true) };
   RC.core = { input: { keys: {}, touch: {} }, scene: new THREE.Scene() };
-  RC.car = { state: { pos: new THREE.Vector3(), speed: 0 }, mesh: {} };
-  RC.player = { state: { mode: 'driving' } };
+  RC.car = { state: { pos: new THREE.Vector3(), speed: 0, heading: -Math.PI / 2 }, mesh: {} };
+  RC.player = { state: { mode: 'driving', car: { kind: 'own', mesh: RC.car.mesh } } };
   RC.police = { state: { wanted: 0 } };
   const bay = RC.data.pois.garage.building, car = RC.car.state;
-  /* drive into the open bay so the panel opens, as in garage-bay.test.js */
+  /* out in the clear so the bay arms, then driven fully in, as in
+   * garage-bay.test.js */
   function driveIn() {
-    car.pos.set(bay.x - 2, 0, bay.z - 2.9);
+    car.pos.set(bay.x - 9, 0, bay.z - 2.9);
     car.speed = 4;
+    RC.garage.update(0.05);
+    car.pos.set(bay.x - 2, 0, bay.z - 2.9);
     for (let t = 0; t < 4; t += 0.05) RC.garage.update(0.05);
     return ids['garage-panel'].style.display === 'block';
   }

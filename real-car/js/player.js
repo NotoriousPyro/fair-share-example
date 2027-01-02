@@ -432,9 +432,16 @@ RC.player = (function () {
     if (hit && !fall) stopAtWalls(from, pos);
   }
 
-  /* One step from `from` to `pos` that ends at walls and slides along
-     them; changes pos. The four homes keep their own walls and doors. */
+  /* One step from `from` to `pos` that ends at walls and inner columns;
+     changes pos. */
   function stopAtWalls(from, pos) {
+    walls(from, pos);
+    if (RC.interiorColumns) RC.interiorColumns.push(pos);
+  }
+
+  /* ends at walls and slides along them; the four homes keep their own
+     walls and doors */
+  function walls(from, pos) {
     /* the hospital's stairs and upper floors, for him alone */
     if (pos === state.pos && RC.hospitalFloors && RC.hospitalFloors.move(from, pos)) return;
     /* the barn's stair and loft, for him alone */
@@ -990,6 +997,8 @@ RC.player = (function () {
       if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
       mesh.visible = true;
     }
+    /* whoever drives from the seat gets in and out through his own eyes */
+    path.eye = (taking ? modeBeforeExit : path.camera) === 'cockpit';
     if (taking) path.extract = RC.driverExtraction.plan(vehicle, mesh);
     RC.vehicleEntry.begin(path, vehicle, function (t) {
       if (taking) {

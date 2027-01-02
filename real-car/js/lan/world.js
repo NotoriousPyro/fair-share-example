@@ -339,6 +339,7 @@ RC.lanWorld = (function () {
     });
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
+    if (RC.lanVehicleCrew) RC.lanVehicleCrew.init();
     RC.lanArrest.init();
     RC.lanState.init();
     if (RC.lanMissions) RC.lanMissions.init();

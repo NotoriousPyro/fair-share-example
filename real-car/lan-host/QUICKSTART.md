@@ -1,23 +1,24 @@
 # Real Car: play together
 
-Up to 4 players, on computers or phones. One computer runs a small host
-program; the others only need a web browser. Everybody must be on the same
-home network (Wi-Fi or cable). Nothing goes over the internet.
+One computer runs a small **host program**; everybody else only needs a web
+browser, on a computer or a phone. Everybody must be on the same home network
+(Wi-Fi or cable). Nothing goes over the internet.
 
-There are two separate roles, and they can be different people:
+The host program offers two ways to play, and you pick one when it starts:
 
-- **The server computer** runs the host program (the EXE). It serves the game
-  page and keeps the list of games. It does not have to play.
-- **The game host** is whoever clicks **Host a game** in their browser. Any
-  player on the network can be the game host, on any computer or phone.
+- **Play together** (press Enter): up to 4 players. One of them is the
+  **game host**: whoever presses **Host a game** in their browser, on any
+  computer or phone.
+- **Dedicated Server** (choose 2): the program itself runs one town for up to
+  32 players (64 if you ask for it). There is no game host.
 
-For example: a laptop in the hall runs the EXE and is left alone (keep it
-awake: a closed lid puts most laptops to sleep, which ends the game); a phone
-on the sofa opens the address and hosts the room; two more phones join it.
+The computer running the host program does not have to play. Keep it awake: a
+closed lid puts most laptops to sleep, which ends the game.
 
 ## 1. Start the host program (one computer)
 
-Pick the file for that computer:
+Unzip the download on that computer. The zip holds the program for one kind of
+computer:
 
 | Computer | File |
 |---|---|
@@ -38,18 +39,26 @@ Pick the file for that computer:
   If a Mac blocks it: **System Settings**, **Privacy & Security**,
   **Open Anyway**.
 
-Its window first asks what to do: **press Enter** for the games described here.
-(Choose **2, Dedicated Server**, for one town that up to 64 players walk
-around together with nobody hosting: [README](README.md#dedicated-server).)
+Its window asks `Choose 1 or 2 [1]:`
 
-It then shows an address like `http://192.168.1.20:8750/`. The number after the
-last colon (`8750` here) is the **port**; the whole address, port included,
-is what everybody types. **Leave the window open** while you play.
+- **Play together:** just press **Enter**.
+- **Dedicated Server:** type `2` and press Enter. Then answer what it asks;
+  Enter keeps what is shown in brackets:
+  - **Room name:** what players see.
+  - **Player limit:** 32, or any number up to 64.
+  - **LAN address:** asked only if the computer has several. Pick the one of
+    your home network.
+  - **Password to join:** Enter for none. It crosses your network unencrypted,
+    so do not reuse one that matters.
+
+It then shows the local address, like `http://192.168.1.20:8750/`. The number
+after the last colon (`8750` here) is the **port**; everybody types the whole
+address, port included. **Leave the window open** while you play.
 
 ## 2. Open the game (everybody)
 
-Type the same address into the web browser on every device, on the server
-computer too if it plays. No app needed.
+Type the same address into the web browser on every device, on the host
+program's computer too if it plays. No app needed.
 
 - Easiest to type: the name the host window shows, usually
   `http://realcar.local:8750/`
@@ -60,37 +69,59 @@ computer too if it plays. No app needed.
 
 ## 3. Get together
 
-On every device the steps are the same:
+Every player starts like this:
 
 1. Choose **Multiplayer** (on the main menu, or in **Pause** while driving —
    on a phone: **More** first). A panel opens with two choices: **LAN** and
    **QR code**. Pick **LAN** for same-network play without codes. (The
    **QR code** choice is the separate way to play when you cannot use the
    network: it swaps an invite and a reply by camera or by copying them.)
-2. The LAN panel shows a **Your name** field, a list of games on the
-   network, and a **Host a game** button. If the host program is not found
-   yet, it says so and offers **Try again** — press it once the server
-   computer's window is open; there is no need to quit or reload the page.
-3. **One player hosts:** type a name, then press **Host a game**. Their game
-   appears in everybody's list.
-4. **Friends join:** find the host's name in the list and press **Join**
+2. Type your name in **Your name**. If the host program is not found yet, the
+   panel says so and offers **Try again** — press it once the host program's
+   window is open; there is no need to quit or reload the page.
+
+Then go on with the way you chose when the program started.
+
+### Play together
+
+1. **One player hosts:** press **Host a game**. Their game appears in
+   everybody's list.
+2. **Friends join:** find the host's name in the list and press **Join**
    next to it. The panel says *Waiting for … to let you in…*.
-5. **The host lets them in:** in their own LAN panel, each friend appears
+3. **The game host lets them in:** in their own LAN panel, each friend appears
    with **Let in** and **No** buttons. Press **Let in**. (While driving,
    open **Pause**, then **Multiplayer**, then **LAN** to see who is waiting.)
-6. **Everybody:** press **Close**, then **Resume** if the pause menu shows,
+4. **Everybody:** press **Close**, then **Resume** if the pause menu shows,
    and drive.
 
 If a join fails, the panel says *Could not connect. Ask again.* — press
 **Join** again; there is no need to quit. **Refresh** renews the list of
 games, and **Try again** looks for the host program once more.
 
-## Leaving
+### Dedicated Server
 
-- A friend can leave with **Leave game**; the others keep playing. To come
-  back, join again and be let in.
-- When the game host ends the game or closes the page, it ends for everyone.
-  The server computer keeping its window open does not end anybody's game.
+1. Each friend finds **City “room name”** in their LAN panel and presses
+   **Join the city**, after typing the password if there is one. Nobody has to
+   let them in.
+2. **Everybody:** press **Close**, then **Resume** if the pause menu shows.
+
+You can walk, drive, fly and ride along together; combat is not shared yet.
+The town needs about 1.5 GB of free memory on the host program's computer,
+and its traffic and people appear some seconds after the first player joins.
+In the program's window you can type `players` (who is in), `kick NAME`,
+`password WORD` or `password off`, `owner NAME` (lets that player use cheats
+and spawning until they leave) and `owner off`.
+
+## Leaving and stopping
+
+- **Dedicated Server:** a player who closes the page leaves; the town goes on
+  for the others, and also when everybody has left. To end it, type `stop` in
+  the program's window and press Enter.
+- **Play together:** a friend can leave with **Leave game**; the others keep
+  playing. To come back, join again and be let in. When the game host ends the
+  game or closes the page, it ends for everyone.
+- **The host program:** when all have finished, click its window and press
+  **Ctrl+C** (on a Mac too), or close the window. This ends every game on it.
 
 ## If it does not work
 
@@ -99,8 +130,8 @@ games, and **Try again** looks for the host program once more.
   open and the firewall allows it. Check the port: the number after the last
   colon in the address must be the one the host window shows.
 - **The LAN panel says the host computer does not answer:** its window may
-  have closed, or the page was opened from a plain web server instead of the
-  host program's address. Open the address the host window shows, then press
+  have closed, or the page was opened from somewhere else than the host
+  program's address. Open the address the host window shows, then press
   **Try again**.
 - **The window shows more than one address**, or one that nobody can open:
   close it and start it again with the address of your home network, for
