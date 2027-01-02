@@ -317,13 +317,13 @@ RC.models.interiorDamage = (function () {
   /* The wall's face drawn anew, a few ms a frame. The old one hangs until the
      new is ready; a blow meanwhile is drawn next, so a long push into a wall
      never starts it over and over. True while it has work. */
-  function line(body, h) {
+  function line(body, h, until) {
     if (!h.lining) {
       if (!h.found) return false;
       h.lining = marks(body, h.found.pieces, h.found.hurt, Array.from(h.cut), h.found.rooms);
       h.found = null;
     }
-    var until = performance.now() + SLICE, step;
+    var step;
     do { step = h.lining.next(); } while (!step.done && performance.now() < until);
     if (!step.done) return true;
     h.lining = null;
@@ -397,7 +397,7 @@ RC.models.interiorDamage = (function () {
   }
 
   /* A little a frame, so a blow never stalls the drive. */
-  function cut(body, h) {
+  function cut(body, h, until) {
     var boxes = h.boxes.concat(h.gaps);
     if (!boxes.length) return false;
     var side = roomSideOf(body);
@@ -427,7 +427,7 @@ RC.models.interiorDamage = (function () {
           cut: RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), boxes, true) };
       }
       /* a room of many thousand faces: a few ms of it a frame */
-      var until = performance.now() + SLICE, step;
+      var step;
       do { step = job.cut.next(); } while (!step.done && performance.now() < until);
       if (step.done) put(body, job, step.value);
       return true;
@@ -482,12 +482,17 @@ RC.models.interiorDamage = (function () {
 
   function update() {
     /* one house's wall and one house's rooms a frame, however many were hit */
-    var busy = false, lining = false;
-    houses.forEach(function (h, body) {
-      read(body, h);
-      lining = lining || line(body, h);
-      busy = busy || cut(body, h);
-    });
+    if (!houses.size) return;
+    function work(until) {
+      var busy = false, lining = false;
+      houses.forEach(function (h, body) {
+        read(body, h);
+        lining = lining || line(body, h, until);
+        busy = busy || cut(body, h, until);
+      });
+    }
+    if (RC.frameBudget) RC.frameBudget.run(SLICE, work);
+    else work(performance.now() + SLICE);
   }
 
   function floorOf(body) {
