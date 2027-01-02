@@ -72,6 +72,7 @@ function town(fighting) {
   const handlers = new Map(), kinds = new Map(), peers = [], walkers = new Map();
   let out = [];
   RC.app = { getState: () => 'play', setState() {} };
+  RC.headless = true;
   RC.lan = {
     id: 1, role: 'host', peers,
     define: (type, kind) => kinds.set(type, kind),
