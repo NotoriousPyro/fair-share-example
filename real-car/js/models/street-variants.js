@@ -27,25 +27,21 @@
     });
   }
 
-  /* lamps, grille, plate: the same pieces at this car's height. o carries
-   * the style options for the variant task: o.lamp, o.grille, o.intake and
-   * o.fog are merged into the units' options (lip, slats, style...), and
-   * o.seam is the bumper shut line's height, or false for none. */
-  function face(car, tailFrom, tailLow, tailHigh, lamp, grille, o) {
-    o = o || {};
+  /* lamps, grille, plate: the same pieces at this car's height */
+  function face(car, tailFrom, tailLow, tailHigh, lamp, grille) {
     var s = car.skin, p = car.part, t = p.trim;
     lampPatch(s, t, t, s.nose(0.40), s.beside(s.spec.front + 0.34), function (u) { return 0.575 + 0.045 * u; },
       function (u) { return 0.665 + 0.045 * u; }, lamp,
-      Object.assign({ cols: 12, lip: 0.007 }, o.lamp));
+      { cols: 12, lip: 0.007 });
     grillePatch(s, t, 0, s.nose(0.35), 0.565, 0.665, grille,
-      Object.assign({ cols: 6, slats: 5 }, o.grille));
+      { cols: 6, slats: 5 });
     grillePatch(s, t, 0, s.nose(0.52), 0.27, 0.38, 'gap',
-      Object.assign({ cols: 6, slats: 3, slatArt: 'trim' }, o.intake));
+      { cols: 6, slats: 3, slatArt: 'trim' });
     lampPatch(s, t, t, s.nose(0.57), s.nose(0.69), 0.285, 0.365, 'lampTruck',
-      Object.assign({ cols: 3, lift: 0.008, bow: 0.005, lip: 0.005 }, o.fog));
+      { cols: 3, lift: 0.008, bow: 0.005, lip: 0.005 });
     s.patch(t, 0, s.nose(0.16), 0.425, 0.535, 'gap', { cols: 2, sides: [1], lift: 0.004 });
     s.patch(t, 0, s.nose(0.16), 0.43, 0.53, 'plate', { cols: 2, sides: [1], lift: 0.007, readable: true });
-    if (o.seam !== false) bumperSeam(s, t, o.seam || 0.555);
+    bumperSeam(s, t, 0.555);
     return function () {
       lampPatch(s, p.tail, t, s.tail(tailFrom), s.beside(s.spec.rear - 0.22), tailLow, tailHigh, 'tailSedan',
         { cols: 12, rows: 4 });

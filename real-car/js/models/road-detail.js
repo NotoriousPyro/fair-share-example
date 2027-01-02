@@ -29,14 +29,7 @@
  *   bow             lens dome over the flat glass
  *   lip, lipArt     housing lip height above the lens edge, and its art
  *   lipGrow [ds, dy] how far the lip reaches beyond the surround
- *   bowls           [[u, v, r], ...] reflector bowls in picture-local
- *                   places (0..1, v up) with r as a fraction of the
- *                   picture width; default RC.models.roadCars.BOWLS[art]
  *   bowlLift        how far the glass rises over each bowl
- *   style           'reflector' (default) or 'projector' (a proud ball
- *                   lens over each bowl)
- *   indicator       [u0, u1] picture-local band raised as its own lens;
- *                   default RC.models.roadCars.AMBER[art] when painted
  *   indicatorLift   how far that band stands above the glass
  *   seat            grille backing depth below the frame
  *   slats           how many slats (0 = none, as the old flat grille)
@@ -76,8 +69,7 @@ RC.models.roadDetail = (function () {
 
   /* the bowls painted in a lamp picture, as [u, v, r] with u, v picture-
    * local (0..1, v up) and r a fraction of the picture's width */
-  function bowlsOf(art, o) {
-    if (o.bowls) return o.bowls;
+  function bowlsOf(art) {
     var R = RC.models.roadCars, A = R && R.ART && R.ART[art], B = R && R.BOWLS && R.BOWLS[art];
     if (!A || !B) return [];
     return B.map(function (b) {
@@ -86,8 +78,7 @@ RC.models.roadDetail = (function () {
   }
 
   /* the amber indicator band painted in a lamp picture, as [u0, u1] */
-  function amberOf(art, o) {
-    if (o.indicator) return o.indicator;
+  function amberOf(art) {
     var R = RC.models.roadCars, A = R && R.ART && R.ART[art], M = R && R.AMBER && R.AMBER[art];
     if (!A || !M) return null;
     return [(M[0] - A[0]) / A[2], (M[0] + M[2] - A[0]) / A[2]];
@@ -169,7 +160,7 @@ RC.models.roadDetail = (function () {
     }
     /* the lens: domed glass, rising over each reflector bowl, with the
      * indicator band raised as its own molding */
-    var bowls = bowlsOf(art, o), amber = amberOf(art, o);
+    var bowls = bowlsOf(art), amber = amberOf(art);
     var size = sizeOf(skin, s0, s1, y0, y1);
     var bowlLift = o.bowlLift === undefined ? bow * 0.9 : o.bowlLift;
     var bandLift = o.indicatorLift === undefined ? 0.004 : o.indicatorLift;
@@ -188,23 +179,6 @@ RC.models.roadDetail = (function () {
       return lift;
     };
     skin.patch(lensPart, s0, s1, y0, y1, art, lo);
-    /* a projector: a proud ball lens over each bowl, both sides of the car */
-    if (o.style === 'projector') {
-      bowls.forEach(function (b) {
-        var r = b[2] * size[0] * 0.42;
-        [1, -1].forEach(function (side) {
-          var c = skin.at(skin.between(call(s0, b[1]), call(s1, b[1]), b[0]),
-            lerp(call(y0, b[0]), call(y1, b[0]), b[1]), base + bow + r * 0.35);
-          c = [side * c[0], c[1], c[2]];
-          lensPart.sheet(8, 4, function (i, j) {
-            var a = i / 8 * Math.PI * 2, e = (j / 4 - 0.5) * Math.PI, k = Math.cos(e);
-            return [c[0] + side * r * Math.cos(a) * k, c[1] + r * Math.sin(e), c[2] + r * Math.sin(a) * k];
-          }, art, [0, 0.5, 0], function (u, v) {
-            return [b[0] + (u - 0.5) * b[2] * 1.1, b[1] + (v - 0.5) * b[2] * 1.1 * size[0] / Math.max(1e-6, size[1])];
-          });
-        });
-      });
-    }
   }
 
   /* A grille: the picture seated as a dark backing, slats with real
