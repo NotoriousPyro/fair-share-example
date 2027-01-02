@@ -92,3 +92,43 @@ test('a long fall is not cut short in the air', () => {
   for (let t = 0; t < 5.5; t += 1 / 60) RC.structuralDebris.step(1 / 60);
   assert.ok(!b.asleep && m.position.y > 20, 'still falling: ' + m.position.y);
 });
+
+function detail(choice) {
+  const game = load(), saved = { physicsDetail: choice };
+  game.RC.save = { load: () => saved, save() {} };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/physics-detail.js'), 'utf8'), game);
+  return game;
+}
+
+test('reduced, small fragments fly as one and rest sooner; slabs fall as ever', () => {
+  const fallen = {};
+  for (const choice of ['full', 'reduced']) {
+    const { THREE, RC } = detail(choice), debris = RC.structuralDebris;
+    const bits = [0, 1, 2, 3].map(i => slab(THREE, 0.5, 0.2, 0.3, i * 0.4, 5, 0));
+    const big = slab(THREE, 3, 0.2, 3, 20, 5, 0, 0.5);
+    const bodies = bits.concat(big).map(m => debris.body(m));
+    const seconds = fall(debris, bodies, 1 / 60);
+    bits.forEach(m => assert.ok(Math.abs(lowest(THREE, m)) < 0.08, choice + ' bit at ' + lowest(THREE, m)));
+    fallen[choice] = { seconds, big: String(big.position.toArray()), led: String(bodies.filter(b => b.group).map(b => b.group.length)) };
+  }
+  assert.strictEqual(fallen.reduced.led, '3', 'one flies for all four');
+  assert.strictEqual(fallen.reduced.big, fallen.full.big, 'the slab rests where it always did');
+});
+
+test('the choice is kept, and Auto goes by the frames with some delay both ways', () => {
+  const { RC } = detail('nonsense'), physics = RC.physicsDetail;
+  const frames = (dt, seconds) => { for (let t = 0; t < seconds; t += dt) physics.sample(dt); };
+  assert.strictEqual(physics.mode, 'auto');
+  assert.strictEqual(physics.reduced(), false);
+  frames(1 / 20, 2);
+  assert.strictEqual(physics.reduced(), true, 'slow frames');
+  frames(1 / 60, 2);
+  assert.strictEqual(physics.reduced(), true, 'not back at once');
+  frames(1 / 60, 8);
+  assert.strictEqual(physics.reduced(), false);
+  RC.graphicsQuality = { settings: { mode: 'laptop' } };
+  assert.strictEqual(physics.reduced(), true, 'the Laptop profile');
+  physics.set('full');
+  assert.strictEqual(RC.save.load().physicsDetail, 'full');
+  assert.strictEqual(physics.reduced(), false, 'chosen by hand');
+});
