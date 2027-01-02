@@ -248,12 +248,18 @@ RC.worldParts.grass = function (W) {
           'bladeAt = (instanceMatrix * vec4(position, 1.0)).xz;'
         ].join('\n'));
       RC.models.grassCabin.cut(shader, 0.15);
-      /* the colour of the lawn under it, as world.js tints it */
-      shader.fragmentShader = 'uniform sampler2D tile; uniform sampler2D lawn;\n' +
+      /* the colour of the lawn under it, as world.js tints it: the same
+         survey texel and fade past its edge, the same tile texel (the
+         ground samples the tile at world x, z over 8 m) and the same tint */
+      shader.fragmentShader = (W.lawnNoise || '') + '\nuniform sampler2D tile; uniform sampler2D lawn;\n' +
         'varying float bladeTip; varying vec2 bladeAt;\n' +
         shader.fragmentShader.replace('#include <map_fragment>', [
-          'vec3 turf = texture2D(lawn, vec2(bladeAt.x, -bladeAt.y) / 1280.0 + 0.5).rgb;',
-          'diffuseColor.rgb = texture2D(tile, vec2(bladeAt.x, -bladeAt.y) * 0.125 + 0.5).rgb;',
+          'vec2 bladeUV = vec2(bladeAt.x, -bladeAt.y) / 1280.0 + 0.5;',
+          'vec3 turf = texture2D(lawn, bladeUV).rgb;',
+          'vec2 border = abs(bladeUV - 0.5);',
+          'turf = mix(turf, vec3(0.0, 0.5, 0.0), smoothstep(0.46, 0.5, max(border.x, border.y)));',
+          'vec2 lawnAt = bladeAt;',
+          'diffuseColor.rgb = texture2D(tile, vec2(bladeAt.x, -bladeAt.y) * 0.125).rgb;',
           W.lawnTint,
           /* shaded at the root; the tips no more than a little lighter */
           'diffuseColor.rgb *= mix(0.5, 1.45, bladeTip);'
