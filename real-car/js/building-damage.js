@@ -2468,7 +2468,8 @@ RC.buildingDamage = (function () {
         var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld),
           contact = { x: spot.x, z: spot.z, nx: out.x, nz: out.z };
         if (w.level) contact.y = spot.y;
-        breakWall(body, contact, speed);
+        /* not this frame's work where the wall has yet to be jointed */
+        RC.models.fracturedWall.strikeSoon(body, contact, speed, isTimber(body));
       });
     });
   }
@@ -3880,7 +3881,9 @@ RC.buildingDamage = (function () {
   }
 
   function update(dt) {
-    if (RC.structuralDebris) RC.structuralDebris.step(dt);
+    /* what falls keeps to the clock: a slow machine falls no slower */
+    var passed = Math.max(dt, RC.core && RC.core.elapsed || 0);
+    if (RC.structuralDebris) RC.structuralDebris.step(passed);
     if (RC.buildingRestoration) RC.buildingRestoration.update(dt);
     if (RC.interiorColumns) RC.interiorColumns.update();
     warmUp();
@@ -3894,7 +3897,7 @@ RC.buildingDamage = (function () {
       }
       if (f.notching) {
         busy.push(f);
-        flex(f, dt);                               /* the wall goes on moving */
+        flex(f, passed);                           /* the wall goes on moving */
         return;
       }
       if (f.loose) rest(f);
@@ -3904,20 +3907,20 @@ RC.buildingDamage = (function () {
         f.notches = (f.notches || []).concat(f.exposed);
         f.opened = null;
       }
-      if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
-      if (f.creak > 0 && (f.creak -= dt) <= 0) straight(f.body, function () { give(f); });
+      if (f.wait > 0 && (f.wait -= passed) <= 0) straight(f.body, function () { settle(f); });
+      if (f.creak > 0 && (f.creak -= passed) <= 0) straight(f.body, function () { give(f); });
       /* rooms finished, or made anew, since it was bent */
       if (f.bent && (insideOf(f.body) !== f.rooted || distantOf(f.body) !== f.distant)) {
         straight(f.body, function () {});
       }
-      flex(f, dt);
+      flex(f, passed);
       renewRooms(f);
       if (f.cut && f.inside) cutInside(f);
       if (f.first || f.wave || f.cutting || f.todo.length) busy.push(f);
     });
     if (busy.length) share(busy);
     /* last, so that all the work above sees the buildings as they are */
-    frames.forEach(function (f) { if (f.razed && f.wave) shell('sink', f, dt); });
+    frames.forEach(function (f) { if (f.razed && f.wave) shell('sink', f, passed); });
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
     /* a wall's skin gone: the rooms behind the hole are wanted now */
@@ -3931,7 +3934,7 @@ RC.buildingDamage = (function () {
       var p = falling[i];
       if (!p.ready) continue;
       var before = p.t;
-      p.t = Math.min(p.time, p.t + dt);
+      p.t = Math.min(p.time, p.t + passed);
       var k = Math.min(1, p.t / p.fall);
       var thud = null;
       p.slabs.forEach(function (s) {

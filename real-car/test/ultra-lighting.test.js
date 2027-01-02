@@ -283,7 +283,7 @@ test('core.js applies the module on profile changes and updates it every frame',
   assert.strictEqual(RC.ultraLighting.on, true, 'applyQuality switched Ultra on');
   assert.ok(contact(RC.core.scene), 'contact mesh built on the real core scene');
   assert.strictEqual(RC.core.sun.shadow.normalBias, 0.06);
-  assert.strictEqual(RC.core.sun.shadow.mapSize.x, 8192, 'core gave Ultra its fine map');
+  assert.strictEqual(RC.core.sun.shadow.mapSize.x, 6144, 'core gave Ultra its fine map, small enough to keep the picture');
   let updates = 0;
   const realUpdate = RC.ultraLighting.update;
   RC.ultraLighting.update = function () { updates++; return realUpdate.apply(this, arguments); };

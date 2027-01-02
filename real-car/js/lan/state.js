@@ -28,6 +28,7 @@ RC.lanState = (function () {
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
+  var noted = [];                    /* ms, when each blow of the list was struck */
   var seen = { epoch: 0, next: 0, asked: false };
   var moved = [];                    /* parked cars still sliding or going over */
   var taken = '', guns = '', burning = '', shown = [], elapsed = 0, since = 0;
@@ -43,6 +44,7 @@ RC.lanState = (function () {
 
   function note(kind, data, only) {
     if (log.length >= MOST) return;
+    noted[log.length] = performance.now();
     log.push(only === undefined ? [kind, data] : [kind, data, only]);
   }
 
@@ -362,6 +364,7 @@ RC.lanState = (function () {
   /* a guest's town as new */
   function wipe() {
     show([]);
+    RC.lanCatchUp.clear();
     if (RC.player && RC.player.standBack) RC.player.standBack();
     own.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
@@ -402,6 +405,7 @@ RC.lanState = (function () {
     var only = m[4];
     if (only !== undefined && only !== null &&
         !(Array.isArray(only) && only.length <= 100 && numbers(only, only.length))) return null;
+    if (m[5] !== undefined && !(m[5] >= 0 && m[5] <= 1e8)) return null;
     return m;
   }
 
@@ -417,7 +421,10 @@ RC.lanState = (function () {
     if (m[1] > seen.next) return ask();
     seen.next++;
     seen.asked = false;
-    apply(m[2], m[3], m[4]);
+    var strikes = function () { apply(m[2], m[3], m[4]); };
+    /* a warhead's look is told its own age, and harms nothing */
+    if (m[2] === 'warhead') return strikes();
+    RC.lanCatchUp.take(m[5], strikes);
   }
 
   /* one was lost on the way: from there again */
@@ -451,6 +458,7 @@ RC.lanState = (function () {
 
   function update(dt) {
     if (moved.length) parked();
+    RC.lanCatchUp.update();
     if (!RC.lan.id) return;
     elapsed += dt;
     if (elapsed < PERIOD) return;
@@ -469,7 +477,7 @@ RC.lanState = (function () {
         if (op[0] === 'warhead') {
           op = [op[0], op[1].slice(0, 3).concat(Math.round((performance.now() - op[1][3]) / 1000))];
         }
-        RC.lan.send('op', [epoch, n].concat(op), id);
+        RC.lan.send('op', RC.lanCatchUp.dated([epoch, n].concat(op), performance.now() - noted[n]), id);
       }
       sent[id] = n;
     });

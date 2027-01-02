@@ -7,7 +7,8 @@ RC.models = RC.models || {};
 RC.models.fracturedWall = (function () {
   'use strict';
 
-  var walls = new WeakMap(), nearby = [], active = [];
+  var walls = new WeakMap(), nearby = [], active = [], due = [];
+  var SLICE = 4;                /* ms a frame for jointing a wall that was struck */
   var cube, material, depth = RC.models.wallCourses.depth;
   var pose = new THREE.Object3D(), tint = new THREE.Color();
   var EPS = 0.0001;
@@ -238,7 +239,7 @@ RC.models.fracturedWall = (function () {
 
   // Nearby buildings share each piece's spans through every LOD, so one
   // detached board leaves the same hole at every distance. Spread layout
-  // work across the approach, never defer an actual hit.
+  // work across the approach; a hit that cannot wait finishes it at once.
   function advance(wall, until) {
     if (!wall.job) wall.job = prepare(wall);
     do {
@@ -253,6 +254,7 @@ RC.models.fracturedWall = (function () {
   function restore(wall) {
     wall.ready = false;
     wall.job = null;
+    forget(wall);
     wall.think = 0;
     var activeAt = active.indexOf(wall);
     if (activeAt >= 0) active.splice(activeAt, 1);
@@ -425,6 +427,41 @@ RC.models.fracturedWall = (function () {
     var wall = walls.get(body);
     if (!wall.ready) advance(wall, Infinity);
     return wall;
+  }
+
+  /* A blow that need not land this frame: a wall already jointed takes it at
+     once, another is jointed over several frames first and then takes it. */
+  function strikeSoon(body, contact, speed, timber) {
+    register(body, timber);
+    var wall = walls.get(body);
+    if (wall.ready) { strike(body, contact, speed, timber); return; }
+    if (RC.buildingStream) RC.buildingStream.finish(body);
+    if (!wall.due) { wall.due = []; due.push(wall); }
+    wall.due.push({ contact: contact, speed: speed });
+  }
+
+  /* the walls with blows waiting, in the order they were struck */
+  function joint(until) {
+    while (due.length) {
+      var wall = due[0];
+      if (!wall.ready) advance(wall, until);
+      if (!wall.ready) return;
+      land(wall);
+      if (performance.now() >= until) return;
+    }
+  }
+
+  /* the blows a wall has waiting are struck now, jointing what is still left */
+  function land(wall) {
+    var blows = forget(wall);
+    blows.forEach(function (blow) { strike(wall.body, blow.contact, blow.speed, wall.timber); });
+  }
+
+  function forget(wall) {
+    var blows = wall.due || [];
+    if (wall.due) due.splice(due.indexOf(wall), 1);
+    wall.due = null;
+    return blows;
   }
 
   function strike(body, contact, speed, timber) {
@@ -603,10 +640,15 @@ RC.models.fracturedWall = (function () {
         if (deformation.advancePiece(p, dt)) bent(wall, p);
       });
     });
+    if (due.length) {
+      if (RC.frameBudget) RC.frameBudget.run(SLICE, joint);
+      else joint(performance.now() + SLICE);
+    }
     var pos = RC.car.state.pos, closest = 54, next;
     nearby.forEach(function (wall) {
       var body = wall.body;
-      if (wall.batch || !body.parent || !body.userData.size) return;
+      /* one with a blow waiting is not given up for being far off */
+      if (wall.batch || wall.due || !body.parent || !body.userData.size) return;
       var d = Math.hypot(pos.x - body.position.x, pos.z - body.position.z);
       if (!wall.ready && d < closest) { closest = d; next = wall; }
       if (wall.faces && d > 70) restore(wall);
@@ -633,6 +675,7 @@ RC.models.fracturedWall = (function () {
   function collapse(body, down) {
     var wall = walls.get(body);
     if (!wall) return;
+    land(wall);                   /* what was struck first falls as struck */
     if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed) return;
@@ -684,6 +727,7 @@ RC.models.fracturedWall = (function () {
   function cut(body, group, low, timber) {
     register(body, timber);
     var wall = walls.get(body), faces = outline(body);
+    land(wall);
     timber = wall.timber;         /* what the house says it is clad in */
     group.updateMatrixWorld(true);
     body.updateWorldMatrix(true, false);
@@ -765,15 +809,15 @@ RC.models.fracturedWall = (function () {
 
   function restoreBody(body) {
     var wall = walls.get(body);
-    if (wall && (wall.faces || wall.batch)) restore(wall);
+    if (wall && (wall.faces || wall.batch || wall.due)) restore(wall);
   }
 
   function clear() {
-    nearby.forEach(function (wall) { if (wall.faces || wall.batch) restore(wall); });
+    nearby.forEach(function (wall) { if (wall.faces || wall.batch || wall.due) restore(wall); });
     active.length = 0;
   }
 
-  return { restore: restoreBody, register: register, strike: strike, punch: punch, update: update, clear: clear, collapse: collapse,
+  return { restore: restoreBody, register: register, strike: strike, strikeSoon: strikeSoon, punch: punch, update: update, clear: clear, collapse: collapse,
     cut: cut,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();

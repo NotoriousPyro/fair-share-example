@@ -23,6 +23,7 @@ function machine(role, id, wire) {
   game.window = game;
   game.addEventListener = (t, fn) => { game.on = game.on || {}; game.on[t] = fn; };
   game.THREE = THREE;
+  game.performance = performance;
   game.RC = {
     core: { scene: { updateMatrixWorld() {}, traverse: (fn) => houses.forEach(fn) } },
     warheadWave: { start: () => {}, reset: () => {} },
@@ -76,7 +77,7 @@ function machine(role, id, wire) {
     weapons: { spots: () => game.taken, takeSpots: (l) => l.forEach((v, i) => { if (v) game.taken[i] = v; }) }
   };
   vm.createContext(game);
-  for (const file of ['world/building-registry.js', 'lan/state.js']) {
+  for (const file of ['world/building-registry.js', 'lan/collapse-state.js', 'lan/state.js']) {
     loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), game);
   }
   game.RC.lanState.init();
