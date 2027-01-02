@@ -164,8 +164,10 @@ RC.models.vehicleCrew = (function () {
 
   function show(place, on) {
     on = on && !place.userData.gone;
+    var built = !!on && !place.children.length;
     if (on) fill(place);
     place.visible = on;
+    return built;
   }
 
   function vacate(place) {
