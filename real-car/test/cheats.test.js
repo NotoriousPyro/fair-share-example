@@ -35,10 +35,28 @@ test('host publishes both toggles, includes late arrivals and can grant weapons'
   assert.deepEqual(g.sent.at(-1), ['cheats', [false, true, true], undefined]);
 });
 
+test('the money button adds a million that is saved, and never past an exact sum', () => {
+  const stored = {};
+  const window = { RC: {}, localStorage: {
+    getItem: key => stored[key] || null, setItem(key, value) { stored[key] = value; } } };
+  window.window = window;
+  vm.createContext(window);
+  const run = name => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name, 'utf8'), window);
+  run('save.js');
+  run('cheats.js');
+  assert.equal(window.RC.cheats.addCash(), true);
+  assert.equal(window.RC.cheats.addCash(), true);
+  assert.equal(JSON.parse(stored['real-car-v1']).wallet, 2000200);
+  window.RC.save.load().wallet = Number.MAX_SAFE_INTEGER - 10;
+  assert.equal(window.RC.cheats.addCash(), false);
+  assert.equal(window.RC.save.wallet(), Number.MAX_SAFE_INTEGER - 10);
+});
+
 test('guests can only receive cheats and grants from the host', () => {
   const g = open('guest');
   g.cheats.set('invincible', true);
   g.cheats.grant();
+  assert.equal(g.cheats.addCash(), false);
   g.listeners.cheats([true, true, true], 3);
   assert.equal(g.cheats.invincible, false);
   assert.equal(g.grants, 0);

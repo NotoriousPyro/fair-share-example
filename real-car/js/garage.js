@@ -581,14 +581,33 @@ RC.garage = (function () {
     }
   }
 
-  /* ---- panel UI (inline styles, class overlay so clicks count as UI) ---- */
+  /* ---- panel UI (class overlay so clicks count as UI) ---- */
 
-  function makeButton(id, label, secondary) {
+  /* the workshop's own drawings, when the art module is loaded */
+  function art(name, cls) {
+    var span = document.createElement('span');
+    span.className = cls || 'ws-ico';
+    if (RC.workshopArt) span.innerHTML = RC.workshopArt.icon(name);
+    return span;
+  }
+
+  /* the text of a button that carries an icon: never wipe the drawing */
+  function setLabel(button, text) {
+    var span = button.querySelector ? button.querySelector('.ws-btn-label, .ws-cat-label') : null;
+    if (span) span.textContent = text;
+    else button.textContent = text;
+  }
+
+  function makeButton(id, label, secondary, iconName) {
     var b = document.createElement('button');
     b.id = id;
     b.type = 'button';
-    b.textContent = label;
     b.className = secondary ? 'ws-btn' : 'ws-btn ws-go';
+    if (iconName) b.appendChild(art(iconName));
+    var text = document.createElement('span');
+    text.className = 'ws-btn-label';
+    text.textContent = label;
+    b.appendChild(text);
     return b;
   }
 
@@ -600,12 +619,16 @@ RC.garage = (function () {
     return d;
   }
 
-  function railButton(id, label, run) {
+  function railButton(id, label, run, iconName) {
     var b = document.createElement('button');
     b.id = id;
     b.type = 'button';
-    b.textContent = label;
     b.className = 'ws-cat';
+    b.appendChild(art(iconName || 'gear'));
+    var text = document.createElement('span');
+    text.className = 'ws-cat-label';
+    text.textContent = label;
+    b.appendChild(text);
     b.addEventListener('click', run);
     el.rail.appendChild(b);
     return b;
@@ -620,15 +643,27 @@ RC.garage = (function () {
     panel.style.display = 'none';
 
     /* Enter in the plate field applies the plate, Escape closes the view;
-       what is typed stays in the field. */
+       what is typed stays in the field. Arrow keys walk the category rail. */
     panel.addEventListener('keydown', function (e) {
-      if (e.target !== el.plateInput) return;
-      e.stopPropagation();
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        doPlate();
-      } else if (e.code === 'Escape') {
-        closePanel();
+      if (e.target === el.plateInput) {
+        e.stopPropagation();
+        if (e.code === 'Enter' || e.code === 'NumpadEnter') doPlate();
+        else if (e.code === 'Escape') closePanel();
+        return;
       }
+      var from = e.target && e.target.closest ? e.target.closest('.ws-cat') : null;
+      if (!from || !/^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End)$/.test(e.code)) return;
+      var cats = Array.prototype.slice.call(el.rail.querySelectorAll('.ws-cat')).filter(function (b) {
+        return b.style.display !== 'none';
+      });
+      var at = cats.indexOf(from);
+      if (at < 0 || !cats.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var step = e.code === 'ArrowUp' || e.code === 'ArrowLeft' ? -1 : 1;
+      var next = e.code === 'Home' ? 0 : e.code === 'End' ? cats.length - 1 :
+        (at + step + cats.length) % cats.length;
+      if (cats[next] && cats[next].focus) cats[next].focus();
     });
     panel.addEventListener('click', function (e) {
       var t = e.target;
@@ -638,9 +673,14 @@ RC.garage = (function () {
     });
 
     var head = box(panel, 'workshop-head');
-    var title = box(head, null, 'ws-title');
+    var brand = box(head, 'workshop-brand', 'ws-brand');
+    var mark = box(brand, null, 'ws-emblem');
+    if (RC.workshopArt) mark.innerHTML = RC.workshopArt.emblem();
+    var titleBox = box(brand, null, 'ws-titlebox');
+    var title = box(titleBox, null, 'ws-title');
     title.textContent = 'Garage';
     el.title = title;
+    el.model = box(titleBox, 'workshop-model', 'ws-model');
     var status = box(head, null, 'ws-status');
     el.rail = box(panel, 'workshop-rail');
     var tray = box(panel, 'workshop-tray');
@@ -648,45 +688,42 @@ RC.garage = (function () {
 
     el.condition = box(status, 'garage-condition');
     el.wallet = box(status, 'garage-wallet');
-    el.compare = document.createElement('button');
-    el.compare.id = 'workshop-compare';
-    el.compare.type = 'button';
-    el.compare.textContent = 'Compare';
-    el.compare.className = 'ws-btn';
+    el.wallet.appendChild(art('wallet'));
+    el.walletText = document.createElement('span');
+    el.walletText.className = 'ws-btn-label';
+    el.wallet.appendChild(el.walletText);
+    el.compare = makeButton('workshop-compare', 'Compare', true, 'compare');
     el.compare.addEventListener('click', function () { panel.classList.toggle('ws-drawer'); });
     head.appendChild(el.compare);
-    el.close = document.createElement('button');
-    el.close.id = 'garage-close';
-    el.close.type = 'button';
-    el.close.textContent = 'Close';
-    el.close.className = 'ws-btn';
+    el.close = makeButton('garage-close', 'Close', true, 'close');
     el.close.addEventListener('click', closePanel);
     head.appendChild(el.close);
 
-    railButton('workshop-service', 'Repair & plate', function () { show('service'); });
-    el.respray = railButton('garage-respray', 'Paint', openPaint);
-    el.systems = ['Engine', 'Turbo', 'Chassis'].map(function (name) {
-      return railButton('tuning-tab-' + name.toLowerCase(), name, function () { show(name); });
+    railButton('workshop-service', 'Repair & plate', function () { show('service'); }, 'wrench');
+    el.respray = railButton('garage-respray', 'Paint', openPaint, 'spray');
+    el.systems = [['Engine', 'engine'], ['Turbo', 'turbo'], ['Chassis', 'chassis']].map(function (pair) {
+      return railButton('tuning-tab-' + pair[0].toLowerCase(), pair[0], function () { show(pair[0]); }, pair[1]);
     });
     el.extra = box(el.rail, null, 'ws-extra');
 
     el.note = box(tray, 'workshop-note', 'ws-caption');
     el.services = box(tray, null, 'ws-services');
 
-    el.repair = makeButton('garage-repair', 'Repair');
+    el.repair = makeButton('garage-repair', 'Repair', false, 'wrench');
     el.repair.addEventListener('click', doRepair);
     el.services.appendChild(el.repair);
 
-    el.engine = makeButton('garage-engine', 'Engine');
+    el.engine = makeButton('garage-engine', 'Engine', false, 'engine');
     el.engine.addEventListener('click', function () { doUpgrade('engine'); });
     el.services.appendChild(el.engine);
 
-    el.handling = makeButton('garage-handling', 'Handling');
+    el.handling = makeButton('garage-handling', 'Handling', false, 'chassis');
     el.handling.addEventListener('click', function () { doUpgrade('handling'); });
     el.services.appendChild(el.handling);
 
     var plateRow = document.createElement('div');
     plateRow.className = 'ws-plate';
+    plateRow.appendChild(art('plate'));
     el.plateInput = document.createElement('input');
     el.plateInput.id = 'garage-plate-input';
     el.plateInput.maxLength = PLATE_MAX;
@@ -710,7 +747,7 @@ RC.garage = (function () {
 
     if (RC.garagePaint) {
       RC.garagePaint.build(tray, el.actions,
-        { makeButton: makeButton, toast: toast, done: refreshPanel });
+        { makeButton: makeButton, label: setLabel, toast: toast, done: refreshPanel });
     }
 
     document.body.appendChild(panel);
@@ -730,19 +767,48 @@ RC.garage = (function () {
     el.condition.textContent = 'Condition: ' + condition + '%';
     var cost = Math.max(REPAIR_MIN, Math.round(dmg * REPAIR_PER_POINT));
     if (dmg <= 0) {
-      el.repair.textContent = 'No damage to repair';
+      setLabel(el.repair, 'No damage to repair');
       el.repair.classList.add('ws-dim');
     } else {
-      el.repair.textContent = 'Repair — $' + cost;
+      setLabel(el.repair, 'Repair — $' + cost);
       el.repair.classList.remove('ws-dim');
     }
     var id = RC.tuningParts.current(), car = ownCar(id);
-    el.title.textContent = 'Garage' + (car ? ' - ' + car.name : '');
+    modelStrip(car);
     kitButton(el.engine, id, 'engine', 'Engine');
     kitButton(el.handling, id, 'handling', 'Handling');
-    el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
+    if (el.walletText) el.walletText.textContent = '$' + RC.save.wallet();
+    else el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
     refreshRespray();
     refreshView(id);
+  }
+
+  /* the model strip under the title: the car's thumbnail, its name and
+     the gearbox it drives through */
+  function modelStrip(car) {
+    if (!el.model) return;
+    el.model.textContent = '';
+    var thumb = document.createElement('span');
+    thumb.className = 'ws-thumb';
+    if (RC.workshopArt) thumb.innerHTML = RC.workshopArt.carSide();
+    el.model.appendChild(thumb);
+    var name = document.createElement('span');
+    name.className = 'ws-modelname';
+    name.textContent = car ? car.name : 'No car of his here';
+    el.model.appendChild(name);
+    var d = drivenCar(), mesh = d ? d.mesh : null, gearbox = null;
+    try {
+      gearbox = RC.transmission && RC.transmission.of(car && car.id === 'own' ? null : mesh);
+    } catch (e) { gearbox = null; }
+    if (gearbox && gearbox.ratios && gearbox.ratios.length) {
+      var tag = document.createElement('span');
+      tag.className = 'ws-tag';
+      tag.appendChild(art('transmission'));
+      var text = document.createElement('span');
+      text.textContent = gearbox.ratios.length + '-speed';
+      tag.appendChild(text);
+      el.model.appendChild(tag);
+    }
   }
 
   function ownCar(id) {
@@ -817,7 +883,9 @@ RC.garage = (function () {
         b.type = 'button';
         b.className = 'ws-cat';
         if (c.icon) b.innerHTML = c.icon;
+        else b.appendChild(art(c.id));
         var label = document.createElement('span');
+        label.className = 'ws-cat-label';
         label.textContent = c.name;
         b.appendChild(label);
         b.addEventListener('click', function () { show(c.id); });
@@ -905,8 +973,8 @@ RC.garage = (function () {
     if (paint.trying() && (!there || !d || paint.trying() !== d.mesh)) paint.cancel();
     el.condition.hidden = wantedStars() > 0;
     var can = there && d && paint.paintable(d.mesh);
-    el.respray.textContent = !there ? 'Paint: drive into the bay' :
-      can ? 'Paint - $' + paint.PRICE : 'Paint: not this vehicle';
+    setLabel(el.respray, !there ? 'Paint: drive into the bay' :
+      can ? 'Paint - $' + paint.PRICE : 'Paint: not this vehicle');
     el.respray.classList.toggle('ws-dim', !can);
     if (paint.trying()) paint.refresh();
   }
@@ -914,9 +982,9 @@ RC.garage = (function () {
   function kitButton(button, id, kind, name) {
     var k = id ? RC.tuningParts.kit(id, kind) : null;
     var done = !k || !k.parts.length;
-    button.textContent = !k ? name + ': not your car'
+    setLabel(button, !k ? name + ': not your car'
       : done ? name + ': tier ' + k.tier + ' (max)'
-      : name + ' tier ' + (k.tier + 1) + (k.cost ? ' — $' + k.cost : ' — refit');
+      : name + ' tier ' + (k.tier + 1) + (k.cost ? ' — $' + k.cost : ' — refit'));
     button.classList.toggle('ws-dim', done);
   }
 

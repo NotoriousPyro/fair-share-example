@@ -8,7 +8,8 @@ const THREE = require('../js/vendor/three.min.js');
 
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; } });
-for (const file of ['buildings.js', 'residential-detail.js', 'blue-house-exterior.js', 'blue-house-interior.js', 'nature.js']) {
+for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'blue-house-exterior.js',
+  'blue-house-interior.js', 'nature.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, nature } = window.RC.models;
@@ -45,6 +46,21 @@ test('their white eaves and sills are not lit grass green from below', () => {
   }
 });
 
+test('the barn is furnished: both doorways and the aisle between stay clear, a stair reaches the loft', () => {
+  const lod = nature.barn(), data = lod.userData.fittings;
+  const inTheWay = data.solids.filter(s => s.y0 < 2 && s.x1 > -2.05 && s.x0 < 2.05);
+  assert.strictEqual(inTheWay.length, 0, JSON.stringify(inTheWay));
+  const { stair } = data;
+  assert.ok(data.floors.some(f => f.y === stair.y1 && f.x0 <= stair.x0 && f.z1 >= stair.z1), 'a floor at its head');
+  const full = lod.levels[0].object;
+  assert.strictEqual(full.children.filter(o => o.name === 'barn-door').length, 4);
+  /* a ray in through a side window meets nothing but the glass for a while */
+  lod.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(12, 2.3, 1.45), new THREE.Vector3(-1, 0, 0));
+  const hit = ray.intersectObject(full, true).find(h => h.object.name !== 'window-glass');
+  assert.ok(!hit || hit.point.x < 8, 'saw only ' + (hit && hit.point.x));
+});
+
 test('custom house looks do not reuse another footprint or roof', () => {
   const look = (x, z, pitch) => ({ x, z, style: ['#3f73c4', '#5c5f69', '#f0ede4', '#e8e4da',
     'lap', 'shutters', 'side', pitch, 'gable', 'veranda'] });
@@ -64,4 +80,22 @@ test('the blue house keeps its tall chimney, above the ridge at every distance',
     level.object.updateMatrixWorld(true);
     assert.ok(new THREE.Box3().setFromObject(level.object).max.y > 11);
   }
+});
+
+test('the inside of the barn is drawn before the town behind its walls', () => {
+  /* with a canvas, as in a browser: the boards keep their own material */
+  const pen = new Proxy({}, { get: (_, key) => /create/.test(key) ?
+    () => ({ addColorStop() {}, data: new Uint8ClampedArray(4 * 512 * 512) }) :
+    key === 'getImageData' ? (x, y, w, h) => ({ data: new Uint8ClampedArray(4 * w * h) }) : () => ({ width: 0 }) });
+  const window = {};
+  const drawn = vm.createContext({ window, THREE, get RC() { return window.RC; },
+    document: { createElement: () => ({ getContext: () => pen }) } });
+  for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'nature.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), drawn);
+  }
+  const full = window.RC.models.nature.barn().levels[0].object;
+  const walls = full.children.filter(o => o.isMesh && o.renderOrder < 0);
+  assert.strictEqual(walls.length, 1, 'the boards lining the walls');
+  assert.ok(walls[0].material.map && walls[0].material.isMeshLambertMaterial);
+  assert.ok(full.getObjectByName('barn-fittings').children.every(o => o.renderOrder < 0));
 });
