@@ -18,7 +18,7 @@ function garage() {
     .forEach(f => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f + '.js'), 'utf8'), context));
   const RC = context.RC, data = { carParts: {}, ownedCars: [] };
   RC.vehicleHandling.of = () => RC.vehicleHandling.PROFILES.sedan;
-  RC.save = { load: () => data, save() {}, wallet: () => 2000, spendWallet: () => true };
+  RC.save = { load: () => data, save() {}, wallet: () => 20000, spendWallet: () => true };
   return RC;
 }
 

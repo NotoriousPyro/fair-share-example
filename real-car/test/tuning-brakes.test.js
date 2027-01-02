@@ -42,7 +42,7 @@ test('pads and kits are catalogue slots with stock, sports and race choices', ()
 
 test('the race kit needs a wheel that clears it, and the van never takes it', () => {
   const RC = game({});
-  RC.save.addWallet(5000);
+  RC.save.addWallet(40000);
   assert.match(RC.tuningParts.fit('own', 'brakes-race').reason, /sports tyres/i);
   assert.strictEqual(RC.tuningParts.fit('own', 'tyres-sports').ok, true);
   assert.strictEqual(RC.tuningParts.fit('own', 'brakes-race').ok, true);
@@ -59,7 +59,7 @@ test('the race kit needs a wheel that clears it, and the van never takes it', ()
 
 test('the front bias is bounded and unlocked only by the race kit', () => {
   const RC = game({});
-  RC.save.addWallet(5000);
+  RC.save.addWallet(40000);
   const bias = () => RC.tuningParts.settings('own').filter(s => s.key === 'brakeBias')[0];
   assert.strictEqual(bias().unlocked, false, 'stock and sports kits leave it locked');
   assert.strictEqual(RC.tuningParts.set('own', 'brakeBias', 0.7), false, 'cannot set it locked');
