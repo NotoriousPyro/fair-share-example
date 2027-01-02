@@ -21,11 +21,15 @@ test('the starter car, the hatch, the muscle coupe and the van each have their o
   assert.strictEqual(of('van'), 'heavy');
   assert.strictEqual(of('fire-truck'), 'heavy');
   assert.strictEqual(of('police-cruiser'), 'sports');
-  /* the fitted engine: race cams or a big turbo make an ordinary car rev */
-  assert.strictEqual(of('sedan', '', { cams: 'cams-race' }), 'sports');
-  assert.strictEqual(of('sedan', '', { turbo: 'turbo-conversion', stage: 'turbo-stage-2' }), 'sports');
+  /* fitted parts never swap in another car's whole recording: the car
+     keeps its own voice, the parts show in the revs and the load */
+  assert.strictEqual(of('sedan', '', { cams: 'cams-race' }), 'everyday');
+  assert.strictEqual(of('sedan', '', { turbo: 'turbo-conversion', stage: 'turbo-stage-2' }), 'everyday');
+  assert.strictEqual(of('sedan', '', { turbo: 'turbo-conversion', stage: 'turbo-stage-3' }), 'everyday');
+  assert.strictEqual(of('hatch', 'compact', { cams: 'cams-race' }), 'light');
   assert.strictEqual(of('sedan', '', { cams: 'cams-sports' }), 'everyday');
   assert.strictEqual(of('coupe', 'sports', { cams: 'cams-race' }), 'muscle');
+  assert.strictEqual(of('coupe', 'sports', { turbo: 'turbo-conversion', stage: 'turbo-stage-3' }), 'muscle');
 });
 
 test('the light car has loops of its own, not the everyday ones', () => {

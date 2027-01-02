@@ -1,5 +1,6 @@
 /* Real Car — js/sounds/engine-families.js: which recorded engine a vehicle
- * has, by its model and the engine fitted to it.
+ * has, by its model. Fitted parts never swap the recording — the car keeps
+ * its own voice and the parts show in the revs, the load and the induction.
  *
  * RC.engineFamilies = { FAMILIES, of(mesh, parts) -> name }
  *
@@ -32,12 +33,11 @@ RC.engineFamilies = (function () {
       var profile = handling.of(mesh);
       for (var k in handling.PROFILES) if (handling.PROFILES[k] === profile) kind = k;
     }
-    var family = BY_KIND[kind] || 'everyday';
-    /* cams made to rev, or a big turbo, change what an ordinary car is */
-    var fitted = parts || {};
-    if ((family === 'everyday' || family === 'light') &&
-        (fitted.cams === 'cams-race' || /-[23]$/.test(fitted.turbo && fitted.stage || ''))) family = 'sports';
-    return family;
+    /* Fitted cams or a turbo change how the engine pulls, not which
+       recording it is: the car keeps its own voice, and the extra air and
+       fuel show in the revs, the load and the induction layer. Swapping in
+       another car's whole recording would change the engine's identity. */
+    return BY_KIND[kind] || 'everyday';
   }
 
   return { FAMILIES: FAMILIES, of: of };
