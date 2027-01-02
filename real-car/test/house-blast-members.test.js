@@ -275,3 +275,18 @@ test('a wide blast from inside takes the nearest wall only', () => {
   assert.ok(ids.every(id => /^f0\//.test(id)),
     'only the nearest wall: ' + [...new Set(ids.map(id => id.split('/')[0]))].join(','));
 });
+
+test('what falls is made ready over several frames before it is let go', () => {
+  const { RC, THREE, home } = town();
+  let frame = 0;
+  const cutAt = [], releasedAt = [];
+  RC.models.fracturedWall.cut = () => {
+    cutAt.push(frame);
+    return () => { releasedAt.push(frame); return 0; };
+  };
+  home(0, { roof: true });
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.0, 3.6), 8, 4000000);
+  for (; frame < 400; frame++) RC.buildingDamage.update(0.05);
+  assert.ok(releasedAt.length > 0, 'the house came down');
+  assert.ok(releasedAt[0] > cutAt[0], 'cut in frame ' + cutAt[0] + ', let go in ' + releasedAt[0]);
+});
