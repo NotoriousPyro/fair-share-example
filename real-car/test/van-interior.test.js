@@ -5,7 +5,7 @@
  * and the van reads solid through a neighbouring car's window. The pan
  * top lies under the soles of the driver planted at the pedals anchor,
  * and the wheel houses clear his feet and the cargo fittings. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
