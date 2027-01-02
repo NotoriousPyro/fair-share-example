@@ -371,14 +371,16 @@ test('a CVT lays out pulleys and a belt, not gears for its ratio endpoints', () 
   function nearest(y, z) {
     return Math.min.apply(null, lay.belt.points.map(p => Math.hypot(p[1] - y, p[2] - z)));
   }
-  assert.ok(Math.abs(nearest(lay.yIn, o.zc) - lay.belt.rIn) < 1e-9, 'round the input pulley');
-  assert.ok(Math.abs(nearest(lay.yOut, o.zc) - lay.belt.rOut) < 1e-9, 'round the output pulley');
+  assert.ok(Math.abs(nearest(lay.yIn, lay.zIn) - lay.belt.rIn) < 1e-9, 'round the input pulley');
+  assert.ok(Math.abs(nearest(lay.yOut, lay.zOut) - lay.belt.rOut) < 1e-9, 'round the output pulley');
   assert.ok(lay.belt.rIn < lay.belt.rOut, 'the input pulley runs small, the output large');
+  assert.ok(Math.hypot(lay.yIn - lay.yOut, lay.zIn - lay.zOut) > 2 * lay.R,
+    'the two pulleys do not run into each other');
   /* pulleys and belt stay inside the case */
   assert.ok(lay.yIn + lay.R <= o.top - 0.005 && lay.yOut - lay.R >= o.bottom + 0.005);
   lay.belt.points.forEach(p => {
     assert.ok(p[1] <= o.top - 0.005 && p[1] >= o.bottom + 0.005, 'the belt inside the case');
-    assert.ok(Math.abs(p[2] - o.zc) <= lay.R + 0.006, 'the belt inside the case length');
+    assert.ok(Math.abs(p[2] - o.zc) <= o.l / 2 - 0.02, 'the belt inside the case length');
   });
 });
 

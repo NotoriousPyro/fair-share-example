@@ -25,28 +25,32 @@ RC.models.workshopGearboxDetails = (function () {
   var WALL = 0.02;        /* casing plate thickness */
   var GEAR_W = 0.024;     /* gear face width */
   var TOOTH_H = 0.007;    /* tooth height above the gear blank */
-  var BELT_R = 0.005;     /* drive belt tube radius */
+  var BELT_R = 0.007;     /* drive belt tube radius */
+  var APART = 0.07;       /* open belt run between the two CVT pulleys */
   var CLEAR = 0.012;      /* running clearance inside the case plates */
 
-  /* the belt round two pulleys whose centres sit one above the other:
-     an arc over the input pulley, the outer tangent down, an arc under
-     the output pulley, and the tangent back up; points are [x, y, z] */
-  function beltLoop(zc, yIn, yOut, r1, r2) {
-    var d = yIn - yOut;
-    var nv = (r2 - r1) / d, nu = Math.sqrt(Math.max(0, 1 - nv * nv));
-    var a = Math.atan2(nv, nu), sa = Math.sin(a), ca = Math.cos(a);
-    var pts = [], i, N = 8, t;
-    function arc(yc, r, from, to) {
-      for (i = 0; i <= N; i++) {
-        t = from + (to - from) * i / N;
-        pts.push([0, yc + Math.sin(t) * r, zc + Math.cos(t) * r]);
+  /* the belt round two pulleys, each [y, z, ride radius]: an arc round
+     the far side of each and the two outer tangents between them;
+     points are [x, y, z] */
+  function beltLoop(p, q) {
+    var dy = q[0] - p[0], dz = q[1] - p[1];
+    var phi = Math.atan2(dy, dz), alpha = Math.acos((p[2] - q[2]) / Math.hypot(dy, dz));
+    var pts = [], N = 8, RUN = 4;
+    function at(c, t) { return [0, c[0] + Math.sin(t) * c[2], c[1] + Math.cos(t) * c[2]]; }
+    function arc(c, from, to) {
+      for (var i = 0; i <= N; i++) pts.push(at(c, from + (to - from) * i / N));
+    }
+    /* points along a straight run, so the curve through them stays flat */
+    function run(a, b) {
+      for (var i = 1; i < RUN; i++) {
+        pts.push([0, a[1] + (b[1] - a[1]) * i / RUN, a[2] + (b[2] - a[2]) * i / RUN]);
       }
     }
-    arc(yIn, r1, a, Math.PI - a);                     /* over the input pulley */
-    pts.push([0, (yIn + yOut) / 2 + sa * (r1 + r2) / 2, zc - ca * (r1 + r2) / 2]);
-    arc(yOut, r2, Math.PI - a, 2 * Math.PI + a);      /* under the output pulley */
-    pts.push([0, (yIn + yOut) / 2 + sa * (r1 + r2) / 2, zc + ca * (r1 + r2) / 2]);
-    return { points: pts, rIn: r1, rOut: r2 };
+    arc(p, phi + alpha, phi + 2 * Math.PI - alpha);
+    run(at(p, phi - alpha), at(q, phi - alpha));
+    arc(q, phi - alpha, phi + alpha);
+    run(at(q, phi + alpha), at(p, phi + alpha));
+    return { points: pts, rIn: p[2], rOut: q[2] };
   }
 
   /* where the shafts run and how big each gear is, from the case and the
@@ -61,9 +65,11 @@ RC.models.workshopGearboxDetails = (function () {
       var d = Math.max(R, yIn - yOut);
       yOut = yIn - d;
       var rideIn = R * 0.55, rideOut = R * 0.85;
-      return { cvt: true, d: d, yIn: yIn, yOut: yOut, R: R,
+      /* apart along the case, or the two pulleys run into each other */
+      var zIn = o.zc - R - APART / 2, zOut = o.zc + R + APART / 2;
+      return { cvt: true, d: d, yIn: yIn, yOut: yOut, zIn: zIn, zOut: zOut, R: R,
         rideIn: rideIn, rideOut: rideOut,
-        belt: beltLoop(o.zc, yIn, yOut, rideIn + BELT_R, rideOut + BELT_R) };
+        belt: beltLoop([yIn, zIn, rideIn + BELT_R], [yOut, zOut, rideOut + BELT_R]) };
     }
     var kMax = Math.max.apply(null, o.ratios), kMin = Math.min.apply(null, o.ratios);
     var aMax = kMax / (1 + kMax), bMin = 1 / (1 + kMin);
@@ -167,29 +173,28 @@ RC.models.workshopGearboxDetails = (function () {
     b.can('alloy', 0.030, 0.016, 0, lay.yOut, zc + l * 0.46, Math.PI / 2, 0, 16);
   }
 
-  /* a CVT: two variable pulleys on axles across the case between two
-     posts, facing the open side, the belt round them in the plane of the
+  /* a CVT: two variable pulleys on axles across the case, each on a
+     post, facing the open side, the belt round them in the plane of the
      opening; the input pulley runs small and the output large, so the
      belt sits deep in one V and high in the other */
   function cvt(b, o, lay) {
     var w = o.w, l = o.l, zc = o.zc, R = lay.R;
     var gap = 0.012, half = 0.020;      /* the V gap the belt rides in */
     var midY = (lay.yIn + lay.yOut) / 2;
-    [-1, 1].forEach(function (s) {
-      b.box(o.skin, 0.012, lay.d + 2 * R, 0.010, -w * 0.21, midY, zc + s * (R + 0.005));
-    });
-    [[lay.yIn, lay.rideIn], [lay.yOut, lay.rideOut]].forEach(function (p) {
-      var y = p[0], ride = p[1];
-      b.can('steel', 0.010, w * 0.42, -w * 0.02, y, zc, 0, Math.PI / 2, 10);
-      b.can('steel', ride, half, -(gap + half / 2), y, zc, 0, Math.PI / 2, 24, R);
-      b.can('steel', R, half, gap + half / 2, y, zc, 0, Math.PI / 2, 24, ride);
+    [[lay.yIn, lay.zIn, lay.rideIn], [lay.yOut, lay.zOut, lay.rideOut]].forEach(function (p) {
+      var y = p[0], z = p[1], ride = p[2];
+      b.box(o.skin, 0.012, lay.d + 2 * R, 0.014, -w * 0.21, midY, z);
+      b.can('steel', 0.010, w * 0.42, -w * 0.02, y, z, 0, Math.PI / 2, 10);
+      b.can('steel', ride, half, -(gap + half / 2), y, z, 0, Math.PI / 2, 24, R);
+      b.can('steel', R, half, gap + half / 2, y, z, 0, Math.PI / 2, 24, ride);
     });
     /* the stubs that bring drive in at the input height and take it out
-       at the output height, each on a bearing in its end wall */
-    b.can('steel', 0.011, l * 0.34, 0, lay.yIn, zc - l * 0.32, Math.PI / 2, 0, 10);
-    b.can('steel', 0.013, l * 0.34, 0, lay.yOut, zc + l * 0.32, Math.PI / 2, 0, 10);
-    [[lay.yIn, -1], [lay.yOut, 1]].forEach(function (p) {
-      b.can('alloy', 0.024, 0.030, 0, p[0], zc + p[1] * l / 2, Math.PI / 2, 0, 16);
+       at the output height, each from its pulley to a bearing in its end
+       wall */
+    [[lay.yIn, lay.zIn, -1, 0.011], [lay.yOut, lay.zOut, 1, 0.013]].forEach(function (p) {
+      var end = zc + p[2] * l / 2;
+      b.can('steel', p[3], Math.abs(end - p[1]), 0, p[0], (end + p[1]) / 2, Math.PI / 2, 0, 10);
+      b.can('alloy', 0.024, 0.030, 0, p[0], end, Math.PI / 2, 0, 16);
     });
     var curve = new THREE.CatmullRomCurve3(lay.belt.points.map(function (p) {
       return new THREE.Vector3(p[0], p[1], p[2]);
