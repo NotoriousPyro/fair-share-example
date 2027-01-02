@@ -217,6 +217,16 @@ RC.worldParts.placement = function (W) {
     }
     function finish() {
       if (M.armyBunker) bushes = bushes.concat(M.armyBunker.scrub());
+      /* Anchor each spot to the visible ground before batching. The
+         batches start at count zero when the town is settled onto the
+         land, so the drape adds nothing; later refills on camera
+         movement restore the source height, which would otherwise be
+         the flat zero. Spots that carry their own offset keep it. */
+      var P = RC.roadProfile;
+      if (P && P.ready) {
+        bushes.forEach(function (s) { if (!s.y) s.y = P.groundAt(s.x, s.z); });
+        grass.forEach(function (s) { if (!s.y) s.y = P.groundAt(s.x, s.z); });
+      }
       vergeBatches.push(M.countryBush.batch(bushes));
       if (grass.length) vergeBatches.push(M.vergeGrass.batch(grass));
       vergeBatches.forEach(function (batch) { W.root.add(batch.group); });
