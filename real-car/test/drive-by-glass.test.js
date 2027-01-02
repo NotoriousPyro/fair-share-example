@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — the driver's window rolls down for
- * the drive-by and shuts again: only the front pane on that side slides
- * into the door, a cracked pane stays put, and open 0 restores the glass
- * exactly (js/models/vehicle-glass.js roll). */
+ * the drive-by and shuts again: the shader cuts the glass of that side from
+ * the top down, no geometry moves, and a cracked pane stays shut
+ * (js/models/vehicle-glass.js). */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -9,126 +9,76 @@ const fs = require('fs');
 const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
 
+const ROAD = { x: 0.5, front: -0.82, frontAt: 0.95, rake: 1.4, back: 0.24, belt: 0.9, top: 1.34 };
+
 function rig() {
   const context = { console, THREE, window: null, RC: { models: {} } };
   context.window = context;
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(__dirname + '/../js/models/vehicle-glass.js', 'utf8'), context);
-  context.RC.models.sedan = { glassLine: { belt: 0.237, pillar: 0.13, screen: -0.9 } };
+  context.RC.models.sedan = { glassLine: { belt: 0.237, pillar: 0.13, screen: -0.9, rake: 1.7 } };
+  context.RC.models.sedanParts = { window: () => ROAD };
   return context.RC.models.vehicleGlass;
 }
 
-/* a pane mesh like the packed sedan's: plain vertices with normals, on a
- * material apply() marked with the 'position' kind */
-function pane(verts) {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts.flatMap(v => v.slice(0, 3)), 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(verts.flatMap(v => v.slice(3, 6)), 3));
-  const mat = new THREE.MeshStandardMaterial();
-  mat.userData.vehicleGlassKind = 'position';
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'body';
-  const car = new THREE.Group();
-  car.add(mesh);
-  return { car, mesh, geo };
+/* a car whose glass is in two meshes of one material, as a split door is */
+function car(vg, kind) {
+  const material = vg.apply(new THREE.MeshStandardMaterial(), kind);
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(new THREE.BoxGeometry(), material),
+    new THREE.Mesh(new THREE.BoxGeometry(), material));
+  const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>',
+    fragmentShader: '#include <output_fragment>' };
+  material.onBeforeCompile(shader);
+  return { group, shader, cut: () => shader.uniforms.rollCut.value };
 }
 
-/* [x, y, z, nx, ny, nz] */
-const FRONT_L = [-0.6, 0.5, -0.3, -1, 0, 0];        /* the driver's front window */
-const REAR_L = [-0.6, 0.5, 0.5, -1, 0, 0];          /* behind the B-pillar */
-const FRONT_R = [0.6, 0.5, -0.3, 1, 0, 0];          /* the other side */
-const SCREEN = [-0.6, 0.5, -0.5, -0.3, 0.9, -0.3];  /* windscreen corner, not sideways */
-const SILL = [-0.6, 0.1, -0.3, -1, 0, 0];           /* below the belt line */
-const ALL = [FRONT_L, REAR_L, FRONT_R, SCREEN, SILL];
-
-test('roll slides only the front pane on that side down into the door', () => {
+test('the window comes down from its head to the sill, and shuts again', () => {
   const vg = rig();
-  const p = pane(ALL);
-  vg.roll(p.car, -1, 1);
-  const a = p.geo.attributes.position.array;
-  assert.ok(Math.abs(a[0] - (-0.6 + 0.035)) < 1e-6, 'tucked inboard, got ' + a[0]);
-  assert.ok(Math.abs(a[1] - (0.5 - 0.34)) < 1e-6, 'dropped, got ' + a[1]);
-  assert.ok(Math.abs(a[2] - -0.3) < 1e-6);
-  for (let i = 1; i < ALL.length; i++) {
-    assert.ok(Math.abs(a[i * 3] - ALL[i][0]) < 1e-6, 'vertex ' + i + ' x untouched');
-    assert.ok(Math.abs(a[i * 3 + 1] - ALL[i][1]) < 1e-6, 'vertex ' + i + ' y untouched');
-    assert.ok(Math.abs(a[i * 3 + 2] - ALL[i][2]) < 1e-6, 'vertex ' + i + ' z untouched');
+  for (const [kind, top, belt] of [['position', 0.64, 0.237], ['atlas', 1.34, 0.9]]) {
+    const c = car(vg, kind);
+    const shut = c.cut()[0];
+    assert.ok(shut > 100, 'nothing cut while shut');
+    vg.roll(c.group, -1, 0.5);
+    assert.ok(Math.abs(c.cut()[0] - (top + belt) / 2) < 1e-9, kind + ' half way');
+    vg.roll(c.group, -1, 1);
+    assert.ok(Math.abs(c.cut()[0] - belt) < 1e-9, kind + ' right down');
+    assert.strictEqual(c.cut()[1], shut, 'the other side stays shut');
+    vg.roll(c.group, -1, 0);
+    assert.strictEqual(c.cut()[0], shut);
   }
 });
 
-test('any open is idempotent and open 0 restores the pane exactly', () => {
+test('the glass is cut by the shader; the geometry and other cars stay', () => {
   const vg = rig();
-  const p = pane([FRONT_L, REAR_L]);
-  const orig = Array.from(p.geo.attributes.position.array);
-  vg.roll(p.car, -1, 0.5);
-  const half = Array.from(p.geo.attributes.position.array);
-  vg.roll(p.car, -1, 0.5);
-  assert.deepStrictEqual(Array.from(p.geo.attributes.position.array), half, 'no drift');
-  vg.roll(p.car, -1, 1);
-  vg.roll(p.car, -1, 0);
-  p.geo.attributes.position.array.forEach((v, i) => assert.ok(Math.abs(v - orig[i]) < 1e-6, 'shut: ' + i));
+  const a = car(vg, 'atlas'), b = car(vg, 'atlas');
+  const before = Array.from(a.group.children[0].geometry.attributes.position.array);
+  vg.roll(a.group, 1, 1);
+  assert.match(a.shader.fragmentShader, /discard/);
+  assert.match(a.shader.vertexShader, /vRollAt = position/);
+  assert.deepStrictEqual(Array.from(a.group.children[0].geometry.attributes.position.array), before);
+  assert.ok(b.cut()[1] > 100, 'another car keeps its window');
 });
 
-test('the two sides roll independently', () => {
+test('a cracked pane stays shut, but a dent decal does not stop the roll', () => {
   const vg = rig();
-  const p = pane([FRONT_L, FRONT_R]);
-  vg.roll(p.car, 1, 1);
-  const a = p.geo.attributes.position.array;
-  assert.strictEqual(a[1], 0.5, 'the left pane stays shut');
-  assert.ok(Math.abs(a[4] - (0.5 - 0.34)) < 1e-6, 'the right pane dropped');
-  assert.ok(Math.abs(a[3] - (0.6 - 0.035)) < 1e-6, 'tucked inboard on the right');
-});
-
-test('a cracked pane stays put, but a dent decal does not stop the roll', () => {
-  const vg = rig();
-  const p = pane([FRONT_L]);
-  const star = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial());
-  star.name = 'crashDent';
-  p.car.add(star);
-  vg.roll(p.car, -1, 1);
-  assert.strictEqual(p.geo.attributes.position.array[1], 0.5, 'cracked glass does not roll');
-  /* a dent decal shares the name but is a Mesh, not the crack star */
-  p.car.remove(star);
+  const c = car(vg, 'position');
   const dent = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
   dent.name = 'crashDent';
-  p.car.add(dent);
-  vg.roll(p.car, -1, 1);
-  assert.ok(Math.abs(p.geo.attributes.position.array[1] - (0.5 - 0.34)) < 1e-6,
-    'a dent is not a broken window');
-  /* the crack star is a LineSegments */
-  p.car.remove(dent);
-  const crack = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial());
-  crack.name = 'crashDent';
-  p.car.add(crack);
-  vg.roll(p.car, -1, 0);
-  vg.roll(p.car, -1, 1);
-  assert.ok(Math.abs(p.geo.attributes.position.array[1] - 0.5) < 1e-6, 'the crack star stops the roll');
+  c.group.add(dent);
+  vg.roll(c.group, -1, 1);
+  assert.ok(c.cut()[0] < 1);
+  const star = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial());
+  star.name = 'crashDent';
+  c.group.add(star);
+  vg.roll(c.group, -1, 1);
+  assert.ok(c.cut()[0] > 100);
 });
 
-test('a car without cut panes does not roll and does not throw', () => {
+test('a car without glass and a missing car are left alone', () => {
   const vg = rig();
-  const car = new THREE.Group();
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
-  mesh.material.userData.vehicleGlassKind = 'atlas';   /* a road car */
-  car.add(mesh);
-  vg.roll(car, -1, 1);
+  const bare = new THREE.Group();
+  bare.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+  vg.roll(bare, -1, 1);
   vg.roll(null, -1, 1);
-  vg.roll(car, 0, 1);
-  assert.ok(true);
-});
-
-test('a dent made after the window has moved stays through rolling and shutting', () => {
-  const vg = rig();
-  const p = pane([FRONT_L, SILL]);
-  vg.roll(p.car, -1, 1);
-  vg.roll(p.car, -1, 0);
-  /* as panel-deformation.js does: a copy of the skin, bent */
-  vg.roll(p.car, -1, 0.5);
-  p.mesh.geometry = p.geo.clone();
-  const a = p.mesh.geometry.attributes.position.array;
-  a[3] += 0.1;
-  vg.roll(p.car, -1, 1);
-  vg.roll(p.car, -1, 0);
-  assert.ok(Math.abs(a[3] - (SILL[0] + 0.1)) < 1e-6, 'the dent is still there: ' + a[3]);
-  assert.ok(Math.abs(a[1] - FRONT_L[1]) < 1e-6, 'and the window shut: ' + a[1]);
 });
