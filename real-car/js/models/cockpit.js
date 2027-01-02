@@ -10,8 +10,8 @@
  * +0.56 to make the passenger seat, which lands at +0.28). The driver-eye
  * camera sits at about (DRIVER_X, 1.2, 0) looking -Z (tuning
  * camera.cockpitEye); the interior origin is y = 0 and the floor pan
- * top built into frame() (y = 0.04) is the visual floor the seat rails
- * rest on. Add the four returned groups
+ * top built into frame() (y = footwell + 0.04) is the visual floor the seat
+ * rails rest on. Add the four returned groups
  * to one root placed at the car's interior origin and the interior lands
  * around that camera.
  *
@@ -23,7 +23,7 @@
  * windows (sill caps, roof rails, B-pillars and vent fillers frame the
  * open window band, as in a real car) and a rear parcel shelf, bulkhead,
  * C-pillars and header behind the seats. The cabin floor pan is a dark
- * carpet slab at y 0..0.04, x +/-0.86, z -1.25..0.96, spanning the
+ * carpet slab 0.04 thick, footwell above y 0, x +/-0.86, z -1.25..0.96, spanning the
  * footwell under both seats so the seat rails rest on it; frame() keeps
  * its nominal ring size in userData.size and records the measured
  * excess per axis (Box3 span minus size) in userData.overhang.
@@ -45,6 +45,10 @@ RC.models.cockpit = (function () {
      geometry by this inside their group so the group origin stays the
      shared interior origin. */
   var DRIVER_X = -0.28;
+  /* how far what stands on the floor (seat rails, mats, tunnel, the driver's
+     feet and pedals) is raised, so that in the starter car none of it hangs
+     out under the door sills */
+  var FOOTWELL = 0.12;
   var DIAL_R = 0.065;
   var panel, steering, coveredUntil = 0;
 
@@ -91,7 +95,8 @@ RC.models.cockpit = (function () {
 
   /* Still parts of one material become one mesh, so that the detail costs
      no more draw calls than it must. */
-  function weld(group) {
+  /* deep: through unnamed groups too, for a set in which nothing turns */
+  function weld(group, deep) {
     group.updateMatrixWorld(true);
     var home = new THREE.Matrix4().copy(group.matrixWorld).invert();
     var kept = [], parts = [];
@@ -100,7 +105,8 @@ RC.models.cockpit = (function () {
         if (child.isMesh && !child.name && !child.material.transparent) {
           parts.push(child);
           gather(child);
-        } else kept.push(child);
+        } else if (deep && child.isGroup && !child.name) gather(child);
+        else kept.push(child);
       });
     })(group);
     var by = new Map();
@@ -863,10 +869,11 @@ RC.models.cockpit = (function () {
     back.add(rounded(0.24, 0.14, 0.09, 0.043, leather, 0, 0.71, 0.03));
 
     var railMat = lambert(0x3a3d44);
-    side.add(box(0.04, 0.04, 0.55, railMat, -0.18, 0.06, 0.18));
-    side.add(box(0.04, 0.04, 0.55, railMat, 0.18, 0.06, 0.18));
+    side.add(box(0.04, 0.04, 0.55, railMat, -0.18, FOOTWELL + 0.06, 0.18));
+    side.add(box(0.04, 0.04, 0.55, railMat, 0.18, FOOTWELL + 0.06, 0.18));
 
     g.userData.size = { x: 0.53, z: 0.85, height: 1.3 };
+    weld(g, true);
     return g;
   }
 
@@ -1082,9 +1089,9 @@ RC.models.cockpit = (function () {
 
     /* cabin floor pan: dark carpet from under the dash (z -1.25) to
        behind the rear bulkhead (z 0.96), full cabin width (x +/-0.86),
-       top at y 0.04 so the seat rails (bottom y 0.04) rest on it
+       its top where the seat rails start, so that they rest on it
        instead of floating above bare ground */
-    g.add(box(1.72, 0.04, 2.21, lambert(0x241f1a), 0, 0.02, -0.145));
+    g.add(box(1.72, 0.04, 2.21, lambert(0x241f1a), 0, FOOTWELL + 0.02, -0.145));
 
     /* rear closure: parcel shelf behind the seats, a bulkhead below it,
        and C-pillars with a header framing the rear window, so the cabin
@@ -1116,13 +1123,14 @@ RC.models.cockpit = (function () {
     wheel: wheel,
     seat: seat,
     frame: frame,
+    footwell: FOOTWELL,
     /* for other cabins (plane-cabin.js) */
     rounded: rounded,
     upholstery: upholstery,
     weld: weld,
     /* the rest of him, in the shirt the sleeves are of */
     driver: function () {
-      return RC.models.cockpitDriver && RC.models.cockpitDriver(upholstery(0x8d939c, 2, false));
+      return RC.models.cockpitDriver && RC.models.cockpitDriver(upholstery(0x8d939c, 2, false), FOOTWELL);
     }
   };
 })();

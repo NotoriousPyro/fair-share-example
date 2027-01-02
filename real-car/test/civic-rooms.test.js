@@ -82,3 +82,22 @@ test('what the windows show: every floor, in one mesh each', () => {
     assert.strictEqual(floor.children.filter(m => !m.material.map).length, 1);
   }
 });
+
+test('the station and the clinic say one footprint: the walls that are drawn', () => {
+  const structured = load(['models/civic-detail', 'models/civic-structure', 'models/house-stairs',
+    'building-access', 'models/clinic-rooms', 'models/station-rooms']).RC;
+  for (const name of ['station', 'clinic']) {
+    const shell = structured.models.buildings[name](), size = shell.userData.size;
+    const outline = shell.userData.structure.outline;
+    assert.deepStrictEqual([Math.max(...outline.map(c => c[0])) * 2, Math.max(...outline.map(c => c[1])) * 2],
+      [size.x, size.z], name + ': the frame that breaks');
+    for (const level of shell.levels) {
+      assert.deepStrictEqual([level.object.userData.size.x, level.object.userData.size.z], [size.x, size.z],
+        name + ': what stops a car');
+    }
+    shell.updateMatrixWorld(true);
+    const wall = new THREE.Raycaster(new THREE.Vector3(40, 1.5, size.z / 2 - 1), new THREE.Vector3(-1, 0, 0))
+      .intersectObject(shell.levels[0].object, true)[0];
+    assert.ok(Math.abs(wall.point.x - size.x / 2) < 0.3, name + ': the long wall drawn at ' + wall.point.x.toFixed(2));
+  }
+});

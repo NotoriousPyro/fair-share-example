@@ -535,6 +535,7 @@ RC.buildingDamage = (function () {
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
   var SOUND = 1.5;              /* the same for any other building, at least */
   var SPARE = 3;                /* times what it carries whole, a wall can */
+  var BENDS = 0.32;             /* of what a wall can carry, before it bends */
   var STUDS = 2.5;              /* m/s: below, a wall between rooms holds */
   var GAP = 1.2;                /* m each way from the blow that it gives */
   var frames = new Map();       /* building -> its bays and walls */
@@ -666,6 +667,7 @@ RC.buildingDamage = (function () {
     shed(f);
     f.walls.concat(f.columns).forEach(function (w) { w.rest = w.force; });
     shed(f);
+    f.walls.forEach(function (w) { w.asBuilt = w.stress || 0; });
     frames.set(body, f);
     return f;
   }
@@ -1035,7 +1037,17 @@ RC.buildingDamage = (function () {
 
   /* How far each bay has given way, 0 to 1. */
   function sagOf(f) {
-    function worn(w) { return w.broken ? 1 : Math.min(1, Math.max(w.taken / w.holds, (w.stress || 0) - 0.32, 1 - (w.section == null ? 1 : w.section))); }
+    /* Only a load beyond what it carries whole bends a wall: many carry more
+       than BENDS as they were built. From there to giving way (1) it bends as
+       far as one that carries less. */
+    function overload(w) {
+      var from = Math.max(BENDS, w.asBuilt || 0);
+      return ((w.stress || 0) - from) / (1 - from) * (1 - BENDS);
+    }
+    function worn(w) {
+      return w.broken ? 1 : Math.min(1,
+        Math.max(w.taken / w.holds, overload(w), 1 - (w.section == null ? 1 : w.section)));
+    }
     var own = f.bays.map(function (b) {
       var walls = [];
       [b.walls].concat(b.upper).forEach(function (side) {
