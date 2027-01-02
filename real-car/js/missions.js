@@ -30,7 +30,10 @@
  * Quest cards: Next job switches between offers at the same stop.
  * The interact key inside a giver radius, stopped below 5 km/h,
  * opens its card (title, giver, objective); stopping alone opens
- * nothing, and a job prompt owns the key. Start begins the quest and
+ * nothing, and another control owns the key when it shows one. While
+ * an offer waits here, prompt() feeds the HUD's action button and a
+ * Press E line (showGiverLine), so a phone player can open the card
+ * too. Start begins the quest and
  * shows the destination marker, Not now closes the card and keeps it
  * closed until the car has left the marker. One quest active at a
  * time, replayable, no fail state. Passing shows RC.app.showPassed
@@ -183,6 +186,77 @@ RC.missions = (function () {
     interactHeld = down;
     interactPressed = false;
     return edge;
+  }
+
+  /* ---------- giver offers ---------- */
+
+  /* the quest whose giver is here and offering, or null: inside the
+     radius, available, and he is on foot or stopped */
+  function offerHere() {
+    var p = pois();
+    var ps = RC.player && RC.player.state;
+    if (!p || !ps || !ps.pos) return null;
+    var foot = onFoot();
+    var pos = foot ? ps.pos : RC.car && RC.car.state ? RC.car.state.pos : null;
+    if (!pos) return null;
+    var speed = foot || !RC.car || !RC.car.state ? 0 : kmh(RC.car.state);
+    var list = quests();
+    for (var i = 0; i < list.length; i++) {
+      var q = list[i];
+      if (q.giver === dismissedPoi || !inside(pos, p[q.giver])) continue;
+      if (available(q) && (foot || speed < STOP_KMH)) return q;
+    }
+    return null;
+  }
+
+  /* one press does one thing: another control owns the interact key
+     when it shows one. The HUD names the owner every frame; without a
+     HUD (tests, early boot) ask the job prompt and the ammo counter
+     directly. */
+  function keyTaken() {
+    var job = RC.jobs && typeof RC.jobs.prompt === 'function' ? RC.jobs.prompt() : null;
+    if (job && job.button) return true;
+    var ps = RC.player && RC.player.state;
+    if (RC.legacyShopRooms && RC.data && RC.data.pois && ps &&
+        RC.legacyShopRooms.atCounter('buildings.shop', RC.data.pois.shop, ps)) return true;
+    if (RC.hud && typeof RC.hud.ownsInteract === 'function') {
+      var owner = RC.hud.ownsInteract();
+      return !!owner && owner !== 'giver';
+    }
+    return false;
+  }
+
+  /* what the interact key would open here, for the HUD's action button
+     and the Press E line: a giver's card, or null */
+  function prompt() {
+    if (!solo() || appState() !== 'play' || storyDue() || card5 ||
+        activeQuest || cardQuest || keyTaken()) return null;
+    return offerHere() ? { text: 'hear the job offer', button: 'Offer' } : null;
+  }
+
+  /* the desktop line that says the interact key opens the card; on a
+     phone the action button says it instead */
+  var giverLine = null;
+  function showGiverLine() {
+    if (typeof document === 'undefined' || !document.body) return;
+    var p = prompt();
+    var text = '';
+    if (p) {
+      var touch = RC.player && typeof RC.player.touch === 'function' && RC.player.touch();
+      var keysPlay = document.body.classList && document.body.classList.contains('keys-play');
+      text = touch && !keysPlay ?
+        p.text.charAt(0).toUpperCase() + p.text.slice(1) : 'Press E: ' + p.text;
+    }
+    if (!giverLine) {
+      if (!text) return;
+      giverLine = document.createElement('div');
+      giverLine.className = 'shop-msg burglary-msg';
+      giverLine.id = 'giver-line';
+      giverLine.setAttribute('role', 'status');
+      document.body.appendChild(giverLine);
+    }
+    if (giverLine.textContent !== text) giverLine.textContent = text;
+    giverLine.style.display = text ? '' : 'none';
   }
 
   /* ---------- markers ---------- */
@@ -887,6 +961,7 @@ RC.missions = (function () {
     var st = appState();
     if (st !== 'play') return;
     var interact = interactEdge();
+    showGiverLine();
     var isSolo = solo();
     if (isSolo !== wasSolo) {
       /* joining or leaving a shared game: the markers and the arrow change */
@@ -965,19 +1040,13 @@ RC.missions = (function () {
     }
 
     /* givers: the interact key inside one opens its card; stopping
-       alone opens nothing, and a job prompt owns the key. A card
-       closed with Not now stays closed until the car leaves that
-       marker. */
-    var jobPrompt = RC.jobs && typeof RC.jobs.prompt === 'function' ? RC.jobs.prompt() : null;
-    var list = quests();
-    for (var i = 0; i < list.length; i++) {
-      var q = list[i];
-      if (q.giver === dismissedPoi || !inside(pos, p[q.giver])) continue;
-      if (available(q) && (foot || speed < STOP_KMH) && interact &&
-          !(jobPrompt && jobPrompt.button)) {
-        openCard(q);
-        return;
-      }
+       alone opens nothing, and another control owns the key when it
+       shows one. A card closed with Not now stays closed until the
+       car leaves that marker. */
+    var offer = offerHere();
+    if (offer && interact && !keyTaken()) {
+      openCard(offer);
+      return;
     }
   }
 
@@ -997,6 +1066,8 @@ RC.missions = (function () {
     busy: function () { return !!(activeQuest || cardQuest || card5) || storyDue(); },
     paid: paid,
     makeMarker: makeMarkerGroup,
+    /* what the interact key would open here, for the HUD button */
+    prompt: prompt,
     restartActive: restartActive
   };
 })();

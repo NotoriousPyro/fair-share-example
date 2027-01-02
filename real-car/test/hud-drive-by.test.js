@@ -86,7 +86,7 @@ function game(options) {
   };
   const RC = new Proxy(base, { get(t, k) { return k in t ? t[k] : deepStub(); } });
   const context = {
-    document, console, innerWidth: 1280, innerHeight: 720,
+    document, console, innerWidth: options.phone ? 400 : 1280, innerHeight: 720,
     navigator: { maxTouchPoints: 0 },
     performance: { now: () => 0 },
     requestAnimationFrame() {}, cancelAnimationFrame() {},
@@ -186,4 +186,36 @@ test('the guide explains aiming from the car on the computer and the phone', () 
     'the phone look row names drag and pinch');
   assert.ok(/Fire: Fire button: on foot, and from the car while aiming/.test(phone),
     'the phone Fire row names shooting from the car');
+});
+
+/* the action button by id, walking the built DOM */
+function findById(root, id) {
+  if (root.id === id) return root;
+  for (const c of root.children || []) {
+    const found = findById(c, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+test('a waiting giver offer shows on the phone action button', () => {
+  const g = game({ phone: true });
+  const RC = g.RC;
+  /* no other control owns the interact key here */
+  RC.jobs = null; RC.legacyShopRooms = null; RC.dealership = null;
+  RC.fenceShop = null; RC.burglary = null; RC.bankRobbery = null; RC.gardenBoundaries = null;
+  let offer = { text: 'hear the job offer', button: 'Offer' };
+  RC.missions = { prompt: () => offer };
+  RC.hud.update(RC.car.state);
+  const btn = findById(g.body, 'btn-buy');
+  assert.ok(btn, 'the action button is built');
+  assert.notStrictEqual(btn.style.display, 'none', 'the button shows for the offer');
+  /* the harness querySelector answers a cached node per selector: that is
+     where hud.js writes the label */
+  assert.strictEqual(btn._qs['.pedal-label'].textContent, 'Offer', 'the button names the offer');
+  assert.strictEqual(RC.hud.ownsInteract(), 'giver', 'the giver owns the interact key');
+  offer = null;
+  RC.hud.update(RC.car.state);
+  assert.strictEqual(btn.style.display, 'none', 'no offer, no button');
+  assert.strictEqual(RC.hud.ownsInteract(), null, 'nothing owns the key');
 });

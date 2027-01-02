@@ -131,6 +131,7 @@ test('joining takes a job line, its button and its marker off the screen', () =>
 
 test('joining closes an open offer and parks the escort ambulance', () => {
   const byId = {}, added = [], solid = new Set();
+  let counterHere = false, jobPrompt = null;
   const el = () => {
     const e = { style: {}, on: {}, appendChild() {}, setAttribute() {},
       addEventListener(type, fn) { this.on[type] = fn; } };
@@ -147,6 +148,8 @@ test('joining closes an open offer and parks the escort ambulance', () => {
       player: { state: { mode: 'driving', pos: car.pos } },
       car: { state: car, addDynamicStatic: (m) => solid.add(m), removeDynamicStatic: (m) => solid.delete(m) },
       core: { input: { keys: {} } },
+      legacyShopRooms: { atCounter: () => counterHere },
+      jobs: { prompt: () => jobPrompt, target: () => null, pickup: () => null, objective: () => '' },
       world: { graph: { edges: [], nodes: new Proxy({}, { get: (o, id) => ({ x: String(id).length * 40, z: 5 }) }) } }
     }
   };
@@ -163,14 +166,35 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   } } };
   const m = ctx.RC.missions;
   m.init({ add: (o) => added.push(o), remove() {} });
+  const pressE = () => {
+    ctx.RC.core.input.keys.KeyE = true;
+    m.update(0.1, car);
+    ctx.RC.core.input.keys.KeyE = false;
+    m.update(0.1, car);   /* the release, so the next press is a new edge */
+  };
   Object.assign(car.pos, ctx.RC.data.pois.hospital);
   m.startRound();
   m.update(0.1, car);
   assert.strictEqual(m.busy(), false, 'stopping at a giver opens no card');
-  ctx.RC.core.input.keys.KeyE = true;
-  m.update(0.1, car);
-  ctx.RC.core.input.keys.KeyE = false;
+  const offer = m.prompt();
+  assert.ok(offer && offer.button === 'Offer', 'the waiting offer feeds the HUD button');
+  assert.strictEqual(byId['giver-line'].textContent, 'Press E: hear the job offer',
+    'the desktop line says to press E');
+  assert.notStrictEqual(byId['giver-line'].style.display, 'none', 'the line shows');
+  counterHere = true;
+  pressE();
+  assert.strictEqual(m.busy(), false, 'the ammo counter owns the key: one press, one thing');
+  assert.strictEqual(m.prompt(), null, 'no offer prompt while another control owns the key');
+  assert.strictEqual(byId['giver-line'].style.display, 'none', 'the line hides with it');
+  counterHere = false;
+  jobPrompt = { text: 'take the fare', button: 'Fare' };
+  pressE();
+  assert.strictEqual(m.busy(), false, 'a job prompt owns the key too');
+  jobPrompt = null;
+  pressE();
   assert.strictEqual(m.busy(), true, 'the interact key opens the card');
+  assert.strictEqual(m.prompt(), null, 'browsing the card shows no offer prompt');
+  assert.strictEqual(byId['giver-line'].style.display, 'none', 'the line hides behind the card');
   ctx.RC.lan.role = 'guest';
   m.update(0.1, car);
   assert.strictEqual(m.busy(), false, 'the offer is closed in the shared game');
@@ -180,9 +204,7 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   Object.assign(car.pos, ctx.RC.data.pois.hospital);
   m.update(0.1, car);
   assert.strictEqual(m.busy(), false, 'driving back opens nothing by itself');
-  ctx.RC.core.input.keys.KeyE = true;
-  m.update(0.1, car);
-  ctx.RC.core.input.keys.KeyE = false;
+  pressE();
   byId['quest-start'].on.click();
   const amb = added.find((o) => o.name === 'quest-ambulance');
   assert.ok(amb.visible && solid.has(amb), 'the escort is on the road');
