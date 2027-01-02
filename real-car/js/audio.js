@@ -127,6 +127,7 @@ RC.audio = (function () {
 
   var bound = false;
   var lastRpm = 0;
+  var heardCar = null;      /* the friend's car he rides in, or none */
   var muted = false;
   var warned = false;
 
@@ -271,7 +272,7 @@ RC.audio = (function () {
     if (!voice || voiceCtx !== ac) {
       if (voice) stopVoice();
       voice = buildVoice(ac);
-      lastGear = ((RC.car && RC.car.state && RC.car.state.gear) || 1);
+      lastGear = null;
     }
     return voice;
   }
@@ -318,13 +319,26 @@ RC.audio = (function () {
     return families.FAMILIES[v.family];
   }
 
+  /* Another car is heard from now on: nothing of the last one carries over,
+     not its voice, its gear, its revs nor the pressure it held. */
+  function changeCar(ridden) {
+    heardCar = ridden;
+    stopVoice();
+    RC.engineState.reset();
+    if (RC.tuningAudio) RC.tuningAudio.turbo(null, { driving: false });
+  }
+
   /* Per-frame mapping from the car state onto the voice. */
   function updateVoice(rpmArg) {
+    /* a passenger on a LAN hears the car he sits in, never his own: one
+       that nobody drives is silent */
+    var ridden = RC.lanVehicles && RC.lanVehicles.ridden() || null;
+    var rode = ridden && RC.lanTuning ? RC.lanTuning.heard(ridden) : null;
+    if (ridden !== heardCar) changeCar(ridden);
+    if (ridden && !rode) { stopVoice(); return; }
     var v = ensureVoice();
     if (!v) return;
     var ac = voiceCtx, t = ac.currentTime;
-    /* a passenger on a LAN hears the car he sits in, not his own */
-    var rode = RC.lanTuning && RC.lanVehicles ? RC.lanTuning.heard(RC.lanVehicles.ridden()) : null;
     var st = rode || (RC.car && RC.car.state) || {};
     if (rode) rpmArg = rode.rpm;
     var speed = Math.abs(st.speed || 0);                 /* m/s */
@@ -381,6 +395,7 @@ RC.audio = (function () {
       v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
     }
     var gear = st.gear || 1;
+    if (lastGear === null) lastGear = gear;
     if (gear !== lastGear) {
       var up = gear > lastGear;
       var kick = !up && pedal > 0.85 && rpm < 2200;
