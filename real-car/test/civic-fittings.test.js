@@ -4,7 +4,7 @@
  * through the shared stairs path when their wall gives way, and the
  * hospital's own flights and landings dropping and refusing the surface. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
