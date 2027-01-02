@@ -247,15 +247,20 @@ RC.homes = (function () {
      and where one can see out. Null anywhere else, or if unsure. */
   function shelter(eye) {
     var home = nearest(eye.x, eye.z, 12);
-    if (!home || !home.inside || !home.inside.visible || ruin(home)) return null;
+    if (!home || !home.inside || !home.inside.visible) return null;
     /* a front that tells of no way to see out may be all glass */
     if (!home.shell.userData.plan.windows.length && !home.shell.userData.plan.openings) return null;
     var shell = home.shell, plan = shell.userData.plan;
     var at = shell.worldToLocal(new THREE.Vector3(eye.x, eye.y, eye.z));
     var up = at.y - shell.userData.floorY;
     if (!(up > 0 && up < ceilingOf(home) && wellInside(plan.outline, at.x, at.z))) return null;
-    return { building: shell, keep: [home.inside], shade: SHADE,
-      openings: home.openings || (home.openings = openings(home)) };
+    /* made anew with its rooms, and after damage or repair */
+    var made = home.inside.uuid + '/' + (RC.buildingDamage ? RC.buildingDamage.revision(shell) : 0);
+    if (home.openingsOf !== made) {
+      home.openingsOf = made;
+      home.openings = openings(home);
+    }
+    return { building: shell, keep: [home.inside], shade: SHADE, openings: home.openings };
   }
 
   function sound(name) {
