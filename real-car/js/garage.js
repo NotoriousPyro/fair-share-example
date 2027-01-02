@@ -950,6 +950,21 @@ RC.garage = (function () {
 
   function underBonnet(state) { return state.system === 'Engine' || state.system === 'Turbo'; }
 
+  /* the running gear and the transmission the chosen work shows on the
+     car (js/models/workshop-running-gear.js, workshop-drivetrain.js);
+     every frame, open or not, so leaving takes them off again */
+  function gear(dt) {
+    var models = RC.models;
+    if (!models || !RC.workshop) return;
+    var d = drivenCar(), state = RC.workshop.state();
+    if (models.workshopRunningGear) {
+      models.workshopRunningGear.update(dt, d && d.mesh, state);
+    }
+    if (models.workshopDrivetrain) {
+      models.workshopDrivetrain.update(dt, d && d.mesh, state);
+    }
+  }
+
   /* the bonnet up over the engine, or on its way down */
   function bonnet(dt) {
     if (!RC.workshopHood) return;
@@ -1273,6 +1288,7 @@ RC.garage = (function () {
     updateSmoke(dt, st);
     trigger();
     renderHint();
+    gear(dt);
     if (open) {
       if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
       if (RC.workshopLighting) RC.workshopLighting.update(drivenCar());
