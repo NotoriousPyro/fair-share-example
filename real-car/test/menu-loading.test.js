@@ -1,0 +1,31 @@
+/* node --test real-car/test/*.test.js — the loading screen does not spend its
+ * time waiting for the next frame. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+
+const app = fs.readFileSync(__dirname + '/../js/app.js', 'utf8');
+const part = (name) => app.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n  }\\n'))[0];
+
+test('one frame builds more than one shader without parallel compile', () => {
+  const programs = [];
+  const renderer = {
+    info: { programs },
+    compile: (scene) => scene.traverse((mesh) => programs.push(mesh))
+  };
+  const RC = { core: { renderer, scene: {} }, camera: {},
+    emergencyLighting: { withCount: (n, work) => work() } };
+  new Function('RC', 'performance', 'var shaderQueue = [1, 2, 3], lampCounts = [], lampCount = 0,' +
+    'LOADING_MS = 30, beside = null;' + part('buildNextShader') + 'buildNextShader();')(RC, { now: () => 0 });
+  assert.strictEqual(programs.length, 3);
+});
+
+test('one frame draws the town until its time is up', () => {
+  let now = 0, slices = 0;
+  const done = new Function('performance', 'drawSlice',
+    'var LOADING_MS = 30;' + part('drawTown') + 'return drawTown();')(
+    { now: () => now }, () => { slices++; now += 10; return false; });
+  assert.strictEqual(done, false);
+  assert.strictEqual(slices, 3);
+});
