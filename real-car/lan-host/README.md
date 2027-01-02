@@ -10,19 +10,24 @@ that can be a different computer or phone from the one running the program.
 
 ## Start it
 
-1. Get the program for the computer: `real-car-host-win-x64.exe`,
+1. Download the zip for the computer from the
+   [play together page](https://notoriouspyro.github.io/toy-apps/real-car/play-together/)
+   and unzip it. It holds one program: `real-car-host-win-x64.exe`,
    `real-car-host-darwin-arm64` (newer Macs), `real-car-host-darwin-x64`
-   (older Macs), `real-car-host-linux-x64` or `-linux-arm64`. They are built by
-   the "Build Real Car host" workflow on GitHub, or by you (below).
+   (older Macs), `real-car-host-linux-x64` or `-linux-arm64`. You can also
+   build it yourself (below).
 2. Start it and leave its window open. On macOS and Linux, from a terminal:
    `chmod +x real-car-host-*` once, then `./real-car-host-...`.
    - Windows may warn about an unknown program: More info, Run anyway.
      When the firewall asks, allow private networks.
    - macOS may block it: System Settings, Privacy & Security, Open Anyway.
-3. It prints something like `http://192.168.1.20:8750/`. The number after the
+3. It asks what to do: press Enter to play together, or choose
+   2 for a [Dedicated Server](#dedicated-server).
+4. It prints something like `http://192.168.1.20:8750/`. The number after the
    last colon is the port; everybody types the whole address, port included.
    Most devices can also use `http://realcar.local:8750/`; if that does not
    open, use the number.
+5. When all have finished, press Ctrl+C in the window, or close it.
 
 ## In the game
 
