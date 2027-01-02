@@ -11,6 +11,7 @@ const combat = require('./combat.js');
 
 const STEP = 50;              /* ms between steps */
 const SURVEY = 30;            /* m: a home this near a player is measured */
+const MEASURE = 15;           /* ms of a step, at most, spent measuring homes */
 /* the shell, and what only a person at a screen needs */
 const NOT = /^js\/(loading|first-draw|app|intro|credits|lan\/qr)\.js$/;
 
@@ -20,7 +21,7 @@ function town(fighting) {
   const { parentPort, workerData } = require('node:worker_threads');
   const vm = require('node:vm');
   const { performance } = require('node:perf_hooks');
-  const { files, step, survey } = workerData;
+  const { files, step, survey, budget } = workerData;
   const every = setInterval, real = console;
 
   /* anything asked of it is there, does nothing and counts as nought */
@@ -144,14 +145,38 @@ function town(fighting) {
   }
 
   const surveyed = new Set();
-  /* one home a step: its rooms are made to be measured, which takes a while */
+  let measuring = null;        /* { id, job }: the home being measured */
+
+  /* the home not yet measured that a player is nearest to */
+  function wanted() {
+    let best = null, near = Infinity;
+    for (const h of RC.homes.list) {
+      if (surveyed.has(h.id)) continue;
+      for (const w of walkers.values()) {
+        const d = Math.hypot(w.x - h.shell.position.x, w.z - h.shell.position.z) - h.over;
+        if (d < survey && d < near) [best, near] = [h, d];
+      }
+    }
+    return best;
+  }
+
+  /* its rooms are made to be measured, which takes a while: over several
+     steps, so that the town goes on meanwhile */
   function measure() {
-    const home = RC.homes.list.find(h => !surveyed.has(h.id) && [...walkers.values()].some(w =>
-      Math.hypot(w.x - h.shell.position.x, w.z - h.shell.position.z) < survey + h.over));
-    if (!home) return;
-    surveyed.add(home.id);
-    try { out.push(['home', RC.homes.survey(home)]); }
-    catch (e) { real.error('No survey of ' + home.id, e); }
+    if (!measuring) {
+      const home = wanted();
+      if (!home) return;
+      surveyed.add(home.id);
+      measuring = { id: home.id, job: RC.homes.survey(home) };
+    }
+    const end = performance.now() + budget;
+    try {
+      let next;
+      do next = measuring.job.next(); while (!next.done && performance.now() < end);
+      if (!next.done) return;
+      out.push(['home', next.value]);
+    } catch (e) { real.error('No survey of ' + measuring.id, e); }
+    measuring = null;
   }
 
   function advance(dt) {
@@ -251,7 +276,7 @@ function create({ read, walkers, send, cars = () => [], surveyed = () => {}, bui
   function start() {
     try {
       thread = new Worker('(' + town + ')(' + combat.inTown + ')', { eval: true, stderr: false,
-        workerData: { files: gameFiles(read), step: STEP, survey: SURVEY } });
+        workerData: { files: gameFiles(read), step: STEP, survey: SURVEY, budget: MEASURE } });
     } catch (e) { return stopped(e); }
     thread.on('message', batch => {
       if (over) return;

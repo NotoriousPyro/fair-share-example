@@ -111,9 +111,8 @@ test('every bathroom has its fixtures, whichever wall its door lies on', () => {
   }
 });
 
-/* the real street plans, not only synthetic ones: the small homes are the
-   tightest fit for a bed and a tub upstairs */
-test('the real small homes still fit a bed and a tub upstairs', () => {
+/* the game's files that plan, furnish and build a street house's floors */
+function street() {
   const fakeGrad = { addColorStop() {} };
   const fakeCtx = {
     createRadialGradient: () => fakeGrad, createLinearGradient: () => fakeGrad,
@@ -135,6 +134,13 @@ test('the real small homes still fit a bed and a tub upstairs', () => {
       'js/models/interiors.js', 'js/models/upper-furnishings.js', 'js/models/upper-rooms.js']) {
     loadScript(ctx, path.join(root, f));
   }
+  return RC2;
+}
+
+/* the real street plans, not only synthetic ones: the small homes are the
+   tightest fit for a bed and a tub upstairs */
+test('the real small homes still fit a bed and a tub upstairs', () => {
+  const RC2 = street();
   const kinds = [[5, 10, 8, 5], [4, 10, 8, 5], [1, 10, 8, 5], [0, 10, 10, 5.6], [3, 10, 8, 5]];
   for (const [v, w, d, h] of kinds) {
     const plan = RC2.models.interiors.streetPlan(v, w, d, h);
@@ -374,4 +380,15 @@ test('nothing of a floor reaches the outer wall, where it would show through', (
       assert.ok(Math.abs(x) + w / 2 < 5.995 && Math.abs(z) + d / 2 < 3.995, 'at ' + [x, y, z, w, d]);
     });
   }
+});
+
+test('a floor built in steps for the server is the floor built at once', () => {
+  const R = street();
+  const plan = R.models.interiors.streetPlan(1, 10, 8, 5);
+  const job = R.models.upperRooms.stages(plan, 1);
+  let step = job.next(), steps = 0;
+  for (; !step.done; step = job.next()) steps++;
+  const things = g => g.userData.valuables.map(v => [v.kind, v.object.position.toArray()]);
+  assert.ok(steps > 3, 'the town can go on meanwhile: ' + steps);
+  assert.deepStrictEqual(things(step.value), things(R.models.upperRooms.build(plan, 1)));
 });
