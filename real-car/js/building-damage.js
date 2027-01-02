@@ -3986,7 +3986,8 @@ RC.buildingDamage = (function () {
     if (busy.length) share(busy);
     /* last, so that all the work above sees the buildings as they are */
     sinkShells(passed);
-    RC.models.fracturedWall.update(dt);
+    /* loose bricks keep to the same clock as the walls */
+    RC.models.fracturedWall.update(passed);
     RC.models.interiorDamage.update();
     /* a wall's skin gone: the rooms behind the hole are wanted now */
     if (RC.models.interiorDamage.newlyHoled) RC.models.interiorDamage.newlyHoled().forEach(function (body) {
