@@ -15,7 +15,7 @@ test('the cockpit is built into the car: lined, plain seats away, no head at the
   const { RC, THREE } = context;
   const part = name => () => { const g = new THREE.Group(); g.name = name; g.add(new THREE.Mesh(new THREE.BoxGeometry())); return g; };
   RC.models = { cockpit: { dashboard: part('dash'), wheel: part('wheel'), seat: part('seat'),
-    frame: part('frame'), driver: part('driver'), weld: () => {},
+    frame: part('frame'), driver: part('driver'), weld: () => {}, footwell: 0.12,
     rounded: (w, h, d, r, material, x, y, z) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
       m.position.set(x || 0, y || 0, z || 0);
@@ -60,4 +60,24 @@ test('the cockpit is built into the car: lined, plain seats away, no head at the
   assert.strictEqual(model.getObjectByName('fitted-cabin'), undefined);
   assert.strictEqual(skin.children.length, 0, 'the shared skin geometry is not disposed with its lining');
   assert.notStrictEqual(RC.fittedCabin.fit(model), cabin, 'a later fit starts clean');
+});
+
+test('nothing that stands on the cabin floor reaches down past the footwell', () => {
+  const context = vm.createContext({});
+  context.window = context;
+  const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
+    apply: () => ink, set: () => true });
+  context.document = { createElement: () => ({ getContext: () => ink }) };
+  for (const file of ['vendor/three.min', 'models/cabin-materials', 'models/cockpit', 'models/cabin-trim',
+    'models/cockpit-driver']) {
+    vm.runInContext((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+      fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
+  }
+  const { RC, THREE } = context, cockpit = RC.models.cockpit;
+  const parts = { mats: RC.cabinTrim.centre(), seat: cockpit.seat(), driver: cockpit.driver() };
+  for (const name of Object.keys(parts)) {
+    parts[name].updateMatrixWorld(true);
+    const lowest = new THREE.Box3().setFromObject(parts[name], true).min.y;
+    assert.ok(lowest >= cockpit.footwell - 0.005, name + ' reaches down to ' + lowest.toFixed(3));
+  }
 });
