@@ -205,6 +205,26 @@ RC.farm = (function () {
 
   function inside(pos) { return !!around(pos.x, pos.z); }
 
+  /* for world/indoor-visibility.js: the barn the camera is in and its gaps.
+     A doorway counts unless its doors are shut. */
+  function shelter(eye) {
+    var farm = around(eye.x, eye.z);
+    if (!farm || farm.shell.name !== 'barn' || eye.y - farm.shell.position.y > 5.8) return null;
+    var levels = farm.shell.levels;
+    var gaps = (levels ? levels[0].object : farm.shell).userData.openings;
+    if (!gaps) return null;
+    var openings = [];
+    gaps.forEach(function (gap) {
+      var door = gap.door && farm.doors[gap.door < 0 ? 0 : 1];
+      if (door && !door.at) return;
+      var b = gap.box;
+      openings.push(new THREE.Box3(new THREE.Vector3(Math.min(b[0], b[1]), b[2], Math.min(b[4], b[5])),
+        new THREE.Vector3(Math.max(b[0], b[1]), b[3], Math.max(b[4], b[5])))
+        .expandByScalar(0.1).applyMatrix4(farm.shell.matrixWorld));
+    });
+    return { building: farm.shell, keep: [], openings: openings };
+  }
+
   function hint(text) {
     if (!hintEl) {
       if (!text || typeof document === 'undefined') return;
@@ -250,7 +270,7 @@ RC.farm = (function () {
     hint(null);
   }
 
-  return { init: init, update: update, action: action, move: move, floorAt: floorAt, inside: inside, reset: reset,
+  return { init: init, update: update, action: action, move: move, floorAt: floorAt, inside: inside, reset: reset, shelter: shelter,
     /* on the stair or in the loft: the camera goes up with him */
     get upstairs() { return !!up; } };
 })();

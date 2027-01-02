@@ -73,10 +73,10 @@ test('he climbs the stair into the loft, stays on it and comes down again', () =
   assert.strictEqual(height(), 0.12, 'on the earth again');
 });
 
-test('the real barn and silo: fittings to climb by, doors and hatch to move', () => {
+test('the real barn and silo: fittings, doors and hatch, the barn\'s gaps to see out of', () => {
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
     apply: () => ink, set: () => true });
-  const context = { console, performance, document: { createElement: () => ({ getContext: () => ink }) } };
+  const context = { console, time: 0, performance: { now: () => context.time }, document: { createElement: () => ({ getContext: () => ink }) } };
   context.window = context.self = context;
   vm.createContext(context);
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js',
@@ -104,4 +104,15 @@ test('the real barn and silo: fittings to climb by, doors and hatch to move', ()
     pos = to;
   }
   assert.strictEqual(RC.farm.floorAt(pos.x, pos.z), 5.45);
+  RC.farm.reset();   /* down from the loft */
+  /* for world/indoor-visibility.js */
+  const eye = new three.Vector3(0, 1.5, 0);
+  const doorways = () => RC.farm.shelter(eye).openings.filter(b => b.min.y < 1 && Math.abs(b.min.x + b.max.x) < 0.1);
+  assert.strictEqual(doorways().length, 0, 'the doors are shut');
+  assert.ok(RC.farm.shelter(eye).openings.length > 0, 'windows and eaves');
+  RC.farm.action(new three.Vector3(0, 0, -7)).run();
+  context.time += 100;
+  RC.farm.update();
+  assert.deepStrictEqual(Array.from(doorways(), b => Math.round(b.min.z)), [-6], 'only the opened side');
+  assert.strictEqual(RC.farm.shelter(new three.Vector3(0, 1.5, -7)), null, 'outside');
 });
