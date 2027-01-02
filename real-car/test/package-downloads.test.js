@@ -4,6 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const downloads = require('../lan-host/package-downloads.js');
 
 const here = path.join(__dirname, '..', 'lan-host');
@@ -106,25 +107,15 @@ test('no built program is an error, and zips are not mistaken for programs', () 
   assert.deepStrictEqual(downloads.executables(withExe), ['darwin-arm64']);
 });
 
-test('the Node version is read from package.js and the licence out of its tarball', () => {
-  assert.match(downloads.nodeVersion(), /^v\d+\./);
-  /* a minimal tar holding one LICENSE file */
+test('the licence in a Node tarball is Node\'s own, not one of npm\'s', () => {
   const dir = temp();
-  const name = 'node-v9.9.9-linux-x64/LICENSE';
-  const data = Buffer.from('licence bytes inside a tarball');
-  const header = Buffer.alloc(512);
-  header.write(name, 0);
-  header.write('0000755\0', 100);
-  header.write('0000000\0', 108);
-  header.write('0000000\0', 116);
-  header.write(data.length.toString(8).padStart(11, '0') + '\0', 124);
-  header.write('00000000000\0', 136);
-  header.write('0', 156);
-  header.write('ustar\0', 257);
-  let sum = 0;
-  for (let i = 0; i < 512; i++) sum += header[i];
-  header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
-  const tar = path.join(dir, 'node-v9.9.9-linux-x64.tar.gz');
-  fs.writeFileSync(tar, Buffer.concat([header, data, Buffer.alloc(512 - (data.length % 512 || 512) % 512 || 512)]));
-  assert.strictEqual(downloads.licenceFromTarball(tar).toString(), 'licence bytes inside a tarball');
+  const folder = 'node-v9.9.9-linux-x64';
+  const npm = folder + '/lib/node_modules/npm';
+  fs.mkdirSync(path.join(dir, npm), { recursive: true });
+  fs.writeFileSync(path.join(dir, npm, 'LICENSE'), 'the licence of npm');
+  fs.writeFileSync(path.join(dir, folder, 'LICENSE'), 'the licence of Node');
+  /* compressed as nodejs.org ships it, with the npm one first */
+  execFileSync('tar', ['-czf', folder + '.tar.gz', npm + '/LICENSE', folder + '/LICENSE'], { cwd: dir });
+  const licence = downloads.licenceFromTarball(path.join(dir, folder + '.tar.gz'));
+  assert.strictEqual(licence.toString(), 'the licence of Node');
 });

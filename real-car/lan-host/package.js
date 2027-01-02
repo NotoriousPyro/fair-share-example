@@ -119,7 +119,7 @@ async function build(targets) {
   }
 }
 
-module.exports = { assets, stamp, bundle, TARGETS };
+module.exports = { assets, stamp, bundle, TARGETS, NODE };
 if (require.main === module) {
   build(process.argv.length > 2 ? process.argv.slice(2) : TARGETS).catch(error => {
     console.error(error.message);

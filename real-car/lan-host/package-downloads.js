@@ -24,7 +24,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { TARGETS } = require('./package.js');
+const { execFileSync } = require('node:child_process');
+const { TARGETS, NODE } = require('./package.js');
 
 const here = __dirname;
 const game = path.join(here, '..');
@@ -178,25 +179,11 @@ function executables(distDir = dist) {
   }).map(name => name.replace(/^real-car-host-/, '').replace(/\.exe$/, ''));
 }
 
-/* the Node version package.js embeds, read from it so the licence always
- * matches the program */
-function nodeVersion() {
-  const source = fs.readFileSync(path.join(here, 'package.js'), 'utf8');
-  const found = /const NODE = '([^']+)'/.exec(source);
-  if (!found) throw new Error('package.js no longer names its Node version');
-  return found[1];
-}
-
-/* the LICENSE file inside a Node binary tarball (512-byte headers) */
+/* Node's own licence out of one of its binary tarballs: the one at the top,
+ * not those of npm and its modules further down */
 function licenceFromTarball(file) {
-  const buf = fs.readFileSync(file);
-  for (let at = 0; at + 512 <= buf.length;) {
-    const name = buf.toString('utf8', at, at + 100).replace(/\0[\s\S]*$/, '');
-    const size = parseInt(buf.toString('utf8', at + 124, at + 136).replace(/\0[\s\S]*$/, '').trim(), 8) || 0;
-    if (name && /(^|\/)LICENSE$/.test(name)) return buf.subarray(at + 512, at + 512 + size);
-    at += 512 + Math.ceil(size / 512) * 512;
-  }
-  return null;
+  const folder = path.basename(file, '.tar.gz');
+  return execFileSync('tar', ['-xzOf', file, folder + '/LICENSE']);
 }
 
 /* the licence of the Node the programs embed: out of the Node package
@@ -210,10 +197,8 @@ async function nodeLicence(version) {
   if (fs.existsSync(cache)) {
     for (const name of fs.readdirSync(cache).filter(n => n.endsWith('.tar.gz'))) {
       const licence = licenceFromTarball(path.join(cache, name));
-      if (licence) {
-        fs.writeFileSync(saved, licence);
-        return licence;
-      }
+      fs.writeFileSync(saved, licence);
+      return licence;
     }
   }
   const url = `https://raw.githubusercontent.com/nodejs/node/${version}/LICENSE`;
@@ -282,11 +267,11 @@ async function main(targets) {
   }
   const list = targets.length ? targets : executables();
   if (!list.length) throw new Error('No built programs in ' + dist + ' — run package.js first');
-  const licence = await nodeLicence(nodeVersion());
+  const licence = await nodeLicence(NODE);
   for (const target of list) console.log('Packed ' + pack(target, { licence }));
 }
 
-module.exports = { guides, localLinks, crc32, zipBuffer, readZip, executables, nodeVersion,
+module.exports = { guides, localLinks, crc32, zipBuffer, readZip, executables,
   licenceFromTarball, nodeLicence, verifyZip, pack };
 if (require.main === module) {
   main(process.argv.slice(2)).catch(error => {
