@@ -454,13 +454,16 @@ RC.models.cockpit = (function () {
       dialFace(DIAL_R, 7, 1, 2, 'x1000', 6));
     tach.position.set(0.116, 0.946, -0.674);
     cluster.add(tach);
-    /* a turbo's gauge, right of the hood where the rim does not hide it */
+    /* a turbo's gauge, right of the hood where the rim does not hide it,
+       set back from the dash face: between the rim and the glass there is
+       room for the whole dial only there (js/fitted-cabin.js seats it
+       under the pane of each car) */
     var boost = null, boostGauge = null;
     if (RC.models.boostDial) {
       boostGauge = gauge(DIAL_R * 0.7, 2.3, 0x3fa9ff,
         dialFace(DIAL_R * 0.7, RC.models.boostDial.MAX, 0.5, 5, 'bar'));
       boost = RC.models.boostDial.create(boostGauge, lambert(0x14171c, 0x0a0d12));
-      boost.position.set(0.275, 1.045, -0.70);
+      boost.position.set(0.39, 1.045, -0.68);
       cluster.add(boost);
     }
 

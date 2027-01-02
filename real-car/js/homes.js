@@ -328,30 +328,34 @@ RC.homes = (function () {
     preparing = home;
     if (!home.inside && !home.job) release(home);
     if (!home.job) home.job = groundJob(home);
-    var end = performance.now() + (home === waiting || home === active || opened.has(home.shell) ? 3 : 1.5);
-    do {
-      var step = home.job.next();
-      if (step.done) {
-        preparing = home.job = null;
-        return;
-      }
-      if (step.value === true) {  /* warm furniture, waiting on the lighting worker */
-        storeys(home);
-        return;
-      }
-      if (step.value) {
-        var inside = home.inside = step.value;
-        inside.visible = false;
-        inside.traverse(behindWalls);
-        showValuables(home, 0);
-        inside.position.copy(home.shell.position);
-        inside.rotation.copy(home.shell.rotation);
-        home.shell.parent.add(inside);
-        inside.updateMatrixWorld(true);
-        if (RC.lanMotion) RC.lanMotion.restore(home, 0, inside);
-        return;   /* open with basic lighting before starting the bake */
-      }
-    } while (performance.now() < end);
+    var most = home === waiting || home === active || opened.has(home.shell) ? 3 : 1.5;
+    function work(end) {
+      do {
+        var step = home.job.next();
+        if (step.done) {
+          preparing = home.job = null;
+          return;
+        }
+        if (step.value === true) {  /* warm furniture, waiting on the lighting worker */
+          storeys(home);
+          return;
+        }
+        if (step.value) {
+          var inside = home.inside = step.value;
+          inside.visible = false;
+          inside.traverse(behindWalls);
+          showValuables(home, 0);
+          inside.position.copy(home.shell.position);
+          inside.rotation.copy(home.shell.rotation);
+          home.shell.parent.add(inside);
+          inside.updateMatrixWorld(true);
+          if (RC.lanMotion) RC.lanMotion.restore(home, 0, inside);
+          return;   /* open with basic lighting before starting the bake */
+        }
+      } while (performance.now() < end);
+    }
+    if (RC.frameBudget) RC.frameBudget.run(most, work);
+    else work(performance.now() + most);
   }
 
   /* A shop's rooms are small enough to make at once: when it is broken open. */

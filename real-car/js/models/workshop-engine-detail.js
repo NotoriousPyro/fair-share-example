@@ -128,7 +128,9 @@ RC.models.workshopEngineDetail = (function () {
   /* The radiator across the nose: cored depth, rounded tanks, cap, straps,
    * legs to the floor, the fan in its shroud, and both coolant hoses landed
    * on necks and routed round the fan. r carries W, floor, rTop, rH, rY, rz,
-   * fanX, fanY, fanZ, fanR, engine {ex, ez, eTop, eW, eD}, bay, x, z, under. */
+   * fanX, fanY, fanZ, fanR, engine {ex, ez, eTop, eW, eD}, bay, front, x, z,
+   * under. Returns the rz it built at: the whole radiator stands back to
+   * where its front corners clear the real skin. */
   function radiator(k, r) {
     var W = r.W, floor = r.floor, rTop = r.rTop, rH = r.rH, rY = r.rY, rz = r.rz;
     var x = r.x, z = r.z, under = r.under, eng = r.engine;
@@ -138,12 +140,34 @@ RC.models.workshopEngineDetail = (function () {
     for (var d = -0.04; d <= 0.06 + 1e-9; d += 0.02) paint = Math.min(paint, r.bay.side(rz + d));
     paint += 0.015;
     var coreW = Math.min(1.28 * W, 2 * (paint - 0.06));
+    var tw = Math.min(1.34 * W - 0.075, 2 * (paint - 0.0375 - 0.01));
+    var sx = Math.min(0.68 * W, paint - 0.035 - 0.01);
+    /* stand back to where every front corner clears the skin round it */
+    var front = r.front || function () { return r.bay.nose; }, set = 0;
+    function corner(cx, cy, reach) {
+      set = Math.max(set, front(cx, cy) + reach - rz);
+    }
+    [-1, 1].forEach(function (s) {
+      corner(s * coreW / 2, rY + rH / 2, 0.01);
+      corner(s * coreW / 2, rY - rH / 2, 0.01);
+      [rTop, floor + 0.0375].forEach(function (ty) {
+        corner(s * (tw / 2 + 0.0375), ty + 0.0225, 0.0375);
+        corner(s * (tw / 2 + 0.0375), ty - 0.0225, 0.0375);
+      });
+      corner(s * (sx + 0.035), rY + rH / 2, 0.0375);
+      corner(s * (sx + 0.035), rY - rH / 2, 0.0375);
+      corner(s * (sx + 0.025), floor + 0.04, 0.03);
+      corner(s * (0.55 * W + 0.01), rTop + 0.025, 0.0425);
+    });
+    corner(x(-0.45) + 0.032, rTop + 0.04, 0.01);
+    corner(x(-0.45) - 0.032, rTop + 0.04, 0.01);
+    /* never back into the fan: the shroud's arms need their reach */
+    rz += Math.max(0, Math.min(set, r.fanZ - 0.07 - rz));
     /* the front face stays behind where a charge cooler's brackets reach */
     k.box('black', coreW, rH, 0.01, 0, rY, rz - 0.005);
     radiatorCore(k, 0, rY, rz, coreW, rH - 0.04, 0.05);
     /* top and bottom tanks, rounded at their ends */
     [rTop, floor + 0.0375].forEach(function (ty) {
-      var tw = Math.min(1.34 * W - 0.075, 2 * (paint - 0.0375 - 0.01));
       k.box('plastic', tw, 0.045, 0.075, 0, ty, rz);
       [-1, 1].forEach(function (s) {
         k.can('plastic', 0.0375, 0.045, s * tw / 2, ty, rz, 0, 0, 12);
@@ -153,7 +177,6 @@ RC.models.workshopEngineDetail = (function () {
     k.can('plastic', 0.026, 0.02, x(-0.45), rTop + 0.025, rz, 0, 0, 12);
     k.can('steel', 0.032, 0.02, x(-0.45), rTop + 0.03, rz, 0, 0, 12);
     /* side tanks with ribs, straps over the top tank, legs to the floor */
-    var sx = Math.min(0.68 * W, paint - 0.035 - 0.01);
     [-1, 1].forEach(function (s) {
       k.box('plastic', 0.07, rH, 0.075, s * sx, rY, rz);
       for (var i = -1; i <= 1; i++) {
@@ -189,6 +212,7 @@ RC.models.workshopEngineDetail = (function () {
     k.hose(0.026, [[x(-0.35), floor + 0.0375, rz + 0.0675],
       [x(-0.38), floor + 0.14, z(0.7)],
       [eng.ex - eng.eW * 0.35, floor + 0.17, eng.ez - eng.eD * 0.5 - 0.055]]);
+    return rz;
   }
 
   /* The engine across the car: sump, block with core plugs and a recessed
@@ -342,8 +366,14 @@ RC.models.workshopEngineDetail = (function () {
       [x(0.5), hy - 0.01, z(0.2)], [x(0.6), hy, z(0.052)]]);
     k.hose(0.009, [[bx, ky + 0.02, bz + 0.06], [x(0.5), under(0.85, 0.08), z(0.85)],
       [x(0.15), r.rTop, r.rz + 0.0625]]);
-    /* washer bottle on a foot, with its pump and hose to the loom */
-    var wx = x(-0.84), wz = z(0.83);
+    /* washer bottle on a foot, with its pump and hose to the loom; it stands
+       back to where its cap clears the skin over it */
+    var front = r.front || function () { return bay.nose; };
+    var wx = x(-0.84), wz = z(0.83), wzFoot = wz;
+    [[wx + 0.04, wy + 0.034], [wx - 0.04, wy + 0.034], [wx + 0.035, wy - 0.19],
+      [wx - 0.035, wy - 0.19], [wx + 0.035, wy + 0.01], [wx - 0.035, wy + 0.01]]
+      .forEach(function (c) { wzFoot = Math.max(wzFoot, front(c[0], c[1]) + 0.04); });
+    wz = Math.max(wz, wzFoot);
     k.can('bottle', 0.035, 0.2, wx, wy - 0.09, wz);
     k.can('blue', 0.04, 0.028, wx, wy + 0.02, wz);
     var fh = Math.max(0.02, wy - 0.19 - floor);

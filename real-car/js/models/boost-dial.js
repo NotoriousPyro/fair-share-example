@@ -20,10 +20,12 @@ RC.models.boostDial = (function () {
     pod.name = 'cockpit-boost';
     /* the cup behind the face, narrowing away from the driver */
     var cup = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.12, radius * 0.8, depth, 28), shell);
+    cup.name = 'boost-cup';
     cup.rotation.x = Math.PI / 2;
     cup.position.z = -depth / 2 - 0.001;
     /* and its short foot on the dash */
     var foot = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.3, radius * 0.45, radius, 12), shell);
+    foot.name = 'boost-foot';
     foot.position.set(0, -radius * 1.2, -depth / 2);
     pod.add(cup, foot, dial);
     pod.visible = false;

@@ -429,3 +429,22 @@ test('one wall alone holds no bay up, unless a frame carries it', () => {
   assert.strictEqual(held('shop', ['x0'], ['x1', 'z1']), true, 'a corner bay its neighbours hold');
   assert.strictEqual(held('hospital', ['x1', 'z0', 'z1'], []), true, 'a column frame');
 });
+
+test('rooms put on after a building has bent are bent with it', () => {
+  const game = integration(), { RC, THREE } = game;
+  const box = () => new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial());
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(box());
+  RC.core.scene.add(body);
+  RC.homes = { list: [] };
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  for (let i = 0; i < 300; i++) RC.buildingDamage.update(1 / 30);
+  const rooms = box(), whole = rooms.geometry;
+  rooms.name = 'distant-rooms';
+  body.add(rooms);
+  for (let i = 0; i < 300; i++) RC.buildingDamage.update(1 / 30);
+  assert.notStrictEqual(rooms.geometry, whole);
+});
