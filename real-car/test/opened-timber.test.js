@@ -100,3 +100,39 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   RC.buildingDamage.restore(house);
   assert.ok(!house.getObjectByName('framing'), 'gone with the repair');
 });
+
+test('glass never stretches: a pane whose frame splits falls out as shards', () => {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
+  game.window = game.self = game;
+  vm.createContext(game);
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
+    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/structural-deformation',
+    'models/house-structure', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
+    'rotor-strike', 'building-damage']
+    .forEach(name => vm.runInContext(read(name + '.js'), game));
+  const { THREE: T, RC } = game;
+  const panes = [];
+  RC.models.brokenPane = { create: pane => {
+    const g = new T.Group();
+    g.position.copy(pane.center);
+    g.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), pane.normal);
+    g.userData.hit = g.userData.dispose = () => {};
+    panes.push(g);
+    return g;
+  } };
+  let shards = 0;
+  RC.impactDebris = { emit: kind => { if (kind === 'glass') shards++; } };
+  const scene = new T.Scene(), house = RC.models.buildings.house(0, 6);
+  scene.add(house);
+  RC.core = { scene };
+  RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
+  const size = house.userData.size;
+  /* two heavy strikes upstairs, side by side */
+  for (const along of [0.2 * size.x, 0.2 * size.x + 1.2]) {
+    RC.buildingDamage.rotor(house, new T.Vector3(along, 4.4, size.z / 2), new T.Vector3(0, 0, 1), 250000);
+    for (let frame = 0; frame < 30; frame++) RC.buildingDamage.update(1 / 60);
+  }
+  for (const pane of panes) assert.strictEqual(pane.scale.toArray().join(), '1,1,1');
+  assert.ok(panes.some(pane => !pane.visible), 'the glass of a split frame is gone');
+  assert.ok(shards > 0, 'and falls as shards');
+});
