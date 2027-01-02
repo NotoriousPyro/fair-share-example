@@ -1646,6 +1646,24 @@ RC.player = (function () {
       syncTouchButton(true);
       return true;
     }
+    if (c.kind === 'lan') {
+      /* a friend's empty car, taken over the LAN: he drives it, and
+         js/lan/vehicles.js reports the row for his seat */
+      var lmesh = c.mesh;
+      preserveOwnCar();
+      if (RC.car && typeof RC.car.reset === 'function') {
+        RC.car.reset({ x: lmesh.position.x, y: 0, z: lmesh.position.z }, lmesh.rotation.y);
+      }
+      state.mode = 'driving';
+      state.car = { kind: 'lan', mesh: lmesh };
+      showFigure(false);
+      restoreDriveCamera();
+      if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
+        RC.camera.snap(RC.car.state);
+      }
+      syncTouchButton(true);
+      return true;
+    }
     /* traffic: carjack — the driver flees on foot, the theft is reported,
        and the taken car keeps its own mesh and colour */
     var v = c.vehicle;
@@ -1723,8 +1741,10 @@ RC.player = (function () {
       if (!lie) RC.car.reset({ x: cx, y: car.pos.y || 0, z: cz }, h);
       else car.speed = 0;  // reset would briefly put the wreck back on its tyres
     }
-    if (state.car && state.car.kind !== 'own' && state.car.mesh) {
-      /* the taken car stays standing where he left it, enterable again */
+    if (state.car && state.car.kind !== 'own' && state.car.kind !== 'lan' && state.car.mesh) {
+      /* the taken car stays standing where he left it, enterable again.
+         A LAN car is left to js/lan/vehicles.js: its standing copy is
+         already drawn, and reach() offers it to the next driver. */
       props.push({
         mesh: state.car.mesh,
         kind: state.car.kind,
@@ -2351,7 +2371,7 @@ RC.player = (function () {
   }
 
   function restoreTaken(kind, mesh, entry) {
-    if (!mesh) return;
+    if (!mesh || kind === 'lan') return;   /* a LAN car belongs to js/lan/vehicles.js */
     if (RC.models && RC.models.fleetCabins) RC.models.fleetCabins.dispose(mesh);
     if (kind === 'parked' && entry) {
       var world = scene && scene.getObjectByName('world');

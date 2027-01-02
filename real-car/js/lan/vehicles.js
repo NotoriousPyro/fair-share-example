@@ -372,7 +372,6 @@ RC.lanVehicles = (function () {
         if (w0 && Math.hypot(fx - w0.x, fz - w0.z) <= DOOR) RC.lanMotion.place(id, fx, fz, w0.h);
         return;
       }
-      if (had.seat === 0) return;
       var from = said[had.id].row;
       seats.release(id);
       riders = riders.filter(function (r) { return r[0] !== id; });
@@ -380,7 +379,28 @@ RC.lanVehicles = (function () {
       return publishSeats();
     }
     var car = said[driver], w = id === 1 ? RC.player.state.pos : footOf(id);
-    if (!car || !car.row[6] || !w || had) return;
+    if (!car || !w || had) return;
+    if (!car.row[6]) {
+      /* An empty car changes hands: the first to ask takes the driver's
+         seat, and the car's row moves to his seat so that his reports
+         drive it. A friend's own car stays his own. */
+      if (TYPES[car.row[0]] === 'own') return;
+      if (riders.some(function (r) { return r[1] === driver; })) return;
+      var row = car.row;
+      if (Math.hypot(w.x - row[2] / 100, w.z - row[4] / 100) > 4) return;
+      riders = riders.filter(function (r) { return r[0] !== id && r[1] !== driver && r[1] !== id; });
+      seats.remove(driver);
+      seats.remove(id);
+      said[id] = car; delete said[driver];
+      if (cars[driver]) { cars[id] = cars[driver]; delete cars[driver]; }
+      lan().send('gone', [0, driver, row[2], row[4]]);
+      lan().send('drive', [id].concat(row));
+      seats.register(id, cars[id] ? cars[id].mesh :
+        { position: { x: row[2] / 100, y: row[3] / 100, z: row[4] / 100 } }, 4);
+      if (!seats.claim(id, id, 0, { x: w.x, y: row[3] / 100, z: w.z })) return;
+      riders.push([id, id, 0]);
+      return publishSeats();
+    }
     for (var seat = 1; seat < 4; seat++) {
       if (seats.claim(id, driver, seat, { x: w.x, y: car.row[3] / 100, z: w.z })) {
         riders.push([id, driver, seat]);
@@ -399,6 +419,16 @@ RC.lanVehicles = (function () {
     if (!me) leaving = false;
     if (me && riding === null && !leaving) {
       if (RC.player.state.mode !== 'foot' || !cars[me[1]]) return request(0);
+      if (me[2] === 0) {
+        /* the empty car is his now: he drives it, and his machine says
+           where it is — update() reports the row for his seat */
+        if (!RC.player.enter || !RC.player.enter({ kind: 'lan', mesh: cars[me[1]].mesh })) return request(0);
+        riding = me[1];
+        mySeat = 0;
+        cars[riding].mesh.userData.ownPlayer = true;
+        RC.hud.flash('Driving. ' + (RC.player.touch() ? 'Tap Exit to get out.' : 'Press F to get out.'));
+        return;
+      }
       riding = me[1];
       mySeat = me[2];
       /* the car's own cabin, so his seat and the driver's have real anchors */
@@ -539,9 +569,16 @@ RC.lanVehicles = (function () {
     if (!RC.lan || !lan().id || riding !== null) return null;
     for (var id in cars) {
       var c = cars[id], driver = Number(id);
-      if (!c.row[6] || c.speed > 2 || c.burnt || TYPES[c.row[0]] === 'motorbike') continue;
+      if (c.speed > 2 || c.burnt || TYPES[c.row[0]] === 'motorbike') continue;
       if (Math.hypot(pos.x - c.mesh.position.x, pos.z - c.mesh.position.z) > REACH) continue;
-      if (riders.filter(function (r) { return r[1] === driver; }).length >= 3) {
+      var aboard = riders.filter(function (r) { return r[1] === driver; });
+      if (!c.row[6]) {
+        /* an empty car: the first to ask takes the driver's seat. A
+           friend's own car stays his own. */
+        if (TYPES[c.row[0]] === 'own' || aboard.length) continue;
+        return { text: 'Drive', run: request.bind(null, driver) };
+      }
+      if (aboard.length >= 3) {
         return { text: 'Full', run: function () { RC.hud.flash('That car is full'); } };
       }
       return { text: 'Ride', run: request.bind(null, driver) };
@@ -609,7 +646,7 @@ RC.lanVehicles = (function () {
       if (RC.lanTuning) RC.lanTuning.update(cars[id], dt);
     }
     var ps = RC.player.state, playing = RC.app.getState() === 'play';
-    if (riding !== null) {
+    if (riding !== null && ps.mode === 'passenger') {
       if (carry) {
         carry.t += dt;
         if (carry.t >= carry.dur) {
@@ -625,6 +662,13 @@ RC.lanVehicles = (function () {
         if (RC.camera.getMode() === 'cockpit') RC.lanPassengerCamera.cabin(cars[riding].mesh, cars[riding].speed);
         if (playing) RC.camera.update(dt, v);
       }
+    }
+    if (riding !== null && mySeat === 0 && ps.mode !== 'driving' && !leaving) {
+      /* he stepped out of the driver's seat: it is free again, and the
+         car stands as the row his machine last reported */
+      riding = null;
+      mySeat = 0;
+      request(0);
     }
     if (RC.dealership && (told += dt) >= BOUGHT) { told = 0; tellBought(); }
     elapsed += dt;
@@ -787,7 +831,8 @@ RC.lanVehicles = (function () {
     } });
     net.define('fix', { valid: function (d) { return whole(d, 3) ? d : null; } });
     net.define('ride', { valid: function (d) {
-      return whole(d, 3) && (d[0] === 0 || player(d[0])) ? d : null;
+      /* a car left behind answers to its stray number on a dedicated city */
+      return whole(d, 3) && (d[0] === 0 || owner(d[0])) ? d : null;
     } });
     net.define('seats', { valid: function (d) {
       return Array.isArray(d) && d.length < highest() && d.every(function (r) {
