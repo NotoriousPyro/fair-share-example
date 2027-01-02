@@ -1,5 +1,6 @@
 // The mission keeps a route of its own beside any route of his, and the turn
 // instructions are his while his route runs.
+require('./helpers/script-limit.js');
 const assert = require('assert');
 global.window = global;
 let goal = null;

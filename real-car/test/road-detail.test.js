@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
@@ -15,11 +16,11 @@ function models(withDetail) {
   const game = vm.createContext({ document: { createElement: () => ({ getContext: () => pen }) },
     console: { log() {}, warn() {} } });
   game.window = game;
-  vm.runInContext(read('js/vendor/three.min.js'), game);
+  loadScript.run(read('js/vendor/three.min.js'), game);
   game.RC = { models: {} };
   const files = ['road-cars', 'street-variants', 'vehicles'];
   if (withDetail) files.unshift('road-detail');
-  files.forEach(n => vm.runInContext(read('js/models/' + n + '.js'), game));
+  files.forEach(n => loadScript.run(read('js/models/' + n + '.js'), game));
   return game.RC.models;
 }
 

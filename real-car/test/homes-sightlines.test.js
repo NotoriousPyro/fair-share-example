@@ -3,11 +3,12 @@
  * the airport control tower: its floors are built with windows: [], and
  * sightlines read data.windows[0][4] every frame once the stack is visible. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the modules as the page loads them, plus a canvas stub for the bakers */
 function boot() {
@@ -29,7 +30,7 @@ function boot() {
     'models/interiors', 'models/upper-furnishings', 'models/upper-rooms',
     'models/shop-upper-floors', 'models/city-frontages', 'models/shop-interiors',
     'shop-access', 'building-access', 'models/airport-rooms', 'homes']) {
-    vm.runInContext(fs.readFileSync(path.join(root, name + '.js'), 'utf8'), window, { filename: name });
+    loadScript.run(fs.readFileSync(path.join(root, name + '.js'), 'utf8'), window, { filename: name });
   }
   return window;
 }

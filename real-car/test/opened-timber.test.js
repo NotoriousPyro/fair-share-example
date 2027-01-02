@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — an opened timber house: broken boards only at
  * its outer walls, and rafters under the roof that still stands. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -157,7 +157,7 @@ test('a floor falls with the wall under it, is not walked on, and comes back', (
     'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/support-motion', 'models/residential-parts', 'models/residential-spans',
     'models/residential-stairs', 'models/house-structure', 'models/exposed-room', 'models/house-stairs',
     'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']
-    .forEach(name => vm.runInContext(read(name + '.js'), game));
+    .forEach(name => loadScript.run(read(name + '.js'), game));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
   RC.buildingRestoration = { touch() {}, update() {} };

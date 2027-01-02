@@ -2,12 +2,13 @@
  * takes it: the condition is read off one car, put onto another, told when it
  * changes and heard only from whoever has the vehicle. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
@@ -126,8 +127,8 @@ test('a badly dented vehicle still gets through a game hosted from a browser', a
   game.window = game;
   game.RC = { player: { state: {} }, car: { health: { isCondition: () => true } } };
   vm.createContext(game);
-  vm.runInContext(read('js/lan/session.js'), game);
-  vm.runInContext(read('js/lan/vehicle-condition.js'), game);
+  loadScript.run(read('js/lan/session.js'), game);
+  loadScript.run(read('js/lan/vehicle-condition.js'), game);
   const heard = [];
   game.RC.lan.define('chat', { valid: d => d });
   game.RC.lan.on('chat', d => heard.push('chat'));

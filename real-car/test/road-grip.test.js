@@ -1,14 +1,15 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = { RC: {} };
 const context = vm.createContext({ window, RC: window.RC });
 for (const name of ['data/tuning', 'data/physicsTuning', 'tyre-forces', 'tuning-chassis', 'road-grip']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
 }
 const RC = window.RC;
 const DRY = { wet: 0, snow: 0 }, RAIN = { wet: 1, snow: 0 }, SNOW = { wet: 0, snow: 1 };

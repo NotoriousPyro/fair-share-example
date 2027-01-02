@@ -2,11 +2,12 @@
 /* The starter car's nose: shaped lenses flush on the fascia, dark inset
  * housings, grille, intake and plate mount, with the names the damage rig
  * breaks and the anchors the next redesign starts from. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = { RC: {} };
 vm.createContext(Object.assign(window, { window }));
@@ -15,7 +16,7 @@ window.document = { createElement: () => ({ width: 0, height: 0, getContext: () 
   createLinearGradient: () => ({ addColorStop() {} })
 }) }) };
 for (const name of ['vendor/three.min', 'models/panel-deformation', 'models/starter-body', 'models/starter-detail', 'models/sedan']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
 }
 const THREE = window.THREE;
 

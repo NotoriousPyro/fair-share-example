@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the porch of a street house breaks support by
  * support, and its canopy comes down with the last. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

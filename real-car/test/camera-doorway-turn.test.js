@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — turning fast in a hospital doorway
  * must not bring the camera into his head, nor change the way he walks. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = { RC: {}, innerWidth: 960, innerHeight: 540, addEventListener() {},
   matchMedia: () => ({ matches: false }), performance: { now: () => 0 }, console,
@@ -13,7 +14,7 @@ const context = { RC: {}, innerWidth: 960, innerHeight: 540, addEventListener() 
 context.window = context.self = context;
 vm.createContext(context);
 ['vendor/three.min.js', 'data/tuning.js', 'hospital-floors.js', 'camera.js'].forEach(f =>
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
 const { RC, THREE } = context;
 
 test('in the doorway of a hospital room the camera keeps off his head', () => {

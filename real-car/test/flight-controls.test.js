@@ -2,15 +2,16 @@
  * key is a nudge, a held one turns fully without delay, a stick is as far as
  * it is pushed. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = { RC: {} };
 const context = vm.createContext({ window, RC: window.RC });
 ['flight-approach', 'flight-dynamics', 'helicopter-controls'].forEach(name =>
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
 const RC = window.RC;
 
 const aircraft = () => ({ yaw: 0, speed: 45, power: 0.7, climb: 0, pitch: 0, roll: 0, spin: 1,
@@ -147,9 +148,9 @@ test('under its stalling speed a wing drops, nose first', () => {
 test('in the air a plane rolls about its body, which stays where it is', () => {
   const page = vm.createContext({ window: { RC: {} } });
   page.self = page.window;
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), page);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), page);
   page.RC = page.window.RC;
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/flight.js', 'utf8'), page);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/flight.js', 'utf8'), page);
   const THREE = page.THREE || page.window.THREE;
   const mesh = new THREE.Object3D();
   mesh.rotation.order = 'YXZ';

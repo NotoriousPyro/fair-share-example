@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — friends see a taken tank, and the host says
  * what a blast does to its armour, also to one who comes later. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

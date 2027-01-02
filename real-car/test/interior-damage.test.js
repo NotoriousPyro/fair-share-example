@@ -1,16 +1,17 @@
 /* Ram damage seen from the rooms. Run: node --test (from real-car/). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = { console, performance };
 context.window = context.self = context;
 vm.createContext(context);
 ['js/vendor/three.min.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 });
 const { RC, THREE } = context;
 
@@ -99,7 +100,7 @@ test('a piece with a hole in it, shoved slowly, is cut anew', function () {
 });
 
 test('a bed can still be trodden on in a room that was cut open or bent', function () {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/bed-support.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models/bed-support.js'), 'utf8'), context);
   const body = new THREE.Group(), bare = new THREE.BoxGeometry(1, 0.2, 2);
   const cut = bare.toNonIndexed(), bent = bare.toNonIndexed();
   const fabric = new THREE.Mesh(cut);
@@ -165,7 +166,7 @@ test('a room that takes long to cut is cut over several frames', function () {
 
 test('a cut room keeps its lists on the graphics card and remakes only the broken part', function () {
   for (const file of ['js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   const carve = context.RC.buildingDamage.carve;
   const done = (job) => { let step; do { step = job.next(); } while (!step.done); return step.value; };
@@ -236,7 +237,7 @@ function joined(parts) {
 function rammed(x0, x1, sheets, extra) {
   const carve = context.RC.buildingDamage && context.RC.buildingDamage.carve || (function () {
     for (const file of ['js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
     return context.RC.buildingDamage.carve;
   })();

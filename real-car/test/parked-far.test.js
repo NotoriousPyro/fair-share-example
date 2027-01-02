@@ -1,19 +1,20 @@
 'use strict';
 /* On a graphics card a parked car across town is one plain shape, and its
  * own model again near by or once it has been knocked (js/car-lod.js). */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('only a far parked car is swapped for its one-mesh copy', () => {
   const camera = new THREE.PerspectiveCamera();
   const context = { THREE, RC: { core: { renderer: { render() {} } }, camera: { camera } } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/car-lod.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/car-lod.js'), 'utf8'), context);
   const RC = context.RC, scene = new THREE.Scene();
   const box = () => new THREE.Mesh(new THREE.BoxGeometry(2, 1, 4), new THREE.MeshStandardMaterial());
   function car(unmerge) {
@@ -53,7 +54,7 @@ test('the player\'s own car is one shape when left far off, never while driven',
     car: { health: { max: 100, of: () => health } }, player: { state: { mode: 'foot' } } } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/car-lod.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/car-lod.js'), 'utf8'), context);
   const RC = context.RC;
   const box = () => new THREE.Mesh(new THREE.BoxGeometry(2, 1, 4), new THREE.MeshStandardMaterial());
   const root = new THREE.Group(), model = new THREE.Group(), paint = box();

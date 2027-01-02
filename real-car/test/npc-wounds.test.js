@@ -1,12 +1,13 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = vm.createContext({ THREE: { Vector3: function () {} } });
   context.window = context;
-  const run = name => vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+  const run = name => loadScript.run(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
   run('wounds');
   run('npc-wounds');
   const RC = vm.runInContext('RC', context);

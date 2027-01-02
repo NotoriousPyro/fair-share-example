@@ -1,7 +1,7 @@
 /* node --test real-car/test/passing-engines-kernel.test.js — the shared
  * worklet/buffer numerical kernel with a full driver and three nearby voices. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');

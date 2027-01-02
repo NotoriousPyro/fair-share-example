@@ -2,11 +2,12 @@
  * only on Ultra, never reflecting the car itself, and materials dressed
  * with a live cube chunk rather than a cached envMap conversion. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const clock = { now: 0 };
@@ -66,7 +67,7 @@ function load() {
     car: { mesh: carMesh, state: { pos: { x: 0, y: 0, z: 0 }, heading: 0 } }
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/ultra-reflections.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/ultra-reflections.js'), 'utf8'), context);
   const api = context.RC.ultraReflections;
   return { api, context, calls, clock, renderer, paint, glass, wheel, meshes, carMesh, prior };
 }

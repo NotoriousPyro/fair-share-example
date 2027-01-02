@@ -1,16 +1,17 @@
 /* Porch posts of the homes. Run: node --test (from real-car/). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = { console };
 context.window = context.self = context;
 vm.createContext(context);
 ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/structural-parts.js'].forEach(function (file) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 });
 const { structuralParts: parts, models } = context.RC;
 
