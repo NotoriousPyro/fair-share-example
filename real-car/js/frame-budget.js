@@ -20,6 +20,8 @@ RC.frameBudget = (function () {
   var TARGET = 1000 / 45;   /* ms a frame that Auto aims for */
   var HEADROOM = 4;         /* ms left for the browser and the card */
   var LEAST = 2, MOST = 8;  /* ms the queues share, however the frame goes */
+  var SHARE = 0.02;         /* of a very long frame: too little to be felt,
+                               and 2 ms of one would leave the queues waiting */
   var SETTLE = 0.1;         /* how fast the measured cost of a frame follows */
   var BREAK = 10000;        /* ms: the clock jumped, that was no frame */
   var KEPT = 900, WORST = 5;
@@ -43,13 +45,14 @@ RC.frameBudget = (function () {
 
   function begin(now, playing) {
     /* the interval that ends here is the last frame's work and showing */
-    if (playing && last !== null && now > last && now - last < BREAK) note(now - last);
+    var gap = playing && last !== null && now > last && now - last < BREAK ? now - last : 0;
+    if (gap) note(gap);
     last = playing ? now : null;
     live = !!playing;
     spent = 0;
     if (!live) return;
     start = clock();
-    left = Math.max(LEAST, Math.min(MOST, TARGET - HEADROOM - base));
+    left = Math.min(MOST, Math.max(LEAST, TARGET - HEADROOM - base, gap * SHARE));
   }
 
   function end() {

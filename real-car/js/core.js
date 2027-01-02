@@ -371,12 +371,17 @@ RC.core = (function () {
   }
 
   var shadowFrame = 0;
+  /* s: the most of one frame that what keeps to the clock makes up for; as
+     long as falling debris follows (structural-debris.js) */
+  var MOST_ELAPSED = 0.25;
   function frame(now) {
     /* re-register first: one exception in update must not stop the whole loop */
     requestAnimationFrame(frame);
     var span = now - last;
     var dt = span / 1000;
     last = now;
+    /* dt is capped so that nothing jumps; elapsed is for what must not drag */
+    api.elapsed = Math.max(0, Math.min(MOST_ELAPSED, dt));
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
     var playing = RC.app && RC.app.getState() === 'play' && !document.hidden;
@@ -407,6 +412,7 @@ RC.core = (function () {
     onResize: addResizeHandler,
     input: input,
     renderer: null,
+    elapsed: 0,                 /* s the last frame really took */
     scene: null,
     sun: null
   };
