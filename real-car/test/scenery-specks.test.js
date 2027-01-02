@@ -34,6 +34,21 @@ test('parts under about two pixels are left out of the picture, lamps are not', 
   RC.sceneryQuality.after();
   assert.deepStrictEqual(drawn(), [true, true, true, true]);
 
+  let looks = 0;
+  const visit = scene.traverseVisible;
+  scene.traverseVisible = function (fn) { looks++; return visit.call(this, fn); };
+  for (let i = 0; i < 4; i++) {
+    RC.sceneryQuality.before(camera);
+    assert.deepStrictEqual(drawn(), [true, false, true, true], 'still left out a frame later');
+    RC.sceneryQuality.after();
+  }
+  assert.strictEqual(looks, 0, 'without going through the town again');
+  camera.position.z = -590;
+  RC.sceneryQuality.before(camera);
+  assert.strictEqual(far.visible, true, 'seen at once after a jump');
+  RC.sceneryQuality.after();
+  camera.position.z = 0;
+
   camera.zoom = 8;
   camera.updateProjectionMatrix();
   RC.sceneryQuality.before(camera);

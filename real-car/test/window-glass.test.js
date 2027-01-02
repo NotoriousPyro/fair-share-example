@@ -50,3 +50,15 @@ for (const [name, side] of [['blueHouse', '1,0'], ['station', '-1,0'], ['clinic'
     assert.strictEqual(broken().length, first.length);
   });
 }
+
+test('a pane is drawn once, not its back and then its front', () => {
+  const { RC, THREE } = town();
+  for (const body of [RC.models.buildings.house(0, 6), RC.models.buildings.shop()]) {
+    const panes = [];
+    body.traverse(o => {
+      if (o.isMesh && o.material.transparent && o.material.side === THREE.DoubleSide) panes.push(o.material);
+    });
+    assert.ok(panes.length, body.name + ' has glass seen from both sides');
+    assert.ok(panes.every(m => m.forceSinglePass), body.name);
+  }
+});

@@ -814,7 +814,8 @@ RC.carLod = (function () {
       var inUse = (e.car || e.group) === driven;
       /* his own car is whole again the moment he is back in it */
       if (!e.group.visible || inUse && !(e.car && e.far)) continue;
-      e.group.getWorldPosition(tmp);
+      /* where its parent was a frame ago is near enough, and costs nothing */
+      tmp.copy(e.group.position).applyMatrix4(e.group.parent.matrixWorld);
       var dx = tmp.x - cx, dz = tmp.z - cz;
       var d2 = dx * dx + dz * dz;
       var far = !inUse && standsFar(e, d2, camera);

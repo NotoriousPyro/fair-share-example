@@ -40,6 +40,8 @@ RC.models.vehicleGlass = (function () {
      light through, enough to read seats and occupants without the glass
      disappearing. */
   var SEEN = 0.45;
+  /* and from a seat, where a tint would turn day into dusk */
+  var SEEN_INSIDE = 0.1;
 
   /* Road cars keep their windows in two corners of the body atlas. */
   function atlasPane() {
@@ -81,7 +83,12 @@ RC.models.vehicleGlass = (function () {
         'if (' + pane + ' > 0.5 && abs(vRollAt.x) > rollEdge.x &&\n' +
         '    vRollAt.y > (vRollAt.x < 0.0 ? rollCut.x : rollCut.y) && vRollAt.y < rollEnd.y &&\n' +
         '    vRollAt.z > rollEdge.y + rollEdge.w * (vRollAt.y - rollEdge.z) && vRollAt.z < rollEnd.x) discard;\n' +
-        'gl_FragColor.a *= mix(1.0, ' + SEEN.toFixed(2) + ', ' + pane + ');');
+        /* a see-through body is drawn in two passes, and the one for its
+           insides counts them as the front */
+        '#ifdef FLIP_SIDED\nbool outside = !gl_FrontFacing;\n' +
+        '#else\nbool outside = gl_FrontFacing;\n#endif\n' +
+        'gl_FragColor.a *= mix(1.0, outside ? ' + SEEN.toFixed(2) + ' : ' + SEEN_INSIDE.toFixed(2) +
+        ', ' + pane + ');');
     };
     var key = material.customProgramCacheKey ? material.customProgramCacheKey() : '';
     material.customProgramCacheKey = function () { return 'vehicle-glass|' + kind + '|' + key; };

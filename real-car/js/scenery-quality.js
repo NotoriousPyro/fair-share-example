@@ -24,6 +24,11 @@ RC.sceneryQuality = (function () {
      is about two pixels across at 720 lines */
   var SPECK = 0.0028;
   var ball;               /* made at the first look: this file loads without THREE */
+  /* Going through the whole town for them takes longer than the camera needs
+     to come noticeably nearer, so what was found stands for some frames, or
+     until the view jumps somewhere else. */
+  var SPECK_FRAMES = 6, SPECK_JUMP = 10;      /* m */
+  var lastSpecks = { found: [], age: 0, scale: 0, from: null };
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
   /* Where trees gain and lose their detail (js/world/streaming.js): on full
@@ -115,17 +120,30 @@ RC.sceneryQuality = (function () {
      town, still cost a draw each. A lit lamp shows however small it is. */
   function specks(camera) {
     if (reach > 1 || !camera.isPerspectiveCamera || !RC.core || !RC.core.scene) return;
+    /* a mirror and a scope see another size */
     var scale = camera.projectionMatrix.elements[5];
+    var own = !RC.camera || camera === RC.camera.camera;
+    if (own && lastSpecks.from && scale === lastSpecks.scale && ++lastSpecks.age < SPECK_FRAMES &&
+        camera.position.distanceTo(lastSpecks.from) < SPECK_JUMP) {
+      lastSpecks.found.forEach(hide);
+      return;
+    }
+    var found = [];
     ball = ball || new THREE.Sphere();
     RC.core.scene.traverseVisible(function (o) {
       if (!o.isMesh || o.isInstancedMesh || o.children.length || !o.frustumCulled || lit(o.material)) return;
       if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
       ball.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
-      if (ball.radius * scale < SPECK * ball.center.distanceTo(camera.position)) {
-        o.visible = false;
-        hidden.push(o);
-      }
+      if (ball.radius * scale < SPECK * ball.center.distanceTo(camera.position)) found.push(o);
     });
+    found.forEach(hide);
+    if (own) lastSpecks = { found: found, age: 0, scale: scale, from: camera.position.clone() };
+  }
+
+  function hide(o) {
+    if (!o.visible) return;       /* whoever hid it shows it again */
+    o.visible = false;
+    hidden.push(o);
   }
 
   function lit(material) {

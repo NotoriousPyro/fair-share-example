@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 /* at the window with the pistol out, on a page just big enough for weapons.js */
-function start(clock) {
+function start(clock, arrange = () => {}) {
   const window = { addEventListener() {}, innerWidth: 800, innerHeight: 600 };
   const any = () => new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 :
     k === 'style' ? {} : any(), apply: () => any(), set: () => true });
@@ -40,6 +40,7 @@ function start(clock) {
     gun: () => out ? current : null, kick: () => kicks++,
     shot: () => ({ obstructed, from: new THREE.Vector3(-1, 1, 0), window: new THREE.Vector3(-0.8, 1, 0),
       car: new THREE.Group() }) };
+  arrange(RC, THREE, scene);
   run('cheats.js');
   run('projectile-collision.js');
   run('weapons.js');
@@ -113,4 +114,26 @@ test('a round their own car is in the way of is not fired at all', () => {
   assert.strictEqual(g.weapons.fire(0, 0).reason, 'blocked');
   assert.strictEqual(g.weapons.ammoState().mag, before);
   assert.strictEqual(g.kicks(), 0);
+});
+
+test('a click at the wheel without taking aim does not shoot the own car', () => {
+  const hurt = [];
+  const g = start(null, (RC, THREE, scene) => {
+    RC.driveBy.active = false;
+    RC.driveBy.gun = RC.driveBy.shot = () => null;
+    /* in front of the camera, as in the view from behind */
+    const box = () => new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshBasicMaterial());
+    const own = box(), other = box();
+    own.position.z = -5;
+    other.position.z = -15;
+    scene.add(own, other);
+    scene.updateMatrixWorld(true);
+    RC.player.state.car = { kind: 'own' };
+    RC.car.mesh = own;
+    RC.traffic = { vehicles: [{ mesh: other }] };
+    RC.homes = { height: () => 0 };
+    RC.car.health = { damage: root => hurt.push(root === own ? 'own' : root === other ? 'other' : '?') };
+  });
+  assert.ok(g.weapons.fire(0, 0).fired);
+  assert.deepStrictEqual(hurt, ['other']);
 });

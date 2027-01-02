@@ -914,6 +914,9 @@ RC.car = (function () {
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
+  /* m: what can stand in for an obstacle, such as all walls of the building
+     it is part of, reaches no farther from it */
+  var REPLACED_WITHIN = 80;
   function nearbySolids(reach, x0, z0, withParked) {
     var list = [];
     if (x0 === undefined) { x0 = state.pos.x; z0 = state.pos.z; }
@@ -928,6 +931,8 @@ RC.car = (function () {
       list.push(o);
     }
     obstacles.forEach(function (o) {
+      var far = reach + o.hx + o.hz + REPLACED_WITHIN;
+      if (Math.abs(x0 - o.x) > far || Math.abs(z0 - o.z) > far) return;
       if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
         var ruin = ruinSolids(o) || RC.vehicleBreach && RC.vehicleBreach.solids(o);
         if (ruin) ruin.forEach(add);

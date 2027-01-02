@@ -102,7 +102,7 @@
     var material = band === 'far' ? new THREE.MeshLambertMaterial({ color: '#46606f' }) :
       new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08, metalness: 0.4,
         transparent: true, opacity: clear ? 0.2 : 0.55, depthWrite: false,
-        side: clear ? THREE.DoubleSide : THREE.FrontSide });
+        side: clear ? THREE.DoubleSide : THREE.FrontSide, forceSinglePass: true });
     var mesh = new THREE.Mesh(quads(panes), material);
     mesh.name = 'window-glass';
     return mesh;
