@@ -1243,6 +1243,73 @@ RC.models.roadCars = (function () {
       wheel: [0.37, 0.24, 0.225, 'wheelCruiser'] };
   };
 
+  /* The inside of the fire engine's cab. The skin is one surface facing out,
+   * so from the crew seats the sides below the glass, the pillars, the roof
+   * and the front bulkhead showed straight through to the street, and the
+   * exterior grab rail and mirror floated in mid air. This lines the cab
+   * around the real glass and seats: side panels that follow the skin and
+   * its wheel arch five centimeters inside it, inner faces on the pillars
+   * and the rear wall, a headliner under the roof, a sill capping the belt
+   * line, a floor edge strip out to the panels, and the bulkhead under the
+   * windscreen. The door cut of sedan-parts.js takes the lining's slice
+   * above y 1 with the door, so the card swings with the panel whenever the
+   * door is fitted; below y 1 it stays with the body, as the outer skin
+   * does. Every panel stays inside the outer skin and nothing covers the
+   * glass, so the exterior and the windows are unchanged. */
+  function cabLining(c, cabin, t) {
+    var spec = cabin.spec, drop = spec.drop || 0.03;
+    /* along the whole side outline, around the corner arcs as well */
+    var s0 = c.sideFrom - 7, s1 = c.sideTo + 7, COLS = 28;
+    function place(i) {
+      var s = lerp(s0, s1, i / COLS);
+      var k = Math.max(0, Math.min(c.last - 1, Math.floor(s)));
+      return { s: s, z: lerp(c.pts[k][1], c.pts[k + 1][1], s - k) };
+    }
+    BOTH.forEach(function (side) {
+      /* side panels, following the skin and its wheel arch */
+      t.sheet(COLS, 6, function (i, j) {
+        var at = place(i), low = Math.max(c.low(at.z) + 0.02, 0.78);
+        return mirrored(c.at(at.s, lerp(low, 1.42, j / 6), -0.05), side);
+      }, 'trim', [side * 5, 1.0, -2.2]);
+      /* floor edge strip from the fitted pans out to the panels */
+      t.sheet(COLS, 1, function (i, j) {
+        var p = c.at(place(i).s, 0.80, -0.05);
+        return mirrored([lerp(0.88, p[0], j), lerp(0.775, p[1], j), p[2]], side);
+      }, 'trim', [0, -5, -2.2]);
+      /* sill capping the belt line, under the glass */
+      t.sheet(COLS, 1, function (i, j) {
+        var s = place(i).s, inner = c.at(s, 1.42, -0.05), outer = c.at(s, 1.41, -0.03);
+        return mirrored([lerp(inner[0], outer[0], j), lerp(inner[1], outer[1], j),
+          lerp(inner[2], outer[2], j)], side);
+      }, 'trim', [0, -5, -2.2]);
+      /* inner faces of the pillars, following the glass house */
+      [[0.94, 1.05], [1.45, 1.55], [1.93, 2]].forEach(function (post) {
+        t.sheet(2, 4, function (i, j) {
+          return mirrored(cabin.at(lerp(post[0], post[1], i / 2), j / 4, -0.05), side);
+        }, 'trim', [side * 5, 1.8, -2.2]);
+      });
+      /* the rail above the glass, inside */
+      t.box([0.05, 0.14, 1.40], [side * 0.985, 2.27, -2.15], 'trim');
+      /* headliner, under the roof skin, its edge tucked inboard */
+      t.sheet(24, 6, function (i, j) {
+        var p = 3 * i / 24, v = j / 6, e = cabin.at(p, 1, 0);
+        var u = p / 3, zm = lerp(spec.roofZ[0], spec.roofZ[3], u * u * (3 - 2 * u));
+        var full = Math.min(1, 5 * u * (1 - u));
+        full *= full * (3 - 2 * full);
+        var crown = cabin.roof(zm) + lerp(-drop + 0.008, spec.crown || 0.035, full);
+        var x = e[0] * (1 - v);
+        return [side * (v ? x : Math.max(0, x - 0.06)),
+          lerp(e[1], crown, 1 - Math.pow(1 - v, 2.6)) - 0.05, lerp(e[2], zm, v)];
+      }, 'trim', [0, 5, -2.2]);
+      /* inner face of the rear wall, above the pump bulkhead */
+      t.sheet(8, 4, function (i, j) {
+        return mirrored(cabin.at(lerp(2, 3, i / 8), lerp(0.45, 1, j / 4), -0.05), side);
+      }, 'trim', [0, 1.8, 5]);
+    });
+    /* bulkhead under the windscreen */
+    t.box([1.90, 0.65, 0.06], [0, 1.085, -3.09], 'trim');
+  }
+
   KINDS.firetruck = function () {
     var part = { trim: new Part(), tail: new Part() }, t = part.trim;
     part.paint = t;
@@ -1276,6 +1343,7 @@ RC.models.roadCars = (function () {
       t.box([0.24, 0.05, 0.40], [side * step[0], step[1], step[2]], 'steel', 0.01);
       t.rod([side * 0.52, 1.45, -3.21], [side * 0.05, 1.50, -3.205], 0.011, 'gap', 5);
     });
+    cabLining(c, cabin, t);
 
     /* body: pump panel, three lockers a side, hose bed */
     var b = boxSkin(-1.24, 3.2, 1.08, 0.46, 2.05, 0.06, [1.72], 0.47, 0.56);
