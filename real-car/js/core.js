@@ -171,6 +171,8 @@ RC.core = (function () {
     if (!api.scene || (!fine && !sharpened)) return;
     sharpened = fine;
     var most = renderer.capabilities.getMaxAnisotropy();
+    var gl = renderer.getContext();
+    var aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     api.scene.traverse(function (o) {
       [].concat(o.material || []).forEach(function (m) {
         var map = m.map;
@@ -180,7 +182,22 @@ RC.core = (function () {
         map.userData.anisotropy = own;
         if (map.anisotropy === wanted) return;
         map.anisotropy = wanted;
-        map.needsUpdate = true;
+        /* Set the sampler on the uploaded texture itself. three applies
+           anisotropy only while uploading, and needsUpdate re-uploads the
+           whole picture — every texture of the town in one frame costs
+           seconds on a marginal machine and can cost the GL context.
+           A texture not uploaded yet reads map.anisotropy at its first
+           upload, so it needs nothing here. The binding is saved and
+           restored, so three's own texture state stays true. */
+        var props = renderer.properties.get(map);
+        var handle = props && props.__webglTexture;
+        if (handle && aniso) {
+          var prev = gl.getParameter(gl.TEXTURE_BINDING_2D);
+          gl.bindTexture(gl.TEXTURE_2D, handle);
+          gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT,
+            Math.min(wanted, most));
+          gl.bindTexture(gl.TEXTURE_2D, prev);
+        }
       });
     });
   }
@@ -244,6 +261,19 @@ RC.core = (function () {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.72;  /* noon, data/atmosphere.js */
     container.appendChild(renderer.domElement);
+    /* The driver can drop the GL context — a frame too long for its
+       watchdog, or memory gone — and the canvas goes white while the HUD
+       lives on. Cap the extras for the session so the restore (three
+       re-initialises itself and re-uploads lazily) comes back at a profile
+       the machine can sustain, and rebuild the game's own GPU resources
+       when it does. The saved choice is never touched. */
+    renderer.domElement.addEventListener('webglcontextlost', function () {
+      if (RC.graphicsQuality && RC.graphicsQuality.degrade) RC.graphicsQuality.degrade();
+    });
+    renderer.domElement.addEventListener('webglcontextrestored', function () {
+      if (sun && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+      if (RC.graphicsQuality && RC.graphicsQuality.refresh) RC.graphicsQuality.refresh();
+    });
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x9ec4e4);
