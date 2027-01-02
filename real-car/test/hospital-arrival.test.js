@@ -20,7 +20,6 @@ test('the driver sits in the car at the entrance, seen from outside', () => {
   const model = () => ({ root: new THREE.Group(), transfer() {}, wheelTo() {}, update() {}, dispose() {} });
   game.RC = {
     lan: { role: null, id: 0, peers: [], on() {}, send() {} },
-    interactPrompt: { watch: () => () => false },
     app: { getState: () => state, setState: s => { state = s; } },
     save: { load: () => ({ introSeen: false }), markIntroSeen() {} },
     data: { missions: { intro: { cards: [] } },
@@ -35,7 +34,7 @@ test('the driver sits in the car at the entrance, seen from outside', () => {
     hud: { setTarget() {}, clearTarget() {}, show() {} }, world: { graph: { nodes: {}, edges: [] } }
   };
   vm.createContext(game);
-  ['mission-rules', 'missions'].forEach(name =>
+  ['interact-prompt', 'mission-rules', 'missions'].forEach(name =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, `../js/${name}.js`), 'utf8'), game));
   game.RC.missions.init(new THREE.Scene());
   game.RC.missions.update(0.016, game.RC.car.state);
