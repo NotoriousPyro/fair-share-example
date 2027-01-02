@@ -5,7 +5,7 @@
 'use strict';
 const vm = require('node:vm');
 
-const FILES = ['js/data/pois.js', 'js/lan/motion.js', 'js/lan/state.js', 'js/ammo-caches.js',
+const FILES = ['js/data/pois.js', 'js/lan/motion.js', 'js/lan/collapse-state.js', 'js/lan/state.js', 'js/ammo-caches.js',
   'js/mission-rules.js', 'js/data/missions.js', 'js/data/ambulance-calls.js',
   /* where things stand, in the game's loading order */
   'js/warhead-effects.js', 'js/warhead-wave.js',
