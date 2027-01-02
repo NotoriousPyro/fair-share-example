@@ -246,6 +246,7 @@ RC.core = (function () {
     container.appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
+    if (RC.staticTransforms) RC.staticTransforms.adopt(scene);
     scene.background = new THREE.Color(0x9ec4e4);
     scene.fog = new THREE.Fog(0x9ec4e4, 1e7, 2e7);   /* none until the weather brings it */
 
