@@ -135,8 +135,10 @@ RC.vehicleCabins = (function () {
   }
 
   function seats(crew, on) {
-    if (!RC.models.vehicleCrew) return;
-    for (var i = 0; i < crew.length; i++) RC.models.vehicleCrew.show(crew[i], on);
+    var built = false;
+    if (!RC.models.vehicleCrew) return built;
+    for (var i = 0; i < crew.length; i++) built = RC.models.vehicleCrew.show(crew[i], on) || built;
+    return built;
   }
 
   /* the car he drives shows him himself (drive-by-arm.js): whoever sat in it
@@ -181,15 +183,16 @@ RC.vehicleCabins = (function () {
   function update() {
     var traffic = RC.traffic && RC.traffic.vehicles, mine = taken(), i, v;
     /* few change in a frame: look at a handful each time. Seating a crew for
-       the first time builds it, so the handful shares the frame's spare time:
-       at the start of a drive one crew a frame, not a town's at once */
+       the first time builds it, so building shares the frame's spare time:
+       at the start of a drive one crew a frame, not a town's at once. Looking
+       costs nothing, so who has got out is hidden as soon as ever */
     if (traffic && traffic.length) {
       var look = function (until) {
-        var left = Math.min(8, traffic.length);
+        var left = Math.min(8, traffic.length), built = false;
         do {
           v = traffic[next++ % traffic.length];
-          if (v.mesh && v.mesh !== mine && v.mesh.crew) seats(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown);
-        } while (--left && (!until || performance.now() < until));
+          if (v.mesh && v.mesh !== mine && v.mesh.crew) built = seats(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown) || built;
+        } while (--left && !(built && until && performance.now() >= until));
       };
       if (RC.frameBudget) RC.frameBudget.run(SEATING, look);
       else look();

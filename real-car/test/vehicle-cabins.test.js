@@ -177,3 +177,15 @@ test('with no time to spare, one crew a frame is looked at and none is left out'
   const counts = [1, 2, 3].map(() => { RC.vehicleCabins.update(); return seated(); });
   assert.deepStrictEqual(counts, [1, 2, 3]);
 });
+
+test('with no time to spare, a driver who got out is still hidden at once', () => {
+  let spare = 1e12;
+  const RC = cabins({ frameBudget: { run: (most, work) => work(spare) } });
+  const crews = [0, 1, 2].map(() => fitted(RC, 'sedan').crew);
+  RC.traffic = { vehicles: crews.map(crew => ({ mesh: { crew }, parked: false })) };
+  RC.vehicleCabins.update();
+  spare = -1;
+  RC.traffic.vehicles.forEach(v => { v.driverOut = true; });
+  RC.vehicleCabins.update();
+  assert.ok(crews.every(c => !c[0].visible));
+});
