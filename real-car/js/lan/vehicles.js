@@ -675,11 +675,6 @@ RC.lanVehicles = (function () {
         if (playing) RC.camera.update(dt, v);
       }
     }
-    if (riding !== null && mySeat === 0 && ps.mode !== 'driving' && !leaving) {
-      riding = null;
-      mySeat = 0;
-      request(0);
-    }
     if (RC.dealership && (told += dt) >= BOUGHT) { told = 0; tellBought(); }
     elapsed += dt;
     if (elapsed < PERIOD) return;
@@ -812,7 +807,11 @@ RC.lanVehicles = (function () {
   }
 
   /* the town's number of what that friend drives or last drove, or 0 */
-  function netOf(seat) { return said[seat] && said[seat].row[7] || 0; }
+  function netOf(seat) {
+    /* a borrowed car answers to its own number, so look up the car he holds */
+    var held = seats && seats.seat(seat), key = held && held.seat === 0 ? held.id : seat;
+    return said[key] && said[key].row[7] || 0;
+  }
 
   /* whose car that seat rides in, or null */
   function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }

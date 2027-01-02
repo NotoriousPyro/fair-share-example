@@ -193,6 +193,41 @@ test('a borrowed car on the move takes a passenger where it is now', () => {
     'the passenger seat is taken where the car now is');
 });
 
+test('stepping out sends the parked row before the seat is freed', () => {
+  const g = game();
+  g.RC.lan.role = 'guest';
+  g.RC.lan.id = 3;
+  g.on.drive([1000001].concat(g.car(0, 0)), 1);        /* a borrowed car stands under its number */
+  g.on.seats([[3, 1000001, 0]], 1);                    /* the host gives her the wheel */
+  assert.strictEqual(g.player.state.mode, 'driving');
+  g.RC.lanVehicles.update(0.2);                        /* a driving tick: she reports the row */
+  g.sent.length = 0;
+  g.player.unride({ x: 0, z: 0 });                     /* she steps out */
+  g.RC.lanVehicles.update(0.05);                       /* before the next reporting tick */
+  assert.strictEqual(g.sent.filter(m => m[0] === 'ride').length, 0,
+    'the seat is not freed before the parked row goes out');
+  g.RC.lanVehicles.update(0.05);                       /* the reporting tick */
+  const said = g.sent.map(m => m[0]).filter(t => t === 'car' || t === 'ride');
+  assert.deepStrictEqual(said, ['car', 'ride'], 'the parked row goes out first: ' + said.join(','));
+});
+
+test('the town number of a borrowed car answers for its driver', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  const row = g.car(0, 0);
+  row[7] = 9;                                          /* a town engine, net 9 */
+  g.on.car(row, 2);                                    /* guest 2 parks it */
+  g.feet[3] = { x: 1, z: 0 };
+  g.on.ride([2, 100, 0], 3);                           /* guest 3 takes the wheel */
+  const key = g.last('drive')[1][0];
+  assert.ok(key >= 1000000, 'the car row gets a number of its own: ' + key);
+  const driven = g.car(3, 1);
+  driven[7] = 9;
+  g.on.car(driven, 3);                                 /* he drives it: reports answer to the car */
+  assert.strictEqual(g.RC.lanVehicles.netOf(3), 9,
+    'what he drives is the engine, not his own seat');
+});
+
 test('a car reported parked leaves its owner where he stands; stepping out puts him there', () => {
   const g = game();
   g.drive(2, 20, 0);
