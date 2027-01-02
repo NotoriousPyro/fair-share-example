@@ -7,8 +7,8 @@
  * look; this module only adds the see-through. It also rolls the driver's
  * window down for the drive-by (js/drive-by.js).
  *
- * RC.models.vehicleGlass = { apply(material, kind), roll(mesh, side, open),
- *   opened(object, point), SEEN }
+ * RC.models.vehicleGlass = { apply(material, kind), lookingOut(model, on),
+ *   roll(mesh, side, open), opened(object, point), SEEN }
  *
  * apply(material, kind) wraps the material's own onBeforeCompile (so the
  * paint, lamp and sky-reflection shaders keep working) and appends an
@@ -18,6 +18,11 @@
  *              `glass` factor from sedan.js's glassShader
  * The material's customProgramCacheKey gains a prefix so the modified
  * program is not shared with unmodified copies of the same material.
+ *
+ * lookingOut(model, on) says the camera sits in this car. Its glazed skin
+ * then draws after all other see-through things: the renderer would take a
+ * skin whose middle is behind the camera for the farthest, and what it then
+ * drew first would hide the other cars' bodies behind its windows.
  *
  * roll(mesh, side, open) lowers the front door window on `side`: open 0 is
  * shut, 1 all the way down. The glass is cut away from its top edge down by
@@ -40,6 +45,8 @@ RC.models.vehicleGlass = (function () {
      light through, enough to read seats and occupants without the glass
      disappearing. */
   var SEEN = 0.45;
+  /* and from a seat, where a tint would turn day into dusk */
+  var SEEN_INSIDE = 0.1;
 
   /* Road cars keep their windows in two corners of the body atlas. */
   function atlasPane() {
@@ -81,12 +88,25 @@ RC.models.vehicleGlass = (function () {
         'if (' + pane + ' > 0.5 && abs(vRollAt.x) > rollEdge.x &&\n' +
         '    vRollAt.y > (vRollAt.x < 0.0 ? rollCut.x : rollCut.y) && vRollAt.y < rollEnd.y &&\n' +
         '    vRollAt.z > rollEdge.y + rollEdge.w * (vRollAt.y - rollEdge.z) && vRollAt.z < rollEnd.x) discard;\n' +
-        'gl_FragColor.a *= mix(1.0, ' + SEEN.toFixed(2) + ', ' + pane + ');');
+        /* a see-through body is drawn in two passes, and the one for its
+           insides counts them as the front */
+        '#ifdef FLIP_SIDED\nbool outside = !gl_FrontFacing;\n' +
+        '#else\nbool outside = gl_FrontFacing;\n#endif\n' +
+        'gl_FragColor.a *= mix(1.0, outside ? ' + SEEN.toFixed(2) + ' : ' + SEEN_INSIDE.toFixed(2) +
+        ', ' + pane + ');');
     };
     var key = material.customProgramCacheKey ? material.customProgramCacheKey() : '';
     material.customProgramCacheKey = function () { return 'vehicle-glass|' + kind + '|' + key; };
     material.needsUpdate = true;
     return material;
+  }
+
+  var LAST = 1;                    /* renderOrder; all else has 0 */
+
+  function lookingOut(model, on) {
+    model.traverse(function (o) {
+      if (o.isMesh && o.material && o.material.userData.vehicleGlass) o.renderOrder = on ? LAST : 0;
+    });
   }
 
   /* ---- rolling the driver's window down ---- */
@@ -141,5 +161,5 @@ RC.models.vehicleGlass = (function () {
       p.z > edge[1] + edge[3] * (p.y - edge[2]) && p.z < end[0];
   }
 
-  return { apply: apply, roll: roll, opened: opened, SEEN: SEEN };
+  return { apply: apply, lookingOut: lookingOut, roll: roll, opened: opened, SEEN: SEEN };
 })();

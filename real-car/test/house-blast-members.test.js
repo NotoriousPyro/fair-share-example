@@ -327,3 +327,18 @@ test('a rocket that drops an upper floor as its first blow goes through', () => 
   }
   settle();
 });
+
+test('loose timbers do not rest on the floor of a storey that has come down', () => {
+  const { RC, THREE, home, members, settle } = town();
+  const floors = [], made = RC.structuralDebris.body;
+  RC.structuralDebris.body = (object, o) => { if (o.floor) floors.push(o.floor); return made(object, o); };
+  home(0);
+  RC.buildingDamage.blast(new THREE.Vector3(0, 4.4, 4.2), 4, 400000);
+  settle();
+  assert.ok(members().length && floors.length, 'members came loose');
+  const upstairs = () => floors[0](0, 0, 3.6);
+  assert.ok(upstairs() > 2, 'the upper floor carries while it stands: ' + upstairs());
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1, 0), 20, 40000000);
+  for (let i = 0; i < 600; i++) RC.buildingDamage.update(0.05);
+  assert.ok(upstairs() < 0.5, 'and not once its bay is down: only the ground floor is left: ' + upstairs());
+});

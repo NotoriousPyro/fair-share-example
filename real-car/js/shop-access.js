@@ -42,8 +42,10 @@ RC.shopAccess = (function () {
         stand.children.forEach(function (floor, k) { floor.visible = k ? upperShow !== false : show; });
       }
       shell.levels.forEach(function (l) {
-        var blind = l.object.getObjectByName('upper-blind');
-        if (blind) blind.visible = upperShow !== false;
+        /* every shop is asked every frame: look no deeper than where it hangs */
+        l.object.children.forEach(function (o) {
+          if (o.name === 'upper-blind') o.visible = upperShow !== false;
+        });
       });
     };
     RC.homes.add(id, 'shop', shell);

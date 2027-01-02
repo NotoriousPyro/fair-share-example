@@ -918,9 +918,6 @@ RC.models.cockpit = (function () {
       });
   }
 
-  /* Draws into a corner of the canvas and copies it from there, just
-     before the frame itself is drawn over it: a render target would need
-     a second build of every shader in view. */
   function updateMirror() {
     var glass = mirrorSeen;
     var r = RC.core && RC.core.renderer, scene = RC.core && RC.core.scene;
@@ -946,24 +943,9 @@ RC.models.cockpit = (function () {
     glass.userData.cabin.getWorldQuaternion(mirrorCam.quaternion);
     mirrorCam.rotateY(Math.PI);
 
-    var px = r.getPixelRatio(), shadows = r.shadowMap;
-    var view = r.getViewport(new THREE.Vector4());
-    var cut = r.getScissor(new THREE.Vector4()), cutOn = r.getScissorTest();
-    var auto = shadows.autoUpdate, due = shadows.needsUpdate;
-    var matrices = scene.matrixWorldAutoUpdate;
-    shadows.autoUpdate = shadows.needsUpdate = false;
-    scene.matrixWorldAutoUpdate = false;
-    r.setViewport(0, 0, width / px, height / px);
-    r.setScissor(0, 0, width / px, height / px);
-    r.setScissorTest(true);
-    r.render(scene, mirrorCam);
-    r.copyFramebufferToTexture(new THREE.Vector2(0, 0), mirrorTex);
-    r.setScissorTest(cutOn);
-    r.setScissor(cut);
-    r.setViewport(view);
-    scene.matrixWorldAutoUpdate = matrices;
-    shadows.autoUpdate = auto;
-    shadows.needsUpdate = due;
+    RC.cornerView.draw(r, scene, mirrorCam, width, height, function () {
+      r.copyFramebufferToTexture(new THREE.Vector2(0, 0), mirrorTex);
+    });
     if (glass.material !== mirrorMat) {
       if (liveGlass) liveGlass.material = darkGlass;
       liveGlass = glass;

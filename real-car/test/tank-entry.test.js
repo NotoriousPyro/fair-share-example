@@ -11,7 +11,7 @@ function start() {
   const state = { mode: 'foot', pos: new THREE.Vector3(2.6, 0, 0), heading: 0 };
   const turret = new THREE.Group(), group = new THREE.Group();
   group.add(turret);
-  const tank = { group, turret, state: { pos: new THREE.Vector3(), heading: 0, speed: 0 },
+  const tank = { group, turret, hatch: { x: 0.55, y: 0.95, z: 0.35 }, state: { pos: new THREE.Vector3(), heading: 0, speed: 0 },
     bounds: { halfWidth: 1.75, halfLength: 3.45 }, update() {}, dispose() { gone.push(1); } };
   const unit = { tank }, units = [unit];
   const camera = new THREE.PerspectiveCamera();
