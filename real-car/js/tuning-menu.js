@@ -294,9 +294,10 @@ RC.tuningMenu = (function () {
     }
     var listAt = el.list.scrollLeft, slotsAt = el.slots ? el.slots.scrollLeft : 0;
     var detailAt = el.detail.scrollTop;
+    /* before anything is cleared: a removed button is no longer the focused one */
+    var held = typeof document !== 'undefined' && document.activeElement && document.activeElement.id;
     el.list.textContent = '';
     el.actions.textContent = '';
-    var held = typeof document !== 'undefined' && document.activeElement && document.activeElement.id;
     el.detail.textContent = '';
     if (el.live) el.live.textContent = '';
     el.slots = add(el.list, 'div', 'ws-row');

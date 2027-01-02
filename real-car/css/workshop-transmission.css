@@ -14,7 +14,8 @@
 .wt-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
 .wt-buttons .ws-btn { min-height: 32px; padding: 4px 12px; }
 .wt-key { display: flex; gap: 14px; margin: 0 0 3px; font-size: 12px; }
-@media (max-height: 520px) {
+/* SHORT_SCREEN of js/workshop-gearing-chart.js: higher, the buttons fall out of sight */
+@media (max-height: 700px) {
   .wt-head { flex-direction: row; flex-wrap: wrap; gap: 0 8px; padding: 3px 7px; font-size: 12px; }
   .wt-chart { margin: 4px 0 0; }
   .wt-key, #tuning-live .wg-read { font-size: 11px; line-height: 1.25; }
