@@ -3,7 +3,8 @@
  * hands on its wheel, which they follow as he steers.
  *
  * RC.models.driveByArm = {
- *   seat(root, rig, mesh, steer)  every frame; steer -1 left .. 1 right.
+ *   seat(root, rig, mesh, steer, hand)  every frame; steer -1 left .. 1 right;
+ *                                 hand: where the left goes instead (world).
  *                                 false for a car without a door to a seat
  *   rest(rig)                     arms as they were, once he is out of it
  *   points(mesh, rig)             world places for aiming: shoulder, elbow,
@@ -65,7 +66,7 @@ RC.models.driveByArm = (function () {
     elbow.quaternion.copy(shoulder.invert().multiply(forearm));
   }
 
-  function seat(root, rig, mesh, steer) {
+  function seat(root, rig, mesh, steer, out) {
     var placed = place(mesh);
     if (!placed) return false;
     var at = placed.point;
@@ -93,7 +94,8 @@ RC.models.driveByArm = (function () {
       var rim = new THREE.Vector3(at.x + Math.cos(a) * WHEEL.r,
         at.y + WHEEL.y + up * Math.cos(WHEEL.tilt),
         at.z + WHEEL.z + up * Math.sin(WHEEL.tilt)).applyMatrix4(mesh.matrixWorld);
-      reach(rig['arm' + hand[0]], rig['elbow' + hand[0]], rig['palm' + hand[0]], rim, hand[1]);
+      reach(rig['arm' + hand[0]], rig['elbow' + hand[0]], rig['palm' + hand[0]],
+        out && hand[0] === 'L' ? out : rim, hand[1]);
     });
     root.updateMatrixWorld(true);
     return true;

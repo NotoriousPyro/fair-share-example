@@ -1716,8 +1716,9 @@ RC.buildingDamage = (function () {
     // Prepare all replacements off scene. Commit the break together
     // so an intact floor is never left hanging over a half-cut shell.
     var meshes = [], replacements = [];
+    if (RC.buildingStream) RC.buildingStream.ensure(body);     /* its rooms are cut too */
     body.traverse(function (o) {
-      if (o.isMesh && !o.isInstancedMesh && o !== f.ruin && !o.userData.ruin && !o.userData.canopy) meshes.push(o);
+      if (o.isMesh && o.name !== 'pane-stand-in' && !o.isInstancedMesh && o !== f.ruin && !o.userData.ruin && !o.userData.canopy) meshes.push(o);
     });
     for (var o of meshes) {
       yield;

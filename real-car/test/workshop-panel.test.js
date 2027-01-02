@@ -140,6 +140,12 @@ test('the head carries the emblem and the model strip with its gearbox', () => {
   assert.ok(thumb && thumb.innerHTML.indexOf('<svg') === 0, 'the car thumbnail');
   assert.ok(/Your car/.test(t.textOf(model)), 'the car name');
   assert.ok(/5-speed/.test(t.textOf(model)), 'the gearbox tag');
+  assert.ok(t.RC.tuningParts.fit('own', 'gearbox-road-6').ok);
+  t.update();
+  assert.ok(/6-speed/.test(t.textOf(model)), 'the tag follows the fitted gearbox');
+  t.RC.tuningParts.remove('own', 'transmission');
+  t.update();
+  assert.ok(/5-speed/.test(t.textOf(model)), 'the tag returns to stock');
 });
 
 test('labels update without wiping the drawings', () => {
@@ -162,7 +168,7 @@ test('the arrow keys walk the category rail', () => {
   const t = town();
   t.driveIn();
   const order = ['workshop-service', 'garage-respray', 'tuning-tab-engine',
-    'tuning-tab-turbo', 'tuning-tab-chassis'].map(id => t.ids[id]);
+    'tuning-tab-turbo', 'tuning-tab-chassis', 'tuning-tab-transmission'].map(id => t.ids[id]);
   t.key(order[0], 'ArrowDown');
   assert.strictEqual(t.focused(), order[1], 'down moves to the next category');
   t.key(order[1], 'ArrowDown');
@@ -170,9 +176,25 @@ test('the arrow keys walk the category rail', () => {
   t.key(order[2], 'ArrowUp');
   assert.strictEqual(t.focused(), order[1], 'up moves back');
   t.key(order[1], 'End');
-  assert.strictEqual(t.focused(), order[4], 'End jumps to the last');
-  t.key(order[4], 'Home');
+  assert.strictEqual(t.focused(), order[5], 'End jumps to the last');
+  t.key(order[5], 'Home');
   assert.strictEqual(t.focused(), order[0], 'Home jumps to the first');
   t.key(order[0], 'ArrowUp');
-  assert.strictEqual(t.focused(), order[4], 'up from the first wraps to the last');
+  assert.strictEqual(t.focused(), order[5], 'up from the first wraps to the last');
+});
+
+test('engine work looks under the bonnet, but the exhaust is left to the camera', () => {
+  const t = town();
+  let view, slot = 'intake';
+  t.RC.workshopCamera = { update: (mesh, building, v) => { view = v; }, release() {} };
+  t.RC.workshopHood = { update() {}, close() {}, anchor: () => new THREE.Vector3() };
+  t.driveIn();
+  t.RC.workshop.state = () => ({ system: 'Engine', slot });
+  t.RC.tuningMenu = { isOpen: false, refresh() {}, step() {}, close() {} };
+  t.RC.tuningParts.current = () => null;
+  t.update();
+  assert.ok(view && view.atWorld, 'over the nose for the intake');
+  slot = 'exhaust';
+  t.update();
+  assert.strictEqual(view, null);
 });
