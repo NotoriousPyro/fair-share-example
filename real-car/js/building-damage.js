@@ -1465,7 +1465,8 @@ RC.buildingDamage = (function () {
     /* a street house's storeys are those its walls are drawn in */
     var street = body.name === 'house';
     var storey = street ? (data.size.height - floor) / Math.max(1, Math.round(data.size.height / 3)) : f.storey;
-    return (f.structure = parts.register({ outline: plan.outline, windows: plan.windows, floor: floor,
+    return (f.structure = parts.register({ outline: plan.outline, windows: plan.windows,
+      levels: data.windowLevels, floor: floor,
       storey: storey, top: street ? data.size.height : f.eaves || f.storeys * f.storey,
       timber: boarded(body) || !!data.construction && data.construction.walls === 'timber',
       door: plan.front && { x: plan.front.x, z: plan.front.z, w: door.w, h: door.h } }));
