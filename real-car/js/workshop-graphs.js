@@ -37,6 +37,8 @@ RC.workshopGraphs = (function () {
 
   function rows(system, slot, a, b) {
     function pct(name, key, more) { return row(name, '%', a[key] * 100, b[key] * 100, more); }
+    var family = RC.tuningParts && RC.tuningParts.family(slot);
+    if (family && family.rows) return family.rows(a, b, row);
     if (system === 'Chassis') {
       var list = [pct('Road grip', 'grip', 1), pct('Grass grip', 'grass', 1), pct('Turn-in', 'response', 1)];
       if (slot === 'suspension') {

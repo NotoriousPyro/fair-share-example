@@ -96,6 +96,28 @@ RC.tuningParts = (function () {
   add('clutch-sports', 'clutch', 1, 'Sports clutch', 1300, {});
   add('clutch-race', 'clutch', 2, 'Race clutch', 2500, {});
 
+  /* A part family in a file of its own (js/parts/) adds its slot here:
+       category  as in CATEGORIES
+       parts     [{ id, level, name, price, effect?, needs? }]
+       settings  as in SETTINGS; format(value) is what the set-up shows
+     and, as far as it has them:
+       mass(parts, settings)   weight it adds (js/tuning-mass.js)
+       rows(a, b, row)         its comparison (js/workshop-graphs.js)
+       art { part, render }    its drawings (js/workshop-art.js)
+       focus                   where the camera looks (js/workshop-focus.js)
+       cutaway, hardware(settings, build, car)
+                               what shows on the car in the workshop
+                               (js/models/workshop-running-gear.js) */
+  var families = {};
+  function register(f) {
+    families[f.category.id] = f;
+    CATEGORIES.push(f.category);
+    f.parts.forEach(function (p) {
+      add(p.id, f.category.id, p.level, p.name, p.price, p.effect || {}, p.needs);
+    });
+    SETTINGS.push.apply(SETTINGS, f.settings || []);
+  }
+
   var gearboxes = RC.data && RC.data.gearboxes || {};
   Object.keys(gearboxes).forEach(function (id) {
     add(id, 'transmission', 1, gearboxes[id].name, gearboxes[id].price, {});
@@ -292,7 +314,7 @@ RC.tuningParts = (function () {
       var have = byId[on[s.needs]];
       var open = !!have && have.level >= (s.level || 1), v = r.settings[s.key];
       return { key: s.key, name: s.name, min: s.min, max: s.max, step: s.step,
-        stock: s.stock, unit: s.unit, unlocked: open,
+        stock: s.stock, unit: s.unit, format: s.format, unlocked: open,
         value: open && typeof v === 'number' ? v : s.stock };
     });
   }
@@ -424,6 +446,9 @@ RC.tuningParts = (function () {
     CATEGORIES: CATEGORIES,
     catalogue: function () { return PARTS.slice(); },
     part: function (id) { return byId[id] || null; },
+    register: register,
+    family: function (slot) { return families[slot] || null; },
+    families: function () { return Object.keys(families).map(function (k) { return families[k]; }); },
     onMigrate: onMigrate,
     cars: cars,
     current: current,

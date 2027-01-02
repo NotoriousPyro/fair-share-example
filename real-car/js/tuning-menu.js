@@ -67,6 +67,9 @@ RC.tuningMenu = (function () {
     var perf = RC.tuningParts.performance(null, parts);
     var chassis = RC.tuningChassis.of(parts, settings);
     var engine = m.kind.accel * m.scale * m.kg / SEDAN_KG;
+    /* the same pull has the weight fitted parts added to move as well */
+    var weight = RC.tuningMass ? RC.tuningMass.of(parts, settings, { kg: m.kg }) : { kg: m.kg, turnIn: 1 };
+    var burden = m.kg / weight.kg;
     var curve = factors.map(function (f) {
       return { rpm: f[0], nm: lerp(STOCK_NM, f[0]) * f[1] * engine };
     });
@@ -87,7 +90,7 @@ RC.tuningMenu = (function () {
       var pull = RC.transmission.step(run, box, dt,
         { road: v, wheel: v, throttle: 1, radius: radius });
       var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull *
-        (wear ? wear.drive : 1) - 0.0009 * m.kind.drag * v * v - 0.14;
+        (wear ? wear.drive : 1) * burden - 0.0009 * m.kind.drag * v * v - 0.14;
       /* what the driven car loses to its wheels (js/car.js), at rest loads;
          wear.drag and a top-speed cap are for AI drivers only */
       if (wear) {
@@ -101,10 +104,10 @@ RC.tuningMenu = (function () {
     }
     var top = Math.min(v, cap);
     return {
-      box: box, radius: radius,
+      box: box, radius: radius, mass: weight.kg, frontKg: weight.frontKg, rearKg: weight.rearKg,
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
-      grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / chassis.turnIn,
+      grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / (chassis.turnIn * weight.turnIn),
       front: chassis.front, rear: chassis.rear, roll: chassis.roll,
       brake: perf.brake, fade: chassis.fade, bias: m.kind.bias + chassis.biasShift
     };
@@ -261,7 +264,7 @@ RC.tuningMenu = (function () {
       add(line, 'span', '', s.name);
       function step(way) { done(RC.tuningParts.set(car.id, s.key, s.value + way * s.step)); }
       button(line, 'tuning-less-' + s.key, '\u2212', function () { step(-1); });
-      var shown = s.unit === 'bias' ? Math.round((kind.bias + s.value - s.stock) * 100) + ' %' :
+      var shown = s.format ? s.format(s.value) : s.unit === 'bias' ? Math.round((kind.bias + s.value - s.stock) * 100) + ' %' :
         s.stock === 0 ? Math.round(s.value * 1000) + ' mm' : Math.round(s.value * 100) + ' %';
       add(line, 'span', 'ws-value', shown);
       button(line, 'tuning-more-' + s.key, '+', function () { step(1); });
