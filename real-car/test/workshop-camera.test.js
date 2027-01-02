@@ -14,6 +14,7 @@ function shop() {
     document: { getElementById: () => null } };
   context.window = context;
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-focus.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-camera.js'), 'utf8'), context);
   const RC = context.RC;
   /* his own car, built like car.js: a root with the exterior group (body,
@@ -143,4 +144,43 @@ test('losing the car or leaving the bay restores the view on that path too', () 
   t.RC.workshopCamera.update(null, t.building);   /* no car: releases, no throw */
   assert.strictEqual(t.exterior.visible, false);
   t.close();                                 /* a close with nothing open is safe */
+});
+
+test('the camera goes round to each part, stays out of the car and inside the walls', () => {
+  const t = shop();
+  const mesh = t.root, building = { x: 0, z: 0 };
+  mesh.position.set(0, 0, -2.9);
+  mesh.rotation.y = -Math.PI / 2;                 /* nose to the back wall */
+  let clock = 0;
+  const go = (system, slot) => {
+    for (let i = 0; i < 60; i++) {
+      t.RC.workshopCamera.update(mesh, building, null, { system, slot }, clock += 1 / 30);
+      const p = t.camera.position, f = p.x, s = p.z + 2.9;
+      assert.ok(Math.abs(f) > 2.4 || Math.abs(s) > 1 || p.y > 1.6, 'outside the car at ' + [f, p.y, s]);
+      assert.ok(p.x <= 4.36 && p.x >= -4.51 && p.z >= -4.76, 'in the room at ' + p.toArray());
+    }
+    return t.camera.position.clone();
+  };
+  const first = go('service');
+  assert.ok(first.x > 2 && first.z < -2.9, 'the near front corner, from the office side');
+  assert.ok(go('Engine', 'exhaust').x < mesh.position.x - 2, 'behind for the tailpipe');
+  assert.ok(go('Chassis', 'tyres').distanceTo(first) > 1, 'another angle for a wheel');
+  assert.ok(go('service').distanceTo(first) < 0.05, 'and back');
+  t.RC.workshopCamera.turn(200, 0);
+  assert.ok(go('service').distanceTo(first) > 0.5, 'a drag looks further');
+  t.RC.workshopCamera.refocus();
+  assert.ok(go('service').distanceTo(first) < 0.05, 'and returns');
+  t.close();
+});
+
+test('a view aimed at a part in the world looks at that part', () => {
+  const t = shop();
+  const mesh = t.root, part = new THREE.Vector3(1.2, 0.8, -2.6);
+  mesh.position.set(0, 0, -2.9);
+  mesh.rotation.y = -Math.PI / 2;
+  t.RC.workshopCamera.update(mesh, { x: 0, z: 0 },
+    { forward: 2.7, side: 0.85, up: 2.15, atWorld: part }, {}, 0);
+  const ahead = t.camera.getWorldDirection(new THREE.Vector3());
+  assert.ok(ahead.angleTo(part.clone().sub(t.camera.position)) < 0.01);
+  t.close();
 });

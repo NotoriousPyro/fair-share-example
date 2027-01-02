@@ -1469,9 +1469,11 @@
       level.object.add(glass);
     });
     if (!RC.models.distantRooms || !lod.userData.plan) return;
-    var rooms = RC.models.distantRooms.create(lod.userData.plan.kind || lod.userData.kind,
-      lod.userData.plan, lod.userData.lofts);
+    var kind = lod.userData.plan.kind || lod.userData.kind, lofts = lod.userData.lofts;
     delete lod.userData.lofts;
+    /* in the game they wait until he comes near */
+    if (RC.buildingStream) return RC.buildingStream.add(lod, kind, lod.userData.plan, lofts, geo);
+    var rooms = RC.models.distantRooms.create(kind, lod.userData.plan, lofts);
     lod.add(rooms);
     lod.userData.rooms = rooms.userData.show;
   }

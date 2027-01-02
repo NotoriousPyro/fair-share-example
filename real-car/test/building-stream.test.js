@@ -1,0 +1,70 @@
+/* node --test real-car/test/ — a house's rooms are made as he comes near, a
+ * step at a time, let go when far, and kept once it is damaged. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const game = { console };
+game.window = game;
+vm.createContext(game);
+for (const name of ['vendor/three.min', 'world/streaming', 'world/building-stream']) {
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
+}
+const { THREE, RC } = game;
+let made = 0, harmed = false;
+RC.models = { interiors: { night: { value: 0 } }, distantRooms: {
+  *job() {
+    yield;
+    yield;
+    made++;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    mesh.name = 'distant-rooms';
+    mesh.userData.show = ground => { mesh.visible = ground; };
+    return mesh;
+  },
+  forget() {}
+} };
+RC.buildingDamage = { harmed: () => harmed, fallen: () => false };
+RC.streaming.reach(100, 140, 0, 3);
+
+function house(x) {
+  const building = new THREE.LOD();
+  RC.buildingStream.add(building, 'street:' + x, {}, [], new THREE.PlaneGeometry());
+  building.position.x = x;
+  return building;
+}
+const camera = new THREE.PerspectiveCamera();
+function at(x) {
+  camera.position.set(x, 0, 0);
+  RC.streaming.update(camera);
+}
+const rooms = b => b.children.filter(o => o.name === 'distant-rooms');
+const panes = b => b.getObjectByName('pane-stand-in').visible;
+
+test('rooms come on approach, go far behind, and stay on a damaged house', () => {
+  const near = house(0), far = house(2000);
+  at(0);
+  assert.strictEqual(made, 1, 'only the house near him');
+  assert.ok(rooms(near).length === 1 && !panes(near));
+  assert.ok(rooms(far).length === 0 && panes(far), 'plain panes on the other');
+  near.userData.rooms(false);
+  assert.strictEqual(rooms(near)[0].visible, false);
+  at(2000);
+  assert.ok(rooms(near).length === 0 && panes(near), 'let go');
+  assert.strictEqual(rooms(far).length, 1);
+  harmed = true;
+  at(0);
+  assert.strictEqual(rooms(far).length, 1, 'a damaged house keeps its rooms');
+  harmed = false;
+});
+
+test('a blow gets the rooms at once, and only once', () => {
+  const b = house(5000);
+  RC.buildingStream.ensure(b);
+  RC.buildingStream.ensure(b);
+  assert.ok(rooms(b).length === 1 && !panes(b));
+  at(5000);
+  assert.strictEqual(rooms(b).length, 1);
+});
