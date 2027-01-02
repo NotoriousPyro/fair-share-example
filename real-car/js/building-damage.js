@@ -36,6 +36,7 @@
  * RC.buildingDamage.footprint(obj) null while whole, else what still stands
  *   and the large rubble, as [{ x, z, hx, hz }] in the building's own frame
  * RC.buildingDamage.columns(obj)   its inner columns as they are now
+ * RC.buildingDamage.column(obj, i, joules)  one of them is driven into
  * RC.buildingDamage.clear() puts everything back.
  * RC.buildingDamage.restore(building) puts that one back; false if whole.
  * RC.buildingDamage.revision(building) changes with every ruin and repair.
@@ -3426,6 +3427,24 @@ RC.buildingDamage = (function () {
     return cost;
   }
 
+  /* What drives into an inner column (js/models/interior-columns.js) wears
+     it down; returns what breaking it took of those joules, 0 while it holds. */
+  function column(body, i, joules) {
+    var f = frameOf(body), c = f.columns[i], load = joules - SHRUG;
+    if (!c || !upright(c) || load <= 0) return 0;
+    var cost = 0;
+    hurt(body);
+    straight(body, function () {
+      if (c.taken + load >= c.holds) {
+        cost = SHRUG + c.holds - c.taken;
+        breakColumn(f, c);
+      } else changes++;
+      c.taken += load;
+      settle(f);
+    });
+    return cost;
+  }
+
   function hit(obj, contact, speed, wallSpot, painted, mass) {
     if (speed >= 1) hurt(buildingOf(obj));
     var body = buildingOf(obj);
@@ -3647,5 +3666,5 @@ RC.buildingDamage = (function () {
   return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, exposed: exposed, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, follow: follow, floorGone: floorGone, flightGone: flightGone, holed: holed, timber: isTimber, breach: breach,
-    refresh: refresh, snapshot: snapshot, surface: surface, columns: columns, version: function () { return changes; } };
+    refresh: refresh, snapshot: snapshot, surface: surface, columns: columns, column: column, version: function () { return changes; } };
 })();

@@ -33,6 +33,8 @@ test('a standing column is drawn and stops him; a broken one falls and lets him 
     .intersectObject(mesh).length > 0;
   mesh.updateMatrixWorld();
   assert.ok(shot(), 'a shot stops on it');
+  const solid = () => { const list = []; RC.interiorColumns.solids(106, 56, o => list.push(o)); return list; };
+  assert.deepStrictEqual(solid().map(o => [o.x, o.z, o.column.index]), [[106, 56, 0]], 'the ground floor only');
   const into = () => ({ x: 106.1, z: 56 });
   let pos = into();
   RC.interiorColumns.push(pos);
@@ -50,8 +52,10 @@ test('a standing column is drawn and stops him; a broken one falls and lets him 
   assert.strictEqual(floors[0](106, 56, 2), 0);
   delete RC.hospitalFloors;
 
+  assert.strictEqual(solid().length, 1);
   standing = [false, false];
   version = 2;
+  assert.deepStrictEqual(solid(), [], 'gone at once, before the next frame');
   RC.interiorColumns.update();
   pos = into();
   RC.interiorColumns.push(pos);
