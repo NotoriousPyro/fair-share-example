@@ -265,10 +265,10 @@ RC.models.outerSuburb = (function () {
         var q = at(lx, lz);
         out.box(name, w, h, d, q.x, y, q.z, p.rotationY, 0, rz);
       }
-      function solid(lx0, lx1, lz0, lz1, hollow) {
+      function solid(lx0, lx1, lz0, lz1) {
         var a = at(lx0, lz0), b = at(lx1, lz1);
         solids.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2,
-          hx: Math.abs(b.x - a.x) / 2, hz: Math.abs(b.z - a.z) / 2, hollow: !!hollow });
+          hx: Math.abs(b.x - a.x) / 2, hz: Math.abs(b.z - a.z) / 2 });
       }
       /* the front path, from the door out to the road */
       var end = p.z === 123 ? 13.5 : 7.5;
@@ -310,12 +310,8 @@ RC.models.outerSuburb = (function () {
            from the house; its boxes are named by material, the floor is felt */
         var q = at(x, -5.25), roof = wall === 'wood' ? 'sheet' : 'felt';
         var shed = RC.models.outbuildings.spec('shed', q.x, q.z, p.rotationY + Math.PI, 3, 2.4,
-          { door: '#3f3a33', trim: '#463a2c' });
-        RC.models.outbuildings.walls(shed.plan, wall, wall, roof).forEach(function (b) {
-          put(typeof b[0] === 'string' ? b[0] : 'felt', b[1], b[2], b[3], x - b[4], b[5] + b[2] / 2, -5.25 - b[6]);
-        });
+          { wall: skin(wall), roof: skin(roof), door: '#3f3a33', trim: '#463a2c' });
         root.userData.sheds.push(shed);
-        solid(x - 1.5, x + 1.5, -6.45, -4.05, true);
       }
     });
     /* out to the fields the grass runs rough */

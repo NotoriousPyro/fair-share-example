@@ -51,15 +51,15 @@ RC.buildingDamage = (function () {
 
   var COVERED = { house: 1, home: 1, shop: 1, 'cash-and-carry': 1, 'garage-wall': 1, bank: 1,
     blueHouse: 1, station: 1, clinic: 1, hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1,
-    barn: 1, silo: 1 };
+    barn: 1, silo: 1, outbuilding: 1 };
   /* without a house's furniture inside, and a deeper heap */
   var LARGE = { hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   /* one room to the roof: no floors to lay bare */
-  var HOLLOW = { airportHangar: 1, barn: 1, silo: 1 };
+  var HOLLOW = { airportHangar: 1, barn: 1, silo: 1, outbuilding: 1 };
   var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
   /* brick and stone between the windows, not a glass front */
   var SOLID = { bank: 1, home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1, hospital: 1,
-    'airport-terminal': 1, airportHangar: 1, 'control-tower': 1, barn: 1, silo: 1 };
+    'airport-terminal': 1, airportHangar: 1, 'control-tower': 1, barn: 1, silo: 1, outbuilding: 1 };
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
   var panes = [], rails = [];
@@ -465,7 +465,10 @@ RC.buildingDamage = (function () {
   var ROUND = { 'control-tower': 1, silo: 1 };
   /* concrete frame and floors: the large buildings with storeys in them */
   function framed(body) { return !!LARGE[body.name] && !HOLLOW[body.name]; }
-  function isTimber(body) { return body.name === 'barn' || body.name === 'home' && !!TIMBER[body.userData.kind]; }
+  function isTimber(body) {
+    return body.name === 'barn' || body.name === 'outbuilding' ||
+      body.name === 'home' && !!TIMBER[body.userData.kind];
+  }
 
   /* for whoever owns what stands inside or against a building */
   function tell(type, detail) {

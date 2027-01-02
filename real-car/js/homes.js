@@ -103,10 +103,7 @@ RC.homes = (function () {
 
   function shut(home) {
     var damage = RC.buildingDamage;
-    var host = home.shell.userData.host;
     if (!damage) return false;
-    /* a garage goes with the house it leans on */
-    if (host) return damage.fallen(host);
     return damage.fallen(home.shell) && !damage.furnished(home.shell);
   }
 
@@ -985,9 +982,7 @@ RC.homes = (function () {
       }
     }
     list.forEach(function (h) {
-      var host = h.shell.userData.host;
-      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(host || h.shell);
-      if (host) h.shell.visible = !down;
+      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
       var furnished = !down && !!h.inside &&
         (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
       if (h.inside) h.inside.visible = furnished;
