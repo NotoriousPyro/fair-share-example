@@ -20,3 +20,5 @@ soft-limited below 0.7 peak; the one-shots are fade-in/fade-out windowed and
 peak-normalised to 0.5. `kmh` is the road speed each loop was cut at; the
 player shifts pitch and level from it. Decoded from the freesound hq mp3
 previews; no other processing. Source mp3s are not committed.
+
+Grass has no recording: `js/sounds/road-audio.js` makes its own rustle.
