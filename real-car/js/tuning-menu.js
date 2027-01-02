@@ -7,6 +7,7 @@
  *                 base: { maxSpeed, knots } the stock pull and top speed,
  *                 list, actions, detail: where the choices, what can be done
  *                 with the chosen one and the comparison go,
+ *                 live: over detail, what stays in sight while it scrolls,
  *                 onChange, condition() -> 0..100, wear() -> wheel damage }
  *   close(), refresh() (every frame: redraws only after a change), isOpen
  *   propose(fitted, slot, partId or null)  the slot map that would result
@@ -66,6 +67,9 @@ RC.tuningMenu = (function () {
     var perf = RC.tuningParts.performance(null, parts);
     var chassis = RC.tuningChassis.of(parts, settings);
     var engine = m.kind.accel * m.scale * m.kg / SEDAN_KG;
+    /* the same pull has the weight fitted parts added to move as well */
+    var weight = RC.tuningMass ? RC.tuningMass.of(parts, settings, { kg: m.kg }) : { kg: m.kg, turnIn: 1 };
+    var burden = m.kg / weight.kg;
     var curve = factors.map(function (f) {
       return { rpm: f[0], nm: lerp(STOCK_NM, f[0]) * f[1] * engine };
     });
@@ -86,7 +90,7 @@ RC.tuningMenu = (function () {
       var pull = RC.transmission.step(run, box, dt,
         { road: v, wheel: v, throttle: 1, radius: radius });
       var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull *
-        (wear ? wear.drive : 1) - 0.0009 * m.kind.drag * v * v - 0.14;
+        (wear ? wear.drive : 1) * burden - 0.0009 * m.kind.drag * v * v - 0.14;
       /* what the driven car loses to its wheels (js/car.js), at rest loads;
          wear.drag and a top-speed cap are for AI drivers only */
       if (wear) {
@@ -100,10 +104,11 @@ RC.tuningMenu = (function () {
     }
     var top = Math.min(v, cap);
     return {
-      box: box, radius: radius,
+      box: box, radius: radius, mass: weight.kg,
+      diff: RC.differential ? RC.differential.of(parts, settings) : null, frontKg: weight.frontKg, rearKg: weight.rearKg,
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
-      grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / chassis.turnIn,
+      grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / (chassis.turnIn * weight.turnIn),
       front: chassis.front, rear: chassis.rear, roll: chassis.roll,
       brake: perf.brake, fade: chassis.fade, bias: m.kind.bias + chassis.biasShift
     };
@@ -128,8 +133,9 @@ RC.tuningMenu = (function () {
       ico.innerHTML = art;
     }
     add(b, 'span', 'ws-btn-label', text);
-    b.addEventListener('click', function () {
-      if (b.blur) b.blur();
+    b.addEventListener('click', function (e) {
+      /* one worked from the keyboard keeps it, for the next step */
+      if (b.blur && !(e && e.detail === 0)) b.blur();
       run();
     });
     return b;
@@ -224,20 +230,38 @@ RC.tuningMenu = (function () {
       var act = button(el.actions, 'tuning-act', label, off ? function () {} : run, 'ws-btn ws-go');
       act.disabled = off;
     }
-    if (system === 'Chassis') setup(car);
-    if (system === 'Transmission') {
-      RC.workshopTransmission.render(el.detail, car, parts.transmission, function () { done(true); });
-    }
+    if (system === 'Chassis') split(setup(car) && 'ws-split');
+    else if (system === 'Transmission' && picked.slot === 'differential') {
+      split(setup(car) && 'ws-split');
+    } else if (system === 'Transmission') {
+      /* with another box picked, its comparison matters more than this one's gears */
+      var own = picked.id === (parts.transmission || null);
+      var geared = RC.workshopTransmission.render(el.detail, car, parts.transmission,
+        function () { done(true); }, own && el.live);
+      split(geared && own && 'ws-split ws-gearing');
+    } else split();
+  }
+
+  /* the pane in two: what stays in sight, and the set-up scrolling under it */
+  function split(names) {
+    var pane = el.detail.parentNode;
+    if (!pane || !pane.classList) return;
+    pane.classList.remove('ws-split', 'ws-gearing');
+    if (names) names.split(' ').forEach(function (name) { pane.classList.add(name); });
   }
 
   function setup(car) {
-    var list = RC.tuningParts.settings(car.id);
-    var open = list.filter(function (s) { return s.unlocked; });
+    var slots = RC.tuningParts.CATEGORIES.filter(function (c) { return c.system === system; })
+      .map(function (c) { return c.id; });
+    var open = RC.tuningParts.settings(car.id).filter(function (s) {
+      return s.unlocked && slots.indexOf(s.needs) >= 0;
+    });
     add(el.detail, 'b', 'ws-sub', 'Set-up');
     if (!open.length) {
-      add(el.detail, 'div', 'ws-caption',
+      add(el.detail, 'div', 'ws-caption', system === 'Transmission' ?
+        'Fit the competition plate differential to set its preload and locking' :
         'Fit a suspension kit to adjust ride height, springs and bars, or a race brake kit to adjust brake balance');
-      return;
+      return false;
     }
     /* the bias reads as this car's own front share, not the sedan's */
     var kind = RC.vehicleHandling ?
@@ -247,11 +271,12 @@ RC.tuningMenu = (function () {
       add(line, 'span', '', s.name);
       function step(way) { done(RC.tuningParts.set(car.id, s.key, s.value + way * s.step)); }
       button(line, 'tuning-less-' + s.key, '\u2212', function () { step(-1); });
-      var shown = s.unit === 'bias' ? Math.round((kind.bias + s.value - s.stock) * 100) + ' %' :
+      var shown = s.format ? s.format(s.value) : s.unit === 'bias' ? Math.round((kind.bias + s.value - s.stock) * 100) + ' %' :
         s.stock === 0 ? Math.round(s.value * 1000) + ' mm' : Math.round(s.value * 100) + ' %';
       add(line, 'span', 'ws-value', shown);
       button(line, 'tuning-more-' + s.key, '+', function () { step(1); });
     });
+    return true;
   }
 
   /* the visit's own picture of what is chosen (js/workshop-session.js) */
@@ -279,9 +304,12 @@ RC.tuningMenu = (function () {
     }
     var listAt = el.list.scrollLeft, slotsAt = el.slots ? el.slots.scrollLeft : 0;
     var detailAt = el.detail.scrollTop;
+    /* before anything is cleared: a removed button is no longer the focused one */
+    var held = typeof document !== 'undefined' && document.activeElement && document.activeElement.id;
     el.list.textContent = '';
     el.actions.textContent = '';
     el.detail.textContent = '';
+    if (el.live) el.live.textContent = '';
     el.slots = add(el.list, 'div', 'ws-row');
     var choices = add(el.list, 'div', 'ws-row');
     function choose(slot, id) {
@@ -315,6 +343,8 @@ RC.tuningMenu = (function () {
     el.slots.scrollLeft = slotsAt;
     el.detail.scrollTop = detailAt;
     el.list.scrollLeft = listAt;
+    var again = held && document.getElementById(held);
+    if (again && again.focus) again.focus({ preventScroll: true });
   }
 
   function stamp() {
@@ -335,7 +365,7 @@ RC.tuningMenu = (function () {
   /* one system's parts, into the hosts the garage's view gives */
   function open(options) {
     o = options;
-    el = { list: o.list, actions: o.actions, detail: o.detail };
+    el = { list: o.list, actions: o.actions, detail: o.detail, live: o.live };
     system = o.system;
     isOpen = true;
     picked = null;
@@ -349,6 +379,8 @@ RC.tuningMenu = (function () {
       el.list.textContent = '';
       el.actions.textContent = '';
       el.detail.textContent = '';
+      if (el.live) el.live.textContent = '';
+      split();
     }
     isOpen = false;
   }
