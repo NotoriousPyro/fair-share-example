@@ -20,6 +20,9 @@
  *    turned, or the parked scene has had time to change (traffic lights
  *    move), so a mirror render never repeats itself for nothing.
  *  - The probe sees only the nearby city (far plane 90 m).
+ *  - A render into the probe's target needs shaders of its own. Before the
+ *    first face they are made a few things a frame (js/first-draw.js): all
+ *    at once they cost seconds, and can cost the GL context.
  *  - The car is hidden while its own probe renders: no self-reflection.
  *    A probe that sits where the car sits also cannot reflect through
  *    walls — walls occlude exactly as they do for the driver.
@@ -71,6 +74,7 @@ RC.ultraReflections = (function () {
 
   var cityMap = { value: null };   /* the shared samplerCube uniform */
   var target = null, probe = null;
+  var warming = null;              /* the step left to do before the first face */
   var face = 0, lastAt = -Infinity, lastX = 0, lastZ = 0, lastH = 0;
   var active = false;
   var root = null;                 /* the car mesh last scanned */
@@ -90,6 +94,7 @@ RC.ultraReflections = (function () {
     });
     probe = new THREE.CubeCamera(NEAR, FAR, target);
     cityMap.value = target.texture;
+    warming = RC.firstDraw ? RC.firstDraw.create() : null;
     watchContext();
   }
 
@@ -243,30 +248,44 @@ RC.ultraReflections = (function () {
        rendering into the dead target would only waste the frame */
     var gl = renderer.getContext && renderer.getContext();
     if (gl && gl.isContextLost && gl.isContextLost()) return;
+    if (warming) {
+      /* the shadow map is the sun's own business: nothing asks for it here */
+      if (intoTarget(renderer, function () { return warming(renderer, scene, { shadow: {} }, probe.children[0]); })) {
+        warming = null;
+      }
+      return;
+    }
     var now = performance.now();
     if (!due(now)) return;
     scan();
     /* One face per due update. The car is hidden while its own probe
-     * renders, and the shadow map is reused rather than rendered again. */
-    var shadows = renderer.shadowMap, auto = shadows ? shadows.autoUpdate : null;
-    var prev = renderer.getRenderTarget();
+     * renders. */
     var shown = mesh.visible;
     mesh.visible = false;
-    if (shadows) shadows.autoUpdate = false;
     probe.position.set(st.pos.x, st.pos.y + 1.2, st.pos.z);
     probe.updateMatrixWorld(true);
-    /* The wet road in view is dressed too, and a cube may not be sampled
-       while it is drawn into: WebGL refuses that whole draw call. */
-    cityMap.value = null;
-    renderer.setRenderTarget(target, face);
-    renderer.render(scene, probe.children[face]);
-    cityMap.value = target.texture;
-    renderer.setRenderTarget(prev);
-    if (shadows) shadows.autoUpdate = auto;
+    intoTarget(renderer, function () { renderer.render(scene, probe.children[face]); });
     mesh.visible = shown;
     face = (face + 1) % 6;
     lastAt = now;
     lastX = st.pos.x; lastZ = st.pos.z; lastH = st.heading || 0;
+  }
+
+  /* Runs `draw` with the probe's current face as the canvas, the shadow map
+     reused rather than rendered again; returns what it returns. */
+  function intoTarget(renderer, draw) {
+    var shadows = renderer.shadowMap, auto = shadows ? shadows.autoUpdate : null;
+    var prev = renderer.getRenderTarget();
+    if (shadows) shadows.autoUpdate = false;
+    /* The wet road in view is dressed too, and a cube may not be sampled
+       while it is drawn into: WebGL refuses that whole draw call. */
+    cityMap.value = null;
+    renderer.setRenderTarget(target, face);
+    var done = draw();
+    cityMap.value = target.texture;
+    renderer.setRenderTarget(prev);
+    if (shadows) shadows.autoUpdate = auto;
+    return done;
   }
 
   return {
