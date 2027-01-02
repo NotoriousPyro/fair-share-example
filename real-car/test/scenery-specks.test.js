@@ -46,6 +46,22 @@ test('parts under about two pixels are left out of the picture, lamps are not', 
   RC.sceneryQuality.after();
   camera.position.z = 0;
 
+  /* brought close while the camera stands still: found again within a few frames */
+  RC.sceneryQuality.before(camera);
+  RC.sceneryQuality.after();
+  far.position.z = -20;
+  far.updateMatrixWorld();
+  let frames = 0, shown = false;
+  while (!shown && frames < 10) {
+    frames++;
+    RC.sceneryQuality.before(camera);
+    shown = far.visible;
+    RC.sceneryQuality.after();
+  }
+  assert.ok(shown, 'looked for anew after some frames');
+  far.position.z = -600;
+  far.updateMatrixWorld();
+
   camera.zoom = 8;
   camera.updateProjectionMatrix();
   RC.sceneryQuality.before(camera);
