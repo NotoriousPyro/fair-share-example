@@ -116,12 +116,12 @@ RC.models.civicStructure = (function () {
     clinic: {
       floors: [0, 3.5, 7],
       top: 7,
-      outline: [[-9, 7], [9, 7], [9, -7], [-9, -7]]
+      outline: [[-7, 9], [7, 9], [7, -9], [-7, -9]]
     },
     station: {
       floors: [0, 3, 6, 9],
       top: 9,
-      outline: [[-14, 11], [14, 11], [14, -11], [-14, -11]],
+      outline: [[-11, 14], [11, 14], [11, -14], [-11, -14]],
       /* the platform canopy of buildings.js stationLevel — written in the
          turned frame open() leaves the station in (see the header): the
          generator builds it on +x at x = 14..19, z = -9..9 with posts at

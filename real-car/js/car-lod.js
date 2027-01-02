@@ -7,8 +7,9 @@
  * car beyond FAR metres from the rendering camera shows the twin — one
  * merged vertex-colored mesh, a fraction of the packed triangles and a
  * single draw call — and shows the packed model again inside NEAR
- * metres. Near cars stay pixel-identical, and on hardware GPUs no twin is
- * built. The car the player currently drives is never swapped.
+ * metres. Near cars stay pixel-identical. On hardware GPUs only a parked
+ * car swaps, from PARKED_FAR metres and never on Ultra. The car the player
+ * currently drives is never swapped.
  *
  * The distance check runs inside a wrapper around renderer.render, so
  * the swap always follows the camera that actually draws the frame —
@@ -39,6 +40,8 @@ RC.carLod = (function () {
   'use strict';
 
   var FAR = 40, NEAR = 36;        /* metres from the camera; hysteresis */
+  /* on a graphics card only a parked car swaps, once it is a few pixels tall */
+  var PARKED_FAR = 120, PARKED_NEAR = 110;
   var BUILD_PER_FRAME = 2, MENU_BUILD_PER_FRAME = 16;
   var entries = [], pending = [];
   var byGroup = new WeakMap();    /* a car's group -> its entry */
@@ -686,8 +689,27 @@ RC.carLod = (function () {
     entries.push(entry);
   }
 
+  /* Without one every car gets its far copy as it is built; with one a
+     parked car gets it when first seen from far off. */
   function build(entry) {
     if (!active()) return enrol(entry);
+    if (makeTwin(entry) === 'defer') return 'defer';
+    if (entry.twin) keep(entry);
+  }
+
+  /* whether this car stands to be shown by its copy at this distance */
+  function standsFar(e, d2, camera) {
+    var g = e.group, weak = active();
+    /* the far twin is whole: a damaged car keeps its own model */
+    if (g.userData.damaged) return false;
+    var ultra = RC.graphicsQuality && RC.graphicsQuality.effective.longRange;
+    if (!weak && (!g.userData.unmerge || ultra)) return false;
+    var zoom = camera.zoom || 1;
+    var limit = (e.far ? weak ? NEAR : PARKED_NEAR : weak ? FAR : PARKED_FAR) * zoom;
+    return d2 > limit * limit;
+  }
+
+  function makeTwin(entry) {
     /* The colormap jpeg arrives async; building before it lands would
      * bake the primitive's fallback color instead of the real livery.
      * Defer (bounded) until it is ready. Returns 'defer' when waiting. */
@@ -755,10 +777,14 @@ RC.carLod = (function () {
     }
     addSirenLamps(entry.group, full, mesh);
     if (RC.emergency && RC.emergency.addTwinLights) RC.emergency.addTwinLights(entry.group, mesh);
+    /* three.js meets hidden meshes too: a copy that is not on show must not
+       stop a shot in front of the car's own panels and tyres */
+    mesh.raycast = function (ray, hits) {
+      if (this.visible) THREE.Mesh.prototype.raycast.call(this, ray, hits);
+    };
     entry.full = full;
     entry.twin = mesh;
     entry.far = false;
-    keep(entry);
   }
 
   function evaluate(camera, scene) {
@@ -776,17 +802,21 @@ RC.carLod = (function () {
     if (!camera) { syncBatches(scene, null, null); syncNearBatches(scene, null, null); return; }
     var ps = RC.player && RC.player.state;
     var driven = ps && ps.mode === 'driving' && ps.car ? ps.car.mesh : null;
+    budget = BUILD_PER_FRAME;
     var cx = camera.position.x, cz = camera.position.z;
     for (var i = entries.length - 1; i >= 0; i--) {
       var e = entries[i];
       if (!e.group.parent) { entries.splice(i, 1); continue; }
-      if (!e.twin || !e.group.visible || e.group === driven) continue;
+      if (!e.group.visible || e.group === driven) continue;
       e.group.getWorldPosition(tmp);
       var dx = tmp.x - cx, dz = tmp.z - cz;
       var d2 = dx * dx + dz * dz;
-      /* the far twin is whole: a damaged car keeps its own model */
-      var far = !e.group.userData.damaged && (e.far ? d2 > NEAR * NEAR : d2 > FAR * FAR);
-      if (far === e.far) continue;
+      var far = standsFar(e, d2, camera);
+      if (far && !e.twin && budget > 0) {
+        budget--;
+        makeTwin(e);
+      }
+      if (!e.twin || far === e.far) continue;
       e.far = far;
       e.full.visible = !far;
       e.twin.visible = far;

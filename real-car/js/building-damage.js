@@ -30,6 +30,8 @@
  * RC.buildingDamage.furnished(obj) true once such a ruin shows its real rooms
  * RC.buildingDamage.storeysAt(obj, x, z)  storeys standing there, or null
  * RC.buildingDamage.fallenAt(obj, x, z)  has the bay at (or next to) there
+ * RC.buildingDamage.sightHoles(obj) every hole one may see through, or null
+ *                                  while nobody can tell
  * RC.buildingDamage.openings(obj) null while every wall holds, else where
  *                                  one can walk through, for homes.js
  * RC.buildingDamage.follow(obj, part)  swings a ruin's real rooms along
@@ -537,6 +539,7 @@ RC.buildingDamage = (function () {
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
   var SOUND = 1.5;              /* the same for any other building, at least */
   var SPARE = 3;                /* times what it carries whole, a wall can */
+  var BENDS = 0.32;             /* of what a wall can carry, before it bends */
   var STUDS = 2.5;              /* m/s: below, a wall between rooms holds */
   var GAP = 1.2;                /* m each way from the blow that it gives */
   var frames = new Map();       /* building -> its bays and walls */
@@ -668,6 +671,7 @@ RC.buildingDamage = (function () {
     shed(f);
     f.walls.concat(f.columns).forEach(function (w) { w.rest = w.force; });
     shed(f);
+    f.walls.forEach(function (w) { w.asBuilt = w.stress || 0; });
     frames.set(body, f);
     return f;
   }
@@ -1037,7 +1041,17 @@ RC.buildingDamage = (function () {
 
   /* How far each bay has given way, 0 to 1. */
   function sagOf(f) {
-    function worn(w) { return w.broken ? 1 : Math.min(1, Math.max(w.taken / w.holds, (w.stress || 0) - 0.32, 1 - (w.section == null ? 1 : w.section))); }
+    /* Only a load beyond what it carries whole bends a wall: many carry more
+       than BENDS as they were built. From there to giving way (1) it bends as
+       far as one that carries less. */
+    function overload(w) {
+      var from = Math.max(BENDS, w.asBuilt || 0);
+      return ((w.stress || 0) - from) / (1 - from) * (1 - BENDS);
+    }
+    function worn(w) {
+      return w.broken ? 1 : Math.min(1,
+        Math.max(w.taken / w.holds, overload(w), 1 - (w.section == null ? 1 : w.section)));
+    }
     var own = f.bays.map(function (b) {
       var walls = [];
       [b.walls].concat(b.upper).forEach(function (side) {
@@ -1990,6 +2004,8 @@ RC.buildingDamage = (function () {
   function* notch(f, boxes) {
     var body = f.body, meshes = [], rooms = furnishedRooms(body), torn = [];
     f.opened = rooms;
+    var known = f.cuts || (f.cuts = []);
+    boxes.forEach(function (b) { if (known.indexOf(b) < 0) known.push(b); });
     var inv = body.matrixWorld.clone().invert();
     function collect(o) {
       if (o.isMesh && !o.isInstancedMesh && !o.userData.ruin && o !== f.ruin) meshes.push(o);
@@ -3281,6 +3297,32 @@ RC.buildingDamage = (function () {
       z0: Math.min(w.az, w.bz) - z, z1: Math.max(w.az, w.bz) + z };
   }
 
+  /* Every place a damaged building may be seen through, as
+     [x0, x1, y0, y1, z0, z1] in its own frame. Null while it moves, once any
+     of it is down, or when no hole is known (js/world/indoor-visibility.js). */
+  function sightHoles(body) {
+    var f = frames.get(body);
+    if (!f || f.hurt || f.down || busy(body) || shaping(f) || f.notches && f.notches.length) return null;
+    var holes = (f.cuts || []).slice();
+    f.walls.forEach(function (w) {
+      if (!w.broken) return;
+      var h = holeOf(w), y = w.level * f.storey;
+      holes.push([h.x0, h.x1, y, y + f.storey, h.z0, h.z1]);
+    });
+    (RC.models.fracturedWall.pieces(body) || []).forEach(function (p) {
+      if (!p.detached && !p.removed) return;
+      var c = p.center, s = p.size;
+      holes.push([c.x - s.x / 2, c.x + s.x / 2, c.y - s.y / 2, c.y + s.y / 2, c.z - s.z / 2, c.z + s.z / 2]);
+    });
+    if (RC.vehicleBreach) {
+      var floor = body.userData.floorY || 0;
+      RC.vehicleBreach.gaps({ shell: body }).forEach(function (g) {
+        holes.push([g.x0, g.x1, floor, floor + DOOR.h, g.z0, g.z1]);
+      });
+    }
+    return holes.length ? holes : null;
+  }
+
   function openings(obj) {
     var f = frames.get(obj);
     if (!f || !f.down && !f.walls.some(function (w) { return w.broken && !w.level; })) return null;
@@ -3928,6 +3970,6 @@ RC.buildingDamage = (function () {
 
   return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, exposed: exposed, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
-    openings: openings, follow: follow, floorGone: floorGone, flightGone: flightGone, holed: holed, timber: isTimber, breach: breach,
+    openings: openings, sightHoles: sightHoles, follow: follow, floorGone: floorGone, flightGone: flightGone, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, columns: columns, column: column, shrug: SHRUG, version: function () { return changes; } };
 })();
