@@ -182,12 +182,16 @@ RC.garagePaint = (function () {
     view.outcome.style.color = said.spotted ? '#ff8f7a' : '#8fe39a';
     var money = RC.save.wallet(), short = money < PRICE;
     view.price.textContent = 'Price $' + PRICE + ' - wallet $' + money;
-    view.pay.textContent = short ? 'Not enough money' : 'Respray - $' + PRICE;
+    var payText = short ? 'Not enough money' : 'Respray - $' + PRICE;
+    if (hooks && hooks.label) hooks.label(view.pay, payText);
+    else view.pay.textContent = payText;
     view.pay.style.opacity = short || trial.to === trial.from ? '0.55' : '1';
   }
 
-  /* makeButton, toast and done come from the garage's panel */
-  function build(panel, before, hooks) {
+  /* makeButton, toast, label and done come from the garage's panel */
+  var hooks = null;
+  function build(panel, before, given) {
+    hooks = given;
     function line(parent) {
       var d = document.createElement('div');
       d.style.margin = '6px 0';
@@ -205,12 +209,8 @@ RC.garagePaint = (function () {
     var buttons = SWATCHES.map(function (s, i) {
       var b = hooks.makeButton('garage-swatch-' + i, s.name, true);
       var hex = '#' + ('00000' + s.colour.toString(16)).slice(-6);
-      b.style.margin = '0';
-      b.style.padding = '2px';
-      b.style.fontSize = '11px';
-      b.style.lineHeight = '13px';
-      b.style.background = '#2b3037';
-      b.style.borderTop = '18px solid ' + hex;
+      b.className = 'ws-btn ws-swatch';
+      b.style.borderTopColor = hex;
       b.addEventListener('click', function () { choose(s.colour); });
       grid.appendChild(b);
       return b;
