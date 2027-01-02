@@ -1748,7 +1748,8 @@ RC.weapons = (function () {
     warhead: { verb: 'Arm' }
   };
   var carried = { launcher: 0, grenade: 0, tnt: 0 };
-  var flying = [], trail = [], stands = [], held = {}, heavyAt = -1e9, trailLook = null;
+  var STILL = 0.4, RECHECK = 0.2;  /* m/s, and s between looks under one at rest */
+  var flying = [], trail = [], spent = [], stands = [], held = {}, heavyAt = -1e9, trailLook = null;
 
   /* Inventory modules register their actual stock/refill operation here. */
   var inventoryGrants = Object.create(null);
@@ -1813,8 +1814,10 @@ RC.weapons = (function () {
 
   function puff(at, size, life, grey) {
     if (!trailLook) trailLook = sparkTexture();
-    var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: trailLook, color: grey,
+    var s = spent.pop() || new THREE.Sprite(new THREE.SpriteMaterial({ map: trailLook,
       transparent: true, depthWrite: false }));
+    s.material.color.set(grey);
+    s.material.opacity = 0.8;
     s.position.copy(at);
     s.scale.setScalar(size);
     s.userData.weaponEffect = true;
@@ -1941,7 +1944,7 @@ RC.weapons = (function () {
     ray.set(from, step.clone().divideScalar(length));
     ray.camera = camera;
     ray.far = length + 0.05;
-    var hit = firstImpact(ray);
+    var cast = ray, hit = RC.projectileCollision.first(scene, cast, function (o) { return stopping(o, cast); });
     ray.far = Infinity;
     return hit || null;
   }
@@ -2023,9 +2026,12 @@ RC.weapons = (function () {
     for (var i = flying.length - 1; i >= 0; i--) {
       var f = flying[i], p = f.mesh.position, rocket = f.kind === 'launcher';
       var time = Math.min(dt, 0.1), over = false;
-      if (!rocket) f.v.y -= 9.81 * time;
-      var step = f.v.clone().multiplyScalar(time);
-      var hit = step.lengthSq() > 1e-5 && meets(p, step);
+      /* one lying still stays so, and looks for its support now and then */
+      var resting = !rocket && f.rest > 0;
+      if (resting) f.rest -= dt;
+      else if (!rocket) f.v.y -= 9.81 * time;
+      var step = resting ? new THREE.Vector3() : f.v.clone().multiplyScalar(time);
+      var hit = !resting && meets(p, step);    /* a skipped small step sinks it in */
       if (hit && f.ghost && thrower(hit.object, f.ghost)) hit = null;
       var ground = RC.car.groundHeight(p.x + step.x, p.z + step.z) + (f.kind === 'tnt' ? 0.05 : 0.06);
       if (rocket) {
@@ -2038,6 +2044,7 @@ RC.weapons = (function () {
           if (n.dot(f.v) > 0) n.negate();
           f.v.reflect(n).multiplyScalar(0.35);
         } else p.add(step);
+        var held = !!hit || p.y < ground;
         if (p.y < ground) {
           p.y = ground;
           f.v.y = f.v.y < -1.5 ? -f.v.y * 0.3 : 0;
@@ -2047,6 +2054,10 @@ RC.weapons = (function () {
         }
         if (f.v.lengthSq() > 1) f.mesh.rotation.x += 9 * time;
         else f.mesh.rotation.x = 0;
+        if (held && f.v.lengthSq() < STILL * STILL) {
+          f.v.set(0, 0, 0);
+          f.rest = RECHECK;
+        }
       }
       f.dot -= dt;
       if (f.dot <= 0 && f.v.lengthSq() > 4) {
@@ -2070,7 +2081,7 @@ RC.weapons = (function () {
       s.mesh.scale.setScalar(s.size * (2 - s.t / s.life));
       if (s.t <= 0) {
         scene.remove(s.mesh);
-        s.mesh.material.dispose();
+        spent.push(s.mesh);        /* the next puff is this one again */
         trail.splice(j, 1);
       }
     }
@@ -2180,6 +2191,18 @@ RC.weapons = (function () {
   /* the gun a shell has left: it is all that the shell passes through */
   var shellFrom = null;
 
+  /* What a thing of the scene is to a shot: 'skip' it and all under it,
+     'pass' it but not what is under it, or 'test' it. */
+  function stopping(o, cast) {
+    /* nor does a light: the helicopter's beam and its pool */
+    if ((shellFrom ? o === shellFrom : o.userData.ownPlayer) || o.userData.lightOverlay) return 'skip';
+    /* a shell asks at every step: what is hidden, such as the figure
+       of a seated driver, is not worth its cost */
+    if (shellFrom && !o.visible) return 'skip';
+    return !o.userData.weaponEffect && !(flyingBullet && o.userData.softCover) &&
+      !NO_STOP.test(o.name) && !outOfReach(o, cast) ? 'test' : 'pass';
+  }
+
   /* Everything a shot can meet is chosen before the ray is cast: testing
      his own skin and the road paint, only to drop the hit, cost most of
      the frame. */
@@ -2188,13 +2211,9 @@ RC.weapons = (function () {
     if (keepSolids && solidsKept) return cast.intersectObjects(solidsKept, false)[0];
     var solids = [];
     (function gather(o) {
-      /* nor does a light: the helicopter's beam and its pool */
-      if ((shellFrom ? o === shellFrom : o.userData.ownPlayer) || o.userData.lightOverlay) return;
-      /* a shell asks at every step: what is hidden, such as the figure
-         of a seated driver, is not worth its cost */
-      if (shellFrom && !o.visible) return;
-      if (!o.userData.weaponEffect && !(flyingBullet && o.userData.softCover) &&
-          !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
+      var say = stopping(o, cast);
+      if (say === 'skip') return;
+      if (say === 'test') solids.push(o);
       for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
     })(scene);
     if (keepSolids) solidsKept = solids;

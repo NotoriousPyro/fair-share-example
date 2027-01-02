@@ -44,6 +44,7 @@ function start(tuning) {
   RC.combatInput = { available: () => true, unarmed: false, get heavy() { return heavy; },
     holster() { heavy = null; }, init() {}, sync() {}, clear() {} };
   run('cheats.js');
+  run('projectile-collision.js');
   run('weapons.js');
   run('extra-weapons.js');
   const said = [], tags = [];
