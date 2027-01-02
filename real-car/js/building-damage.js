@@ -1075,6 +1075,7 @@ RC.buildingDamage = (function () {
     var sag = f.sag;
     if (rec.sag === sag) return rec;
     var to = rec.to, moves = false;
+    RC.models.supportMotion.carry(rec);
     rec.from.set(rec.geo.attributes.position.array);
     for (i = 0, n = to.length; i < n; i += 3) {
       if (i % 1536 === 0) yield;
@@ -1087,27 +1088,13 @@ RC.buildingDamage = (function () {
       } else {
         to[i] = rec.own[i]; to[i + 1] = rec.own[i + 1]; to[i + 2] = rec.own[i + 2];
       }
-      if (to[i] !== rec.from[i] || to[i + 1] !== rec.from[i + 1] || to[i + 2] !== rec.from[i + 2]) moves = true;
+      if (to[i] !== rec.from[i] || to[i + 1] !== rec.from[i + 1] || to[i + 2] !== rec.from[i + 2] ||
+          rec.push[i] || rec.push[i + 1] || rec.push[i + 2]) moves = true;
     }
     rec.sag = sag;
     rec.moving = moves;
-    if (moves && f.spring >= 1) shape(rec, 1);
+    if (moves && f.spring >= 1) RC.models.supportMotion.shape(rec, 1);
     return rec;
-  }
-
-  /* how far along a point is, k into the spring, that answers after delay */
-  function answered(k, delay) {
-    var u = k < 1 ? Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay))) : 1;
-    return u * u * (3 - 2 * u);
-  }
-
-  function shape(rec, k) {
-    var a = rec.geo.attributes.position.array;
-    for (var i = 0; i < a.length; i += 3) {
-      var ease = answered(k, rec.delays ? rec.delays[i / 3] : 0);
-      for (var c = 0; c < 3; c++) a[i + c] = rec.from[i + c] + (rec.to[i + c] - rec.from[i + c]) * ease;
-    }
-    rec.geo.attributes.position.needsUpdate = true;
   }
 
   /* A shape just cut from a sagging building, ready to hang as it does; null
@@ -1125,7 +1112,7 @@ RC.buildingDamage = (function () {
     t.geo.boundingSphere.radius += 1;
     t.base = geo;
     t.moving = true;
-    shape(t, f.spring == null ? 1 : f.spring);
+    RC.models.supportMotion.shape(t, f.spring == null ? 1 : f.spring);
     f.kept.set(mesh, t);
   }
 
@@ -1169,7 +1156,7 @@ RC.buildingDamage = (function () {
         if (n % 512 === 0) yield;
         var x = t.rest[n * 3], y = t.rest[n * 3 + 1], z = t.rest[n * 3 + 2];
         moved(f, sags[s].sag, x, y, z, q);
-        var delay = q.delay || 0, ease = last ? 0 : answered(sags[s].at, delay);
+        var delay = q.delay || 0, ease = last ? 0 : RC.models.supportMotion.eased(sags[s].at, delay);
         if (last) t.delays[n] = delay;
         if (Math.abs(q.x - x) + Math.abs(q.y - y) + Math.abs(q.z - z) > 0.003) q.applyMatrix4(back);
         else q.fromArray(t.own, n * 3);
@@ -1327,7 +1314,7 @@ RC.buildingDamage = (function () {
   function flex(f, dt) {
     if (!f.bent || f.spring >= 1) return;
     f.spring = Math.min(1, f.spring + dt);
-    f.bent.forEach(function (rec) { if (rec.moving) shape(rec, f.spring); });
+    f.bent.forEach(function (rec) { if (rec.moving) RC.models.supportMotion.shape(rec, f.spring); });
     panes.forEach(function (item) {
       if (item.sagTo && buildingOf(item.obj || item.body) === f.body) paneSpring(item, f.spring);
     });
@@ -2194,9 +2181,12 @@ RC.buildingDamage = (function () {
       f.posing = false;
     }
     var at = f.spring == null ? 1 : f.spring;        /* shape() eases it */
-    bentRoofs.forEach(function (t) { shape(t, at); });
+    bentRoofs.forEach(function (t, n) {
+      RC.models.supportMotion.shape(t, at);
+      roofs[n].bent = t;        /* for how it is moving as it breaks loose */
+    });
     bentWalls.forEach(function (t) {
-      shape(t, at);
+      RC.models.supportMotion.shape(t, at);
       t.rec.base.set(t.geo.attributes.position.array);
     });
     replacements.forEach(function (r) {
@@ -2278,11 +2268,13 @@ RC.buildingDamage = (function () {
       var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
       if (hinge) delay = hinge.delay;
       var s = RC.roofDebris.piece(g, floor, delay);
+      s.motion = motionOf(parts);
       if (hinge) {
         s.hinge = body.localToWorld(hinge.point.clone());
         s.hingeAxis = hinge.axis.clone().applyQuaternion(turn);
         s.preTip = hinge.preTip;
         s.preSag = hinge.preSag;
+        s.spin0 = Math.max(0, Math.min(SPIN_MOST, s.motion.w.dot(s.hingeAxis)));
       }
       s.drift = drift;
       return s;
@@ -2988,6 +2980,25 @@ RC.buildingDamage = (function () {
     return list;
   }
 
+  var SPIN_MOST = 0.6;          /* rad/s a sagging joint can have built up */
+
+  /* how the bending roof under these parts is moving, in the world */
+  function motionOf(parts) {
+    var points = [], rates = [], p = new THREE.Vector3();
+    parts.forEach(function (part) {
+      if (!part.bent) return;
+      var at = part.geo.attributes.position, move = RC.models.supportMotion.rate(part.bent);
+      var turn = new THREE.Matrix3().setFromMatrix4(part.mesh.matrixWorld);
+      for (var i = 0; i < at.count; i++) {
+        p.fromBufferAttribute(at, i).applyMatrix4(part.mesh.matrixWorld);
+        points.push(p.x, p.y, p.z);
+        p.fromArray(move, i * 3).applyMatrix3(turn);
+        rates.push(p.x, p.y, p.z);
+      }
+    });
+    return RC.models.supportMotion.fit(points, rates);
+  }
+
   /* one slab at time t of its collapse: sagging on its joint until that lets
      go, then loose (js/structural-debris.js) */
   function letGo(p, s, t) {
@@ -3002,10 +3013,9 @@ RC.buildingDamage = (function () {
     }
     RC.roofDebris.step(s, Math.min(t, s.delay));
     if (t < s.delay) return;
-    var v = s.drift ? new THREE.Vector3(s.drift.x, 0, s.drift.z).multiplyScalar(0.9) : new THREE.Vector3();
-    var w = s.hingeAxis ? s.hingeAxis.clone().multiplyScalar(0.9) : s.axis.clone().multiplyScalar(s.tumble * 0.6);
+    var going = RC.models.supportMotion.release(RC.roofDebris.step, s);
     p.floor = p.floor || floorUnder(p.f, carsBy(p.f.body));
-    s.body = debris.body(s.g, { v: v, w: w, floor: p.floor, up: s.normal });
+    s.body = debris.body(s.g, { v: going.v, w: going.w, floor: p.floor, up: s.normal });
   }
 
   function struck(s, before, t) {
