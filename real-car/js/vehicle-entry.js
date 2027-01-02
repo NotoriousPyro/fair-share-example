@@ -377,7 +377,7 @@ RC.vehicleEntry = (function () {
   }
 
   return { opening: opening, begin: begin, update: update, pose: pose, cancel: cancel,
-    blockedByArrest: blockedByArrest,
+    plant: plant, blockedByArrest: blockedByArrest,
     get active() { return !!trip; },
     get vehicle() { return trip && trip.vehicle; } };
 })();

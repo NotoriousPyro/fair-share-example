@@ -316,3 +316,24 @@ test('the engine iterator offers only driven, living cars and their pure state',
   g.RC.lanVehicles.engines((mesh, state, car) => living.push(car));
   assert.strictEqual(living.length, 0, 'a wreck has no engine voice');
 });
+
+test('the camera key pressed on the way out through the door does not keep the passenger in', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  g.drive(2, 0);
+  g.player.state.pos.x = 1;
+  g.RC.lanVehicles.reach(g.player.state.pos).run();
+  g.RC.camera.getMode = () => 'cockpit';
+  const at = { x: 0, y: 0, z: 0, clone() { return Object.assign({}, this); } };
+  g.RC.models = { vehicleAccess: { get: () => ({ sill: at }) } };
+  g.RC.car.groundHeight = () => 0;
+  g.RC.traffic.vehicles = [];
+  let mesh;
+  g.RC.lanVehicles.meshes(m => { mesh = m; });
+  mesh.localToWorld = mesh.worldToLocal = v => v;
+  g.RC.lanVehicles.leave();
+  assert.strictEqual(g.player.state.mode, 'passenger', 'still on the way out');
+  g.RC.lanVehicles.toggleView();
+  g.RC.lanVehicles.update(1);
+  assert.strictEqual(g.player.state.mode, 'foot');
+});

@@ -22,6 +22,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   var BUNKER = -1;                   /* for 'restore': not a building but the bunker */
+  /* a blow on the bunker carries, as `only`, the roofs the host left open */
   /* numbers in each kind of blow */
   var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, column: 3, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
@@ -86,7 +87,7 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'furniture' || kind === 'bunker') {
-      if (own[kind]) own[kind]({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
+      if (own[kind]) own[kind]({ x: d[0], y: d[1], z: d[2] }, d[3], d[4], only);
       return;
     }
     if (kind === 'wave') {
@@ -201,6 +202,10 @@ RC.lanState = (function () {
       own.restore = mending.restore;
       mending.restore = function (body) {
         if (!own.restore(body)) return false;
+        if (RC.armyBunker && body === RC.armyBunker.site) {
+          if (!guest()) mendedBunker();
+          return true;
+        }
         var i = RC.buildingRegistry.idOf(body);
         if (i >= 0 && !guest()) {
           if (RC.lanStructural) RC.lanStructural.forget(log, i, body, function (n) {
@@ -262,10 +267,16 @@ RC.lanState = (function () {
       part.blast = function (p, radius, joules) {
         var d = [p.x, p.y, p.z, radius, joules];
         if (forward(kind, d)) return;
-        own[kind](p, radius, joules);
-        note(kind, d);
+        var open = own[kind](p, radius, joules);
+        note(kind, d, kind === 'bunker' ? open : undefined);
       };
     });
+  }
+
+  /* one who comes later is not shown the blows on a bunker since mended */
+  function mendedBunker() {
+    log.forEach(function (op, n) { if (op[0] === 'bunker') log[n] = ['skip', []]; });
+    note('restore', [BUNKER]);
   }
 
   /* A parked car of the map burnt out: friends are told by its spot there. */
@@ -505,6 +516,10 @@ RC.lanState = (function () {
         RC.buildingDamage.blast(at, d[3], d[4], RC.blast && function (body, near) {
           return body !== spared && RC.blast.clear(at, near, body);
         });
+      }
+      /* the host's own blow on it notes what it left open */
+      else if (m[0] === 'bunker' && RC.armyBunker) {
+        RC.armyBunker.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
       }
       else {
         apply(m[0], d);
