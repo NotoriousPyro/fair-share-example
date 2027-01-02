@@ -376,15 +376,34 @@
           if (opts.finish) {
             /* Fine mortar joints or the shadows of overlapping boards. */
             var brick = opts.finish === 'brick';
-            if (brick || opts.finish === 'lap') {
-              g.fillStyle = brick ? 'rgba(255,235,203,0.38)' : 'rgba(0,0,0,0.23)';
-              for (var y = 0; y < 64; y += brick ? 2 : 4) {
-                g.fillRect(ox, oy + y, 64, brick ? 0.6 : 0.75);
-                if (brick) {
-                  for (var x = y % 4 ? 4 : 0; x < 64; x += 8) g.fillRect(ox + x, oy + y, 0.7, 2);
+            if (brick) {
+              for (var y = 0; y < 64; y += 2) {
+                /* each course has a few bricks burnt darker than the rest */
+                g.fillStyle = 'rgba(50,16,8,0.2)';
+                for (var x = y % 4 ? 4 : 0; x < 64; x += 8) {
+                  if ((x * 7 + y * 13) % 40 < 12) g.fillRect(ox + x, oy + y, 8, 2);
                 }
+                g.fillStyle = 'rgba(255,235,203,0.38)';
+                g.fillRect(ox, oy + y, 64, 0.6);
+                for (x = y % 4 ? 4 : 0; x < 64; x += 8) g.fillRect(ox + x, oy + y, 0.7, 2);
+              }
+            } else if (opts.finish === 'lap') {
+              for (y = 0; y < 64; y += 4) {
+                /* the shadow under a board's lip, and the next one's lit edge */
+                g.fillStyle = 'rgba(0,0,0,0.38)';
+                g.fillRect(ox, oy + y, 64, 1);
+                g.fillStyle = 'rgba(255,255,255,0.13)';
+                g.fillRect(ox, oy + y + 1, 64, 1);
               }
             }
+            /* rain has run off the ends of the sill */
+            [9, 53].forEach(function (x) {
+              var run = g.createLinearGradient(0, oy + 50, 0, oy + 62);
+              run.addColorStop(0, 'rgba(45,35,25,0.26)');
+              run.addColorStop(1, 'rgba(45,35,25,0)');
+              g.fillStyle = run;
+              g.fillRect(ox + x, oy + 50, 2, 12);
+            });
             g.fillStyle = 'rgba(0,0,0,0.16)';
             g.fillRect(ox + 11, oy + 9, 44, 48);
           }
@@ -1368,7 +1387,7 @@
     for (var l = 0; l < floors; l++) levels.push([]);
     function face(nx, nz, width, depth) {
       function bayWindow(col, row, x, bay, projects) {
-        var bottom = base + row * storey;
+        var bottom = base + row * storey, turn = Math.atan2(nx, nz);
         function ring(left, low, high, offset) {
           var first = points.length / 3;
           function corner(u, v) {
@@ -1396,6 +1415,12 @@
         var centre = x + bay / 2;
         levels[row].push([nx * depth / 2 + nz * centre, nz * depth / 2 - nx * centre,
           bay / 2, storey * 36 / 64, storey * 16 / 64]);
+        /* the boards that cover the seams: at each floor, and where wooden
+           siding meets the footing. A length to a bay, to break with it */
+        if (buildingBand !== 'far') {
+          if (row) beside(32, -1, bay, 0.1, 0.012, trim);
+          else if (style.finish === 'lap') beside(32, 0, bay, 0.14, 0.008, trim);
+        }
         if (projects) {                  /* a bay is built round the opening */
           bayOn(g, { x: x + bay / 2, z: depth / 2, nx: 0, nz: 1 }, bay / 2,
             bottom + storey * 16 / 64, bottom + storey * 52 / 64,
@@ -1423,7 +1448,6 @@
           bottom + storey * 0.235 - 0.085, nz * (depth / 2 + 0.042) - nx * mid);
         sill.rotation.y = Math.atan2(nx, nz);
         g.add(sill);
-        var turn = Math.atan2(nx, nz);
         function beside(u, v, wide, tall, out, material) {
           var along = x + u * bay / 64;
           var piece = box(wide, tall, 0.07, material, nx * (depth / 2 + out) + nz * along,
@@ -1442,6 +1466,12 @@
         } else if (style.trim === 'sash') {
           beside(32, 56.5, bay * 0.66, storey * 0.045, 0.08, trim);
           beside(32, 59.3, bay * 0.74, storey * 0.035, 0.11, trim);
+        }
+        if (buildingBand === 'far') return;      /* too fine to be seen there */
+        if (style.trim === 'shutters' || style.trim === 'casement') {
+          /* a head casing that throws its shadow into the window */
+          beside(32, 52, bay * 0.62, storey * 0.05, 0.075, trim);
+          beside(32, 55.2, bay * 0.68, storey * 0.02, 0.11, trim);
         }
       }
       for (var j = 0; j < floors; j++) {
