@@ -754,6 +754,12 @@ test('the warhead and an unseen blast reach a shed nobody has struck, once the t
   assert.ok(!waves.includes(far[0]), 'not to one out of reach');
 });
 
+test('the town tells of its sheds and garages as soon as it is built', async () => {
+  await blueHouse();
+  assert.ok(surveys.outbuildings.length > 0);
+  assert.ok(surveys.outbuildings.every(([id, b]) => Number.isSafeInteger(id) && b.half > 0));
+});
+
 test('a blow the city passes on names only what is in sight of it', () => {
   const asked = [], heard = [];
   const city = require('../lan-host/dedicated/city.js').create(GAME, () => 0,
