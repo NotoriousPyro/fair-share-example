@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
 function context(names) {
-  const game = { console: { log() {}, warn() {}, error() {} }, performance };
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
   game.window = game.self = game;
   vm.createContext(game);
   names.forEach(name => {
