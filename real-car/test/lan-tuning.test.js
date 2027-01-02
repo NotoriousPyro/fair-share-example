@@ -16,7 +16,7 @@ const sent = tuning.fields(RC.car.mesh, true);
 assert(tuning.valid(sent));
 assert.deepStrictEqual(sent.slice(0, 2), [-50, -40]);
 assert(!tuning.valid([-500].concat(sent.slice(1))), 'no car sits that low');
-assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0, 0], 'parked: looks only');
+assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0, 0, 0], 'parked: looks only');
 
 const verge = { position: { x: 10, z: 0 }, rotation: { y: 0 }, userData: {
   wheels: [-1, 1].map(x => ({ position: { x, z: 1 } })) } };
@@ -89,4 +89,16 @@ assert.deepStrictEqual([heard.gear, heard.driveline.cvt, heard.driveline.ratio],
 pool = tuning.read({ row: car.row.slice(0, 13).concat(tuning.fields(RC.car.mesh, true)), speed: 12, mesh: verge });
 assert.deepStrictEqual([pool.gear, pool.driveline.cvt, pool.driveline.ratio], [0, true, 4.5]);
 assert(tuning.valid(tuning.fields(RC.car.mesh, true)));
+
+/* the brake parts travel as their own number at the end of the row */
+RC.tuningParts.fitted = () => ({ pads: 'pads-race', brakes: 'brakes-sports' });
+const braked = tuning.fields(RC.car.mesh, true);
+assert.strictEqual(braked.length, 10);
+assert.strictEqual(braked[9], 2 + 3 * 1, 'pads level plus three times the kit level');
+assert(tuning.valid(braked));
+function brakedRow(f) { return new Array(13).fill(0).concat(f); }
+assert.deepStrictEqual(tuning.brakeParts(brakedRow(braked)),
+  { pads: 'pads-race', brakes: 'brakes-sports' });
+assert.strictEqual(tuning.brakeParts(brakedRow(new Array(10).fill(0))), null, 'stock brakes say nothing');
+assert(tuning.valid(braked.slice(0, 9)), 'an older friend without the brake number still reads');
 console.log('lan tuning ok');

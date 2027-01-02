@@ -18,6 +18,7 @@ RC.workshopFocus = (function () {
     cams: 'engine', pistons: 'engine', balancing: 'engine', Engine: 'engine',
     exhaust: 'exhaust', turbo: 'turbo', stage: 'turbo', intercooler: 'turbo', Turbo: 'turbo',
     tyres: 'tyres', wheels: 'tyres', Chassis: 'tyres', suspension: 'suspension',
+    pads: 'brakes', brakes: 'brakes',
     transmission: 'transmission', flywheel: 'bellhousing',
     clutch: 'bellhousing', gearbox: 'transmission', paint: 'body', body: 'body' };
 
@@ -86,7 +87,7 @@ RC.workshopFocus = (function () {
       return view(pipes.length ? around(pipes, 0.4) : box(-0.52, -0.4, -0.4, 0.4, 0.05, 0.4),
         156, 7, 40);
     }
-    if (what === 'tyres' || what === 'suspension') {
+    if (what === 'tyres' || what === 'suspension' || what === 'brakes') {
       if (what === 'suspension') {
         /* the front spring on the camera's side, with its hub and arch */
         var chosen = null, springAt = null;
@@ -107,6 +108,7 @@ RC.workshopFocus = (function () {
         });
       var r = wheel ? wheel.userData.radius : 0.33;
       if (!at) at = [0.31 * L, 0.45 * W, r];
+      if (what === 'brakes') return view(around([at], r * 1.0), 82, 5, 34);
       return what === 'tyres' ? view(around([at], r * 1.15), 74, 6, 38) :
         view(around([at], r * 1.9), 52, 3, 38, true);
     }

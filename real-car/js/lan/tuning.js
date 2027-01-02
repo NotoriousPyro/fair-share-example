@@ -2,13 +2,15 @@
  *
  * A driven car's row (vehicles.js) ends with [front ride height mm, rear
  * ride height mm, sound parts, rpm, boost %, gear and throttle, exhaust
- * bursts, turbo rotor %, driveline]; a parked bought car's with the two heights.
- * Gear 0 stands for a continuously variable box. The driveline is one number:
- * ratio, final drive (both x100) and the time a change takes (x100 s). Only looks and sound
- * travel: what is owned and fitted stays in its owner's save.
+ * bursts, turbo rotor %, driveline, brake parts]; a parked bought car's
+ * with the two heights. Gear 0 stands for a continuously variable box.
+ * The driveline is one number: ratio, final drive (both x100) and the time
+ * a change takes (x100 s). The brake parts are one number too: pads level
+ * plus three times the kit level (0..8). Only looks and sound travel: what
+ * is owned and fitted stays in its owner's save.
  *
  * RC.lanTuning = {
- *   fields(mesh, driven)   his own car's nine numbers
+ *   fields(mesh, driven)   his own car's ten numbers
  *   heights(carId)         [front mm, rear mm] of a car of his, [0, 0] stock
  *   valid(numbers)         whether a guest's can be
  *   pose(mesh, front, rear)  set a copy's body at that height
@@ -18,15 +20,17 @@
  *                            grassFraction, driveline, engine } or null
  *   read(car)              the same current driving numbers without the
  *                          passenger's shift history or a surface lookup
- * An older friend sends seven or eight, without the turbo rotor or driveline.
+ *   brakeParts(row)        the pads and kit a friend's row carries
+ * An older friend sends seven to nine, without the rotor, driveline or
+ * brake parts.
  * } */
 window.RC = window.RC || {};
 RC.lanTuning = (function () {
   'use strict';
 
-  var COUNT = 9, OLD = 7;     /* OLD: before the rotor was sent */
+  var COUNT = 10, OLD = 7;     /* OLD: before the rotor was sent */
   var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100],
-    [0, 99999999]];
+    [0, 99999999], [0, 8]];
   var FINAL = 1000, SHIFT = 1000000;      /* places in the driveline number */
   var seen = null;          /* what the passenger heard last */
 
@@ -54,6 +58,20 @@ RC.lanTuning = (function () {
       SHIFT * Math.round(d.shiftTime * 100) : 0;
   }
 
+  /* pads level plus three times the kit level, 0..8, from a slot map */
+  function packBrakes(parts) {
+    return level(parts && parts.pads) + 3 * level(parts && parts.brakes);
+  }
+
+  /* the pads and kit a row's brake number carries, or null for stock */
+  function brakeParts(row) {
+    var n = row && row.length > 21 ? row[22] : 0, kind = ['', '-sports', '-race'];
+    var pads = n % 3, kit = Math.floor(n / 3) % 3, out = {};
+    if (pads) out.pads = 'pads' + kind[pads];
+    if (kit) out.brakes = 'brakes' + kind[kit];
+    return Object.keys(out).length ? out : null;
+  }
+
   function unpackLine(n, mesh, cvt) {
     if (!n) return undefined;
     return { ratio: n % FINAL / 100, final: Math.floor(n % SHIFT / FINAL) / 100,
@@ -77,13 +95,16 @@ RC.lanTuning = (function () {
     var e = driven && RC.tuningEngine && RC.tuningEngine.state;
     var flames = RC.models && RC.models.exhaustFlames;
     var bursts = flames && flames.bursts ? flames.bursts() : 0;
+    var fit = mesh.userData.tuneId && RC.tuningParts && RC.tuningParts.fitted ?
+      RC.tuningParts.fitted(mesh.userData.tuneId) : null;
     return [h[0], h[1], e ? pack(e.parts || {}) : 0,
       e ? Math.max(0, Math.min(8000, Math.round(RC.car.state.rpm || 0))) : 0,
       e ? Math.round((e.boost || 0) * 100) : 0,
       e ? (RC.car.state.cvt ? 0 : RC.car.state.gear || 1) * 2 + (RC.car.state.throttle ? 1 : 0) : 0,
       bursts % 2001,
       e ? Math.round((e.rotor || 0) * 100) : 0,
-      e ? packLine(RC.car.state.driveline) : 0];
+      e ? packLine(RC.car.state.driveline) : 0,
+      driven ? packBrakes(fit) : 0];
   }
 
   function valid(a) {
@@ -195,5 +216,6 @@ RC.lanTuning = (function () {
         releases: seen.releases } };
   }
 
-  return { fields: fields, heights: heights, valid: valid, pose: pose, update: update, heard: heard, read: read };
+  return { fields: fields, heights: heights, valid: valid, pose: pose, update: update,
+    heard: heard, read: read, brakeParts: brakeParts };
 })();
