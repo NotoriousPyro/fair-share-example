@@ -17,6 +17,9 @@
  *   near(x, z, reach)         the same, of every building, round a point
  *   clear(key)                forgets one building's; without key, all
  * } */
+/* Where RC.physicsDetail is reduced, fragments under SMALL go together: one
+ * flies for those that broke off beside it, in longer steps, and rests sooner;
+ * each marks one cell of the pile. Larger pieces and what blocks are as ever. */
 window.RC = window.RC || {};
 RC.structuralDebris = (function () {
   'use strict';
@@ -28,12 +31,18 @@ RC.structuralDebris = (function () {
   var TIP = 14;                 /* rad/s2 that lays a standing sheet down */
   var CLIMB = 0.65;             /* m: as building-damage.js */
   var CELL = 0.4;               /* m, fineness of the piles and what they block */
+  var SMALL = 0.45;             /* m, half the length of a fragment */
+  var BESIDE = 1.5;             /* m: this near, fragments fly as one */
+  var GROUP = 6;                /* followers of one fragment */
+  var LEVEL = 0.3;              /* m: more above or below, it falls on its own */
+  var SOON = 2;                 /* s, LONGEST of a grouped fragment */
 
   var awake = [];
   var piles = new Map();        /* cell -> top of what lies there */
   var blocked = new Map();      /* building -> rectangles */
   var owners = new Map();       /* building -> its cells of piles */
   var version = 0;
+  var leader = null;            /* the latest small fragment to fly on its own */
 
   function ground(x, z) {
     return RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : 0;
@@ -78,6 +87,18 @@ RC.structuralDebris = (function () {
     return best[0].at ? best.map(function (w) { return w.at; }) : ways;
   }
 
+  function saving() { return !!(RC.physicsDetail && RC.physicsDetail.reduced()); }
+
+  /* b goes where a fragment just broken off beside it goes, if there is one */
+  function follow(b) {
+    if (!leader || leader.asleep || leader.age > 0 || leader.group.length >= GROUP ||
+        leader.at.distanceTo(b.at) > BESIDE || Math.abs(leader.at.y - b.at.y) > LEVEL) return false;
+    b.from = b.at.clone();
+    b.faced = b.q.clone();
+    leader.group.push(b);
+    return true;
+  }
+
   function body(object, o) {
     o = o || {};
     /* the body's own frame: a sheet's with its outer side along y */
@@ -113,7 +134,14 @@ RC.structuralDebris = (function () {
     }
     /* a bundle of boards and slopes is mostly air in its box: it lands on
        what it is made of */
-    if (!b.up) b.points = outermost(object, turn, middle, b.points);
+    b.light = Math.max(half.x, half.y, half.z) < SMALL;
+    if (b.light && saving()) {
+      if (follow(b)) return b;
+      b.group = [];
+      b.from = b.at.clone();
+      b.faced = b.q.clone();
+      leader = b;
+    } else if (!b.up) b.points = outermost(object, turn, middle, b.points);
     awake.push(b);
     return b;
   }
@@ -125,7 +153,7 @@ RC.structuralDebris = (function () {
     return pile !== undefined && pile > under && pile < b.at.y + 0.1 ? pile : under;
   }
 
-  var r = null, vel = null, arm = null, tmp = null, inverse = null, spin = null;
+  var r = null, vel = null, arm = null, tmp = null, inverse = null, spin = null, turning = null;
   var UP = null;
 
   /* the turning that an impulse j at r gives, in the world */
@@ -187,7 +215,8 @@ RC.structuralDebris = (function () {
     b.age += dt;
     b.still = touching && !tipped && b.v.lengthSq() < 0.09 && b.w.lengthSq() < 0.16 ? b.still + dt : 0;
     /* one still in the air is not laid down there: it falls on */
-    if (b.still > 0.3 || b.age > LONGEST && (touching || b.age > 3 * LONGEST)) rest(b);
+    var longest = b.light && saving() ? SOON : LONGEST;
+    if (b.still > 0.3 || b.age > longest && (touching || b.age > 3 * LONGEST)) rest(b);
   }
 
   /* neither hanging over what it lies on nor sunk in it */
@@ -218,18 +247,41 @@ RC.structuralDebris = (function () {
     b.object.position.copy(b.middle).applyQuaternion(b.q).negate().add(b.at);
   }
 
+  /* how far below its middle it reaches, turned as it is */
+  function tall(b) {
+    var m = turning.makeRotationFromQuaternion(b.q).elements;
+    return Math.abs(m[1]) * b.half.x + Math.abs(m[5]) * b.half.y + Math.abs(m[9]) * b.half.z;
+  }
+
+  /* the others of a group move and turn as their leader has, and come down
+     on whatever is under each when it stops */
+  function lead(b) {
+    b.group.forEach(function (f) {
+      f.at.copy(b.at).sub(b.from).add(f.from);
+      f.q.copy(b.q).multiply(inverse.copy(b.faced).invert()).multiply(f.faced);
+      /* never under what is below it, and down on that once the leader is */
+      var lies = support(f, f.at) + tall(f);
+      if (b.asleep || f.at.y < lies) f.at.y = lies;
+      f.asleep = b.asleep;
+      place(f);
+    });
+  }
+
   function step(dt) {
+    if (RC.physicsDetail) RC.physicsDetail.sample(dt);
     if (!awake.length) return;
     if (!r) {
       r = new THREE.Vector3(); vel = new THREE.Vector3(); arm = new THREE.Vector3(); tmp = new THREE.Vector3();
-      inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); UP = new THREE.Vector3(0, 1, 0);
+      inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); turning = new THREE.Matrix4(); UP = new THREE.Vector3(0, 1, 0);
     }
     for (var n = awake.length - 1; n >= 0; n--) {
       var b = awake[n];
+      var long = b.light && saving() ? 2 * TICK : TICK;
       b.owed = Math.min(b.owed + dt, MOST_TICKS * TICK);
-      for (; !b.asleep && b.owed >= TICK; b.owed -= TICK) tick(b, TICK);
+      for (; !b.asleep && b.owed >= long; b.owed -= long) tick(b, long);
       if (b.asleep) awake.splice(n, 1);
       else place(b);
+      if (b.group) lead(b);
     }
   }
 
@@ -266,11 +318,16 @@ RC.structuralDebris = (function () {
     return at;
   }
 
+  function topOf(b) {
+    return new THREE.Vector3(b.at.x, b.at.y + Math.min(b.half.x, b.half.y, b.half.z), b.at.z);
+  }
+
   /* it is down: the ones still falling lie on it */
   function settle(b, key) {
     var cells = owners.get(key);
     if (!cells) owners.set(key, cells = new Set());
-    eachPoint(b.object, -Infinity, Infinity, function (p) { cells.add(raise(piles, p)); });
+    if (b.light && saving()) cells.add(raise(piles, topOf(b)));
+    else eachPoint(b.object, -Infinity, Infinity, function (p) { cells.add(raise(piles, p)); });
   }
 
   function unsettle(key, gone) {
@@ -342,6 +399,7 @@ RC.structuralDebris = (function () {
     });
     if (key === undefined) {
       awake = [];
+      leader = null;
       piles.clear();
       blocked.clear();
     } else blocked.delete(key);

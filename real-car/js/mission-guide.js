@@ -1,21 +1,24 @@
-/* Real Car — mission guide: the satnav takes him to whatever the mission or
- * job wants next, without a pin of his own.
+/* Real Car — mission guide: the satnav's second route, to whatever the
+ * mission or job wants next, beside any route of his own.
  *
  * RC.missionGuide = {
  *   update()     every frame of play, before RC.satnav.update. Takes the
  *                objective from RC.missions.objectiveTarget()
  *   reset()      at the start of a round
- *   resume()     back to the mission, from a route of his own or after he
- *                stopped the guidance
+ *   guided()     which of the two gives the turn instructions: RC.satnav
+ *                (his own) or RC.satnav.mission
+ *   stop()       the cross on those instructions: ends his own route, or
+ *                quietens the mission's, whose line stays on the map
+ *   resume()     turn instructions for the mission again, also beside a
+ *                route of his own
  *   canResume()  whether resume() would change anything
  *   draw(ctx, project, width, height, round)   the labelled objective marker
  *                on a map; on the round radar it waits on the rim when the
  *                objective is farther than the map shows
  * }
  *
- * A route he picks himself (pin, list, coordinates) goes first: the mission
- * waits until he stops it or arrives. The mission's own route carries the
- * mark `mission`, which is how the two are told apart. */
+ * His own route (pin, list, coordinates) has the instructions until it ends
+ * or he clears it; then the mission has them again. */
 window.RC = window.RC || {};
 RC.missionGuide = (function () {
   'use strict';
@@ -26,9 +29,9 @@ RC.missionGuide = (function () {
   var COLOR = '#ffd21f', DARK = '#101820';
 
   var current = null;      /* key of the objective */
-  var running = false;     /* its route was in the satnav last time */
-  var dismissed = null;    /* key whose guidance he stopped */
-  var arrivedAt = 0;
+  var quiet = false;       /* he stopped its instructions */
+  var aside = null;        /* target of his own route, passed over for the mission */
+  var ended = { version: -1, at: 0 };   /* when his own route stopped driving */
 
   function objective() {
     return (RC.missions && RC.missions.objectiveTarget && RC.missions.objectiveTarget()) || null;
@@ -40,61 +43,53 @@ RC.missionGuide = (function () {
   }
 
   function start(t) {
-    RC.satnav.start({ x: t.x, z: t.z, name: t.name, radius: t.radius, mission: t.key });
-    running = true;
+    RC.satnav.mission.start({ x: t.x, z: t.z, name: t.name, radius: t.radius, mission: t.key });
   }
 
-  /* a new round: what he stopped in the last one does not count */
-  function reset() {
-    current = dismissed = null;
-    running = false;
-    arrivedAt = 0;
+  function forget() {
+    current = aside = null;
+    quiet = false;
+    if (RC.satnav.mission.state.target) RC.satnav.mission.stop();
   }
 
   function update() {
-    var t = objective(), s = RC.satnav.state;
-    var mine = !!(s.target && s.target.mission);
-    if (!t) {
-      if (mine) RC.satnav.stop();
-      current = dismissed = null;
-      running = false;
-      return;
-    }
+    var t = objective(), s = RC.satnav.mission.state;
+    if (!t) return forget();
     if (t.key !== current) {
       current = t.key;
-      dismissed = null;
-      running = false;
-    }
-    if (s.target && !mine) {
-      running = false;
-      if (s.status === 'driving') return;
-      if (s.status === 'arrived') {
-        arrivedAt = arrivedAt || performance.now();
-        if (performance.now() - arrivedAt < ARRIVAL) return;
-      }
-    } else if (!s.target && running) {
-      /* nobody else took it away: he pressed stop */
-      dismissed = current;
-      running = false;
-    }
-    arrivedAt = 0;
-    if (dismissed === current) return;
-    if (!mine || s.target.mission !== t.key ||
-        Math.hypot(s.target.x - t.x, s.target.z - t.z) > MOVED ||
+      quiet = false;
+      start(t);
+    } else if (!s.target || Math.hypot(s.target.x - t.x, s.target.z - t.z) > MOVED ||
         s.status === 'arrived' && Math.hypot(me().x - t.x, me().z - t.z) > BACK) start(t);
-    else running = true;
+  }
+
+  function ownHasWord() {
+    var s = RC.satnav.state;
+    if (!s.target || s.target === aside) return false;
+    if (s.status === 'driving') return true;
+    if (ended.version !== s.version) ended = { version: s.version, at: performance.now() };
+    return performance.now() - ended.at < ARRIVAL;
+  }
+
+  function guided() {
+    return ownHasWord() || quiet || !RC.satnav.mission.state.target ? RC.satnav : RC.satnav.mission;
+  }
+
+  function stop() {
+    if (guided() === RC.satnav.mission) quiet = true;
+    else RC.satnav.stop();
   }
 
   function canResume() {
-    var s = RC.satnav.state;
-    return !!objective() && !(s.target && s.target.mission);
+    return !!objective() && guided() !== RC.satnav.mission;
   }
 
   function resume() {
     var t = objective();
     if (!t) return;
     current = t.key;
-    dismissed = null;
+    quiet = false;
+    aside = RC.satnav.state.target;
     start(t);
   }
 
@@ -154,5 +149,6 @@ RC.missionGuide = (function () {
     ctx.restore();
   }
 
-  return { reset: reset, update: update, resume: resume, canResume: canResume, draw: draw };
+  return { reset: forget, update: update, guided: guided, stop: stop, resume: resume,
+    canResume: canResume, draw: draw };
 })();

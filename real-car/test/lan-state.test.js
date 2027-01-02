@@ -31,7 +31,7 @@ function machine(role, id, wire) {
       send: (t, d, to) => wire.push({ from: game, to, t, d: JSON.stringify(d) })
     },
     buildingDamage: {
-      covers: () => true,
+      covers: (o) => !!o.getWorldPosition,    /* a body of several walls is not one */
       bodyOf: (o) => o.body || o,
       clear: () => { done.length = 0; game.RC.vehicleBreach.clear(); },   /* as the real one does */
       blast: (p, r, j, sees) => { game.sees = sees; done.push('blast ' + p.x + ' ' + r); },
@@ -56,7 +56,9 @@ function machine(role, id, wire) {
     weapons: { spots: () => game.taken, takeSpots: (l) => l.forEach((v, i) => { if (v) game.taken[i] = v; }) }
   };
   vm.createContext(game);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/state.js', 'utf8'), game);
+  for (const file of ['world/building-registry.js', 'lan/state.js']) {
+    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), game);
+  }
   game.RC.lanState.init();
   game.emit = (t, a, b) => (on[t] || []).forEach((fn) => fn(a, b));
   game.take = (t, d, from) => {
@@ -303,11 +305,12 @@ test('a parked car that burns out in the host\'s town is burnt for a friend too'
 test('a mended house is not broken and mended again for one who comes later', () => {
   const { host, guest, run, join } = pair();
   for (const g of [host, guest]) vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
-  const log = [['hit', [0, 1, 2, 0, 1, 9, 0]], ['blast', [0, 0, 0, 5, 9], [0, 1]], ['blast', [0, 0, 0, 5, 9], [0]],
-    ['hit', [1, 1, 2, 0, 1, 9, 0]]];
-  host.RC.lanStructural.forget(log, 0, host.houses[0]);
+  const [a, b] = host.houses.map((h) => host.RC.buildingRegistry.idOf(h));
+  const log = [['hit', [a, 1, 2, 0, 1, 9, 0]], ['blast', [0, 0, 0, 5, 9], [a, b]], ['blast', [0, 0, 0, 5, 9], [a]],
+    ['hit', [b, 1, 2, 0, 1, 9, 0]]];
+  host.RC.lanStructural.forget(log, a, host.houses[0]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(log)),
-    [['skip', []], ['blast', [0, 0, 0, 5, 9], [1]], ['skip', []], ['hit', [1, 1, 2, 0, 1, 9, 0]]]);
+    [['skip', []], ['blast', [0, 0, 0, 5, 9], [b]], ['skip', []], ['hit', [b, 1, 2, 0, 1, 9, 0]]]);
   guest.take('op', JSON.stringify([1, 0, 'skip', []]), 1);
   assert.deepStrictEqual(guest.done, []);
 });

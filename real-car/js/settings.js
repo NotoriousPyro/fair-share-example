@@ -185,6 +185,34 @@ window.addEventListener('DOMContentLoaded', function () {
     panel.appendChild(paused);
   })();
 
+  /* small rubble, apart from how the picture looks */
+  (function () {
+    var label = document.createElement('label');
+    label.className = 'graphics-row';
+    var name = document.createElement('span');
+    name.textContent = 'Physics detail';
+    var pick = document.createElement('select');
+    pick.id = 'physics-detail';
+    [['auto', 'Auto'], ['reduced', 'Reduced'], ['full', 'Full']].forEach(function (mode) {
+      var option = document.createElement('option');
+      option.value = mode[0];
+      option.textContent = mode[1];
+      pick.appendChild(option);
+    });
+    var note = document.createElement('small');
+    note.textContent = 'Reduced groups small rubble and rests it sooner. Damage and obstacles stay the same.';
+    pick.addEventListener('change', function () { RC.physicsDetail.set(pick.value); });
+    /* arrows change the list, not the car */
+    pick.addEventListener('keydown', function (event) {
+      if (event.code !== 'Escape') event.stopPropagation();
+    });
+    label.appendChild(name);
+    label.appendChild(pick);
+    label.appendChild(note);
+    panel.appendChild(label);
+    open.addEventListener('click', function () { pick.value = RC.physicsDetail.mode; });
+  })();
+
   var cheatPanel = document.createElement('div');
   cheatPanel.style.display = 'none';
   cheatPanel.id = 'cheats-panel';
@@ -199,7 +227,8 @@ window.addEventListener('DOMContentLoaded', function () {
   cheatPanel.appendChild(cheatTitle);
   var cheatNote = document.createElement('p');
   cheatPanel.appendChild(cheatNote);
-  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo']].map(function (choice) {
+  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo'],
+    ['vehicleDamage', 'Vehicle damage']].map(function (choice) {
     var key = choice[0], text = choice[1];
     var control = button('cheat-' + key, text, function () {
       RC.cheats.set(key, !RC.cheats[key]);

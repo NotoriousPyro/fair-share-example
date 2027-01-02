@@ -17,7 +17,7 @@ function open(role) {
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/cheats.js', 'utf8'), {
     window: { RC }, RC
   });
-  return { cheats: RC.cheats, lan, listeners, sent, get grants() { return grants; } };
+  return { RC, cheats: RC.cheats, lan, listeners, sent, get grants() { return grants; } };
 }
 
 test('host publishes both toggles, includes late arrivals and can grant weapons', () => {
@@ -69,4 +69,31 @@ test('guests can only receive cheats and grants from the host', () => {
   g.listeners.end();
   assert.equal(g.cheats.invincible, false);
   assert.equal(g.cheats.infiniteAmmo, false);
+});
+
+test('vehicle damage off spares what a player drives, a friend\'s copy and nothing else', () => {
+  const g = open('host');
+  const own = { userData: {} }, other = { userData: {} }, friends = { userData: { lanGhost: 2 } };
+  Object.assign(g.RC, { car: { mesh: own }, player: { state: { mode: 'driving', car: { mesh: own } } } });
+  assert.strictEqual(g.cheats.protectsVehicle(own), false);
+  g.cheats.set('vehicleDamage', false);
+  assert.deepEqual(g.sent.at(-1), ['cheats', [false, false, false, true], undefined]);
+  assert.ok(g.cheats.protectsVehicle(own) && g.cheats.protectsVehicle(friends));
+  assert.strictEqual(g.cheats.protectsVehicle(other), false);
+  g.RC.player.state.car = { mesh: other };                     /* a taken car */
+  assert.ok(g.cheats.protectsVehicle(other));
+  assert.strictEqual(g.cheats.protectsVehicle(own), false);
+  g.RC.player.state.mode = 'foot';
+  assert.strictEqual(g.cheats.protectsVehicle(other), false);
+  const craft = { userData: {} };
+  g.RC.flight = { active: () => true, craft: { mesh: craft } };
+  assert.ok(g.cheats.protectsVehicle(craft));
+});
+
+test('a guest takes the damage switch from the host, and an old message leaves damage on', () => {
+  const g = open('guest');
+  g.listeners.cheats([false, false, false, true], 1);
+  assert.strictEqual(g.cheats.vehicleDamage, false);
+  g.listeners.cheats([false, false, false], 1);
+  assert.strictEqual(g.cheats.vehicleDamage, true);
 });

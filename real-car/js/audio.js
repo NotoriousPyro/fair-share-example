@@ -134,6 +134,8 @@ RC.audio = (function () {
   var warned = false;
 
   /* siren manager state */
+  var PLAIN = { set: 'stock', pitch: 1, low: 0, tone: 1, level: 1, pull: 0 };
+  var HANDOVER = 0.3;         /* s over which one engine gives way to another */
   var SIREN_CAP = 4;          /* simultaneous sirens, the cap */
   var SIREN_MARGIN = 4;       /* m advantage for a voice already playing */
   var SIREN_FAR = 150;        /* m — the attenuation is silent here */
@@ -234,7 +236,7 @@ RC.audio = (function () {
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
     return { out: out, trim: trim, eg: eg, lp: lp, hp: hp,
-             bank: null, layers: null, road: null, f0: 0,   /* the recorded loops, once decoded */
+             bank: null, retiring: null, layers: null, road: null, f0: 0,   /* the recorded loops, once decoded */
              bp: bp, ng: ng, noise: noise,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
              sources: [noise, tire, wind],
@@ -310,28 +312,42 @@ RC.audio = (function () {
     return Math.pow(clamp(1 - (d - ENGINE_NEAR) / (ENGINE_FAR - ENGINE_NEAR), 0, 1), 2);
   }
 
-  /* The engine of the car being heard. Changing it drops the old loops at
-     once; on foot it stays that of the car he left. */
+  /* The engine of the car being heard; on foot it stays that of the car he
+     left. */
   function engineFamily(v, rode) {
     var families = RC.engineFamilies;
-    if (!families) return { set: 'stock', pitch: 1, low: 0, tone: 1, level: 1, pull: 0 };
+    if (!families) return PLAIN;
     var ps = RC.player && RC.player.state, ridden = rode && RC.lanVehicles.ridden();
     var mesh = ridden ? ridden.mesh : ps && ps.car && ps.car.mesh || RC.car && RC.car.mesh;
     if (!v.family || ridden || !ps || ps.mode === 'driving') {
       var parts = rode && rode.engine ? rode.engine.parts : RC.tuningEngine && RC.tuningEngine.state.parts;
-      var name = families.of(mesh, parts);
-      if (name !== v.family) {
-        if (v.bank) dropBank(v);
-        v.family = name;
-      }
+      v.family = families.of(mesh, parts);
     }
     return families.FAMILIES[v.family];
   }
 
-  function dropBank(v) {
-    var bank = v.bank;
-    bank.sources.forEach(function (s) { try { s.stop(); } catch (e) {} });
-    bank.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+  /* Fade the old loops out under the new ones, then let them go. */
+  function dropBank(v, t) {
+    var bank = v.bank, older = v.retiring;
+    v.retiring = null;
+    /* another switch during the fade ends the oldest one, not the current */
+    if (older) older.sources.forEach(function (s) { try { s.stop(t); } catch (e) {} });
+    Object.keys(bank.layers).forEach(function (name) {
+      var gain = bank.layers[name].gain.gain;
+      gain.cancelScheduledValues(t);
+      gain.setTargetAtTime(0.0001, t, HANDOVER / 5);
+    });
+    var left = bank.sources.length;
+    function release() {
+      if (--left) return;
+      bank.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+      if (v.retiring === bank) v.retiring = null;
+    }
+    v.retiring = bank;
+    bank.sources.forEach(function (s) {
+      s.onended = release;
+      try { s.stop(t + HANDOVER); } catch (e) { release(); }
+    });
     function other(list) { return function (n) { return list.indexOf(n) < 0; }; }
     v.sources = v.sources.filter(other(bank.sources));
     v.nodes = v.nodes.filter(other(bank.nodes));
@@ -365,27 +381,37 @@ RC.audio = (function () {
     gain *= 1 - 0.2 * engine.overrun;                     /* closed-throttle overrun */
     if (brake) gain *= 0.85;                              /* braking load cue */
     var cutoff = clamp(900 + 3000 * r + 1500 * load, 900, 5400);
+    var families = RC.engineFamilies;
     var family = engineFamily(v, rode);
     cutoff = clamp(cutoff * family.tone, 500, 8000);
-    if (!v.bank) {
-      var loops = RC.engineBank.buffers(ac, family.set);
+    /* the engine he hears stays until the wanted one is ready; with none
+       yet, the everyday one stands in */
+    if (v.playing !== family) {
+      var next = family, loops = RC.engineBank.buffers(ac, family.set);
+      if (!loops && !v.bank && families) {
+        next = families.FAMILIES.everyday;
+        loops = RC.engineBank.buffers(ac, next.set);
+      }
       if (loops) {
+        if (v.bank) dropBank(v, t);
         var into = v.lp;
-        if (family.low) {
+        if (next.low) {
           into = ac.createBiquadFilter();
           into.type = 'highpass';
-          into.frequency.value = family.low;
+          into.frequency.value = next.low;
           into.connect(v.lp);
         }
         v.bank = RC.engineBank.player(ac, loops, into);
-        if (family.low) v.bank.nodes.push(into);
+        v.playing = next;
+        if (next.low) v.bank.nodes.push(into);
         v.sources.push.apply(v.sources, v.bank.sources);
         v.nodes.push.apply(v.nodes, v.bank.nodes);
       }
     }
     /* the loops are quieter than full scale; the load, not the revs, says
        whether the engine pulls or is dragged round */
-    if (v.bank) v.bank.set(f0 * family.pitch, load, 1.8 * family.level * (1 + family.pull * load), t);
+    var heard = v.playing;
+    if (v.bank) v.bank.set(f0 * heard.pitch, load, 1.8 * heard.level * (1 + heard.pull * load), t);
     v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
     v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
     v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);

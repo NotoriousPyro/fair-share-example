@@ -148,18 +148,24 @@
    * distances, switched automatically by the renderer from the camera
    * distance to the placed origin. userData is copied from the full
    * level, so placement code sees the same metadata as before. */
+  /* one level's geometry, in the materials of that distance */
+  function atBand(band, build) {
+    buildingBand = band;
+    var g = build(band);
+    neutralUndersides(g);
+    buildingBand = 'full';
+    return g;
+  }
+
   function buildingLOD(name, buildLevel) {
     var lod = new THREE.LOD();
     lod.name = name;
     var full = null;
     [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
-      buildingBand = level[0];
-      var g = buildLevel(level[0]);
-      neutralUndersides(g);
+      var g = atBand(level[0], buildLevel);
       if (level[0] === 'full') full = g;
       lod.addLevel(g, level[1]);
     });
-    buildingBand = 'full';
     for (var key in full.userData) {
       lod.userData[key] = full.userData[key];
     }
@@ -1036,9 +1042,13 @@
     var glass = new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08,
       metalness: 0.4, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide });
     /* ground floor: hollow walls with a real door and shopfront window */
-    g.add(box(0.3, GROUND, D, plain, -W / 2 + T / 2, 0, 0));            /* left */
-    g.add(box(0.3, GROUND, D, plain, W / 2 - T / 2, 0, 0));             /* right */
-    g.add(box(W - 2 * T, GROUND, T, plain, 0, 0, -D / 2 + T / 2));       /* back */
+    /* Side and back walls face out only: the room brings its own, and an inner
+       side here would still stand across a hole rammed through the wall. */
+    [[D, -Math.PI / 2, -W / 2, 0], [D, Math.PI / 2, W / 2, 0], [W, Math.PI, 0, -D / 2]].forEach(function (w) {
+      var skin = facePlane(w[0], GROUND, plain, w[2], GROUND / 2, w[3]);
+      skin.rotation.y = w[1];
+      g.add(skin);
+    });
     /* front (+z): stall riser under the window, wall between window and
        door, wall right of the door, lintel over the door */
     g.add(box(5.0, 1.0, T, plain, -2.2, 0, D / 2 - T / 2));
@@ -1078,6 +1088,7 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.overhang = { awning: 1.9 };
+    g.userData.construction = { walls: 'masonry', windows: 'shopfront', doors: 'timber' };
     g.userData.premises = {
       trade: 'CORNER SHOP',
       plan: plan,
@@ -1504,7 +1515,7 @@
      what stands on the roof and how the entrance is sheltered. */
   var houseStyles = [
     ['#c8bca1', '#4b5054', '#f5ebd3', '#36524d', 'lap', 'sash', 'hip', 0.43, 'dormers', 'portico'],
-    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'brick', 'casement', 'front', 0.57, '', 'deep'],
+    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'lap', 'casement', 'front', 0.57, '', 'deep'],
     ['#85999b', '#3f454b', '#f2efe1', '#8d4130', 'lap', 'shutters', 'side', 0.53, 'gable', 'veranda'],
     ['#e0ceac', '#854a37', '#685045', '#643326', 'stucco', 'sill', 'gambrel', 0.62, '', 'canopy'],
     ['#a1a895', '#554841', '#ebe6d6', '#3a4441', 'lap', 'casement', 'hip', 0.55, 'gable', 'veranda'],
@@ -1513,7 +1524,7 @@
     ['#a2aeb8', '#424550', '#efe6d3', '#633b30', 'lap', 'shutters', 'side', 0.67, 'dormers', 'canopy'],
     ['#98a99e', '#49494a', '#faf1dc', '#435649', 'lap', 'casement', 'mansard', 0, 'dormers', 'deep'],
     ['#d7b584', '#794536', '#593f33', '#70412b', 'stucco', 'sill', 'hip', 0.61, '', 'veranda'],
-    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'brick', 'sash', 'side', 0.46, 'dormers', 'deep'],
+    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'lap', 'sash', 'side', 0.46, 'dormers', 'deep'],
     ['#e5d6b6', '#88513d', '#fff5da', '#315050', 'stucco', 'shutters', 'gambrel', 0.58, '', 'portico']
   ];
 
@@ -2572,6 +2583,7 @@
     g.userData.wallHeight = HOME_WALL;
     g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
     g.userData.wallColour = paint.brick || paint.wall;
+    g.userData.construction = { walls: brickWall ? 'masonry' : 'timber' };
     g.userData.trimColour = paint.trim;
     g.userData.roofColour = paint.roof;
     g.userData.chimneys = chimneys;
@@ -2595,7 +2607,7 @@
     /* for models/residential-detail.js */
     kit: { mat: mat, matte: matte, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
-      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
+      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, atBand: atBand, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
   };
 })();

@@ -3,10 +3,11 @@
  * over js/models/workshop-engine.js. A bonnet torn off stays off, one that
  * hangs loose is lifted and let back as it was.
  *
- * RC.workshopHood.update(dt, car, wanted, parts)  every frame in the workshop
+ * RC.workshopHood.update(dt, car, wanted, parts, slot)  every frame in the workshop
  *   car     the driven car's mesh
  *   wanted  true while the engine is what is looked at
- *   parts   { turbo, intercooler } fitted or on trial
+ *   parts   the fitted or proposed slot map
+ *   slot    the selected catalogue slot
  * RC.workshopHood.anchor(name) -> world Vector3 of that component, or null
  * RC.workshopHood.close()  shut at once and take everything away */
 window.RC = window.RC || {};
@@ -146,21 +147,24 @@ RC.workshopHood = (function () {
     });
   }
 
-  function key(parts) { return (parts && parts.turbo ? 't' : '') + (parts && parts.intercooler ? 'i' : ''); }
+  function key(parts, slot) {
+    var names = Object.keys(parts || {}).sort();
+    return (slot || '') + '|' + names.map(function (name) { return name + ':' + parts[name]; }).join('|');
+  }
 
-  function fit(parts) {
+  function fit(parts, slot) {
     if (now.bay) remove(now.bay);
-    now.bay = RC.models.workshopEngine.build(now.space, parts);
-    now.key = key(parts);
+    now.bay = RC.models.workshopEngine.build(now.space, parts, slot);
+    now.key = key(parts, slot);
     now.model.add(now.bay);
   }
 
   function remove(object) {
     object.parent.remove(object);
-    object.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
+    object.traverse(function (o) { if (o.geometry) o.geometry.dispose(); });
   }
 
-  function start(car, parts) {
+  function start(car, parts, slot) {
     var set = RC.car && RC.car.panels && RC.car.panels(car);
     if (!set || !set.hood) return;
     var pivot = set.hood.pivot;
@@ -170,7 +174,7 @@ RC.workshopHood = (function () {
     now.model.traverse(function (o) {
       if (o.name === 'engine-block' && o.visible) { o.visible = false; now.hidden.push(o); }
     });
-    fit(parts);
+    fit(parts, slot);
     if (pivot.visible) {
       now.lining = underside(pivot);
       ribs(now.lining, now.space, pivot);
@@ -196,14 +200,14 @@ RC.workshopHood = (function () {
     now = null;
   }
 
-  function update(dt, car, wanted, parts) {
+  function update(dt, car, wanted, parts, slot) {
     if (now && now.car !== car) close();
     if (!now) {
       if (!wanted || !car) return;
-      start(car, parts);
+      start(car, parts, slot);
       if (!now) return;
     }
-    if (key(parts) !== now.key && wanted) fit(parts);
+    if (key(parts, slot) !== now.key && wanted) fit(parts, slot);
     now.t = Math.max(0, Math.min(1, now.t + (wanted ? dt : -dt) / TIME));
     if (!wanted && now.t === 0) return close();
     pose();

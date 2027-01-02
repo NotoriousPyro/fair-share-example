@@ -25,14 +25,10 @@ RC.taxi = (function () {
   var STOPPED = 5 / 3.6;                 /* m/s */
   var ARRIVE = 14;                       /* m from the end of the road */
   var MIN_TRIP = 250, MAX_TRIP = 1500;   /* m by road */
-  var FLAG = 10, PER_M = 0.04, TIP = 0.2;   /* dollars */
   var GENTLE = 6.5;                      /* m/s^2 a passenger does not mind */
-  var WAITS = 25;                        /* s the passenger waits in an empty car */
   /* Places without a story mission, and homes. */
   var PLACES = ['garage', 'dealership', 'clinic', 'airport', 'blueHouse'];
   var NAMES = ['Robin', 'Alex', 'Sam', 'Kim', 'Jo', 'Charlie', 'Noor', 'Max', 'Eli', 'Sasha'];
-  /* Not every car takes passengers. */
-  var NO_SEAT = /motorbike|fire|ambulance|cruiser|police/;
   var BLUE = 0x1458ff;
 
   /* phase: 'none', 'offer', 'boarding', 'riding', 'leaving' */
@@ -40,6 +36,7 @@ RC.taxi = (function () {
   var wait = FIRST, marker = null, trips = 0, look = null, t = 0;
   var carMesh = null, health = 0, last = null, warned = 0, empty = 0, standing = 0;
   var stood = null;                      /* where the passenger waits in an empty car */
+  var arrived = false;                   /* there, and the city has yet to pay */
   var door = null, moved = false, api;
 
   function sound(name) {
@@ -54,7 +51,8 @@ RC.taxi = (function () {
     var car = RC.player.state.car, m = mesh();
     if (!m) return false;
     var model = car.entry && car.entry.model || '';
-    return !NO_SEAT.test(m.name) && !NO_SEAT.test(model) && RC.car.health.state(m) === 'ok';
+    return RC.missionRules.taxiFits(m.name) && RC.missionRules.taxiFits(model) &&
+      RC.car.health.state(m) === 'ok';
   }
 
   /* beside the front door on the right, or another spot by the car */
@@ -152,7 +150,7 @@ RC.taxi = (function () {
     state.person = person;
     state.name = NAMES[trips++ % NAMES.length];
     state.place = place;
-    state.fare = Math.round(FLAG + place.length * PER_M);
+    state.fare = RC.missionRules.taxiFare(place.length);
     RC.jobs.say('Somebody ahead wants a ride');
   }
 
@@ -174,18 +172,22 @@ RC.taxi = (function () {
 
   /* ---- the ride ---- */
 
-  function payout() {
-    var fare = state.fare * (0.5 + 0.5 * state.comfort);
-    return Math.round(state.comfort > 0.85 ? fare * (1 + TIP) : fare);
-  }
+  function payout() { return RC.missionRules.taxiPay(state.fare, state.comfort); }
 
   function accept() {
+    var place = state.place;
+    RC.lanMissions.claim(['take',
+      ['taxi', [place.x, place.z], Math.round(place.length), state.name, place.name]]);
     state.phase = 'boarding';
     state.comfort = 1;
     warned = t = 0;
     carMesh = mesh();
     RC.pedestrians.walkTo(state.person, wayToDoor(state.person));
     RC.jobs.say('');
+    start();
+  }
+
+  function start() {
     RC.jobs.start(api, {
       objective: function () {
         return state.phase === 'boarding' ? 'Wait for ' + state.name + ' to get in' :
@@ -199,8 +201,14 @@ RC.taxi = (function () {
   function seated() {
     look = RC.pedestrians.board(state.person);
     state.person = null;
-    state.phase = 'riding';
     swingDoor(false);
+    aboard();
+  }
+
+  /* the passenger is aboard */
+  function aboard() {
+    state.phase = 'riding';
+    arrived = false;
     health = RC.car.health.of(carMesh);
     last = stood = null;
     feel(0);
@@ -209,8 +217,9 @@ RC.taxi = (function () {
   }
 
   /* No ride and no offer any more. The passenger inside gets out. */
-  function over(text) {
+  function over(text, finished) {
     var ride = state.phase === 'riding';
+    if (!finished && state.phase !== 'offer') RC.lanMissions.claim(['drop']);
     if (ride) {
       var c = stood || RC.car.state, spot = atDoor();
       swingDoor(true);
@@ -225,16 +234,26 @@ RC.taxi = (function () {
     }
     wait = PAUSE;
     stood = null;
+    arrived = false;
     showOffer(false);
     RC.jobs.finish(api);
     if (text) RC.jobs.say(text);
   }
 
   function arrive() {
-    var pay = payout(), tip = state.comfort > 0.85;
+    if (RC.lanMissions.shared()) {      /* the city pays, and then says so */
+      arrived = true;
+      return;
+    }
+    var sum = payout();
+    RC.save.addWallet(sum);
+    thank(sum);
+  }
+
+  function thank(pay) {
+    var tip = state.comfort > RC.missionRules.SMOOTH;
     var name = state.name;
-    over();
-    RC.save.addWallet(pay);
+    over('', true);
     RC.jobs.say('+$' + pay + (tip ? ', with a tip. ' : '. ') + (tip ? name + ' liked the ride' :
       state.comfort > 0.5 ? name + ' has had smoother rides' : name + ' is glad to be out of here'));
   }
@@ -267,11 +286,12 @@ RC.taxi = (function () {
         RC.jobs.say(state.name + ': \u201cAre you coming back?\u201d');
       }
       empty += dt;
-      if (empty > WAITS || (driving() && mesh() !== carMesh)) over(state.name + ' did not want to wait');
+      if (empty > RC.missionRules.WAITS || (driving() && mesh() !== carMesh)) over(state.name + ' did not want to wait');
       return;
     }
     empty = 0;
     stood = null;
+    if (arrived) return;
     feel(dt);
     var stopped = pace() < STOPPED;
     if (!stopped) moved = true;
@@ -285,7 +305,29 @@ RC.taxi = (function () {
   /* ---- for RC.jobs ---- */
 
   api = {
+    name: 'taxi',
     state: state,
+    errand: function () {
+      var riding = state.phase === 'riding';
+      return { comfort: state.comfort, working: state.phase === 'boarding' && standing > 0 || arrived,
+        level: arrived ? 2 : riding ? 1 : 0 };
+    },
+    restore: function (job) {
+      /* who was still on the pavement has walked on */
+      if (!job.phase) { RC.lanMissions.claim(['drop']); return false; }
+      if (!driving() || !carFits()) return false;
+      carMesh = mesh();
+      state.name = job.name;
+      state.place = { x: job.goal.x, z: job.goal.z, name: job.place };
+      state.fare = job.fare;
+      state.comfort = job.comfort;
+      look = trips++;
+      warned = 0;
+      start();
+      aboard();
+      return true;
+    },
+    paid: thank,
     update: function (dt, free) {
       t += dt;
       moveDoor(dt);
@@ -347,6 +389,7 @@ RC.taxi = (function () {
         if (door) { door.pivot.rotation.y = 0; door = null; }
         state.phase = 'none';
         state.person = null;
+        arrived = false;
         showOffer(false);
         RC.jobs.finish(api);
         wait = FIRST;

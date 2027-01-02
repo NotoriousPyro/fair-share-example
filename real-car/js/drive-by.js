@@ -11,6 +11,8 @@
  *   active                 the button is held and he may shoot
  *   blend                  0 the usual view .. 1 at the window
  *   weapon()               'pistol', 'smg' or null
+ *   kick()                 a round was fired: the barrel jumps
+ *   recoil                 rad it is still up, for whoever poses the gun
  *   aim()                  unit vector, or null when not aiming
  *   hand()                 where the gun hand goes (world), or null
  *   gun()                  the gun in that hand, or null
@@ -23,11 +25,20 @@ RC.driveBy = (function () {
 
   var TURN = 0.0026, TILT = 0.0024, LOW = -0.6, HIGH = 0.5;
   var EASE = 0.2;                  /* s to the window and back */
+  /* rad the barrel jumps per round; a burst climbs no further than MOST */
+  var KICK = { pistol: 0.3, smg: 0.09 }, MOST = 0.4;
+  var FLAME = { pistol: 0.34, smg: 0.28 };  /* m across */
+  var SETTLE = 0.1;                /* s in which a third of it is left */
+  var SHOVE = 0.2;                 /* m back along the barrel per rad */
+  var REACH = 0.26;                /* m the hand is out past the window */
+  var WALL_ROOM = 0.15;            /* of the way to the eye, kept off a wall */
+  var OVER_ROOF = 0.8;             /* m above the window that clears the roof */
 
   var held = false, active = false, blend = 0, yaw = 0, pitch = 0;
   var chosen = 'pistol', guns = {}, gun = null, reticle = null;
   var base = null, laid = false;   /* the camera as camera.js left it */
   var spot = null, window_ = null;
+  var recoil = 0, unseen = false;  /* a kick not drawn yet */
 
   function usable() {
     var w = RC.weapons, list = [];
@@ -65,17 +76,22 @@ RC.driveBy = (function () {
     var g;
     if (id === 'smg') {
       g = RC.models.extraWeapons.make('smg');
-      var flash = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffc878, transparent: true,
-        depthWrite: false, blending: THREE.AdditiveBlending }));
-      flash.scale.setScalar(0.1);
-      flash.visible = false;
-      g.userData.muzzle.add(flash);
-      g.userData.flash = flash;
       g.userData.grip = g.userData.grips.right;
     } else {
       g = RC.models.pistol(null, true, true);
       g.userData.grip = new THREE.Vector3(0, -0.06, 0.01);
     }
+    /* a flame to be seen over his shoulder in daylight: a white core fading
+       out, and not additive, which is lost against a bright sky */
+    var flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: RC.weapons.flashTexture(),
+      transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+    flash.scale.setScalar(FLAME[id]);
+    flash.visible = false;
+    g.updateMatrixWorld(true);
+    g.userData.muzzle.getWorldPosition(flash.position);
+    flash.position.z -= FLAME[id] / 5;
+    g.add(flash);
+    g.userData.flash = flash;
     g.traverse(function (o) { o.userData.weaponEffect = true; });
     g.userData.ownPlayer = true;
     RC.core.scene.add(g);
@@ -96,8 +112,29 @@ RC.driveBy = (function () {
     reticle.style.display = on ? 'block' : 'none';
   }
 
+  /* the gun with its grip in the hand, thrown back and up by the kick */
+  function place(dir) {
+    spot = window_.clone().addScaledVector(dir, REACH - recoil * SHOVE);
+    spot.y += 0.02;
+    gun.quaternion.setFromRotationMatrix(new THREE.Matrix4()
+      .lookAt(spot, spot.clone().add(dir), new THREE.Vector3(0, 1, 0)));
+    gun.rotateX(recoil);
+    gun.position.copy(spot).sub(gun.userData.grip.clone().applyQuaternion(gun.quaternion));
+    gun.updateMatrixWorld(true);
+  }
+
+  /* a live round has left the gun (js/weapons.js); it shows at once */
+  function kick() {
+    if (!active || !gun) return;
+    recoil = Math.min(MOST, recoil + KICK[weapon()]);
+    unseen = true;
+    place(direction());
+  }
+
   /* after camera.js has placed its view: the gun, then the view laid over it */
   function update(dt, camera) {
+    recoil = unseen ? recoil : recoil * Math.exp(-dt / SETTLE);
+    unseen = false;
     var allowed = may();
     if (!allowed) held = false;      /* a new press is needed after a menu */
     var on = held && allowed, mesh = allowed ? carMesh() : null;
@@ -122,20 +159,23 @@ RC.driveBy = (function () {
     var side = new THREE.Vector3(-flat.z, 0, flat.x);         /* right of the aim */
     window_ = points.window;
     if (active) {
-      spot = window_.clone().addScaledVector(dir, 0.26);
-      spot.y += 0.02;
       gun = prop(weapon());
       gun.visible = true;
-      gun.quaternion.setFromRotationMatrix(new THREE.Matrix4()
-        .lookAt(spot, spot.clone().add(dir), new THREE.Vector3(0, 1, 0)));
-      gun.position.copy(spot).sub(gun.userData.grip.clone().applyQuaternion(gun.quaternion));
-      gun.updateMatrixWorld(true);
+      place(dir);
     }
     /* across the car, to his right, the view has to clear the roof */
     var h = RC.car.state.heading;
     var across = Math.max(0, dir.x * Math.cos(h) - dir.z * Math.sin(h));
     var eye = window_.clone().addScaledVector(dir, -0.75).addScaledVector(side, 0.24);
     eye.y += 0.3 + 0.7 * across;
+    /* a wall beside him: in towards the window, and up over the roof */
+    var free = RC.camera.freeShare(window_, eye, mesh, dt);
+    if (free < 1) {
+      var share = Math.max(0, free - WALL_ROOM);
+      eye.x = window_.x + (eye.x - window_.x) * share;
+      eye.z = window_.z + (eye.z - window_.z) * share;
+      eye.y += (1 - share) * Math.max(0, OVER_ROOF - (eye.y - window_.y));
+    }
     var look = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4()
       .lookAt(eye, eye.clone().add(dir), new THREE.Vector3(0, 1, 0)));
     var k = blend * blend * (3 - 2 * blend);
@@ -164,6 +204,7 @@ RC.driveBy = (function () {
 
   function clear() {
     held = active = false;
+    recoil = 0;
     cross(false);
     if (gun) gun.visible = false;
   }
@@ -194,6 +235,8 @@ RC.driveBy = (function () {
   var api = {
     get active() { return active; },
     get blend() { return blend; },
+    get recoil() { return recoil; },
+    kick: kick,
     weapon: weapon,
     aim: function () { return active ? direction() : null; },
     hand: function () { return active && spot ? spot : null; },

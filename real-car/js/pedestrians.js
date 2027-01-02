@@ -1878,6 +1878,7 @@ RC.pedestrians = (function () {
   /* back to an ordinary walk, over the nearest pavement */
   function release(w) {
     if (!waiting(w)) return;
+    if (w.net) { w.task = null; return; }     /* back to where its town has it */
     if (!w.task.off) { w.task = null; w.easeUntil = time + 0.6; return; }
     var path = nearestPath(w.x, w.z);
     if (path && path.d2 < 625) w.task = { pts: [path], seg: 0, off: true, wave: 0, join: path };
@@ -1888,7 +1889,7 @@ RC.pedestrians = (function () {
      nobody else gets that look meanwhile. */
   function board(w) {
     removeWalker(walkers.indexOf(w));
-    occupied[w.id] = true;
+    occupied[w.id] = true;      /* nor is the host's or the city's drawn again */
     return w.id;
   }
 
@@ -2890,6 +2891,8 @@ RC.pedestrians = (function () {
          walk here: their falls are played here too */
       stepActors(dt);
       carHits(actors);
+      /* and whoever a job of his has called over */
+      walkers.forEach(function (w) { if (w.task) stepWalker(w, dt); });
       return;
     }
     var friends = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
@@ -3040,10 +3043,11 @@ RC.pedestrians = (function () {
     if (!sc || !list.length) return;
     for (i = walkers.length - 1; i >= 0; i--) {
       if (walkers[i].net) have[walkers[i].net] = walkers[i];
-      else removeWalker(i);
+      else if (!walkers[i].task) removeWalker(i);
     }
     var k = Math.min(1, dt * 12), built = 0;
     rows.forEach(function (r) {
+      if (occupied['lan' + r.id]) return;
       var w = have[r.id];
       if (!w) {
         if (built >= SPAWN_PER_FRAME) return;
@@ -3058,6 +3062,7 @@ RC.pedestrians = (function () {
         sc.add(w.root);
       }
       delete have[r.id];
+      if (w.task) return;         /* a job of his walks this one */
       var jump = Math.hypot(r.x - w.x, r.z - w.z) > 5;
       w.x = jump ? r.x : w.x + (r.x - w.x) * k;
       w.z = jump ? r.z : w.z + (r.z - w.z) * k;
@@ -3069,7 +3074,7 @@ RC.pedestrians = (function () {
       if (r.stance && !r.down) strike(w, r.stance);
     });
     for (i = walkers.length - 1; i >= 0; i--) {
-      if (have[walkers[i].net] === walkers[i]) removeWalker(i);
+      if (have[walkers[i].net] === walkers[i] && !walkers[i].task) removeWalker(i);
     }
   }
 
