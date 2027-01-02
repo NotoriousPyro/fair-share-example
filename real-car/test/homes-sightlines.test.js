@@ -73,8 +73,16 @@ test('the airport control tower plan: windowless upper floors never abort update
   assert.strictEqual(home.upper.length, 4, 'all three upper floors built');
   const floors = home.upper.filter(Boolean);
   assert.strictEqual(floors.length, 3);
+  const cab = floors.pop();                 /* glazed all round, unlike the shaft */
+  assert.strictEqual(cab.userData.windows.length, 4, 'the cab lists its glass');
+  /* from far off the view is flat enough to pass over the cab's floor */
+  cam.position.set(-100, 1.7, 418);
+  RC.homes.update();
+  assert.ok(cab.fittings.every(e => e.item.visible), 'and shows what stands behind it');
+  cam.position.set(40, 1.7, 410);
+  RC.homes.update();
   floors.forEach(f => {
-    assert.strictEqual(f.userData.windows.length, 0, 'the tower floor is genuinely windowless');
+    assert.strictEqual(f.userData.windows.length, 0, 'the shaft floor is genuinely windowless');
     assert.ok(f.visible, 'the finished stack is visible');
     assert.ok(f.fittings.length > 0, 'fittings were collected');
   });

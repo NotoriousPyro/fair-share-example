@@ -50,3 +50,23 @@ test('the doors, bonnet, boot lid and bumper each take paint, and a dent moves t
   const after = pivots.doorLeft.getObjectByName('doorLeft-body').geometry.attributes.position.array;
   assert.ok(after.some((v, i) => Math.abs(v - before[i]) > 0.02), 'the seals stayed put');
 });
+
+test('both ends curve into the sides, and the plates sit back inside their bumpers', () => {
+  const car = RC.models.sedan();
+  car.updateMatrixWorld(true);
+  const paint = car.getObjectByName('body-paint');
+  /* how far along the car the paint reaches, seen from ahead (-1) or behind */
+  const reach = (end, x, y) => {
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, y, end * 4), new THREE.Vector3(0, 0, -end));
+    return end * ray.intersectObject(paint)[0].point.z;
+  };
+  for (const [end, name] of [[-1, 'license_plate_front'], [1, 'license_plate_rear']]) {
+    const plate = new THREE.Box3().setFromObject(car.getObjectByName(name));
+    const y = (plate.min.y + plate.max.y) / 2;
+    const bumper = reach(end, plate.max.x + 0.08, y);   /* just outside the pocket */
+    assert.ok(bumper - reach(end, 0.76, y) > 0.08, 'a flat face at the ' + name);
+    const face = end > 0 ? plate.max.z : -plate.min.z;
+    assert.ok(face < bumper - 0.005, name + ' stands out of the bumper');
+    assert.ok(face > reach(end, 0, y), name + ' is buried in the paint');
+  }
+});

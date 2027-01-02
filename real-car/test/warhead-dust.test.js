@@ -55,9 +55,9 @@ test('the roof lamps leave the lent lamp alone, and get their own shape back', (
   assert.ok(lamp === lamps[1], 'the second lamp');
   lamp.intensity = 2;
   lamp.angle = 1.5;
-  window.RC.emergencyLighting.clear();
+  window.RC.emergencyLighting.rest();
   assert.strictEqual(lamp.intensity, 2, 'put out while lent');
   window.RC.emergencyLighting.giveBack();
-  window.RC.emergencyLighting.clear();
+  window.RC.emergencyLighting.rest();
   assert.deepStrictEqual([lamp.intensity, lamp.angle], [0, angle]);
 });

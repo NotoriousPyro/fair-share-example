@@ -44,7 +44,7 @@ RC.worldParts.grass = function (W) {
     }
     scene.updateMatrixWorld(true);
     (function walk(o) {
-      if (o.name === 'ground' || o.name === 'sky' || o.isInstancedMesh || o.isSkinnedMesh ||
+      if (o.name === 'ground' || o.name === 'sky' || o.name === 'hill-range' || o.isInstancedMesh || o.isSkinnedMesh ||
           o.userData.wheels !== undefined) return;
       if (o.isLOD) { if (o.levels.length) walk(o.levels[0].object); return; }
       var geo = o.isMesh && o.geometry;

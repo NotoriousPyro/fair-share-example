@@ -98,16 +98,34 @@ test('a piece with a hole in it, shoved slowly, is cut anew', function () {
   assert.ok(cuts > 1);
 });
 
-test('a bed can still be trodden on in a room that was cut open', function () {
+test('a bed can still be trodden on in a room that was cut open or bent', function () {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/bed-support.js'), 'utf8'), context);
-  const geometry = new THREE.BoxGeometry(1, 0.2, 2);
-  const fabric = new THREE.Mesh(geometry.toNonIndexed());
+  const body = new THREE.Group(), bare = new THREE.BoxGeometry(1, 0.2, 2);
+  const cut = bare.toNonIndexed(), bent = bare.toNonIndexed();
+  const fabric = new THREE.Mesh(cut);
   fabric.name = 'home-fabric';
-  fabric.userData.holed = { bare: geometry };
+  fabric.userData.holed = { geo: cut, bare: bare };
   const inside = new THREE.Group().add(fabric);
   inside.userData = { supports: [{ x0: -0.5, x1: 0.5, z0: -1, z1: 1, top: 0.1,
     first: 0, count: 24, start: 0, end: 36 }] };
-  assert.doesNotThrow(() => RC.models.bedSupport.make(inside).update(0.1, [{ x: 0, z: 0, load: 1 }]));
+  /* a sagging house shows a bent copy of the shape, and knows the one under it */
+  let under = cut;
+  context.RC.buildingDamage = { unbent: (b, m) => m.geometry === bent ? under : m.geometry };
+  const tread = () => {
+    const support = context.RC.models.bedSupport.make(inside,
+      context.RC.models.interiorDamage.bareOf.bind(null, body));
+    assert.ok(Math.abs(support.sample(0, 0).height - 0.1) < 1e-6);
+    support.update(0.1, [{ x: 0, z: 0, load: 1 }]);
+  };
+  tread();
+  fabric.geometry = bent;               /* cut, then bent */
+  tread();
+  delete fabric.userData.holed;         /* bent with no hole in it */
+  under = bare;
+  tread();
+  under = bare.toNonIndexed();          /* even a shape with no index */
+  assert.doesNotThrow(() => context.RC.models.bedSupport.make(inside,
+    context.RC.models.interiorDamage.bareOf.bind(null, body)).sample(0, 0));
 });
 
 test('a room that takes long to cut is cut over several frames', function () {

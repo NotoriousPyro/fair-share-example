@@ -393,6 +393,11 @@ RC.armyBunker = (function () {
     return g;
   }
 
+  /* every guard posted at once: for a city's server, which walks none */
+  function post() {
+    while (parts && guards.length < ROUNDS.length) guards.push(enlist(guards.length));
+  }
+
   function dismiss() {
     guards.forEach(function (g) { RC.gangs.removeMember(g.m); });
     guards = [];
@@ -651,7 +656,7 @@ RC.armyBunker = (function () {
     get alarm() { return alarm; },
     get hits() { return hits; },
     get guards() { return guards; },
-    relieve: dismiss
+    relieve: dismiss, post: post
   };
   return api;
 })();

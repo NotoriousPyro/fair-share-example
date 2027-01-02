@@ -22,14 +22,9 @@ RC.driveByClearance = (function () {
   var ray = null, last = null;
 
   /* the car's own surfaces, not what flashes or sits on it */
-  function surfaces(mesh) {
-    var list = [];
-    (function add(o) {
-      if (!o.visible || o.userData.weaponEffect) return;
-      if (o.isMesh) list.push(o);
-      o.children.forEach(add);
-    })(mesh);
-    return list;
+  function solid(o) {
+    if (!o.visible || o.userData.weaponEffect) return 'skip';
+    return o.isMesh ? 'test' : 'pass';
   }
 
   function grip(mesh, window_, dir, reach, move) {
@@ -41,11 +36,11 @@ RC.driveByClearance = (function () {
   }
 
   /* is there nothing of the car between the two points */
-  function open(list, from, to) {
+  function open(mesh, from, to) {
     var way = to.clone().sub(from), length = way.length();
     ray.set(from, way.divideScalar(length));
     ray.far = length;
-    return ray.intersectObjects(list, false).every(cutAway);
+    return !RC.projectileCollision.first(mesh, ray, solid, cutAway);
   }
 
   /* what a rolled-down window has cut away is no longer there, though its
@@ -62,18 +57,18 @@ RC.driveByClearance = (function () {
     var aim = dir.clone().transformDirection(mesh.matrixWorld.clone().invert());
     if (last && last.mesh === mesh && last.barrel === barrel && ++last.age < STALE &&
         aim.distanceTo(last.aim) < 0.02) return last.found;
-    var list = surfaces(mesh), materials = [];
+    var materials = [];
     /* from inside the cab a panel is met from behind */
-    list.forEach(function (o) {
-      [].concat(o.material).forEach(function (m) { materials.push([m, m.side]); m.side = THREE.DoubleSide; });
+    mesh.traverse(function (o) {
+      [].concat(o.material || []).forEach(function (m) { materials.push([m, m.side]); m.side = THREE.DoubleSide; });
     });
     var found = null;
     for (var i = 0; i < MOVES.length && !found; i++) {
       var move = { out: MOVES[i][0], up: MOVES[i][1] };
       var hand = grip(mesh, window_, dir, reach, move);
       /* out through the window to the hand, then along the gun and on */
-      if (open(list, window_, hand) &&
-          open(list, hand, hand.clone().addScaledVector(dir, barrel + SIGHT))) found = move;
+      if (open(mesh, window_, hand) &&
+          open(mesh, hand, hand.clone().addScaledVector(dir, barrel + SIGHT))) found = move;
     }
     /* newest first: a material shared by two parts gets its own side back */
     for (var j = materials.length - 1; j >= 0; j--) materials[j][0].side = materials[j][1];

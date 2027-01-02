@@ -50,6 +50,9 @@ function machine(role, id, wire) {
       hit: (o, c, speed) => done.push('hit ' + o.name + ' ' + houses.indexOf(o) + ' ' + speed),
       porch: () => done.push('porch'),
       post: (h, i) => { done.push('post ' + i); return 5; },
+      column: (h, i, j) => { done.push('column ' + i + ' ' + j); game.changes = (game.changes || 0) + 1; return 0; },
+      shrug: 100,
+      version: () => game.changes || 0,
       rotor: () => done.push('rotor')
     },
     vehicleBreach: (() => {
@@ -126,6 +129,20 @@ test('a friend\'s own blow happens once, where the host has it', () => {
   run();
   assert.deepStrictEqual(host.done, ['hit home 1 15']);
   assert.deepStrictEqual(guest.done, host.done);
+});
+
+test('a column worn by a friend\'s car is worn for both, and for who comes late', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  guest.RC.buildingDamage.column(guest.houses[0], 150, 500);
+  guest.RC.buildingDamage.column(guest.houses[0], 150, 50);     /* shrugged off */
+  run();
+  assert.deepStrictEqual(host.done, ['column 150 500']);
+  assert.deepStrictEqual(guest.done, host.done);
+  guest.RC.buildingDamage.clear();
+  run();
+  assert.deepStrictEqual(guest.done, host.done, 'after the friend started over');
 });
 
 test('starting over and a lost message both end with the same town', () => {
