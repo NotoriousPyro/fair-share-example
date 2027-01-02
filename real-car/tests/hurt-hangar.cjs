@@ -1,6 +1,7 @@
 /* A rotor strike that hurts a building without bringing a bay down must
    leave it solid. It used to throw from every look at the solids, which
    stopped the flight update and hung the helicopter in the air. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const loadScript = require('../test/helpers/load-script.js');

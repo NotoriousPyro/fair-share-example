@@ -4,11 +4,12 @@
  * and the tower's flights and landings dropping through the shared stairs
  * path when their wall gives way, so walking cannot use a fallen flight. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the factories headless, with the rooms turn and the fittings wrap */
 function town() {
@@ -18,7 +19,7 @@ function town() {
   context.document = { createElement: () => ({ getContext: () => ink }) };
   context.window = context.self = context;
   vm.createContext(context);
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/airport.js',
     'js/models/civic-structure.js', 'js/models/civic-detail.js', 'js/models/airfield-structure.js',
     'js/models/residential-spans.js', 'js/models/residential-stairs.js',
@@ -40,7 +41,7 @@ function damage() {
     'world/building-registry', 'models/support-motion', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
-    vm.runInContext(source, game);
+    loadScript.run(source, game);
   });
   const { THREE, RC } = game;
   RC.models.brokenPane = { create: () => {
@@ -188,7 +189,7 @@ test('a light scrape cracks terminal glass in its frame; a hard hit opens it', (
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
     apply: () => ink, set: () => true });
   g.document = { createElement: () => ({ getContext: () => ink }) };
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), g);
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), g);
   ['models/broken-pane.js', 'models/airport.js', 'models/airport-rooms.js',
     'models/airfield-fittings.js'].forEach(load);
   RC.glassCrack = { texture: () => new THREE.Texture() };

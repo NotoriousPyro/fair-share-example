@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — a friend aiming out of their car: where the arm
  * and gun are goes as the car stands, and is replayed on the copy of the car. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — the workshop's preview: what a part
  * would change, and what comes off with one. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function workshop() {
   const context = {};
@@ -13,7 +14,7 @@ function workshop() {
   vm.createContext(context);
   ['data/tuning.js', 'data/physicsTuning.js', 'vehicle-handling.js', 'data/transmissions.js', 'transmission.js', 'tuning-parts.js',
     'tuning-engine.js', 'tuning-chassis.js', 'tuning-menu.js'].forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, data = { carParts: {}, ownedCars: [] };
   let wallet = 2000;
   RC.save = { load: () => data, save() {}, wallet: () => wallet,

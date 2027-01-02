@@ -1,7 +1,7 @@
 'use strict';
 /* The city the host program runs itself, driven by the browser's own adapter
  * (js/lan/session.js) over real sockets. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,6 +14,7 @@ const rules = require('../lan-host/dedicated/rules.js');
 const pack = require('../lan-host/package.js');
 const places = require('../lan-host/dedicated/places.js');
 const surveys = require('./surveys.js');
+const loadScript = require('./helpers/load-script.js');
 
 const GAME = rules.load(name => web.fromFolder(path.join(__dirname, '..'))(name));
 /* a house, the one next door and a barn, by their numbers */
@@ -58,8 +59,8 @@ function browser(port) {
   }
   const window = { RC: {} };
   vm.createContext(Object.assign(window, { window, performance, crypto, WebSocket: Socket, setTimeout, clearTimeout }));
-  vm.runInContext(source('js/lan/motion.js'), window);
-  vm.runInContext(source('js/lan/session.js'), window);
+  loadScript.run(source('js/lan/motion.js'), window);
+  loadScript.run(source('js/lan/session.js'), window);
   const lan = window.RC.lan, seen = { rows: [], leaves: [], ends: [], here: null, names: null, clock: null };
   lan.define('here', { valid: d => d });
   lan.define('names', { valid: d => d });
@@ -102,7 +103,7 @@ test('the server walks its players, and no browser is the host', async t => {
   await until(() => b.seen.names && b.seen.names[3] === 'ann 2');
 });
 
-test('the city goes on when everybody has left', async t => {
+test('the city goes on when everybody has left', { timeout: 60000 }, async t => {
   /* with its town, which measures the doors */
   const h = await host(t, undefined, true);
   const a = await join(h), b = await join(h);
@@ -453,8 +454,8 @@ test('each browser mends the same building, whatever order its town stands in', 
       buildingRestoration: { restore: body => { done.push(['restore', body.number]); return body.number !== next.id; } } };
     const context = vm.createContext({ RC, THREE, performance });
     context.window = Object.assign(context, { addEventListener() {} });
-    vm.runInContext(source('js/world/building-registry.js'), context);
-    vm.runInContext(source('js/lan/state.js'), context);
+    loadScript.run(source('js/world/building-registry.js'), context);
+    loadScript.run(source('js/lan/state.js'), context);
     RC.lanState.init();
     return { lan: a.lan, done };
   }
@@ -542,7 +543,7 @@ test('the city decides who gets loot, and a fresh neighbour stays broken', () =>
     [['skip', undefined], ['hit', BESIDE.id], ['restore', HOUSE]]);
 });
 
-test('traffic and passers-by live round players far apart, the police know who did what, and all goes on without the first', async t => {
+test('traffic and passers-by live round players far apart, the police know who did what, and all goes on without the first', { timeout: 60000 }, async t => {
   const h = await host(t, 4, true);
   const seen = new Map();
   async function player() {
@@ -577,7 +578,7 @@ test('traffic and passers-by live round players far apart, the police know who d
   assert.ok(got.stars > 0, 'still wanted');
 });
 
-test('a player takes a vehicle of the town from its driver', async t => {
+test('a player takes a vehicle of the town from its driver', { timeout: 60000 }, async t => {
   const h = await host(t, 4, true);
   const a = await join(h), cars = new Map();
   const said = [];

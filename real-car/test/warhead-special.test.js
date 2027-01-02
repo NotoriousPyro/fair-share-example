@@ -1,11 +1,12 @@
 /* node --test — the warhead's flash wrecks what flies near it, and spares
  * craft and pilot each by their own switch. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function game({ invincible = false, protectedCraft = false } = {}) {
   const log = { deaths: 0, falls: [], police: 0 };
@@ -29,7 +30,7 @@ function game({ invincible = false, protectedCraft = false } = {}) {
     head: element(), body: element() }), performance, CustomEvent: class {} };
   vm.createContext(context);
   ['warhead-impact', 'warhead-special', 'flight'].forEach(name =>
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
   const craft = (y, z) => {
     const mesh = new THREE.Group();
     mesh.userData.mount = { door: new THREE.Vector3() };

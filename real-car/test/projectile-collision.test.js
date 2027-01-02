@@ -1,16 +1,17 @@
 /* What a thrown thing meets: the same contact as three's own ray cast, without
  * testing the whole town for it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const context = vm.createContext({ console, performance });
 context.window = context.self = context;
 ['vendor/three.min', 'projectile-collision'].forEach(name =>
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), context));
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), context));
 const { THREE, RC } = context;
 
 const ray = (from, dir, far) => new THREE.Raycaster(new THREE.Vector3(...from),

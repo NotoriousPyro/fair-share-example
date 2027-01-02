@@ -1,11 +1,12 @@
 'use strict';
 /* node --test real-car/test/ — everybody sits where the car's own cabin puts
  * them: js/models/cabin-occupants.js. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const drawing = { addColorStop() {}, measureText: () => ({ width: 10 }) };
@@ -19,7 +20,7 @@ function game() {
     'models/sedan', 'models/cockpit', 'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin',
     'models/road-cars', 'models/street-variants', 'models/vehicle-access', 'models/sedan-parts',
     'models/vehicles', 'models/fleet-cabins', 'models/cabin-occupants']) {
-    vm.runInContext((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+    loadScript.run((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }
   context.RC.car = { state: { gear: 1, cvt: false, handbrake: false } };

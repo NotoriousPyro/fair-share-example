@@ -1,12 +1,13 @@
 /* node --test real-car/test/*.test.js — the dressed drive-in bay builds
  * batched, and nothing new stands in the way of a car driving in. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function build(...also) {
   /* canvas 2d calls all no-op through this proxy, so the painted maps cost
@@ -25,7 +26,7 @@ function build(...also) {
   context.window = context;
   vm.createContext(context);
   [...also, 'models/town-garage'].forEach(name =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context));
   const root = context.RC.models.buildings.townGarage();
   root.RC = context.RC;
   return root;

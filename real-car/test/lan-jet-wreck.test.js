@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — a jet's wreck in a LAN game: friends
  * see it where its pilot's machine left it, also one who joins afterwards. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function game(role, id) {
   const on = {}, sent = [], listeners = {};
@@ -28,7 +29,7 @@ function game(role, id) {
   const window = { RC, addEventListener: (t, f) => { listeners[t] = f; } };
   const context = vm.createContext({ window, RC, performance: { now: () => 0 } });
   for (const file of ['lan/vehicles.js', 'lan/aircraft-state.js', 'lan/aircraft.js', 'lan/jet-wreck.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
   }
   RC.lanAircraft.init();
   return { RC, craft, sent, flight,
