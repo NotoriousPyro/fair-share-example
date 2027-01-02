@@ -2811,6 +2811,9 @@ RC.traffic = (function () {
       if (v.mesh.parent) v.mesh.parent.remove(v.mesh);
       /* Each vehicle owns its geometry and materials. Packed textures
          are shared across the fleet and stay in the asset cache. */
+      if (RC.models && RC.models.firetruckCabin && typeof RC.models.firetruckCabin.dispose === 'function') {
+        RC.models.firetruckCabin.dispose(v.mesh);
+      }
       v.mesh.traverse(function (o) {
         if (o.name === 'crashDent') return;   /* shared decal assets */
         if (o.geometry) o.geometry.dispose();

@@ -28,6 +28,8 @@ RC.models.driveByArm = (function () {
 
   /* the seat point in its sprung frame, so the frame can move under it */
   function place(mesh) {
+    var detailed = RC.models.firetruckCabin && RC.models.firetruckCabin.place(mesh);
+    if (detailed) { places.set(mesh, detailed); return detailed; }
     var at = places.get(mesh);
     if (at !== undefined) return at;
     mesh.updateWorldMatrix(true, true);

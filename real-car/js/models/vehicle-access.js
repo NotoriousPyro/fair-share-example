@@ -122,9 +122,10 @@ RC.models.vehicleAccess = (function () {
       grip.divideScalar(info.ends.length);
     }
     var model = pivot.parent, hinge = pivot.position, cabin = model.getObjectByName('sedan-interior');
-    var seat = cabin ? new THREE.Vector3(side * 0.4, -0.185, -0.18) :
-      new THREE.Vector3(hinge.x * 0.53, hinge.y + info.bottom + 0.24, hinge.z + grip.z * 0.78);
-    if (cabin) { cabin.updateMatrix(); seat.applyMatrix4(cabin.matrix); }
+    var fireSeat = RC.models.firetruckCabin && RC.models.firetruckCabin.point(car, model, side);
+    var seat = fireSeat || (cabin ? new THREE.Vector3(side * 0.4, -0.185, -0.18) :
+      new THREE.Vector3(hinge.x * 0.53, hinge.y + info.bottom + 0.24, hinge.z + grip.z * 0.78));
+    if (cabin && !fireSeat) { cabin.updateMatrix(); seat.applyMatrix4(cabin.matrix); }
     var sill = new THREE.Vector3(hinge.x - side * 0.07, hinge.y + info.bottom, seat.z);
     // Stand behind the swept arc with room for the feet and hips.
     var approach = new THREE.Vector3(hinge.x + side * 0.46, 0, hinge.z + grip.z + 0.39);
