@@ -21,7 +21,6 @@ RC.tuningMenu = (function () {
   var SYSTEMS = ['Engine', 'Turbo', 'Chassis', 'Transmission'];
   /* the stock sedan's engine: what a factor of 1 reads as */
   var STOCK_NM = [[1000, 128], [2000, 175], [3000, 192], [4000, 196], [5000, 182], [6500, 142]];
-  var WHEEL_R = 0.33;
   var SEDAN_KG = 1400;
 
   var el = {}, o = null, isOpen = false;
@@ -91,13 +90,15 @@ RC.tuningMenu = (function () {
     });
     /* a full-throttle start through the gears: the limiter, or sooner the
        air and the road (js/tyre-forces.js), end it */
-    var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') },
-      parts.transmission);
+    var mesh = car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') };
+    var radius = RC.transmission.wheelRadius(car.mesh);
+    var box = RC.transmission.of(mesh, parts.transmission,
+      car.id && parts.transmission && RC.tuningParts.gearing(car.id, parts.transmission));
     var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
     while (v < cap && t < 120) {
       var pull = RC.transmission.step(run, box, dt,
-        { road: v, wheel: v, throttle: 1, radius: WHEEL_R });
+        { road: v, wheel: v, throttle: 1, radius: radius });
       var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull *
         (wear ? wear.drive : 1) - 0.0009 * m.kind.drag * v * v - 0.14;
       /* what the driven car loses to its wheels (js/car.js), at rest loads;
@@ -234,6 +235,9 @@ RC.tuningMenu = (function () {
       act.disabled = off;
     }
     if (system === 'Chassis') setup(car);
+    if (system === 'Transmission') {
+      RC.workshopTransmission.render(el.detail, car, parts.transmission, function () { done(true); });
+    }
   }
 
   function setup(car) {
@@ -259,10 +263,16 @@ RC.tuningMenu = (function () {
     if (!RC.workshop) return;
     var settings = {};
     RC.tuningParts.settings(car.id).forEach(function (s) { settings[s.key] = s.value; });
+    /* the comparison is drawn again when the gearing changes */
+    settings.gearing = gearingOf(car, parts);
     RC.workshop.set({ car: car, mesh: car.mesh, slot: picked.slot, candidate: picked.id,
       fitted: parts, proposed: propose(parts, picked.slot, picked.id), settings: settings,
       base: o.base, condition: o.condition ? o.condition() : 100,
       wear: o.wear ? o.wear() : null });
+  }
+
+  function gearingOf(car, parts) {
+    return parts.transmission ? RC.tuningParts.gearing(car.id, parts.transmission) : null;
   }
 
   function render() {
@@ -314,7 +324,8 @@ RC.tuningMenu = (function () {
   function stamp() {
     var car = o.car();
     return JSON.stringify([car.id, !!car.mesh, system, picked, RC.save.wallet(),
-      RC.tuningParts.fitted(car.id), RC.tuningParts.settings(car.id), o.condition && o.condition(),
+      RC.tuningParts.fitted(car.id), RC.tuningParts.settings(car.id),
+      gearingOf(car, RC.tuningParts.fitted(car.id)), o.condition && o.condition(),
       o.wear && o.wear()]);
   }
 

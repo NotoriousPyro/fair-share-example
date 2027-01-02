@@ -14,7 +14,7 @@ function load(extra) {
   const game = Object.assign({ console, Math }, extra);
   game.window = game;
   vm.createContext(game);
-  ['engine-geometry', 'engine-cycle', 'engine-families', 'engine-buffer', 'engine-acoustics']
+  ['engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-families', 'engine-buffer', 'engine-acoustics']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), game));
   return game;
 }
@@ -105,6 +105,14 @@ test('load makes it louder, fuel cut quieter, and it keeps turning', () => {
       assert.ok(bus.every(v => Math.abs(v) < 1), name + ' is bounded');
       assert.ok(Math.abs(bus.reduce((a, b) => a + b) / bus.length) < 0.03, name + ' has no DC');
     }
+  }
+});
+
+test('a petrol engine coasting at speed is still heard about as much as idling', () => {
+  for (const name of ['everyday', 'light']) {
+    const motor = FAMILIES[name].motor;
+    const coast = run(motor, { rpm: 3000, cut: 1 }), idle = run(motor, { rpm: 800 });
+    assert.ok(rms(coast.outlet) > 0.4 * rms(idle.outlet), name);
   }
 });
 
