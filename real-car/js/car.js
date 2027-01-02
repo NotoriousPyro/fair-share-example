@@ -3738,8 +3738,16 @@ RC.car = (function () {
        at once; held after braking to a stop, after a short pause. A crash
        during the press keeps the brakes on until it is pressed again. */
     var still = Math.hypot(v, latVel) < 0.05;
+    /* the way it is already rolling, by signed longitudinal speed with a
+       small rest tolerance: -1 backing, 1 going forward, 0 at rest */
+    var rolling = Math.abs(v) < 0.05 ? 0 : v < 0 ? -1 : 1;
     if (!brake || throttle || handbrake) {
       reversing = shunted = false;
+      stopHeld = 0;
+    } else if (rolling < 0 && !shunted && !(brakeHeld && hitLast)) {
+      /* already backing: the press powers reverse at once, fresh or held,
+         unless a crash during it threw the car back */
+      reversing = true;
       stopHeld = 0;
     } else if (!brakeHeld) reversing = still;
     else if (!reversing) {
@@ -3749,7 +3757,8 @@ RC.car = (function () {
     }
     brakeHeld = brake;
     var back = REVERSE.find(function (r) { return mass <= r[0]; });
-    var braking = brake && !reversing;
+    /* opposing input brakes explicitly, in either direction, before power */
+    var braking = brake && !reversing || throttle && rolling < 0;
     /* Heavier vehicles have larger brakes and engines, but less force
        per kg. The bike already supplies its own acceleration curve. */
     var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
@@ -3790,6 +3799,10 @@ RC.car = (function () {
       { kg: mass, added: 0, swing: 0, turnIn: 1 };
     drive *= mass / load.kg;
     if (mesh && mesh.userData) mesh.userData.addedKg = load.added;
+    /* the visible body work of a fitted lightening stage, on the road too */
+    if (mesh && RC.models && RC.models.lightweightBody) {
+      RC.models.lightweightBody.sync(mesh, tuneId);
+    }
 
     var absV = Math.abs(v), rack = physics.steering;
     /* Led by its unsteered end a car turns ever sharper with speed, so
