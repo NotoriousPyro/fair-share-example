@@ -188,6 +188,7 @@ RC.buildingDamage = (function () {
   /* A blow on the porch, short of the wall: the railing, or the brick of
      the pier it stands between. */
   function hurt(body) {
+    if (RC.buildingStream) RC.buildingStream.ensure(body);   /* whole, before it breaks */
     if (!RC.buildingRestoration) return;
     damaged.add(body);
     RC.buildingRestoration.touch(body);
