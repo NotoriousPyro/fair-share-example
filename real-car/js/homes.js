@@ -152,6 +152,9 @@ RC.homes = (function () {
     var boxes = !home.inside ? home.walls : data(home).colliders;
     boxes = boxes.concat(home.jambs);
     if (RC.vehicleBreach) RC.vehicleBreach.gaps(home).forEach(function (gap) { boxes = cutOut(boxes, gap); });
+    if (home.inside && RC.models.interiorDamage) {
+      RC.models.interiorDamage.cleared(home.shell).forEach(function (gap) { boxes = cutOut(boxes, gap); });
+    }
     if (!broken) return boxes;
     var holes = home.commercial ? shopfront(home, broken.holes) : broken.holes;
     holes.concat(broken.gone).forEach(function (gap) { boxes = cutOut(boxes, gap); });

@@ -9,7 +9,7 @@ const vm = require('vm');
 const context = { console, performance };
 context.window = context.self = context;
 vm.createContext(context);
-['js/vendor/three.min.js', 'js/models/interior-damage.js'].forEach(function (file) {
+['js/vendor/three.min.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 });
 const { RC, THREE } = context;
@@ -29,7 +29,7 @@ test('only the wall where a piece is gone is cut, upstairs too', function () {
   const cuts = [];
   RC.homes = { list: [{ shell: body, inside, upper: [null, upperRooms] }] };
   RC.buildingDamage = {
-    straight: (b, work) => work(), indoors: () => null, unbent: (b, mesh) => mesh.geometry,
+    straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, mesh) => mesh.geometry,
     carve: function* (geo, matrix, boxes) { cuts.push(boxes); return null; }
   };
   RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
@@ -77,7 +77,7 @@ test('a piece with a hole in it, shoved slowly, is cut anew', function () {
   RC.models.interiorDamage.clear();
   RC.homes = { list: [{ shell: body, inside, upper: [] }] };
   RC.buildingDamage = {
-    straight: (b, work) => work(), indoors: () => null, unbent: (b, m) => m.userData.holed ? m.userData.holed.geo : m.geometry,
+    straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.userData.holed ? m.userData.holed.geo : m.geometry,
     carve: function* (geo) {
       cuts++;
       const out = geo.clone();
@@ -124,7 +124,7 @@ test('a room that takes long to cut is cut over several frames', function () {
   let started = 0;
   RC.homes = { list: [{ shell: body, inside }] };
   RC.buildingDamage = {
-    straight: (b, work) => work(), indoors: () => null, unbent: (b, m) => m.geometry,
+    straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.geometry,
     carve: function* () {
       started++;
       for (let i = 0; i < 6; i++) {
@@ -186,7 +186,7 @@ test('cutting and mending a room never throws its whole lists away', function ()
     center: mesh.position.clone(), size: new THREE.Vector3(0.25, 0.08, 0.14) };
   RC.models.interiorDamage.clear();
   RC.homes = { list: [{ shell: body, inside, upper: [] }] };
-  RC.buildingDamage = { straight: (b, work) => work(), indoors: () => null, unbent: (b, m) => m.geometry, carve };
+  RC.buildingDamage = { straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.geometry, carve };
   RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
   RC.models.interiorDamage.struck(body);
   for (let i = 0; i < 200; i++) RC.models.interiorDamage.update();
@@ -206,14 +206,14 @@ test('cutting and mending a room never throws its whole lists away', function ()
 });
 
 /* a piece gone from the front wall of a family home: its rooms begin 0.2 m in */
-function rammed(x0, x1, sheets) {
+function rammed(x0, x1, sheets, extra) {
   const carve = context.RC.buildingDamage && context.RC.buildingDamage.carve || (function () {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/building-damage.js'), 'utf8'), context);
     return context.RC.buildingDamage.carve;
   })();
   const body = new THREE.Group(), inside = new THREE.Group(), inner = new THREE.Group();
   body.name = 'home';
-  body.userData = { floorY: 0.3, plan: { front: { x: 0, z: 4 } } };
+  body.userData = Object.assign({ floorY: 0.3, plan: { front: { x: 0, z: 4 } } }, extra);
   new THREE.Scene().add(body, inside);
   inside.userData.rooms = [{ x0: -3, x1: 3, z0: 0, z1: 3.8 }];
   inside.add(inner);
@@ -229,7 +229,7 @@ function rammed(x0, x1, sheets) {
     center: new THREE.Vector3((x0 + x1) / 2, 0.7, 3.93), size: new THREE.Vector3(x1 - x0, 0.4, 0.14) };
   RC.models.interiorDamage.clear();
   RC.homes = { list: [{ shell: body, inside, upper: [] }] };
-  RC.buildingDamage = { straight: (b, work) => work(), indoors: () => null, unbent: (b, m) => m.geometry, carve };
+  RC.buildingDamage = { straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.geometry, carve };
   RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
   RC.models.interiorDamage.struck(body);
   for (let i = 0; i < 400; i++) RC.models.interiorDamage.update();
@@ -250,13 +250,22 @@ test('curtains and radiators before a gone wall go with it, furniture out in the
   assert.strictEqual(hit.there(0, 2.01, 1.21), true, 'wall above the strike');
 });
 
-test('plaster torn round the hole lies on the wall, not out in the room', function () {
+test('the torn lining stays on the wall, and what hangs from it hangs close', function () {
   const hit = rammed(1.5, 2.6, [0.2]);
   const marks = hit.body.parent.children.find((o) => o.name === 'interior-damage');
   const p = marks.geometry.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    if (p.getY(i) > 0.45) assert.ok(Math.abs(p.getZ(i) - 3.8) < 0.015, 'z ' + p.getZ(i));
+    /* between the facade and a curl of paper before the plaster */
+    if (p.getY(i) > 0.45) assert.ok(p.getZ(i) <= 4.001 && p.getZ(i) > 3.8 - 0.13, 'z ' + p.getZ(i));
   }
+});
+
+test("a shop's shelving before a gone wall no longer stops anybody", function () {
+  const hit = rammed(1.5, 2.6, [0.2, 0.7], { premises: {} });
+  assert.strictEqual(hit.there(1, 2.01, 0.71), false, 'shelf');
+  const aisles = JSON.parse(JSON.stringify(RC.models.interiorDamage.cleared(hit.body)));
+  assert.strictEqual(aisles.length, 1);
+  assert.deepStrictEqual([aisles[0].x0, aisles[0].x1, aisles[0].z1], [1.5, 2.6, 3.8]);
 });
 
 test('beside the front door the wall is cut too, the doorway itself is left', function () {

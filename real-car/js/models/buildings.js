@@ -1036,9 +1036,13 @@
     var glass = new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08,
       metalness: 0.4, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide });
     /* ground floor: hollow walls with a real door and shopfront window */
-    g.add(box(0.3, GROUND, D, plain, -W / 2 + T / 2, 0, 0));            /* left */
-    g.add(box(0.3, GROUND, D, plain, W / 2 - T / 2, 0, 0));             /* right */
-    g.add(box(W - 2 * T, GROUND, T, plain, 0, 0, -D / 2 + T / 2));       /* back */
+    /* Side and back walls face out only: the room brings its own, and an inner
+       side here would still stand across a hole rammed through the wall. */
+    [[D, -Math.PI / 2, -W / 2, 0], [D, Math.PI / 2, W / 2, 0], [W, Math.PI, 0, -D / 2]].forEach(function (w) {
+      var skin = facePlane(w[0], GROUND, plain, w[2], GROUND / 2, w[3]);
+      skin.rotation.y = w[1];
+      g.add(skin);
+    });
     /* front (+z): stall riser under the window, wall between window and
        door, wall right of the door, lintel over the door */
     g.add(box(5.0, 1.0, T, plain, -2.2, 0, D / 2 - T / 2));
