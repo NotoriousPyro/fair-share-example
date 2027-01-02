@@ -49,8 +49,31 @@ RC.models.fractureEdges = (function () {
     return map;
   }
 
+  function cell(x, y, z) { return Math.floor(x) + '/' + Math.floor(y) + '/' + Math.floor(z); }
+
+  /* a plane's triangles by every metre cube their bounds reach into */
+  function cells(list) {
+    var map = new Map(), box = new THREE.Box3();
+    list.forEach(function (tri) {
+      box.setFromPoints([tri.a, tri.b, tri.c]);
+      for (var x = Math.floor(box.min.x - PROBE); x <= box.max.x + PROBE; x++) {
+        for (var y = Math.floor(box.min.y - PROBE); y <= box.max.y + PROBE; y++) {
+          for (var z = Math.floor(box.min.z - PROBE); z <= box.max.z + PROBE; z++) {
+            var key = cell(x, y, z);
+            if (!map.has(key)) map.set(key, []);
+            map.get(key).push(tri);
+          }
+        }
+      }
+    });
+    return map;
+  }
+
+  /* asked for every tooth of every edge: only the triangles close by answer */
   function covered(plane, point) {
-    return plane.list.some(function (tri) { return tri.containsPoint(point); });
+    plane.cells = plane.cells || cells(plane.list);
+    var near = plane.cells.get(cell(point.x, point.y, point.z));
+    return !!near && near.some(function (tri) { return tri.containsPoint(point); });
   }
 
   /* the stretches of edge where wall was and is no more: [a, b, out, normal] */
