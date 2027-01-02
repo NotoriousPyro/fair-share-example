@@ -74,3 +74,48 @@ test('without road-detail.js the kit falls back to its flat patches', () => {
     assert.ok(car && car.userData.size.z > 3, kind + ' still builds flat');
   }
 });
+
+test('the housings and slats stand proud of the flat skin, by a bounded amount', () => {
+  const withD = models(true), withoutD = models(false);
+  /* the grille band at the centre of the nose, where no bolt-on furniture
+   * stands: the detail's frame and slats must sit more forward there than
+   * the flat patch did, and by no more than a few centimetres */
+  const BAND = { sedan: [0.56, 0.67], hatch: [0.56, 0.67], coupe: [0.56, 0.67],
+    estate: [0.56, 0.67], cruiser: [0.56, 0.67], van: [0.59, 0.76],
+    ambulance: [0.65, 0.85], firetruck: [0.65, 1.01] };
+  function frontZ(models_, kind) {
+    const body = models_.roadCars.build(kind, 0x8c3a3a).getObjectByName('body');
+    const at = body.geometry.attributes.position, band = BAND[kind];
+    let z = Infinity;
+    for (let i = 0; i < at.count; i++) {
+      if (Math.abs(at.getX(i)) > 0.2) continue;
+      if (at.getY(i) < band[0] || at.getY(i) > band[1] || at.getZ(i) > 0) continue;
+      z = Math.min(z, at.getZ(i));
+    }
+    return z;
+  }
+  for (const kind of KINDS) {
+    const proud = frontZ(withoutD, kind) - frontZ(withD, kind);
+    assert.ok(proud > 0.0005, kind + ' detail stands proud of the flat skin by ' + proud.toFixed(4));
+    assert.ok(proud < 0.05, kind + ' stands proud by ' + proud.toFixed(4) + ', under 5cm');
+  }
+});
+
+test('the bowl and indicator tables sit inside their own lamp pictures', () => {
+  const R = models(true).roadCars;
+  for (const name of Object.keys(R.BOWLS)) {
+    const A = R.ART[name];
+    assert.ok(A, name + ' has a lamp picture in the atlas');
+    for (const b of R.BOWLS[name]) {
+      assert.ok(b[0] > A[0] && b[0] < A[0] + A[2] && b[1] > A[1] && b[1] < A[1] + A[3],
+        name + ' bowl at ' + b[0] + ',' + b[1] + ' inside its picture');
+      assert.ok(b[2] > 0, name + ' bowl has a radius');
+    }
+  }
+  for (const name of Object.keys(R.AMBER)) {
+    const A = R.ART[name], M = R.AMBER[name];
+    assert.ok(A, name + ' has a lamp picture in the atlas');
+    assert.ok(M[0] >= 0 && M[0] + M[2] <= A[2] && M[1] >= 0 && M[1] + M[3] <= A[3],
+      name + ' indicator band inside its picture');
+  }
+});

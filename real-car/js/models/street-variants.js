@@ -11,7 +11,7 @@
   'use strict';
   var kit = RC.models.roadCars.kit, saloon = kit.saloon, finishCar = kit.finishCar,
     BOTH = kit.BOTH, base = kit.SEDAN_SKIN,
-    lampPatch = kit.lampPatch, grillePatch = kit.grillePatch;
+    lampPatch = kit.lampPatch, grillePatch = kit.grillePatch, bumperSeam = kit.bumperSeam;
 
   /* the sedan's skin, stretched or cut to another length and width */
   function skin(front, rear, axles, wide) {
@@ -31,12 +31,17 @@
   function face(car, tailFrom, tailLow, tailHigh, lamp, grille) {
     var s = car.skin, p = car.part, t = p.trim;
     lampPatch(s, t, t, s.nose(0.40), s.beside(s.spec.front + 0.34), function (u) { return 0.575 + 0.045 * u; },
-      function (u) { return 0.665 + 0.045 * u; }, lamp, { cols: 12 });
-    grillePatch(s, t, 0, s.nose(0.35), 0.565, 0.665, grille, { cols: 6 });
-    grillePatch(s, t, 0, s.nose(0.52), 0.27, 0.38, 'trim', { cols: 6 });
+      function (u) { return 0.665 + 0.045 * u; }, lamp,
+      { cols: 12, lip: 0.007 });
+    grillePatch(s, t, 0, s.nose(0.35), 0.565, 0.665, grille,
+      { cols: 6, slats: 5 });
+    grillePatch(s, t, 0, s.nose(0.52), 0.27, 0.38, 'gap',
+      { cols: 6, slats: 3, slatArt: 'trim' });
     lampPatch(s, t, t, s.nose(0.57), s.nose(0.69), 0.285, 0.365, 'lampTruck',
-      { cols: 3, lift: 0.008, bow: 0.005 });
-    s.patch(t, 0, s.nose(0.16), 0.43, 0.53, 'plate', { cols: 2, sides: [1], lift: 0.012 });
+      { cols: 3, lift: 0.008, bow: 0.005, lip: 0.005 });
+    s.patch(t, 0, s.nose(0.16), 0.425, 0.535, 'gap', { cols: 2, sides: [1], lift: 0.004 });
+    s.patch(t, 0, s.nose(0.16), 0.43, 0.53, 'plate', { cols: 2, sides: [1], lift: 0.007, readable: true });
+    bumperSeam(s, t, 0.555);
     return function () {
       lampPatch(s, p.tail, t, s.tail(tailFrom), s.beside(s.spec.rear - 0.22), tailLow, tailHigh, 'tailSedan',
         { cols: 12, rows: 4 });

@@ -76,6 +76,21 @@ RC.models.lightweightBody = (function () {
     });
   }
 
+  /* everything a stage hides, for a new fit and after a cabin rebuild */
+  function strip(root, rec) {
+    /* stage 1: the bolt-on trim comes off */
+    hideMatching(root, TRIM, rec);
+    /* stage 2: the bonnet and boot liners */
+    if (rec.level >= 2) {
+      ['hood', 'trunk'].forEach(function (name) {
+        var panelGroup = root.getObjectByName(name);
+        if (panelGroup) hideMatching(panelGroup, LINING, rec);
+      });
+    }
+    /* stage 3: the whole cabin */
+    if (rec.level >= 3) hideMatching(root, LINING, rec);
+  }
+
   function boxOf(root, o) {
     root.updateWorldMatrix(true, true);
     var b = new THREE.Box3().setFromObject(o);
@@ -92,12 +107,10 @@ RC.models.lightweightBody = (function () {
     group.name = 'lightweight-body';
     var rec = { root: root, level: level, group: group, hidden: [], added: [] };
     (host || root).add(group);
-
-    /* stage 1: the bolt-on trim comes off */
-    hideMatching(root, TRIM, rec);
+    strip(root, rec);
 
     if (level >= 2) {
-      /* stage 2: a louvred light bonnet, its liner and the boot liner off */
+      /* stage 2: a louvred light bonnet */
       var hood = panel(root, /hood|bonnet/i);
       if (hood) {
         var hb = boxOf(root, hood), midX = (hb.min.x + hb.max.x) / 2;
@@ -109,16 +122,11 @@ RC.models.lightweightBody = (function () {
           rec.added.push(slat);
         }
       }
-      ['hood', 'trunk'].forEach(function (name) {
-        var panelGroup = root.getObjectByName(name);
-        if (panelGroup) hideMatching(panelGroup, LINING, rec);
-      });
     }
 
     if (level >= 3) {
-      /* stage 3: the whole cabin stripped, seam welds along the door
-       * bottoms and a fuel cell in the boot */
-      hideMatching(root, LINING, rec);
+      /* stage 3: seam welds along the door bottoms and a fuel cell in the
+       * boot */
       ['doorLeft', 'doorRight'].forEach(function (name) {
         var door = root.getObjectByName(name);
         if (!door) return;
@@ -173,6 +181,21 @@ RC.models.lightweightBody = (function () {
     return false;
   }
 
+  /* The cabin may have been rebuilt since this record was made: its hidden
+   * liners were disposed with the old cabin and new ones fitted visible.
+   * Drop the references to meshes no longer under the root, then hide what
+   * the patterns name now. Meshes still hidden are skipped by hideMatching,
+   * so the list takes no duplicates. */
+  function refreshHidden(root, rec) {
+    var stale = false;
+    rec.hidden = rec.hidden.filter(function (o) {
+      if (hangsOn(root, o)) return true;
+      stale = true;
+      return false;
+    });
+    if (stale) strip(root, rec);
+  }
+
   /* the level the save has fitted for this car, 0 for stock */
   function fittedLevel(carId) {
     if (!RC.tuningParts || !RC.tuningParts.fitted) return 0;
@@ -196,7 +219,10 @@ RC.models.lightweightBody = (function () {
     }
     var level = fittedLevel(carId);
     var seen = records.get(mesh);
-    if (seen && seen.level === level && hangsOn(mesh, seen.group)) return seen;
+    if (seen && seen.level === level && hangsOn(mesh, seen.group)) {
+      refreshHidden(mesh, seen);
+      return seen;
+    }
     if (!level) { dispose(mesh); return null; }
     return fit(mesh, level);
   }
