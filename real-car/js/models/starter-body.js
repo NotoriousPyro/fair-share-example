@@ -4,10 +4,11 @@
  * RC.models.starterBody = { build(), belt, post, glassLine, front, plates }
  * front  the pockets of the nose, where models/sedan.js puts lamps, grille,
  *        intake and plate; plates, where both number plates sit
- * build  -> { paint, glass, lamps }: three BufferGeometries (position, normal,
- *        uv). paint is every painted panel; glass is the windows, black trim,
- *        seams and chrome, told apart by uv.x (TEXEL); lamps the two tail
- *        lamps.
+ * build  -> { paint, glass, lamps, reverse, indicatorLeft, indicatorRight,
+ *        reflectors }: BufferGeometries (position, normal, uv). paint is every
+ *        painted panel; glass is the windows, black trim, seams and chrome,
+ *        told apart by uv.x (TEXEL); lamps the red tail and brake lenses of
+ *        both sides; the rest the other lenses at the tail.
  *
  * Coordinates are the packed sedan's before grounding: -Z ahead, the road at
  * y = -0.78, the axles at AXLES. Panels are cut out of it later along the
@@ -114,8 +115,10 @@ RC.models.starterBody = (function () {
     plate: { x: 0, y: -0.30, w: 0.235, h: 0.068, floor: 0.022 }
   };
   var REAR = {
-    lamp: { x: 0.56, y: 0.09, w: 0.15, h: 0.065, depth: 0.02 },
-    plate: { x: 0, y: -0.23, w: 0.29, h: 0.098, floor: 0.062 }
+    lamp: { x: 0.57, y: 0.085, w: 0.17, h: 0.062, depth: 0.012 },
+    plate: { x: 0, y: -0.23, w: 0.29, h: 0.098, floor: 0.062 },
+    /* round the tailpipe's mouth (models/exhaust-tips.js), on its side only */
+    exhaust: { x: 0.5, y: -0.46, w: 0.07, h: 0.065, floor: 0.135, side: 1 }
   };
 
   /* how far each end stands behind its bumper, by height: chin, lip, bumper,
@@ -134,6 +137,7 @@ RC.models.starterBody = (function () {
     var back = profile(y) + 0.07 * across * across + 0.17 * Math.pow(across, 6);
     Object.keys(fittings).forEach(function (name) {
       var f = fittings[name], dx = Math.abs(x) - f.x;
+      if (f.side && x * f.side < 0) return;
       var wide = Math.abs(dx) - f.w, high = Math.abs(y - f.y - (f.sweep || 0) * dx) - f.h;
       /* rounded at the corners and eased at both ends of the wall */
       var far = Math.hypot(Math.max(0, wide), Math.max(0, high));
@@ -519,37 +523,79 @@ RC.models.starterBody = (function () {
   /* the tail's own trim: diffuser, the bar over the plate and the shut line */
   function tail(trim) {
     function at(x, y, proud) { var p = rounded([x, y, TAIL]); p[2] += proud; return p; }
-    trim.add(range(-0.52, -0.40, 3).map(function (y) {
-      return range(-0.66, 0.66, 16).map(function (u) { return at(u, y, 0.006); });
+    /* fine enough to follow the exhaust's recess */
+    trim.add(range(-0.52, -0.40, 8).map(function (y) {
+      return range(-0.66, 0.66, 66).map(function (u) { return at(u, y, 0.006); });
     }), [0, 0, 1], TEXEL.black);
     bar(trim, range(-0.34, 0.34, 10).map(function (x) { return at(x, -0.12, 0.012); }), 0.012, TEXEL.chrome);
     /* the shut line under the boot lid */
     bar(trim, range(-0.49, 0.49, 12).map(function (x) { return at(x, 0.012, 0.002); }), 0.005, TEXEL.black);
   }
 
-  function lamps(sheets, trim) {
+  /* A lamp cluster runs round its corner: u is metres along it, out over
+     the tail from the middle, then on forward along the flank. */
+  var WRAP = 0.24;                   /* m of it on the flank */
+  function cluster(side, u, y, proud) {
+    var corner = flankX(TAIL, y), p;
+    if (u <= corner) {
+      p = rounded([side * u, y, TAIL]);
+      p[2] += proud;
+    } else {
+      var z = TAIL - (u - corner);
+      p = rounded([side * flankX(z, y), y, z]);
+      p[0] += side * proud;
+    }
+    return p;
+  }
+
+  /* the part of a cluster from u0 to u1 between two heights, each a function
+     of how far out it is */
+  function lens(sheets, side, u0, u1, low, high, proud, texel) {
+    sheets.add(range(0, 1, 5).map(function (t) {
+      return range(u0, u1, 22).map(function (u) {
+        var out = clamp01((u - 0.41) / 0.5);
+        return cluster(side, u, low(out) + (high(out) - low(out)) * t, proud);
+      });
+    }), [side * 0.6, 0, 1], texel);
+  }
+
+  function lamps(red, trim, reverse, indicators, reflectors) {
+    function under(out) { return 0.035 + 0.035 * out; }
+    function split(out) { return 0.076 + 0.026 * out; }
+    function over(out) { return 0.136 + 0.012 * out; }
     [-1, 1].forEach(function (side) {
-      /* a lens from x0 to x1, deeper towards the corner, and its surround */
-      function lens(grow, proud) {
-        return range(0, 1, 6).map(function (t) {
-          return range(0.43 - grow, 0.69 + grow, 10).map(function (x) {
-            var out = (x - 0.43) / 0.26;
-            var low = 0.045 - 0.025 * out - grow, high = 0.135 + 0.01 * out + grow;
-            var p = rounded([side * x, low + (high - low) * t, TAIL]);
-            p[2] += proud;
-            return p;
-          });
-        });
-      }
-      trim.add(lens(0.018, 0.006), [0, 0, 1], TEXEL.black);
-      sheets.add(lens(0, 0.012), [0, 0, 1]);
+      var end = flankX(TAIL, 0.1) + WRAP;
+      lens(trim, side, 0.40, end + 0.012, function (o) { return under(o) - 0.012; },
+        function (o) { return over(o) + 0.012; }, 0.006, TEXEL.black);
+      lens(red, side, 0.414, end, function (o) { return split(o) + 0.004; }, over, 0.012);
+      lens(reverse, side, 0.414, 0.55, under, function (o) { return split(o) - 0.004; }, 0.012);
+      lens(indicators[side], side, 0.556, end, under, function (o) { return split(o) - 0.004; }, 0.012);
+      /* low in the bumper */
+      lens(reflectors, side, 0.46, 0.66, function () { return -0.375; },
+        function () { return -0.345; }, 0.008);
     });
+  }
+
+  /* number-plate surround, the rear glass's sides and the valance's fins */
+  function rearTrim(trim) {
+    function at(x, y, proud) { var p = rounded([x, y, TAIL]); p[2] += proud; return p; }
+    [-1, 1].forEach(function (side) {
+      bar(trim, range(0.86, DECK_FOOT, 8).map(function (z) {
+        var end = pane(1, z, 1);
+        return [side * end[0], end[1] + 0.002, z];
+      }), 0.009, TEXEL.black);
+    });
+    [-0.28, -0.14, 0, 0.14].forEach(function (x) {
+      bar(trim, range(-0.52, -0.42, 3).map(function (y) { return at(x, y, 0.02); }), 0.01, TEXEL.black);
+    });
+    bar(trim, range(-0.62, 0.62, 62).map(function (x) { return at(x, -0.40, 0.008); }), 0.007, TEXEL.chrome);
   }
 
   var built = null;
   function build() {
     if (!built) {
-      var paint = new Sheets(), trim = new Sheets(), red = new Sheets();
+      var paint = new Sheets(), trim = new Sheets(), red = new Sheets(), reverse = new Sheets();
+      var indicators = { '-1': new Sheets(), 1: new Sheets() }, reflectors = new Sheets();
       sides(paint, trim);
       lids(paint);
       face(paint, NOSE, -1);
@@ -558,12 +604,17 @@ RC.models.starterBody = (function () {
       greenhouse(paint, trim);
       fittings(paint, trim);
       tail(trim);
-      lamps(red, trim);
+      rearTrim(trim);
+      lamps(red, trim, reverse, indicators, reflectors);
       paint.weld();
-      built = { paint: paint.geometry(), glass: trim.geometry(), lamps: red.geometry() };
+      built = { paint: paint.geometry(), glass: trim.geometry(), lamps: red.geometry(),
+        reverse: reverse.geometry(), indicatorLeft: indicators['-1'].geometry(),
+        indicatorRight: indicators[1].geometry(), reflectors: reflectors.geometry() };
     }
     /* a copy each: dents and the lamp signals write into them */
-    return { paint: built.paint.clone(), glass: built.glass.clone(), lamps: built.lamps.clone() };
+    var copies = {};
+    Object.keys(built).forEach(function (name) { copies[name] = built[name].clone(); });
+    return copies;
   }
 
   var postFoot = pane(1, SCREEN_FOOT + 0.02, 1), postHead = pane(1, -0.17, 1);

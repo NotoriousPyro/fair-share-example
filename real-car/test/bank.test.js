@@ -52,3 +52,22 @@ test('the door lets one in, the vault opens, cash goes once and a new round puts
   assert.ok(solidAt(-4.9, -2.8) && root.userData.solids.length > 0);
   assert.ok(bank.loot().every(l => !l.taken));
 });
+
+test('from the hall the town shows through the front, and over the walls with the roof off', () => {
+  const RC = {};
+  const context = { window: { RC }, RC, THREE, document: { createElement: () => ({
+    getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }) }) } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/models/bank.js'), 'utf8'), context);
+  const bank = context.window.RC.models.bank, root = bank.create();
+  root.position.set(100, 0, 0);
+  root.updateMatrixWorld(true);
+  const eye = new THREE.Vector3(100, 1.7, 0);
+  const sees = (x, y, z) => bank.shelter(eye).openings.some(b =>
+    b.containsPoint(new THREE.Vector3(100 + x, y, z)));
+  assert.strictEqual(bank.shelter(eye).building, root);
+  assert.ok(sees(4, 2, 5.4), 'a shop window');
+  assert.ok(!sees(0, 2, -5.5) && !sees(0, 8, -5.5), 'the back wall, and above it while roofed');
+  root.children.find(c => c.getObjectByName('bank-roof')).visible = false;
+  assert.ok(sees(0, 8, -5.5), 'over the back wall');
+  assert.strictEqual(bank.shelter(new THREE.Vector3(100, 1.7, 9)), null, 'outdoors');
+});

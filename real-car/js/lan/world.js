@@ -1,7 +1,8 @@
 /* Real Car — what a LAN game (session.js) shows: the friends walking about.
  *
  * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
- *                friends() -> [{ id, letter, colour, pos }] }
+ *                friends() -> [{ id, letter, colour, pos }],
+ *                figure() -> { root, rig } the figure every player is drawn as }
  *
  * The host resolves on-foot movement. Motion owns the wire format and timing. */
 window.RC = window.RC || {};
@@ -378,5 +379,6 @@ RC.lanWorld = (function () {
     } });
   }
 
-  return { init: init, update: update, friends: friends, avatar: function (id) { return avatars[id] || null; } };
+  return { init: init, update: update, friends: friends, figure: figure,
+    avatar: function (id) { return avatars[id] || null; } };
 })();
