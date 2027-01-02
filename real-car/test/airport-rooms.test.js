@@ -88,3 +88,20 @@ test('the hangar: its doors slide open and the floor is walkable', () => {
   p.open();
   assert.ok(p.walk(0, 0), 'in');
 });
+
+test('the hangar: open sliding doors leave no swinging leaf in the mouth', () => {
+  const p = place(RC.models.buildings.airportHangar());
+  const hd = p.home.shell.userData.frontDoor.opening.z;
+  p.put(0, hd + 1.2);
+  p.open();
+  /* one step straight in at x -0.5, where a swinging-leaf model would hang */
+  p.put(-0.5, hd - 0.5);
+  const end = p.home.shell.localToWorld(new THREE.Vector3(-0.5, 0, hd - 0.58));
+  const to = { x: end.x, z: end.z };
+  RC.homes.move({ x: RC.player.state.pos.x, z: RC.player.state.pos.z }, to);
+  RC.player.state.pos.x = to.x;
+  RC.player.state.pos.z = to.z;
+  const at = p.home.shell.worldToLocal(RC.player.state.pos.clone());
+  assert.ok(at.z < hd - 0.55, 'the step in was blocked at z ' + at.z.toFixed(2));
+  assert.ok(Math.abs(at.x + 0.5) < 0.05, 'shoved sideways to x ' + at.x.toFixed(2));
+});

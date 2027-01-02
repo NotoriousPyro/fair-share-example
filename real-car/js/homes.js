@@ -262,6 +262,7 @@ RC.homes = (function () {
   /* The inner face of the leaf, from the hinge, as it hangs at an angle. */
   function leafDistance(home, angle, x, z) {
     var o = door(home).opening;
+    if (o.slide) return Infinity;   /* a sliding door has no swinging leaf */
     var hx = o.x - LEAF / 2, hz = o.z - 0.08, ux = Math.cos(angle), uz = -Math.sin(angle);
     var t = Math.max(0, Math.min(LEAF, (x - hx) * ux + (z - hz) * uz));
     return Math.hypot(x - hx - ux * t, z - hz - uz * t);

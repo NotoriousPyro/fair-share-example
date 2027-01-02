@@ -280,7 +280,8 @@
     var angle = 0;
     var control = {
       maxAngle: 1.65,
-      opening: { x: 0, z: HD, width: LEAF, height: 2.05, floorY: plan.floorY, depth: 0.15 },
+      opening: { x: 0, z: HD, width: LEAF, height: 2.05, floorY: plan.floorY, depth: 0.15,
+        slide: true },
       get angle() { return angle; },
       set angle(a) {
         angle = Math.max(0, Math.min(control.maxAngle, a));
