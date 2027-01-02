@@ -7,9 +7,8 @@
  * and wire lands. All of it emits into the same kit bins, so the bay still
  * welds to one mesh per material and shares the bay's materials.
  *
- * RC.models.workshopEngineDetail = { roundBox, lipFrame, recessPanel, gasket,
- *   foot, contactPad, groovedPulley, hoseNeck, shroud, radiatorCore,
- *   radiator, engine, belt, battery, fluids, harness }
+ * RC.models.workshopEngineDetail = { radiator, engine, belt, battery, fluids,
+ *   harness, and for the tests: groovedPulley, radiatorCore }
  *
  * Positions are the car model's metres, -Z ahead, like the kit's. Each
  * assembly takes the kit and a ref of the reference points workshop-engine.js
@@ -73,15 +72,6 @@ RC.models.workshopEngineDetail = (function () {
    * bay, so mounted hardware sits instead of floating. y is the pad centre. */
   function contactPad(k, x, y, z, w, d) {
     k.box('felt', w, 0.004, d, x, y, z);
-  }
-
-  /* A mounting foot rising from the surface at y: pad, bolt boss, and the
-   * dark contact patch under it. */
-  function foot(k, x, y, z, w, d, mat) {
-    w = w || 0.06; d = d || 0.05;
-    contactPad(k, x, y + 0.002, z, w * 1.25, d * 1.25);
-    k.box(mat || 'steel', w, 0.018, d, x, y + 0.011, z);
-    k.can('steel', 0.011, 0.014, x, y + 0.026, z, 0, 0, 6);
   }
 
   /* A grooved pulley on a shaft along x: rim, dark groove band, two flanges
@@ -397,9 +387,7 @@ RC.models.workshopEngineDetail = (function () {
   }
 
   return {
-    roundBox: roundBox, lipFrame: lipFrame, recessPanel: recessPanel, gasket: gasket,
-    foot: foot, contactPad: contactPad, groovedPulley: groovedPulley, hoseNeck: hoseNeck,
-    shroud: shroud, radiatorCore: radiatorCore,
+    groovedPulley: groovedPulley, radiatorCore: radiatorCore,
     radiator: radiator, engine: engine, belt: belt, battery: battery,
     fluids: fluids, harness: harness
   };
