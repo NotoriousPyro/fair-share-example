@@ -2,7 +2,7 @@
  * the shared surface profile (road-profile.js), so the drawn mesh and
  * the collision/ground query agree everywhere.
  *
- * RC.roadMesh = { surfaceRibbon, profileStrip, terrain, drape }
+ * RC.roadMesh = { surfaceRibbon, profileStrip, terrain, tiles, drape }
  *
  * surfaceRibbon(ax, az, bx, bz, cls, width, material, edgeA, edgeB)
  * builds one road edge's drivable surface as a segmented triangle
@@ -16,6 +16,8 @@
  * turn about X), finely cut where RC.roadProfile says the land rises or
  * falls. drape(object, skip) sets what stands on the level ground down or
  * up onto that land: small things are moved, long shapes are cut and bent.
+ * tiles(mesh, size) cuts the drawing of an indexed mesh into squares of its
+ * own x-y plane, size on a side, so that those out of view are not drawn.
  *
  * Classic script, self-registers on window.RC, touches THREE only
  * inside function bodies. Needs RC.roadProfile loaded first.
@@ -194,6 +196,34 @@ RC.roadMesh = (function () {
     return geo;
   }
 
+  /* The mesh keeps the first tile and holds the others as children. All
+     share the corners; each lists and bounds only its own triangles. */
+  function tiles(mesh, size) {
+    var whole = mesh.geometry, pos = whole.attributes.position, index = whole.index.array;
+    var cells = new Map();
+    for (var i = 0; i < index.length; i += 3) {
+      var a = index[i], b = index[i + 1], c = index[i + 2];
+      var key = Math.floor((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3 / size) + ',' +
+        Math.floor((pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3 / size);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(a, b, c);
+    }
+    var corner = new THREE.Vector3();
+    Array.from(cells.values()).forEach(function (own, n) {
+      var geo = new THREE.BufferGeometry();
+      for (var name in whole.attributes) geo.setAttribute(name, whole.attributes[name]);
+      geo.setIndex(own);
+      geo.boundingBox = new THREE.Box3();
+      own.forEach(function (k) { geo.boundingBox.expandByPoint(corner.fromBufferAttribute(pos, k)); });
+      geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+      if (!n) { mesh.geometry = geo; return; }
+      var tile = new THREE.Mesh(geo, mesh.material);
+      tile.receiveShadow = mesh.receiveShadow;
+      tile.castShadow = mesh.castShadow;
+      mesh.add(tile);
+    });
+  }
+
   /* a copy of a geometry, long triangles over sloping land cut short and
      every corner raised by the land under it; null where all is level */
   function bend(geometry, matrix) {
@@ -362,6 +392,7 @@ RC.roadMesh = (function () {
     surfaceRibbon: surfaceRibbon,
     profileStrip: profileStrip,
     terrain: terrain,
+    tiles: tiles,
     drape: drape,
     drapeWork: drapeWork
   };
