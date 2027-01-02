@@ -7,6 +7,8 @@
  *   slot   the selected catalogue slot; its fine outline and, for internals,
  *          its sectioned assembly are built into this group
  *   userData.anchors  component positions for the workshop camera
+ *   userData.selection  slot -> { box, face }: the bounds of what was built
+ *          for it and the direction its visible face looks
  *   userData.cutaway  whether this build contains the internal assembly */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -53,6 +55,7 @@ RC.models.workshopUpgrades = (function () {
     var ax = x(-0.72), ay = under(0.6, 0.15), az = z(0.6);
     var throttleX = ex - eW * 0.49;
 
+    k.select('filter');
     /* The air box is a real replacement, not an extra box over the stock
        one. The lid colour and the element change with the catalogue level. */
     var filterLevel = level(parts, 'filter');
@@ -65,15 +68,15 @@ RC.models.workshopUpgrades = (function () {
       box(filterLevel ? 'alloy' : 'black', filterW * 0.84, 0.008, 0.014,
         ax, ay + 0.07 + filterLevel * 0.006, az + f * 0.045 * L);
     }
-    [-1, 1].forEach(function (k) {
-      box('steel', 0.012, 0.06, 0.028, ax + k * filterW * 0.53, ay + 0.02, az);
-      bolt(ax + k * filterW * 0.53, ay + 0.052, az);
+    [-1, 1].forEach(function (s) {
+      box('steel', 0.012, 0.06, 0.028, ax + s * filterW * 0.53, ay + 0.02, az);
+      bolt(ax + s * filterW * 0.53, ay + 0.052, az);
     });
     /* The air-box mounting feet stay connected to the bay wall. */
-    [-1, 1].forEach(function (k) {
-      box('steel', 0.025, 0.025, filterD * 0.7, ax + k * filterW * 0.58, ay - 0.1, az);
-      bolt(ax + k * filterW * 0.58, ay - 0.085, az - filterD * 0.25);
-      bolt(ax + k * filterW * 0.58, ay - 0.085, az + filterD * 0.25);
+    [-1, 1].forEach(function (s) {
+      box('steel', 0.025, 0.025, filterD * 0.7, ax + s * filterW * 0.58, ay - 0.1, az);
+      bolt(ax + s * filterW * 0.58, ay - 0.085, az - filterD * 0.25);
+      bolt(ax + s * filterW * 0.58, ay - 0.085, az + filterD * 0.25);
     });
     can('alloy', 0.047 + filterLevel * 0.004, 0.07, ax, ay + 0.02, az + filterD * 0.53,
       Math.PI / 2, 0, 16);
@@ -82,6 +85,7 @@ RC.models.workshopUpgrades = (function () {
     /* The intake duct runs from that air box to a throttle body on the
        plenum. Sports and race parts have a larger bore and different
        couplers, but keep the same connected route. */
+    k.select('intake');
     var intakeLevel = level(parts, 'intake');
     var intakeR = 0.042 + intakeLevel * 0.005;
     hose(intakeR, [[ax, ay + 0.02, az + filterD * 0.53],
@@ -98,6 +102,7 @@ RC.models.workshopUpgrades = (function () {
 
     /* The manifold owns the plenum and its four runners. Its flange bolts
        and support bracket make the change readable from the open bonnet. */
+    k.select('manifold');
     var manifoldLevel = level(parts, 'manifold');
     var plenumR = 0.055 + manifoldLevel * 0.007;
     var plenumMat = manifoldLevel === 1 ? 'alloy' : manifoldLevel === 2 ? 'black' : 'plastic';
@@ -119,6 +124,7 @@ RC.models.workshopUpgrades = (function () {
     /* A stock ECU is present too, so selecting Stock has a real component
        to show. It sits beside the fuse box and battery, where the open
        bonnet leaves it visible; the upgrade changes cover and connectors. */
+    k.select('ecu');
     var ecuLevel = level(parts, 'ecu');
     var ux = x(0.52), uy = under(0.38, 0.14), uz = z(0.38);
     box('steel', 0.23 + ecuLevel * 0.015, 0.018, 0.18, ux, uy - 0.055, uz);
@@ -129,10 +135,11 @@ RC.models.workshopUpgrades = (function () {
       can('plastic', 0.018, 0.035, ux - 0.065 + c * 0.065, uy - 0.005, uz + 0.09,
         Math.PI / 2, 0, 12);
     }
-    [-1, 1].forEach(function (k) {
-      bolt(ux + k * 0.085, uy + 0.052, uz - 0.055);
-      box('steel', 0.018, 0.08, 0.025, ux + k * 0.12, uy - 0.02, uz);
+    [-1, 1].forEach(function (s) {
+      bolt(ux + s * 0.085, uy + 0.052, uz - 0.055);
+      box('steel', 0.018, 0.08, 0.025, ux + s * 0.12, uy - 0.02, uz);
     });
+    k.select();
     hose(0.012, [[ux, uy - 0.01, uz + 0.1], [x(0.42), under(0.3, 0.08), z(0.3)],
       [x(0.18), under(0.25, 0.06), z(0.25)], [ex + eW * 0.2, eTop - 0.02, ez + eD * 0.34]]);
     anchors.ecu = new THREE.Vector3(ux, uy + 0.04, uz);
@@ -144,13 +151,16 @@ RC.models.workshopUpgrades = (function () {
     if (turboLevel) {
       var tx = x(0.45), ty = under(0.27, 0.11), tz = z(0.27);
       var compressorR = 0.042 + stageLevel * 0.006;
+      k.select('turbo');
       put('heat', new THREE.TorusGeometry(0.062 + stageLevel * 0.004,
         0.038 + stageLevel * 0.002, 10, 24), tx, ty, tz, Math.PI / 2);
+      if (stageLevel) k.select('turbo', 'stage');
       can(stageLevel >= 3 ? 'red' : 'alloy', compressorR, 0.075 + stageLevel * 0.008,
         tx, ty + 0.005, tz, 0, 0, 20);
       can('black', 0.026 + stageLevel * 0.002, 0.012, tx, ty + 0.044 + stageLevel * 0.004, tz,
         0, 0, 16);
       can('steel', 0.01, 0.016, tx, ty + 0.05 + stageLevel * 0.004, tz, 0, 0, 6);
+      k.select('turbo');
       for (var h = 0; h < 6; h++) {
         bolt(tx + Math.cos(h * 1.047) * 0.062, ty + 0.038, tz + Math.sin(h * 1.047) * 0.062);
       }
@@ -165,13 +175,9 @@ RC.models.workshopUpgrades = (function () {
         box('steel', 0.02, 0.02, 0.22, tx - 0.07, ty + 0.02, tz + 0.08);
         bolt(tx - 0.07, ty + 0.02, tz + 0.18);
       }
-      var chargeR = 0.032 + stageLevel * 0.003;
-      if (parts.intercooler) {
-        hose(chargeR, [[tx, ty + 0.02, tz + 0.09], [x(0.47), under(0.45, 0.1), z(0.48)],
-          [x(0.42), under(0.7, 0.14), z(0.72)], [x(0.4), under(0.84, 0.16), z(0.84)]],
-          stageLevel >= 2 ? 'alloy' : 'blue');
-      } else {
-        hose(chargeR, [[tx, ty + 0.02, tz + 0.09], [x(0.47), under(0.45, 0.1), z(0.48)],
+      k.select();
+      if (!parts.intercooler) {
+        hose(0.032 + stageLevel * 0.003, [[tx, ty + 0.02, tz + 0.09], [x(0.47), under(0.45, 0.1), z(0.48)],
           [x(0.15), under(0.32, 0.08), z(0.32)], [throttleX + 0.04, py + 0.02, pz]],
           stageLevel >= 2 ? 'alloy' : 'blue');
       }
@@ -179,31 +185,9 @@ RC.models.workshopUpgrades = (function () {
       if (stageLevel) anchors.stage = new THREE.Vector3(tx, ty + 0.055 + stageLevel * 0.004, tz);
     }
 
-    /* The intercooler sits on the radiator support, with its own brackets
-       and a outlet hose back to the throttle body. */
-    var intercoolerLevel = level(parts, 'intercooler');
-    if (intercoolerLevel) {
-      var iy = under(0.96, 0.11), iz = z(0.955);
-      var coreW = (1.0 + intercoolerLevel * 0.08) * W;
-      var coreH = 0.15 + intercoolerLevel * 0.025;
-      box('black', coreW, coreH, 0.03 + intercoolerLevel * 0.008, 0, iy - 0.08, iz);
-      for (var q = 0; q <= 26 + intercoolerLevel * 8; q++) {
-        box('alloy', 0.007, coreH, 0.045 + intercoolerLevel * 0.006,
-          x(-0.48 + q * 0.96 / (26 + intercoolerLevel * 8)), iy - 0.08, iz);
-      }
-      [-1, 1].forEach(function (k) {
-        can(intercoolerLevel === 2 ? 'red' : 'alloy', 0.045 + intercoolerLevel * 0.004,
-          coreH + 0.01, x(k * 0.54), iy - 0.08, iz, 0, 0, 16);
-        box('steel', 0.025, coreH + 0.08, 0.035, x(k * 0.62), iy - 0.1, iz + 0.025);
-        bolt(x(k * 0.62), iy - 0.1 + coreH * 0.35, iz + 0.025);
-        bolt(x(k * 0.62), iy - 0.1 - coreH * 0.35, iz + 0.025);
-      });
-      hose(0.032 + intercoolerLevel * 0.002,
-        [[x(-0.54), iy - 0.01, iz], [x(-0.5), under(0.75, 0.09), z(0.72)],
-          [ex - eW * 0.55, under(0.35, 0.07), z(0.33)], [throttleX + 0.04, py + 0.03, pz]],
-        intercoolerLevel === 2 ? 'alloy' : 'blue');
-      anchors.intercooler = new THREE.Vector3(0, iy, iz);
-    }
+    anchors.intercooler = RC.models.workshopCooling.build(k, level(parts, 'intercooler'),
+      turboLevel ? [x(0.45), under(0.27, 0.11) + 0.02, z(0.27) + 0.09] : null,
+      [throttleX + 0.04, py + 0.03, pz]);
 
     /* Hidden parts get a small sectioned assembly only while one of them is
        selected. It is local to the engine, not a second engine in the bay. */
@@ -215,6 +199,7 @@ RC.models.workshopUpgrades = (function () {
       box('black', eW * 0.84, 0.025, eD * 0.82, ex, sectionY, ez);
       box('alloy', eW * 0.8, 0.035, eD * 0.76, ex, sectionY + 0.028, ez);
       for (var b = 0; b < 4; b++) {
+        k.select('pistons');
         var px = ex - eW * 0.3 + b * eW * 0.2;
         can('black', 0.038, 0.012, px, sectionY + 0.05, ez, 0, 0, 18);
         var pistonY = sectionY + 0.105 + (b % 2) * 0.018;
@@ -224,23 +209,28 @@ RC.models.workshopUpgrades = (function () {
           px, pistonY + 0.025, ez, 0, 0, 18);
         pipe('steel', 0.008, [[px, pistonY - 0.022, ez],
           [px + eW * 0.025, sectionY + 0.025, ez + 0.018]]);
+        k.select('cams');
         /* The cam lobes and the valves below them. */
-        [-1, 1].forEach(function (k) {
-          var camZ = ez + k * eD * 0.23;
+        [-1, 1].forEach(function (s) {
+          var camZ = ez + s * eD * 0.23;
           can(camLevel ? 'steel' : 'cast', 0.025 + camLevel * 0.005, 0.018,
             px, sectionY + 0.22, camZ, 0, Math.PI / 2, 14);
           pipe('steel', 0.005, [[px, sectionY + 0.2, camZ], [px, sectionY + 0.07, camZ]]);
           can('alloy', 0.014, 0.035, px, sectionY + 0.12, camZ, 0, 0, 12);
         });
+        k.select('balancing');
         box(balanceLevel ? 'steel' : 'cast', 0.045, 0.035, 0.07,
           px, sectionY + 0.005, ez + (b % 2 ? 0.035 : -0.035), 0, 0, b * 0.35);
         if (balanceLevel) can('black', 0.008, 0.04, px, sectionY + 0.005, ez, 0, Math.PI / 2, 10);
       }
-      [-1, 1].forEach(function (k) {
-        can('steel', 0.012, eW * 0.76, ex, sectionY + 0.22, ez + k * eD * 0.23,
+      k.select('cams');
+      [-1, 1].forEach(function (s) {
+        can('steel', 0.012, eW * 0.76, ex, sectionY + 0.22, ez + s * eD * 0.23,
           0, Math.PI / 2, 14);
       });
+      k.select('balancing');
       can('steel', 0.018, eW * 0.8, ex, sectionY + 0.005, ez, 0, Math.PI / 2, 16);
+      k.select();
       anchors.cams = new THREE.Vector3(ex, sectionY + 0.22, ez - eD * 0.23);
       anchors.pistons = new THREE.Vector3(ex, sectionY + 0.11, ez);
       anchors.balancing = new THREE.Vector3(ex, sectionY + 0.005, ez);
@@ -255,31 +245,27 @@ RC.models.workshopUpgrades = (function () {
     group.name = 'engine-upgrades';
     k.finish(group, 'upgrade');
 
-    /* One fine outline, only for the current target. It does not recolour
-       the whole material batch or add a light to the mobile scene. */
-    var outlineAt = null, outlineSize = null;
-    if (slot === 'filter') { outlineAt = anchors.filter; outlineSize = [filterW + 0.05, 0.2, filterD + 0.05]; }
-    else if (slot === 'intake') { outlineAt = anchors.intake; outlineSize = [0.16, 0.16, 0.16]; }
-    else if (slot === 'manifold') { outlineAt = anchors.manifold; outlineSize = [eW * 0.95, 0.18, eD * 0.65]; }
-    else if (slot === 'ecu') { outlineAt = anchors.ecu; outlineSize = [0.27, 0.15, 0.22]; }
-    else if (slot === 'turbo' && anchors.turbo) { outlineAt = anchors.turbo; outlineSize = [0.2, 0.2, 0.22]; }
-    else if (slot === 'stage' && anchors.stage) { outlineAt = anchors.stage; outlineSize = [0.16, 0.14, 0.16]; }
-    else if (slot === 'intercooler' && anchors.intercooler) {
-      outlineAt = anchors.intercooler; outlineSize = [coreW + 0.08, coreH + 0.08, 0.12];
-    } else if (internal) {
-      outlineAt = anchors[slot];
-      outlineSize = slot === 'cams' ? [eW * 0.86, 0.14, eD * 0.65] :
-        slot === 'pistons' ? [eW * 0.78, 0.18, eD * 0.35] : [eW * 0.86, 0.12, eD * 0.3];
-    }
-    if (outlineAt && outlineSize) {
-      var edge = new THREE.EdgesGeometry(new THREE.BoxGeometry(outlineSize[0], outlineSize[1], outlineSize[2]));
+    /* what of each part was built, and the side of it there is to see */
+    var selection = {};
+    Object.keys(anchors).forEach(function (name) {
+      var target = k.target(name);
+      if (target) selection[name] = { box: target.box,
+        face: name === 'intercooler' ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0) };
+    });
+
+    /* One fine outline along the shapes of the current target. It does not
+       recolour the whole material batch or add a light to the mobile scene. */
+    var target = k.target(slot);
+    if (target) {
+      var edge = new THREE.BufferGeometry();
+      edge.setAttribute('position', new THREE.Float32BufferAttribute(target.edges, 3));
       var line = new THREE.LineSegments(edge, ink());
       line.name = 'target-' + slot;
-      line.position.copy(outlineAt);
       line.renderOrder = 4;
       group.add(line);
       group.userData.outline = line;
     }
+    group.userData.selection = selection;
     group.userData.anchors = anchors;
     group.userData.cutaway = internal;
     return group;
