@@ -18,7 +18,8 @@ function modelGame() {
   const context = { THREE, console };
   context.window = context;
   vm.createContext(context);
-  load(context, ['models/workshop-engine.js', 'models/workshop-upgrades.js', 'models/workshop-hood.js']);
+  load(context, ['models/workshop-engine.js', 'models/workshop-cooling.js',
+    'models/workshop-upgrades.js', 'models/workshop-hood.js']);
   return context;
 }
 function bay() {
@@ -71,12 +72,43 @@ test('turbo stages and intercoolers change the connected hardware', () => {
     turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-race', pistons: 'pistons-sports'
   }, 'stage');
   assert.ok(conversion.userData.anchors.turbo);
-  assert.ok(!conversion.userData.anchors.intercooler);
   assert.ok(stage.userData.anchors.turbo && stage.userData.anchors.stage && stage.userData.anchors.intercooler);
   assert.notStrictEqual(signature(conversion), signature(stage));
   assert.strictEqual(stage.userData.outline.name, 'target-stage');
   const stock = RC.models.workshopEngine.build(bay(), {}, 'turbo');
-  assert.ok(!stock.userData.anchors.turbo && !stock.userData.anchors.intercooler);
+  assert.ok(!stock.userData.anchors.turbo);
+});
+
+test('the charge cooler keeps its place from empty mounts to race core, ahead of the radiator', () => {
+  const { RC } = modelGame();
+  const built = [undefined, 'intercooler-sports', 'intercooler-race'].map(id =>
+    RC.models.workshopEngine.build(bay(), id ? { intercooler: id } : {}, 'intercooler'));
+  const boxes = built.map(g => g.userData.selection.intercooler.box);
+  built.forEach((g, i) => {
+    assert.ok(g.userData.anchors.intercooler.distanceTo(built[0].userData.anchors.intercooler) < 1e-6);
+    assert.ok(boxes[i].containsPoint(g.userData.anchors.intercooler) || i === 0);
+    assert.strictEqual(g.userData.selection.intercooler.face.z, -1, 'seen from the nose');
+    assert.ok(boxes[i].max.z < g.userData.anchors.cooling.z, 'clear of the radiator');
+    /* the outline lies on the part, not on a box round its pipes */
+    const line = g.userData.outline;
+    assert.strictEqual(line.name, 'target-intercooler');
+    line.geometry.computeBoundingBox();
+    assert.ok(boxes[i].clone().expandByScalar(1e-6).containsBox(line.geometry.boundingBox));
+  });
+  const size = i => boxes[i].getSize(new THREE.Vector3());
+  assert.ok(size(1).y > size(0).y && size(2).y > size(1).y && size(2).x > size(1).x);
+});
+
+test('each part is outlined and measured where it was built', () => {
+  const { RC } = modelGame();
+  const parts = { turbo: 'turbo-conversion', stage: 'turbo-stage-2' };
+  for (const slot of ['filter', 'intake', 'manifold', 'ecu', 'turbo', 'stage', 'cams', 'pistons', 'balancing']) {
+    const g = RC.models.workshopEngine.build(bay(), parts, slot);
+    const { box } = g.userData.selection[slot];
+    assert.ok(box.clone().expandByScalar(0.03).containsPoint(g.userData.anchors[slot]), slot + ' anchor');
+    assert.ok(g.userData.outline.geometry.attributes.position.count > 0, slot + ' outline');
+    assert.ok(box.getSize(new THREE.Vector3()).length() < 1, slot + ' is not the whole bay');
+  }
 });
 
 test('internal selections build a local section with distinct cam, piston and crank targets', () => {

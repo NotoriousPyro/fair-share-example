@@ -2,14 +2,19 @@
  * there. It is fitted to the opening the car's own bonnet leaves, so every
  * model gets a bay of its size.
  *
- * RC.models.workshopEngine.build(bay, parts) -> THREE.Group
+ * RC.models.workshopEngine.build(bay, parts, slot) -> THREE.Group
  *   bay    { half, cowl, nose, top(z), edge(z), side(z) }  the opening, in the
  *          car model's metres (-Z ahead): the height of the bonnet's crown and
  *          of its side edge over it, and how far out that edge is
  *   parts  the fitted or proposed slot map
  *   slot   the selected catalogue slot, for its outline or internal view
  *   userData.anchors  name -> Vector3 in the same metres: engine, cooling,
- *          battery, fluids and the selected hardware's component anchors */
+ *          battery, fluids and the selected hardware's component anchors
+ *   userData.selection  slot -> { box: Box3, face: Vector3 } of that hardware
+ *
+ * RC.models.workshopEngine.kit(bay) -> shapes to build a bay with; what is
+ *   put between select(slot, ...) and select() is measured, and target(slot)
+ *   -> { box, edges: [x, y, z, ...] line ends along its shapes } or undefined */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
@@ -41,7 +46,20 @@ RC.models.workshopEngine = (function () {
   /* What a bay is built with: shapes placed in it, welded by finish() into
      one mesh for each material, named prefix-material, added to group. */
   function kit(bay) {
-    var bins = {};
+    var bins = {}, targets = {}, selected = [];
+
+    /* the lines along a shape's creases; fins and bolt heads would only
+       turn an outline into a blot */
+    function trace(g, target) {
+      g.computeBoundingBox();
+      target.box.union(g.boundingBox);
+      var size = g.boundingBox.getSize(new THREE.Vector3()).toArray().sort(function (a, b) { return a - b; });
+      if (size[0] < 0.012 || size[1] < 0.02) return;
+      var edges = new THREE.EdgesGeometry(g, 40);
+      Array.prototype.push.apply(target.edges, edges.attributes.position.array);
+      edges.dispose();
+    }
+    function select() { selected = Array.prototype.slice.call(arguments); }
     var W = bay.half, L = bay.cowl - bay.nose;
 
     /* one mesh for each material */
@@ -52,6 +70,9 @@ RC.models.workshopEngine = (function () {
         new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
         new THREE.Vector3(1, 1, 1));
       g.applyMatrix4(m);
+      selected.forEach(function (slot) {
+        trace(g, targets[slot] || (targets[slot] = { box: new THREE.Box3(), edges: [] }));
+      });
       (bins[name] = bins[name] || []).push(g);
     }
     function box(name, w, h, d, x, y, z, rx, ry, rz) {
@@ -107,7 +128,8 @@ RC.models.workshopEngine = (function () {
       });
     }
     return { W: W, L: L, put: put, box: box, can: can, pipe: pipe, hose: hose, bolt: bolt,
-      x: x, z: z, under: under, finish: finish };
+      x: x, z: z, under: under, finish: finish, select: select,
+      target: function (slot) { return targets[slot]; } };
   }
 
   function build(bay, parts, slot) {
@@ -270,6 +292,7 @@ RC.models.workshopEngine = (function () {
     group.userData.cutaway = upgrades.userData.cutaway;
     group.userData.outline = upgrades.userData.outline;
     group.userData.anchors = anchors;
+    group.userData.selection = upgrades.userData.selection;
     return group;
   }
 
