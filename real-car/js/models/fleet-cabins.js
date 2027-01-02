@@ -211,7 +211,8 @@ RC.models.fleetCabins = (function () {
     if (!cabin) return null;
     var a = cabin.fitted.anchors, wheelScale = FAMILIES[cabin.family].wheel;
     return { point: new THREE.Vector3(a.seat.x, a.seat.y, a.seat.z), frame: cabin.model,
-      rim: { x: a.rim.x, y: a.rim.y, z: a.rim.z, r: 0.204 * wheelScale, tilt: -0.35 } };
+      rim: { x: a.rim.x, y: a.rim.y, z: a.rim.z, r: 0.204 * wheelScale, tilt: -0.35 },
+      pedals: a.pedals ? new THREE.Vector3(a.pedals.x, a.pedals.y, a.pedals.z) : null };
   }
 
   function point(root, frame, side) {

@@ -113,6 +113,8 @@ RC.lanVehicles = (function () {
   function discard(c) {
     RC.car.removeDynamicStatic(c.mesh);
     RC.core.scene.remove(c.mesh);
+    /* the fitted cabin goes with the car */
+    if (RC.models && RC.models.cabinOccupants) RC.models.cabinOccupants.dispose(c.mesh);
     /* the wreck first: it gives the copy its own paint back to be freed */
     if (c.burnt) RC.carFirefx.remove(c.burnt);
     if (c.burst) RC.carFirefx.remove(c.burst);
@@ -386,6 +388,8 @@ RC.lanVehicles = (function () {
       if (RC.player.state.mode !== 'foot' || !cars[me[1]]) return request(0);
       riding = me[1];
       mySeat = me[2];
+      /* the car's own cabin, so his seat and the driver's have real anchors */
+      if (RC.models && RC.models.cabinOccupants) RC.models.cabinOccupants.fit(cars[riding].mesh);
       /* or the camera takes his car for a thing in its way (camera.js) */
       cars[riding].mesh.userData.ownPlayer = true;
       RC.player.ride();
@@ -396,21 +400,64 @@ RC.lanVehicles = (function () {
     } else if (!me && riding !== null) stepOut();
   }
 
+  /* the camera's carry through the door: root-frame points of a quadratic
+   * from where the eye is, through the open door, to the seat (or back) */
+  var carry = null;
+
+  function carryPoint() {
+    var k = Math.min(1, carry.t / carry.dur), e = k * k * (3 - 2 * k), u = 1 - e;
+    var a = carry.from, b = carry.via, c = carry.to;
+    return { x: u * u * a.x + 2 * u * e * b.x + e * e * c.x,
+      y: u * u * a.y + 2 * u * e * b.y + e * e * c.y,
+      z: u * u * a.z + 2 * u * e * b.z + e * e * c.z };
+  }
+
+  /* start the carry; false when there is no door to carry through */
+  function carryTo(mesh, seat, leaving, done) {
+    var occ = RC.models && RC.models.cabinOccupants;
+    if (!RC.models || !RC.models.vehicleAccess || !RC.lanPassengerCamera) return false;
+    var eye = RC.lanPassengerCamera.eye(mesh, seat);
+    var side = occ ? occ.side(seat) : (seat === 2 ? -1 : 1);
+    var door = RC.models.vehicleAccess.get(mesh, side);
+    if (!eye || !door || door.missing) return false;
+    var via = door.sill.clone();
+    via.y += 1.05;                       /* mid-opening, in the car's frame */
+    var from, to;
+    if (leaving) {
+      from = eye;
+      var at = beside(mesh, seat);
+      to = mesh.worldToLocal(new THREE.Vector3(at.x,
+        RC.car.groundHeight(at.x, at.z) + 1.6, at.z));
+    } else {
+      from = mesh.worldToLocal(RC.camera.camera.position.clone());
+      to = eye;
+    }
+    carry = { t: 0, dur: 0.9, from: from, via: via, to: to, done: done };
+    return true;
+  }
+
   function view() {
     var c = cars[riding];
     return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed,
       bodyPitch: c.mesh.rotation.x, bodyRoll: c.mesh.rotation.z,
-      eye: RC.lanPassengerCamera.eye(c.mesh, mySeat) };
+      eye: carry ? carryPoint() : RC.lanPassengerCamera.eye(c.mesh, mySeat) };
   }
 
   /* a passenger's camera key: behind the car, or from his own seat. It is
-     his alone, and leaves his own car and saved choice as they are. */
+     his alone, and leaves his own car and saved choice as they are. Into the
+     seat the eye is carried through the door instead of snapped */
   function toggleView() {
-    if (riding === null) return;
+    /* on the way out through the door the key waits: the carry ends the ride */
+    if (riding === null || carry && carry.done) return;
     var seated = RC.camera.getMode() !== 'cockpit';
     RC.camera.setMode(seated ? 'cockpit' : 'chase', true);
-    RC.lanPassengerCamera.cabin(seated ? cars[riding].mesh : null);
-    RC.camera.snap(view());
+    if (seated) {
+      RC.lanPassengerCamera.cabin(cars[riding].mesh, cars[riding].speed);
+      if (!carryTo(cars[riding].mesh, mySeat, false)) RC.camera.snap(view());
+    } else {
+      carry = null;
+      RC.camera.snap(view());
+    }
   }
 
   function outside() {
@@ -428,8 +475,14 @@ RC.lanVehicles = (function () {
   /* by his own door, or across the car when a wall is there */
   function beside(mesh, seat) {
     var h = mesh.rotation.y, at = mesh.position, best = null;
+    var occ = RC.models && RC.models.cabinOccupants;
+    var side = occ ? occ.side(seat) : (seat === 2 ? -1 : 1);
     [false, true].forEach(function (other) {
-      var spot = doorOf(at.x, at.z, h, seat, other);
+      var door = RC.models && RC.models.vehicleAccess &&
+        RC.models.vehicleAccess.get(mesh, other ? -side : side);
+      var spot = door && !door.missing && door.approach
+        ? (function () { var w = mesh.localToWorld(door.approach.clone()); return { x: w.x, z: w.z }; })()
+        : doorOf(at.x, at.z, h, seat, other);
       var want = { x: spot.x, z: spot.z };
       RC.player.stopAtWalls({ x: at.x, z: at.z }, want);
       want.off = Math.hypot(want.x - spot.x, want.z - spot.z);
@@ -438,8 +491,16 @@ RC.lanVehicles = (function () {
     return best;
   }
 
-  function stepOut() {
+  function stepOut(immediate) {
     var c = cars[riding];
+    if (carry) immediate = true;         /* a carry in flight ends at once */
+    /* in first person the eye is carried out through the door first */
+    if (!immediate && c && RC.camera.getMode() === 'cockpit' &&
+        carryTo(c.mesh, mySeat, true, function () { stepOut(true); })) {
+      leaving = true;
+      return;
+    }
+    carry = null;
     riding = null;
     outside();
     if (c) c.mesh.userData.ownPlayer = false;
@@ -491,7 +552,7 @@ RC.lanVehicles = (function () {
     var c = cars[driver];
     var rode = riding === driver;
     var at = c && c.mesh.position.clone();
-    if (rode) stepOut();
+    if (rode) stepOut(true);
     if (c && !c.burnt) {
       var burst = RC.carFirefx.explode(c.mesh);
       if (burst && burst.group) { RC.core.scene.add(burst.group); c.burst = burst; }
@@ -532,11 +593,21 @@ RC.lanVehicles = (function () {
     }
     var ps = RC.player.state, playing = RC.app.getState() === 'play';
     if (riding !== null) {
-      var v = view();
-      ps.pos.copy(v.pos);
-      ps.heading = v.heading;
-      if (RC.camera.getMode() === 'cockpit') RC.lanPassengerCamera.cabin(cars[riding].mesh, cars[riding].speed);
-      if (playing) RC.camera.update(dt, v);
+      if (carry) {
+        carry.t += dt;
+        if (carry.t >= carry.dur) {
+          var finished = carry.done;
+          carry = null;
+          if (finished) finished();
+        }
+      }
+      if (riding !== null) {
+        var v = view();
+        ps.pos.copy(v.pos);
+        ps.heading = v.heading;
+        if (RC.camera.getMode() === 'cockpit') RC.lanPassengerCamera.cabin(cars[riding].mesh, cars[riding].speed);
+        if (playing) RC.camera.update(dt, v);
+      }
     }
     if (RC.dealership && (told += dt) >= BOUGHT) { told = 0; tellBought(); }
     elapsed += dt;
@@ -578,6 +649,7 @@ RC.lanVehicles = (function () {
     Object.keys(cars).forEach(drop);
     Object.keys(bought).forEach(function (owner) { dropBought(owner); });
     bought = {};
+    carry = null;
     if (riding !== null) {
       riding = null;
       outside();
