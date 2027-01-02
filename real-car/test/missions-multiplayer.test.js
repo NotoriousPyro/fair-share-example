@@ -31,6 +31,7 @@ function load(lanRole) {
   };
   context.window = context;
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/mission-rules.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/missions.js'), 'utf8'), context);
   return context;
 }
@@ -117,7 +118,7 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  for (const f of ['vendor/three.min.js', 'data/pois.js', 'data/missions.js', 'missions.js']) {
+  for (const f of ['vendor/three.min.js', 'data/pois.js', 'data/missions.js', 'mission-rules.js', 'missions.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), ctx);
   }
   const THREE = ctx.THREE;
@@ -149,4 +150,62 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   ctx.RC.lan.role = null;
   m.update(0.1, car);
   assert.ok(amb.visible && solid.has(amb), 'back after leaving');
+});
+
+test('a dedicated city holds the job: the browser says what happens and is paid by it', () => {
+  const claims = [], paid = [];
+  let said = null, restorable = false;
+  const ctx = {
+    window: null, addEventListener() {},
+    document: { body: { classList: { contains: () => false }, appendChild() {} },
+      createElement: () => ({ style: {}, setAttribute() {} }) },
+    RC: {
+      lan: { role: 'guest', dedicated: true }, app: { getState: () => 'play' }, arrest: { active: false },
+      lanMissions: { shared: () => true, state: () => ({ quest: null, job: said }),
+        claim: word => claims.push(Array.from(word)) },
+      missionRules: { AWAY: 90, WAITS: 25 }, save: { addWallet: n => paid.push(n) },
+      core: { input: { keys: {} }, scene: { add() {} } },
+      missions: { busy: () => false, active: () => false,
+        makeMarker: () => ({ position: { set() {} } }) },
+      player: { down: false, state: { mode: 'foot', pos: { x: 0, z: 0 } }, touch: () => false },
+      car: { state: { pos: { x: 0, z: 0 } } }, police: { state: { wanted: 0 } },
+      data: { pois: { shop: { x: 100, z: 100 } } }
+    }
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
+  const jobs = ctx.RC.jobs;
+  const errand = { working: false, level: 0, comfort: 1 };
+  const kind = { name: 'ambulance', update() {}, prompt: () => null, errand: () => errand,
+    end() { jobs.finish(kind); }, paid: sum => paid.push('thanks ' + sum),
+    restore() {
+      if (restorable) jobs.start(kind, { objective: () => 'To the hospital', target: () => null });
+      return restorable;
+    } };
+  jobs.add(kind);
+
+  said = { kind: 'ambulance', phase: 0, comfort: 1, left: 61 };
+  jobs.update(0.1);
+  assert.strictEqual(jobs.objective(), 'Get back into an ambulance for your call \u00b7 61 s left');
+  restorable = true;
+  jobs.update(0.1);
+  assert.strictEqual(jobs.objective(), 'To the hospital \u00b7 61 s left');
+  said.left = 90;
+  assert.strictEqual(jobs.objective(), 'To the hospital', 'no countdown at the wheel');
+
+  errand.working = true;
+  jobs.update(0.1);
+  assert.deepStrictEqual(claims.splice(0), [['work']]);
+  said.working = 1;
+  errand.working = false;
+  errand.level = 1;
+  jobs.update(0.1);
+  assert.deepStrictEqual(claims.splice(0), [['done', 1]]);
+  jobs.paid('ambulance', 70);
+  assert.deepStrictEqual(paid, [70, 'thanks 70']);
+
+  said = null;                 /* the city no longer has it */
+  jobs.update(4);
+  assert.strictEqual(jobs.active, null);
 });
