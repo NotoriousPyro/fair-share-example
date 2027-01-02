@@ -86,7 +86,7 @@ RC.tuningAudio = (function () {
     play(l.exhaust, now.f0 / 2);
     set(l.exhaust.filter.frequency, 500 + 450 * exhaust, t, 0.06);
     /* shut, it pops and burbles; pulling, it drones under the engine */
-    set(l.exhaust.gain.gain, exhaust * (now.load ? 0.04 : 0.02 + 0.06 * r) * now.fade, t, 0.06);
+    set(l.exhaust.gain.gain, exhaust * (0.04 * now.load + (0.02 + 0.06 * r) * (1 - now.load)) * now.fade, t, 0.06);
     play(l.intake, now.f0);
     set(l.intake.filter.frequency, 1100 + 2600 * r, t, 0.06);
     set(l.intake.gain.gain, intake * now.load * (0.018 + 0.03 * r) * now.fade, t, 0.07);
