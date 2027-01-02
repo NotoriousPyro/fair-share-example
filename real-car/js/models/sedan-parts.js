@@ -239,6 +239,9 @@ RC.models.sedanParts = (function () {
     box(0, -0.17, 1.99, 1.02, 0.34, 0.06, dark);
     [-0.51, 0.51].forEach(function (x) { box(x, -0.08, 1.73, 0.06, 0.52, 0.53, dark); });
     var cabin = finish('sedan-interior');
+    /* tagged so car-lod.js can hide the cabin past its distance rule;
+       clones of these fittings carry the tag on every road car */
+    cabin.userData.cabinPart = true;
     into(front);
     cabin.add(finish('front-furniture'));
     cabin.add(interior(true));
@@ -395,7 +398,8 @@ RC.models.sedanParts = (function () {
     if (!RC.models.vehicleAccess) return;
     [['doorLeft', -1], ['doorRight', 1]].forEach(function (door) {
       var card = RC.models.vehicleAccess.card(car, door[1], defs[door[0]].hinge);
-      if (card) model.add(card);
+      /* the card is part of the cabin for the distance rule in car-lod.js */
+      if (card) { card.userData.cabinPart = true; model.add(card); }
     });
   }
 
