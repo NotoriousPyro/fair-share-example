@@ -89,9 +89,12 @@ RC.hospitalFloors = (function () {
   /* every floor or tread at a point, lowest first */
   function surfaces(x, z) {
     var holes = breaches();
+    var fittings = RC.models && RC.models.civicFittings;
     return allSurfaces(x, z).filter(function (s) {
       return up(x, z, Math.floor(s / HIGH + 1e-6)) &&
-        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z));
+        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z)) &&
+        /* a flight or landing that came down is not walked on */
+        !(fittings && fittings.surfaceGone && fittings.surfaceGone(building, x, z, s));
     });
   }
 
