@@ -42,3 +42,28 @@ test('a friend draws the cage, lightening and camber the owner fitted', () => {
   owned.own = { cage: 'cage-competition', lightening: 'lightening-shell' };
   assert.strictEqual(chassis.code('own'), 1619, 'the highest number tuning.js lets through');
 });
+
+test('a cambered wheel with no spin part of its own rolls without wobbling', () => {
+  const THREE = require('../js/vendor/three.min.js');
+  window.THREE = THREE;
+  const pivot = new THREE.Group();
+  pivot.position.set(-1, 0.3, -1);
+  pivot.add(new THREE.Mesh());
+  const car = new THREE.Group();
+  car.add(pivot);
+  car.userData.wheels = [pivot];
+  /* as js/lan/vehicle-visuals.js rolls a friend's wheels, each frame */
+  const roll = () => {
+    const spin = pivot.userData.spin || pivot;
+    if (spin === pivot && pivot.rotation.order !== 'YXZ') pivot.rotation.reorder('YXZ');
+    spin.rotation.x -= 1;
+    car.updateMatrixWorld(true);
+    const rim = pivot.userData.spin || pivot;
+    return new THREE.Vector3(1, 0, 0).applyQuaternion(rim.getWorldQuaternion(new THREE.Quaternion()));
+  };
+  roll();
+  RC.alignment.lean(car, [-4, -4]);
+  const first = roll();
+  assert(Math.abs(first.y) > 0.05, 'the axle leans');
+  for (let i = 0; i < 4; i++) assert(roll().distanceTo(first) < 1e-6, 'the lean holds while rolling');
+});

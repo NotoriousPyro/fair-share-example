@@ -32,11 +32,24 @@
     return { lean: -setup.camber[axle] * side * rad, turn: setup.toe[axle] * side * rad };
   }
 
+  /* a wheel that rolls on its own pivot gets a part to roll, so that the
+     lean stays outside the spin and does not turn round with it */
+  function ownSpin(w) {
+    var spin = new THREE.Group();
+    w.children.slice().forEach(function (c) { spin.add(c); });
+    w.add(spin);
+    w.rotation.reorder('YXZ');
+    spin.rotation.x = w.rotation.x;
+    w.rotation.x = 0;
+    w.userData.spin = spin;
+  }
+
   /* the camber as it shows on a car on the road; toe is too fine to see */
   function lean(mesh, camber) {
     (mesh.userData.wheels || []).forEach(function (w) {
       var z = stance({ camber: camber, toe: [0, 0] }, w.position).lean;
       if (w.rotation.z === z) return;
+      if (z && w.isObject3D && !w.userData.spin) ownSpin(w);
       w.rotation.order = 'ZYX';
       w.rotation.z = z;
     });
