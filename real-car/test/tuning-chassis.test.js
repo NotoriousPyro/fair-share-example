@@ -31,7 +31,7 @@ function stopping(tune, grass) {
 
 test('stock parts change nothing, and settings need a kit', () => {
   const stock = chassis.forCar(null);
-  assert.deepStrictEqual(Object.values(stock), [1, 1, 1, 1, 0, 0, 1, 1, 1]);
+  assert.deepStrictEqual(Object.values(stock), [1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1]);
   assert.deepStrictEqual(chassis.of({}, { spring: 1.6, frontHeight: -0.06 }), stock);
 });
 
