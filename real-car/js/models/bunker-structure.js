@@ -92,6 +92,7 @@ RC.models.bunkerStructure = (function () {
         if (load <= 0 || !sees(p.x, p.z, near.x, near.z)) return;
         var worn = (taken.get(part) || 0) + load;
         taken.set(part, worn);
+        broke.wore = true;
         if (worn < (part.holds || HOLDS[part.kind])) return;
         gone.add(part);
         broke.push(part);
@@ -112,6 +113,7 @@ RC.models.bunkerStructure = (function () {
     }
 
     return { strike: strike, beside: beside, broken: function (part) { return gone.has(part); },
+      worn: function () { return taken.size > 0; },
       reset: function () { taken.clear(); gone.clear(); } };
   }
 

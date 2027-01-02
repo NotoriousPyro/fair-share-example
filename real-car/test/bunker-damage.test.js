@@ -76,3 +76,58 @@ test('the game loads it', () => {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   assert.match(read('index.html'), /js\/models\/bunker-structure\.js/);
 });
+
+/* the bunker as the game has it, with nobody about but the player and a friend */
+function bunker() {
+  const touched = [], doors = [], friends = [];
+  const figure = () => ({ root: new game.THREE.Group(), shadow: new game.THREE.Group(),
+    rig: { spine: new game.THREE.Group() } });
+  const scene = new game.THREE.Group(), world = new game.THREE.Group();
+  world.name = 'world';
+  scene.add(world);
+  Object.assign(game.RC, {
+    models: Object.assign(game.RC.models, { trees: { tree: () => new game.THREE.Object3D() } }),
+    gangs: { makeMember: figure, removeMember() {} },
+    player: { state: { pos: { x: 0, y: 0, z: 0 } }, lightFigure() {} },
+    buildingRestoration: { touch: body => touched.push(body) },
+    lan: { id: 1, peers: [2] }, lanMotion: { player: () => friends[0] }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/army-bunker.js'), 'utf8'), game);
+  const army = game.RC.armyBunker;
+  army.init(scene);
+  army.onDoor = (name, open) => doors.push(name + ' ' + open);
+  /* a blow from in the hall, which drops roof slabs */
+  const hall = open => army.blast({ x: army.vault.x + HALL.x, y: HALL.y, z: army.vault.z + 8.9 + HALL.z }, ...TNT, open);
+  return { army, hall, touched, doors, friends };
+}
+const rubble = army => army.site.userData.blocks.length;
+
+test('a fallen roof leaves no rubble where a friend stands, and the same on his screen', () => {
+  const g = bunker();
+  assert.deepStrictEqual([...g.hall()], [], 'nobody under it');
+  const heaped = rubble(g.army);
+  g.army.mend();
+  const slab = g.army.site.userData.structure.find(p => p.kind === 'roof' &&
+    HALL.x > p.x0 && HALL.x < p.x1 && HALL.z > p.z0 && HALL.z < p.z1);
+  g.friends.push({ x: g.army.vault.x + (slab.x0 + slab.x1) / 2, y: 0,
+    z: g.army.vault.z + 8.9 + (slab.z0 + slab.z1) / 2 });
+  const open = g.hall();
+  assert.ok(open.length, 'left open over him');
+  assert.strictEqual(rubble(g.army), heaped - open.length);
+  g.army.mend();
+  g.friends.length = 0;
+  g.hall([...open]);                          /* told of it later */
+  assert.strictEqual(rubble(g.army), heaped - open.length);
+});
+
+test('a bunker left alone is whole again with its doors shut', () => {
+  const g = bunker();
+  assert.strictEqual(g.army.site.userData.mend(), false, 'nothing to mend');
+  g.army.setDoor('vault', true);
+  g.hall();
+  assert.strictEqual(g.touched[0], g.army.site);
+  assert.strictEqual(g.army.site.userData.mend(), true);
+  assert.ok(g.doors.includes('vault false'), 'the friends are told');
+  assert.deepStrictEqual([...g.army.openDoors()], []);
+  assert.strictEqual(g.army.site.userData.mend(), false);
+});
