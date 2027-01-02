@@ -34,7 +34,7 @@ function machine(role, id, wire) {
       covers: () => true,
       bodyOf: (o) => o.body || o,
       clear: () => { done.length = 0; game.RC.vehicleBreach.clear(); },   /* as the real one does */
-      blast: (p, r) => done.push('blast ' + p.x + ' ' + r),
+      blast: (p, r, j, sees) => { game.sees = sees; done.push('blast ' + p.x + ' ' + r); },
       hit: (o, c, speed) => done.push('hit ' + o.name + ' ' + houses.indexOf(o) + ' ' + speed),
       porch: () => done.push('porch'),
       post: (h, i) => { done.push('post ' + i); return 5; },
@@ -331,4 +331,15 @@ test('a friend who joins has the weather of the host at once', () => {
   join();
   wire.splice(0).filter((m) => m.t === 'clock').forEach((m) => guest.take(m.t, m.d, 1));
   assert.strictEqual(guest.time, 1234.5);
+});
+
+test('a guest jet\'s own burst spares the building it flew into, on the host too', () => {
+  const { host, guest, run } = pair();
+  run(0.2);
+  host.RC.blast = { clear: () => true };
+  const sees = () => true;
+  sees.spared = guest.houses[0];
+  guest.RC.buildingDamage.blast({ x: 1, y: 2, z: 3 }, 7, 100, sees);
+  run(0.2);
+  assert.deepStrictEqual(host.houses.map(h => host.sees(h, h)), [false, true]);
 });
