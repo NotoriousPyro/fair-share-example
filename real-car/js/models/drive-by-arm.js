@@ -40,6 +40,8 @@ RC.models.driveByArm = (function () {
   function place(mesh) {
     var detailed = RC.models.firetruckCabin && RC.models.firetruckCabin.place(mesh);
     if (detailed) { places.set(mesh, detailed); return detailed; }
+    var fleet = RC.models.fleetCabins && RC.models.fleetCabins.place(mesh);
+    if (fleet) { places.set(mesh, fleet); return fleet; }
     var at = places.get(mesh);
     if (at !== undefined) return at;
     mesh.updateWorldMatrix(true, true);
@@ -88,7 +90,7 @@ RC.models.driveByArm = (function () {
      window, turns the shoulder after the aim within joint limits, eases the
      gun hand out to `out` and back with blend, and kicks the arm with the
      recoil of each round */
-  function sit(root, rig, frame, at, steer, out, aim) {
+  function sit(root, rig, frame, at, steer, out, aim, rim) {
     frame.updateWorldMatrix(true, false);
     root.quaternion.copy(frame.getWorldQuaternion(new THREE.Quaternion()));
     rig.seated = true;
@@ -118,13 +120,14 @@ RC.models.driveByArm = (function () {
     root.position.add(cushion.sub(hips));
     root.updateMatrixWorld(true);
     var turn = -Math.max(-1, Math.min(1, steer || 0)) * TURN;
+    var wheel = rim || { x: at.x, y: at.y + WHEEL.y, z: at.z + WHEEL.z, r: WHEEL.r, tilt: WHEEL.tilt };
     [['L', -1, Math.PI - 0.4], ['R', 1, 0.4]].forEach(function (hand) {
-      var a = hand[2] + turn, up = Math.sin(a) * WHEEL.r;
+      var a = hand[2] + turn, up = Math.sin(a) * wheel.r;
       var to = steer === null ?
         new THREE.Vector3(at.x + hand[1] * LAP.x, at.y + LAP.y, at.z + LAP.z) :
-        new THREE.Vector3(at.x + Math.cos(a) * WHEEL.r,
-          at.y + WHEEL.y + up * Math.cos(WHEEL.tilt),
-          at.z + WHEEL.z + up * Math.sin(WHEEL.tilt));
+        new THREE.Vector3(wheel.x + Math.cos(a) * wheel.r,
+          wheel.y + up * Math.cos(wheel.tilt),
+          wheel.z + up * Math.sin(wheel.tilt));
       to.applyMatrix4(frame.matrixWorld);
       var target = to, weight = 0;
       if (out && hand[0] === 'L') {
@@ -157,7 +160,7 @@ RC.models.driveByArm = (function () {
   function seat(root, rig, mesh, steer, out, aim) {
     var placed = place(mesh);
     if (!placed) return false;
-    sit(root, rig, placed.frame, placed.point, steer || 0, out, aim);
+    sit(root, rig, placed.frame, placed.point, steer || 0, out, aim, placed.rim);
     return true;
   }
 
@@ -190,5 +193,7 @@ RC.models.driveByArm = (function () {
     };
   }
 
-  return { WHEEL: WHEEL, seat: seat, sit: sit, rest: rest, points: points };
+  function forget(mesh) { places.delete(mesh); }
+
+  return { WHEEL: WHEEL, seat: seat, sit: sit, rest: rest, points: points, forget: forget };
 })();

@@ -84,30 +84,41 @@ RC.cabinTrim = (function () {
     return finish(g);
   }
 
-  function doorCard(side) {
+  function doorCard(side, bounds) {
     var m = RC.cabinMaterials(), g = part('door-card');
-    /* `in` metres further into the cabin than the card's face */
-    function x(inward) { return side * (CARD_X - inward); }
-    add(g, 0.04, 0.64, 0.86, 0.018, m.plastic, x(-0.02), -0.11, -0.35);
-    add(g, 0.018, 0.22, 0.62, 0.008, m.cloth, x(0.003), 0.03, -0.33);       /* insert */
-    add(g, 0.05, 0.05, 0.86, 0.022, m.plastic, x(0.005), 0.185, -0.35);     /* sill roll */
-    add(g, 0.014, 0.022, 0.86, 0.006, m.rubber, x(-0.012), 0.218, -0.35);   /* glass seal */
-    add(g, 0.09, 0.055, 0.46, 0.022, m.plastic, x(0.035), -0.1, -0.22);     /* armrest */
-    add(g, 0.016, 0.012, 0.2, 0.005, m.rubber, x(0.065), -0.07, -0.3);      /* window switches */
-    add(g, 0.012, 0.006, 0.03, 0.002, m.lamp, x(0.065), -0.062, -0.36);
-    add(g, 0.012, 0.06, 0.17, 0.005, m.rubber, x(0.006), 0.085, -0.56);     /* handle cup */
-    add(g, 0.022, 0.022, 0.12, 0.009, m.satin, x(0.022), 0.085, -0.555);    /* handle */
-    var speaker = new THREE.Mesh(new THREE.CircleGeometry(0.095, 32), m.rubber);
+    var face = bounds ? Math.abs(bounds.x) : CARD_X;
+    var midY = bounds ? (bounds.bottom + bounds.top) / 2 : -0.11;
+    var midZ = bounds ? (bounds.front + bounds.back) / 2 : -0.35;
+    var sy = bounds ? (bounds.top - bounds.bottom) / 0.64 : 1;
+    var sz = bounds ? (bounds.back - bounds.front) / 0.86 : 1;
+    /* `in` metres further into the cabin than the card's face. The optional
+       bounds stretch the same moulding to the real door, not another shell. */
+    function x(inward) { return side * (face - inward); }
+    function y(at) { return midY + (at + 0.11) * sy; }
+    function z(at) { return midZ + (at + 0.35) * sz; }
+    function h(at) { return at * sy; }
+    function d(at) { return at * sz; }
+    add(g, 0.04, h(0.64), d(0.86), 0.018, m.plastic, x(-0.02), y(-0.11), z(-0.35));
+    add(g, 0.018, h(0.22), d(0.62), 0.008, m.cloth, x(0.003), y(0.03), z(-0.33));   /* insert */
+    add(g, 0.05, h(0.05), d(0.86), 0.022, m.plastic, x(0.005), y(0.185), z(-0.35)); /* sill roll */
+    add(g, 0.014, h(0.022), d(0.86), 0.006, m.rubber, x(-0.012), y(0.218), z(-0.35));/* glass seal */
+    add(g, 0.09, h(0.055), d(0.46), 0.022, m.plastic, x(0.035), y(-0.1), z(-0.22)); /* armrest */
+    add(g, 0.016, h(0.012), d(0.2), 0.005, m.rubber, x(0.065), y(-0.07), z(-0.3));  /* window switches */
+    add(g, 0.012, h(0.006), d(0.03), 0.002, m.lamp, x(0.065), y(-0.062), z(-0.36));
+    add(g, 0.012, h(0.06), d(0.17), 0.005, m.rubber, x(0.006), y(0.085), z(-0.56)); /* handle cup */
+    add(g, 0.022, h(0.022), d(0.12), 0.009, m.satin, x(0.022), y(0.085), z(-0.555));/* handle */
+    var radius = Math.min(sy, sz);
+    var speaker = new THREE.Mesh(new THREE.CircleGeometry(0.095 * radius, 32), m.rubber);
     speaker.rotation.y = -side * Math.PI / 2;
-    speaker.position.set(x(0.002), -0.27, -0.6);
+    speaker.position.set(x(0.002), y(-0.27), z(-0.6));
     g.add(speaker);
-    [0.096, 0.055].forEach(function (radius) {
-      var ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.005, 8, 32), m.satin);
+    [0.096, 0.055].forEach(function (r) {
+      var ring = new THREE.Mesh(new THREE.TorusGeometry(r * radius, 0.005, 8, 32), m.satin);
       ring.rotation.y = Math.PI / 2;
-      ring.position.set(x(0.004), -0.27, -0.6);
+      ring.position.set(x(0.004), y(-0.27), z(-0.6));
       g.add(ring);
     });
-    add(g, 0.05, 0.1, 0.5, 0.02, m.plastic, x(0.008), -0.32, -0.16);        /* pocket */
+    add(g, 0.05, h(0.1), d(0.5), 0.02, m.plastic, x(0.008), y(-0.32), z(-0.16));    /* pocket */
     return finish(g);
   }
 

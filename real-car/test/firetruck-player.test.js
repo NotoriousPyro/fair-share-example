@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
-function boot() {
+function boot(fleet) {
   const scene = new THREE.Scene(), own = new THREE.Group(), truck = new THREE.Group(), van = new THREE.Group();
   own.name = 'player-car';
   truck.name = 'fire-truck';
@@ -37,7 +37,8 @@ function boot() {
           return { pivot, skinned, rig, minY: 0, size: { height: 1.8 } };
         }, reachGrip() {} },
       driveByArm: { rest() {}, seat(root, bones, mesh) { seats.push(mesh); bones.seated = true; return true; } },
-      firetruckCabin: { of: mesh => mesh === truck ? { mesh } : null, fit() {} }
+      firetruckCabin: { of: mesh => mesh === truck ? { mesh } : null, fit() {} },
+      fleetCabins: fleet ? { of: mesh => mesh === van ? { mesh } : null, fit() {}, dispose() {} } : null
     },
     gait: { make: () => ({ rest() {}, step() {}, fade() {} }) },
     vehicleEntry: { active: false, cancel() {}, update() {} },
@@ -106,4 +107,16 @@ test('an ordinary taken van keeps the existing starter-cockpit substitution', ()
   assert.strictEqual(b.van.visible, false);
   assert.strictEqual(b.own.visible, true);
   assert.strictEqual(b.RC.player.body.figure.visible, false);
+});
+
+test('a fleet-fitted van keeps its own body and headless driver in cockpit', () => {
+  const b = boot(true);
+  b.RC.player.state.car = { kind: 'traffic', mesh: b.van };
+  b.camera.mode = 'cockpit';
+  b.RC.player.update(0.05);
+  assert.strictEqual(b.van.visible, true);
+  assert.strictEqual(b.own.visible, false);
+  assert.strictEqual(b.RC.player.body.figure.visible, true);
+  assert.strictEqual(b.heads[b.heads.length - 1], true);
+  assert.strictEqual(b.seats[b.seats.length - 1], b.van);
 });

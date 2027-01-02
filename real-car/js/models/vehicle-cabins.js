@@ -118,6 +118,7 @@ RC.vehicleCabins = (function () {
   function fit(model, kind) {
     var k = KINDS[kind], body = k && model.getObjectByName('body');
     if (!body) return;
+    model.userData.cabinKind = kind;
     see(body.material);
     var x = k.wide || 0.4;
     if (k.dash !== undefined) model.add(mesh('cab-' + kind, function () { return cab(k); }, 'cab-interior'));

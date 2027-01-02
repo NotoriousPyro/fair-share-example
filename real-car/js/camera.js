@@ -385,7 +385,7 @@ RC.camera = (function () {
   /* borrowed: a view from another's car, which has nothing to do with his own */
   function setMode(m, borrowed) {
     mode = m === 'cockpit' ? 'cockpit' : 'chase';
-    if (!borrowed && !firetruckMesh() && RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
+    if (!borrowed && !fittedMesh() && RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
   }
 
   function getMode() { return mode; }
@@ -452,10 +452,17 @@ RC.camera = (function () {
     return ps.mode === 'driving' || ps.mode === 'passenger' && !!RC.lanVehicles && RC.lanVehicles.riding !== null;
   }
 
-  /* A fitted fire engine keeps its own body and sprung eye in both views. */
-  function firetruckMesh() {
+  /* A fitted road car keeps its own body and anchored eye in both views. */
+  function fittedCabinApi(mesh) {
+    if (!mesh || !RC.models) return null;
+    if (RC.models.firetruckCabin && RC.models.firetruckCabin.of(mesh)) return RC.models.firetruckCabin;
+    if (RC.models.fleetCabins && RC.models.fleetCabins.of(mesh)) return RC.models.fleetCabins;
+    return null;
+  }
+
+  function fittedMesh() {
     var ps = RC.player && RC.player.state, mesh = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
-    return mesh && RC.models && RC.models.firetruckCabin && RC.models.firetruckCabin.of(mesh) ? mesh : null;
+    return fittedCabinApi(mesh) ? mesh : null;
   }
 
   /* the view from outside such a car goes all the way round it */
@@ -1157,8 +1164,8 @@ RC.camera = (function () {
   }
 
   function cockpitTarget(carState, outPos, outLook) {
-    var truck = firetruckMesh();
-    if (truck && RC.models.firetruckCabin.target(truck, outPos, outLook, lookYaw, lookPitch, camera.up)) return;
+    var mesh = fittedMesh(), api = mesh && fittedCabinApi(mesh);
+    if (api && api.target(mesh, outPos, outLook, lookYaw, lookPitch, camera.up)) return;
     var eye = carState.eye || carState.seatEye || tuning.cockpitEye;   /* a passenger has his own */
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);

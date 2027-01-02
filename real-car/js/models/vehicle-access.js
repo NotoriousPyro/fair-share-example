@@ -90,15 +90,28 @@ RC.models.vehicleAccess = (function () {
       var trim = new THREE.Mesh(hardware(kind, side, grip, bottom, packed ? false : undefined), finish);
       trim.name = 'door-fittings';
       pivot.add(trim);
+      var plain = null;
       if (packed) {
-        var plain = new THREE.Mesh(hardware(kind, side, grip, bottom, true), finish);
+        plain = new THREE.Mesh(hardware(kind, side, grip, bottom, true), finish);
         plain.name = 'door-plain-card';
         pivot.add(plain);
       }
-      fittings.set(pivot, { grip: grip, bottom: bottom, ends: ends.filter(function (e) {
-        return Math.abs(e.mesh.geometry.attributes.position.getX(e.index) - hinge.x - grip.x) < 0.002;
-      }) });
+      fittings.set(pivot, { grip: grip, bottom: bottom, trim: trim, plain: plain, original: trim.geometry,
+        kind: kind, side: side, packed: packed, ends: ends.filter(function (e) {
+          return Math.abs(e.mesh.geometry.attributes.position.getX(e.index) - hinge.x - grip.x) < 0.002;
+        }) });
     });
+  }
+
+  /* A detailed cab replaces the plain inner card, not the hinges or pull.
+     Traffic keeps the original combined draw until somebody fits a cab. */
+  function detail(pivot, on) {
+    var info = fittings.get(pivot);
+    if (!info) return;
+    if (info.plain) info.plain.visible = !on;
+    if (!info.packed) {
+      info.trim.geometry = on ? hardware(info.kind, info.side, info.grip, info.bottom, false) : info.original;
+    }
   }
 
   function get(car, side) {
@@ -123,15 +136,29 @@ RC.models.vehicleAccess = (function () {
     }
     var model = pivot.parent, hinge = pivot.position, cabin = model.getObjectByName('sedan-interior');
     var fireSeat = RC.models.firetruckCabin && RC.models.firetruckCabin.point(car, model, side);
-    var seat = fireSeat || (cabin ? new THREE.Vector3(side * 0.4, -0.185, -0.18) :
+    var fleetSeat = RC.models.fleetCabins && RC.models.fleetCabins.point(car, model, side);
+    var fleetPlace = RC.models.fleetCabins && RC.models.fleetCabins.place(car);
+    var rim = fleetPlace && fleetPlace.rim && new THREE.Vector3(
+      fleetPlace.rim.x, fleetPlace.rim.y, fleetPlace.rim.z);
+    if (rim && fleetPlace.frame !== model) {
+      car.updateWorldMatrix(true, true);
+      fleetPlace.frame.localToWorld(rim);
+      model.worldToLocal(rim);
+    }
+    var access = car.userData.access || model.userData.access;
+    var step = access && new THREE.Vector3(side * access.step[0], access.step[1], access.step[2]);
+    var handhold = access && new THREE.Vector3(side * access.handhold[0], access.handhold[1], access.handhold[2]);
+    var seat = fireSeat || fleetSeat || (cabin ? new THREE.Vector3(side * 0.4, -0.185, -0.18) :
       new THREE.Vector3(hinge.x * 0.53, hinge.y + info.bottom + 0.24, hinge.z + grip.z * 0.78));
-    if (cabin && !fireSeat) { cabin.updateMatrix(); seat.applyMatrix4(cabin.matrix); }
+    if (cabin && !fireSeat && !fleetSeat) { cabin.updateMatrix(); seat.applyMatrix4(cabin.matrix); }
     var sill = new THREE.Vector3(hinge.x - side * 0.07, hinge.y + info.bottom, seat.z);
     // Stand behind the swept arc with room for the feet and hips.
     var approach = new THREE.Vector3(hinge.x + side * 0.46, 0, hinge.z + grip.z + 0.39);
     var local = new THREE.Matrix4();
     var result = { pivot: pivot, hinge: new THREE.Vector3(), handle: new THREE.Vector3(),
-      seat: new THREE.Vector3(), sill: new THREE.Vector3(), approach: new THREE.Vector3(), swing: swing };
+      seat: new THREE.Vector3(), rim: rim ? new THREE.Vector3() : null,
+      step: step ? new THREE.Vector3() : null, handhold: handhold ? new THREE.Vector3() : null,
+      sill: new THREE.Vector3(), approach: new THREE.Vector3(), swing: swing };
     function swing(k) {
       local.identity();
       for (var node = model; node !== car; node = node.parent) {
@@ -140,6 +167,9 @@ RC.models.vehicleAccess = (function () {
       }
       result.hinge.copy(hinge).applyMatrix4(local);
       result.seat.copy(seat).applyMatrix4(local);
+      if (result.rim) result.rim.copy(rim).applyMatrix4(local);
+      if (result.step) result.step.copy(step).applyMatrix4(local);
+      if (result.handhold) result.handhold.copy(handhold).applyMatrix4(local);
       result.sill.copy(sill).applyMatrix4(local);
       result.approach.copy(approach).applyMatrix4(local).y = 0;
       result.missing = !pivot.visible || !pivot.parent;
@@ -154,5 +184,5 @@ RC.models.vehicleAccess = (function () {
     return result;
   }
 
-  return { fit: fit, get: get };
+  return { fit: fit, detail: detail, get: get };
 })();
