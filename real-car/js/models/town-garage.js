@@ -1228,6 +1228,7 @@
     root.userData.doorSide = '+z';
     root.userData.floorY = FLOOR;
     root.userData.yard = YARD;
+    if (RC.businessParts) RC.businessParts.attach(root, 'town-garage');
     return root;
   };
 })();

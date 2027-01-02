@@ -3123,6 +3123,7 @@ RC.buildingDamage = (function () {
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear();
     RC.models.fracturedWall.clear();
     if (RC.vehicleBreach) RC.vehicleBreach.clear();
+    if (RC.buildingParts) RC.buildingParts.mend();
     panes.forEach(function (p) {
       p.mesh.userData.dispose();
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
@@ -3167,6 +3168,7 @@ RC.buildingDamage = (function () {
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear(body);
     RC.models.fracturedWall.restore(body);
     if (RC.vehicleBreach) RC.vehicleBreach.clear(body);
+    if (RC.buildingParts) RC.buildingParts.mend(body);
     if (RC.furnitureImpact) RC.furnitureImpact.restore(body);
     panes = panes.filter(function (p) {
       if (p.body !== body) return true;
