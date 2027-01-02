@@ -132,6 +132,7 @@ RC.models.workshopEngine = (function () {
     }
     return { W: W, L: L, put: put, box: box, can: can, pipe: pipe, hose: hose, bolt: bolt,
       x: x, z: z, under: under, finish: finish, select: select,
+      side: bay.side, edge: bay.edge, top: bay.top,
       target: function (slot) { return targets[slot]; } };
   }
 
@@ -142,20 +143,34 @@ RC.models.workshopEngine = (function () {
     var x = k.x, z = k.z, under = k.under, W = k.W, L = k.L;
     var floor = Math.min(under(0, 0), under(0.5, 0), under(1, 0)) - 0.4;
 
-    /* the tub: nothing is seen through it */
-    box('paint', 2 * W, 0.02, L, 0, floor, z(0.5));
+    /* the pieces along each side: they overlap their neighbours but never
+       reach past the opening, and the narrower end of each decides */
+    var pieces = [];
+    for (var i = 0; i < WALLS; i++) {
+      var z0 = Math.min(z(i / WALLS) + 0.005, bay.cowl),
+        z1 = Math.max(z((i + 1) / WALLS) - 0.005, bay.nose);
+      pieces.push([z0, z1, Math.min(bay.side(z0), bay.side(z1)),
+        Math.min(bay.edge(z0), bay.edge(z1))]);
+    }
+    /* the tub: nothing is seen through it. Its floor follows the walls, so
+       its front corners stay inside the nose instead of squaring off at
+       the bay's widest point */
+    pieces.forEach(function (p) {
+      box('paint', 2 * (p[2] + 0.0125), 0.02, p[0] - p[1], 0, floor, (p[0] + p[1]) / 2);
+    });
     [-1, 1].forEach(function (s) {
       /* the walls keep inside the bonnet's edge all the way to the nose */
-      for (var i = 0; i < WALLS; i++) {
-        var v = (i + 0.5) / WALLS, long = L / WALLS + 0.01;
-        /* the narrower and lower end of the piece decides */
-        var ends = [z(i / WALLS), z((i + 1) / WALLS)];
-        var wx = s * Math.min(bay.side(ends[0]), bay.side(ends[1]));
-        var wy = Math.min(bay.edge(ends[0]), bay.edge(ends[1])) - 0.05, h = Math.max(0.02, wy - floor);
-        box('paint', 0.025, h, long, wx, floor + h / 2, z(v));
-        box('black', 0.05, 0.012, long, wx * 0.965, floor + h, z(v));   /* the channel */
-        bolt(wx * 0.965, floor + h + 0.006, z(v));
-      }
+      pieces.forEach(function (p) {
+        var long = p[0] - p[1], zc = (p[0] + p[1]) / 2;
+        var wx = s * p[2];
+        var wy = p[3] - 0.05, h = Math.max(0.02, wy - floor);
+        box('paint', 0.025, h, long, wx, floor + h / 2, zc);
+        /* the channel tucks in where the nose narrows, so its outer edge
+           stays inside the paint */
+        var cx = s * Math.min(p[2] * 0.965, p[2] - 0.014);
+        box('black', 0.05, 0.012, long, cx, floor + h, zc);
+        bolt(cx, floor + h + 0.006, zc);
+      });
       /* strut tower with its three nuts */
       var ty = under(0.22, 0.12);
       can('paint', 0.13, ty - floor, x(s * 0.8), (ty + floor) / 2, z(0.22), 0, 0, 24, 0.095);
