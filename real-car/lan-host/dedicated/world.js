@@ -22,7 +22,7 @@ function thing(d) {
 function create(rules, now = Date.now) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
-  let cheats = null, number = 0;
+  let cheats = null, weather = null, number = 0;
   /* gates standing open, fence pieces down, suburb railings laid over */
   const gates = new Map(), pieces = new Map(), rails = new Map();
 
@@ -73,6 +73,7 @@ function create(rules, now = Date.now) {
     doors.forEach(d => session.send(player, 'leaf', d));
     things.forEach(t => session.send(player, 'spawn', t));
     if (cheats) session.send(player, 'cheats', cheats);
+    if (weather) session.send(player, 'weather', weather);
     enclosures(session, player);
     looted.forEach(d => session.send(player, 'looted', d));
   }
@@ -118,6 +119,14 @@ function create(rules, now = Date.now) {
           !d.every(v => typeof v === 'boolean')) return;
       cheats = [d[0], d[1], false];
       session.broadcast('cheats', d, player);
+    },
+    /* and the sky he has chosen, as js/lan/weather-choice.js sends it */
+    weather(session, player, d) {
+      if (!player.owner || !Array.isArray(d) || d.length !== 12 ||
+          !/^(auto|clear|rain|storm|fog|snow)$/.test(d[0]) || !/^(clear|rain|storm|fog|snow)$/.test(d[2]) ||
+          ![d[1], ...d.slice(3)].every(v => typeof v === 'number' && Math.abs(v) <= 1e8)) return;
+      weather = d;
+      session.broadcast('weather', d, player);
     },
     spawnput(session, player, d) {
       if (!player.owner || !Array.isArray(d) || d.length !== 4 || things.size >= LYING ||

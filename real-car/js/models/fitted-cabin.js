@@ -15,7 +15,8 @@ RC.fittedCabin = (function () {
   /* where cockpit coordinates lie in the model: its floor on the car's floor,
      narrowed to fit between its doors */
   var SCALE = 0.86, AT = { x: -0.06, y: -0.72, z: -0.08 };
-  var cabins = new WeakMap(), cloth = null;
+  var cabins = new WeakMap(), cloth = null, trim = null;
+  var SLEEVE = 0.006;      /* the post's trim stands this far clear of its paint */
 
   function place(x, y, z) { return { x: x * SCALE + AT.x, y: y + AT.y, z: z + AT.z }; }
 
@@ -44,6 +45,29 @@ RC.fittedCabin = (function () {
     });
   }
 
+  /* A round post has no back face for the lining to show on, so each
+     windscreen post gets a sleeve, worn only from inside: painted outside.
+     It belongs to its door and goes where that goes. */
+  function sleeves(model) {
+    var post = RC.models.sedan && RC.models.sedan.windscreenPost;
+    if (!post) return [];
+    if (!trim) trim = new THREE.MeshLambertMaterial({ color: 0x34363d, emissive: 0x101114 });
+    return [['doorLeft', -1], ['doorRight', 1]].map(function (side) {
+      var ends = post.ends.map(function (p) { return new THREE.Vector3(side[1] * p[0], p[1], p[2]); });
+      var along = ends[1].clone().sub(ends[0]);
+      var sleeve = new THREE.Mesh(new THREE.CylinderGeometry(post.radius + SLEEVE, post.radius + SLEEVE,
+        along.length(), 12), trim);
+      sleeve.name = 'cabin-post';
+      sleeve.raycast = function () {};
+      sleeve.position.copy(ends[0]).addScaledVector(along, 0.5);
+      sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize());
+      var door = model.getObjectByName(side[0]);
+      if (door) sleeve.position.sub(door.position);
+      (door || model).add(sleeve);
+      return sleeve;
+    });
+  }
+
   function fit(model) {
     if (cabins.has(model)) return cabins.get(model);
     var c = RC.models && RC.models.cockpit;
@@ -68,7 +92,7 @@ RC.fittedCabin = (function () {
     var plain = model.getObjectByName('front-furniture');
     if (plain) plain.visible = false;
     line(model);
-    var cabin = { group: group, wheel: wheel.userData.wheel || null,
+    var cabin = { group: group, sleeves: sleeves(model), wheel: wheel.userData.wheel || null,
       gauges: dash.userData.updateGauges || null, driver: driver || null,
       pose: driver && driver.userData.update || null,
       hands: group.getObjectByName('driver-hands') || null };
@@ -80,6 +104,7 @@ RC.fittedCabin = (function () {
   function view(cabin, on) {
     if (cabin.driver) cabin.driver.visible = on;
     if (cabin.hands) cabin.hands.visible = on;
+    cabin.sleeves.forEach(function (sleeve) { sleeve.visible = on; });
   }
 
   return { fit: fit, view: view, anchors: anchors, of: function (model) { return cabins.get(model) || null; } };

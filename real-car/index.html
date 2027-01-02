@@ -10,11 +10,20 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
   font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
 #loading { position: fixed; inset: 0; z-index: 1000; display: flex; overflow: auto;
   padding: 20px; box-sizing: border-box; background: #0d1117; text-align: center; }
-#loading > div { margin: auto; width: 100%; max-width: 420px; }
+#loading-scenes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.loading-scene { position: absolute; inset: 0; opacity: 0; transition: opacity 1.6s ease;
+  background-color: #0d1117; background-position: center; background-size: cover; background-repeat: no-repeat; }
+.loading-scene.on { opacity: 1; }
+#loading-scenes.reduced .loading-scene { transition: none; }
+#loading-shade { position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse 80% 55% at 50% 82%, rgba(13,17,23,.88), rgba(13,17,23,.66) 55%, rgba(13,17,23,.28)); }
+#loading-panel { position: relative; margin: auto auto 0; width: 100%; max-width: 420px; }
 #loading h1 { margin: 0 0 24px; font-size: 40px; letter-spacing: 2px; text-transform: uppercase; }
 #loading-bar { height: 12px; border-radius: 6px; overflow: hidden; background: #2a3441; }
 #loading-fill { width: 0; height: 100%; background: #ffd23f; }
 #loading p { margin: 12px 0 0; line-height: 1.4; overflow-wrap: anywhere; }
+#loading p#loading-overall { margin: 0 0 8px; font-size: 13px; font-weight: 600;
+  letter-spacing: 1.5px; text-transform: uppercase; color: #c7d0db; }
 #loading-percent { font-size: 24px; font-weight: 700; }
 #loading-retry { margin-top: 16px; min-height: 44px; padding: 8px 24px; border: 0; border-radius: 8px;
   background: #ffd23f; color: #17202a; font: 600 16px inherit; cursor: pointer; }
@@ -23,9 +32,12 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 </head>
 <body>
 <div id="loading">
-<div>
+<div id="loading-scenes" aria-hidden="true"><div class="loading-scene on" style="background-image: url('data:image/webp;base64,UklGRhgBAABXRUJQVlA4IAwBAADQBgCdASowABsAPsFQpEqnpKOhqqwA8BgJQBlCP/wFFXFveJo3Nh/SuxdBH+hzdIF/bWl/97klVrTDG4Y+ZrAA/uqCYN66teXDfplehxzmFVTzPs+S8GUIvc/BvwMmfAwhMb7AibBXUd6hLViGxkcqFM7hAqyM4qxLpdWn9C0I9ntmY+1YCKJZgAMKvwo4sds4+Omd6wFLD65jbCdmRfVcVLLU7DAI7YAAnKw5ZCTw0NO+YUDqHMKVRV8JW6oBJS296a3kQyVe07GMFlf90tgeSNbKbB/JGMjR0z6flDMM3dhIPB0lPOJ1aLH3f7AvCur84Qd6XLPoO1PXEtUXDFzWc+OfHidsUUpX4AAA')"></div></div>
+<div id="loading-shade" aria-hidden="true"></div>
+<div id="loading-panel">
 <h1>Real Car</h1>
-<div id="loading-bar" role="progressbar" aria-label="Loading the game" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="loading-fill"></div></div>
+<p id="loading-overall">Overall progress</p>
+<div id="loading-bar" role="progressbar" aria-label="Overall loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="loading-fill"></div></div>
 <p id="loading-percent">0%</p>
 <p id="loading-stage" role="status">Starting</p>
 <p id="loading-problem" role="alert"></p>
@@ -33,6 +45,109 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <noscript><p>The game needs JavaScript. Turn it on and reload the page.</p></noscript>
 </div>
 </div>
+<script>
+/* Real Car — the scenes behind the loading progress. The first view is a tiny
+ * inline preview, painted with this HTML; the full stills in css/loading/ are
+ * fetched one at a time, at low priority, so the game's own files go first,
+ * and crossfaded every few seconds while a load takes long. All of it stops
+ * the moment the loader leaves, a still that fails is skipped, and with
+ * reduced motion the first view simply stands still. */
+(function () {
+  'use strict';
+  var STILLS = ['css/loading/street.webp', 'css/loading/dusk.webp', 'css/loading/flight.webp'];
+  var FIRST_MS = 1500, TURN_MS = 5000, FADE_MS = 1600;
+  var box = document.getElementById('loading-scenes');
+  if (!box || !document.getElementById('loading')) return;
+  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (reduced) box.className += ' reduced';
+  var decoded = [], images = [], timers = [], shown = -1, fading = false,
+    stopped = false, observer = null;
+
+  function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+
+  function gone() { return !document.getElementById('loading'); }
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]);
+    if (observer) observer.disconnect();
+    for (var j = 0; j < images.length; j++) images[j].onload = images[j].onerror = null;
+  }
+
+  /* one more scene over the last: the old stays until the new is fully in,
+   * so the screen never flashes blank between them */
+  function show(i) {
+    if (stopped || fading || i === shown || !decoded[i]) return;
+    var next = document.createElement('div');
+    next.className = 'loading-scene';
+    next.style.backgroundImage = 'url("' + decoded[i].src + '")';
+    box.appendChild(next);
+    void next.offsetWidth;            /* the fade starts from transparent */
+    next.className += ' on';
+    shown = i;
+    if (reduced) {
+      while (box.firstChild !== next) box.removeChild(box.firstChild);
+      return;
+    }
+    fading = true;
+    later(function () {
+      fading = false;
+      if (stopped) return;
+      while (box.lastChild && box.lastChild.previousSibling) box.removeChild(box.firstChild);
+    }, FADE_MS + 150);
+  }
+
+  function turn() {
+    if (stopped) return;
+    if (gone()) { stop(); return; }
+    var next = -1;
+    for (var i = 1; i <= STILLS.length; i++) {
+      var idx = (shown + i + STILLS.length) % STILLS.length;
+      if (decoded[idx]) { next = idx; break; }
+    }
+    if (next >= 0 && next !== shown) show(next);
+  }
+
+  /* one still at a time, each next only once the previous is decoded;
+   * with reduced motion only the first view is ever fetched */
+  function load(i) {
+    if (stopped || i >= STILLS.length || (reduced && i > 0)) return;
+    var img = new Image();
+    images.push(img);
+    img.onload = function () {
+      if (stopped) return;
+      decoded[i] = img;
+      if (shown < 0) show(i);         /* the first full still takes over from the preview */
+      load(i + 1);
+    };
+    img.onerror = function () {
+      if (stopped) return;
+      load(i + 1);                    /* a still that fails is simply skipped */
+    };
+    if ('fetchPriority' in img) img.fetchPriority = 'low';
+    img.src = STILLS[i];
+  }
+
+  if (window.MutationObserver) {
+    observer = new MutationObserver(function () { if (gone()) stop(); });
+    observer.observe(document.body, { childList: true });
+  }
+  window.addEventListener('pagehide', stop);
+
+  /* hold back briefly so a cached start never sees any of this, and the
+   * game's own files reach the network first on a cold one */
+  later(function () {
+    if (stopped || gone()) { stop(); return; }
+    load(0);
+    if (!reduced) later(function tick() {
+      if (stopped) return;
+      turn();
+      if (!stopped) later(tick, TURN_MS);
+    }, TURN_MS);
+  }, FIRST_MS);
+})();
+</script>
 <script src="js/loading.js"></script>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/workshop.css">
@@ -168,6 +283,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/graphics-effects.js"></script>
 <script type="rc/part" data-src="js/distant-scenery.js"></script>
 <script type="rc/part" data-src="js/world/streaming.js"></script>
+<script type="rc/part" data-src="js/world/building-stream.js"></script>
 <script type="rc/part" data-src="js/scenery-quality.js"></script>
 <script type="rc/part" data-src="js/world/building-lod.js"></script>
 <script type="rc/part" data-src="js/world/block-batches.js"></script>
@@ -371,6 +487,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/locomotion.js"></script>
 <script type="rc/part" data-src="js/player.js"></script>
 <script type="rc/part" data-src="js/motorbike.js"></script>
+<script type="rc/part" data-src="js/drive-by.js"></script>
 <script type="rc/part" data-src="js/dealership.js"></script>
 <script type="rc/part" data-src="js/fence-shop.js"></script>
 <script type="rc/part" data-src="js/tuning-parts.js"></script>
@@ -380,7 +497,10 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/exhaust-flames.js"></script>
 <script type="rc/part" data-src="js/workshop-session.js"></script>
 <script type="rc/part" data-src="js/workshop-art.js"></script>
+<script type="rc/part" data-src="js/workshop-focus.js"></script>
 <script type="rc/part" data-src="js/workshop-camera.js"></script>
+<script type="rc/part" data-src="js/models/workshop-engine.js"></script>
+<script type="rc/part" data-src="js/models/workshop-hood.js"></script>
 <script type="rc/part" data-src="js/tuning-menu.js"></script>
 <script type="rc/part" data-src="js/garage-paint.js"></script>
 <script type="rc/part" data-src="js/garage.js"></script>
@@ -430,6 +550,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/credits.js"></script>
 <script type="rc/part" data-src="js/intro.js"></script>
 <script type="rc/part" data-src="js/weather.js"></script>
+<script type="rc/part" data-src="js/lan/weather-choice.js"></script>
 <script type="rc/part" data-src="js/clouds.js"></script>
 <script type="rc/part" data-src="js/daycycle.js"></script>
 <script type="rc/part" data-src="js/precipitation.js"></script>

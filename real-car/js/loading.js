@@ -121,7 +121,7 @@ RC.loading = (function () {
       if (count === parts.length) return;
       var what = /assets\/models/.test(file(count)) ? 'Loading 3D models' :
         /assets\/sounds/.test(file(count)) ? 'Loading sounds' : 'Loading game files';
-      progress('files', loaded, total, what + ' \u2013 file ' + (count + 1) + ' of ' + parts.length);
+      progress('files', loaded, total, what + ' \u2013 current file ' + (count + 1) + ' of ' + parts.length);
     }
 
     window.addEventListener('error', function (e) {

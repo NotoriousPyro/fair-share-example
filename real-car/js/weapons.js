@@ -727,7 +727,7 @@ RC.weapons = (function () {
   function triggerFlash() {
     var f = ensureFlash();
     if (!f) return;
-    var held = RC.player && RC.player.heldPistol;
+    var held = RC.driveBy && RC.driveBy.gun() || RC.player && RC.player.heldPistol;
     f.held = held;
     f.mesh.visible = !held;
     if (held) {
@@ -1486,7 +1486,7 @@ RC.weapons = (function () {
   function ammoState(of) {
     var long = of !== 'pistol' && longGun();
     if (long) {
-      var s = RC.extraWeapons.ammo(combat.heavy);
+      var s = RC.extraWeapons.ammo(inHand());
       return { mag: s.mag, magSize: s.magSize, reserve: s.reserve, reserveCap: s.reserveCap,
         reloading: s.reloading, reloadRemaining: s.reloading ? Math.max(0, s.t) : 0 };
     }
@@ -1629,7 +1629,14 @@ RC.weapons = (function () {
   /* the shotgun, SMG or rifle in his hands, or none */
   function longGun() {
     var G = RC.extraWeapons;
-    return (G && G.GUNS[combat.heavy]) || null;
+    return (G && G.GUNS[inHand()]) || null;
+  }
+
+  /* what he holds: at the wheel, whatever he aims from the window */
+  function inHand() {
+    var d = RC.driveBy;
+    if (d && d.active) return d.weapon() === 'smg' ? 'smg' : null;
+    return combat.heavy;
   }
 
   function longSound(id) {
@@ -1647,7 +1654,7 @@ RC.weapons = (function () {
   }
 
   function startReload() {
-    if (longGun()) return RC.extraWeapons.reload(combat.heavy);
+    if (longGun()) return RC.extraWeapons.reload(inHand());
     if (combat.heavy || state.dropped) return false;
     var d = ammoData() || {};
     if (!ammo || ammo.reloading) return false;
@@ -2165,13 +2172,31 @@ RC.weapons = (function () {
     return cast.intersectObjects(solids, false)[0];
   }
 
+  /* The eye picks the target and the shot goes there from the barrel; a
+     wall the barrel has been pushed through stops it at the window. */
+  function aimFromWindow(drive) {
+    var had = drive.car.userData.ownPlayer;
+    drive.car.userData.ownPlayer = true;
+    ray.ray.origin.addScaledVector(ray.ray.direction, 1.5);
+    var seen = firstImpact(ray);
+    var target = seen ? seen.point.clone() : ray.ray.at(200, new THREE.Vector3());
+    var reach = drive.window.distanceTo(drive.from);
+    ray.ray.set(drive.window, drive.from.clone().sub(drive.window).normalize());
+    ray.far = reach;
+    var wall = firstImpact(ray);
+    ray.far = Infinity;
+    if (!wall) ray.ray.set(drive.from, target.sub(drive.from).normalize());
+    drive.car.userData.ownPlayer = had;
+  }
+
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
     /* it lies on the road: nothing to shoot with from a car either */
-    if (state.dropped && !combat.heavy) return { fired: false, reason: 'dropped' };
+    if (state.dropped && !inHand()) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
-    var long = longGun(), kind = long ? combat.heavy : null;
+    var long = longGun(), kind = long ? inHand() : null;
+    var drive = RC.driveBy && RC.driveBy.shot();
     if (combat.heavy && !long) return launch(x, y);
     var rounds = long ? RC.extraWeapons.ammo(kind) : ammo;
     var t = nowMs();
@@ -2200,9 +2225,10 @@ RC.weapons = (function () {
     if (!ray) ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
     pastCut(camera);
-    var gun = typeof x === 'number' ? null : gunPose();
+    var gun = typeof x === 'number' || drive ? null : gunPose();
     /* no aim assist: the shot flies straight along the aim line */
     if (gun) ray.ray.set(gun.pos, gun.dir);
+    if (drive) aimFromWindow(drive);
     var origin = ray.ray.origin;
     var dir = ray.ray.direction;
 
@@ -2211,19 +2237,21 @@ RC.weapons = (function () {
     else playGunshot();
 
     var pose = onFootState() && RC.player.crouch();
-    var held = (state.aiming || long || pose && pose.active) && RC.player.heldPistol;
+    var held = !drive && (state.aiming || long || pose && pose.active) && RC.player.heldPistol;
     var from = ray.ray.origin.clone(), aim = ray.ray.direction.clone();
     var right = new THREE.Vector3().crossVectors(aim, camera.up).normalize();
     var up = new THREE.Vector3().crossVectors(right, aim);
-    var cone = long ? (state.aiming ? long.aimed : long.hip) : 0;
+    var cone = long ? (state.aiming || drive ? long.aimed : long.hip) : 0;
     var range = long ? long.range : Infinity;
     var shooter = RC.player.state.pos;
-    var shotAt = held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
+    var shotAt = drive ? drive.from.clone() :
+      held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
       new THREE.Vector3(shooter.x, shooter.y + 1.3 + RC.homes.height(), shooter.z);
 
     /* each pellet flies by itself; the pistol and the rest have one */
     var shots = [], victimRoot = null, pellets = long ? long.pellets : 1;
     if (pellets > 1) solidsKept = null, keepSolids = true;
+    if (drive) drive.car.userData.ownPlayer = true;      /* his own car stops nothing */
     for (var n = 0; n < pellets; n++) {
       var dir = aim.clone();
       if (cone) {
@@ -2240,6 +2268,7 @@ RC.weapons = (function () {
     }
     keepSolids = false;
     solidsKept = null;
+    if (drive) drive.car.userData.ownPlayer = false;
 
     if (RC.crewThreats) {
       /* Include an untagged stop (walls, terrain). Only a clear ray
@@ -2451,7 +2480,7 @@ RC.weapons = (function () {
     if (RC.hostSpawn) RC.hostSpawn.update(dt, scene);
     var guns = RC.extraWeapons;
     if (guns) {
-      guns.update(dt, combat.heavy);
+      guns.update(dt, inHand());
       var found = guns.pickups(dt, scene, RC.player.state);
       if (found) {
         clickSound();
