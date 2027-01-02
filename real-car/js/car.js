@@ -3972,6 +3972,7 @@ RC.car = (function () {
     solidsNear: solidsNear,
     contactVehicles: contactVehicles,
     contactPush: contactPush,
+    crash: crashDamage,                /* (mesh, m/s of impact) */
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
     sweepMarks: sweepMarks,
