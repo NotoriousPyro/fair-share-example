@@ -69,7 +69,9 @@ function vertices(group) {
 function fit(RC, bay, parts, level, avoidOverride) {
   const bayGroup = RC.models.workshopEngine.build(bay, parts, null);
   const sel = bayGroup.userData.selection.intercooler;
-  const avoid = avoidOverride !== undefined ? avoidOverride : (sel ? sel.box : null);
+  /* the way the upgrades caller passes it: no charge cooler fitted, no box */
+  const avoid = avoidOverride !== undefined ? avoidOverride :
+    (parts.intercooler && sel ? sel.box : null);
   const k = RC.models.workshopEngine.kit(bay);
   const centre = RC.models.workshopOilCooler.build(k, level, null, avoid);
   const group = new THREE.Group();
@@ -204,7 +206,7 @@ const REAL_PARTS = [['turbo', { turbo: 'turbo-conversion', stage: 'turbo-stage-3
   ['sports-ic', { turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-sports' }],
   ['race-ic', { turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-race' }]];
 
-for (const kind of ['van', 'sedan', 'hatch', 'estate']) {
+for (const kind of ['van', 'sedan', 'hatch', 'estate', 'coupe']) {
   test('the oil cooler on the real ' + kind + ': fits with and without a charge cooler',
     { timeout: 120000 }, () => {
       const { RC } = roadGame();

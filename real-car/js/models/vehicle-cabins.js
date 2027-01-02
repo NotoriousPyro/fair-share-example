@@ -4,7 +4,7 @@
  *
  * RC.vehicleCabins = {
  *   fit(model, kind)   model is a roadCars.build(kind): clears its glass,
- *                      puts a cabin behind it and returns its seats
+ *                      puts a cab behind a lorry's and returns its seats
  *                      (models/vehicle-crew.js)
  *   update()           once a frame: who sits in what
  *   board(mesh)        seats the crew of a vehicle outside the traffic
@@ -16,11 +16,14 @@ RC.vehicleCabins = (function () {
 
   var SEATING = 2;           /* ms of a frame of play for seating crews */
   var SEEN = '0.4';          /* how much of a pane is left over the cabin */
+  var NEAR = 60;             /* m: crews are seated for cars this close to
+                                the camera first — as far off as
+                                models/vehicle-crew.js draws a figure */
   var KINDS = {
-    sedan: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
-    hatch: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
-    coupe: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
-    estate: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
+    sedan: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    hatch: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    coupe: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    estate: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
     van: { seat: [0.485, 0.05], role: 'courier', crew: 1 },
     cruiser: { seat: [0.485, 0.05], role: 'officer', crew: 2 },
     /* the cabs: height and place of the seat, of the dash */
@@ -123,7 +126,6 @@ RC.vehicleCabins = (function () {
     see(body.material);
     var x = k.wide || 0.4;
     if (k.dash !== undefined) model.add(mesh('cab-' + kind, function () { return cab(k); }, 'cab-interior'));
-    else if (!k.bare && RC.models.sedanParts && RC.models.sedanParts.cabin) model.add(RC.models.sedanParts.cabin(model));
     var crew = [], first = made++;
     for (var i = 0; RC.models.vehicleCrew && i < k.crew; i++) {
       var one = RC.models.vehicleCrew.seat(k.role, first % 2 ^ i, !i);
@@ -187,15 +189,40 @@ RC.vehicleCabins = (function () {
        at the start of a drive one crew a frame, not a town's at once. Looking
        costs nothing, so who has got out is hidden as soon as ever */
     if (traffic && traffic.length) {
+      var on = function (v) { return !v.parked && !v.dead && !v.driverOut && !v.officerDown; };
+      /* Close cars first: one passing the player shows its driver at once
+         and hides him the moment he gets out, even at low fps. When that
+         build spends the frame's spare time the round waits, and it still
+         walks the whole list the frames after, so no car starves. */
+      var near = function (until) {
+        var cam = RC.camera && RC.camera.camera;
+        if (!cam) return false;
+        var built = false, cx = cam.position.x, cz = cam.position.z;
+        for (i = 0; i < traffic.length; i++) {
+          v = traffic[i];
+          if (!v.mesh || v.mesh === mine || !v.mesh.crew) continue;
+          var dx = v.mesh.position.x - cx, dz = v.mesh.position.z - cz;
+          if (dx * dx + dz * dz > NEAR * NEAR) continue;
+          /* out of time: no more builds, but who got out still goes */
+          var seat = on(v);
+          if (seat && built && until && performance.now() >= until) continue;
+          built = seats(v.mesh.crew, seat) || built;
+        }
+        return built;
+      };
       var look = function (until) {
         var left = Math.min(8, traffic.length), built = false;
         do {
           v = traffic[next++ % traffic.length];
-          if (v.mesh && v.mesh !== mine && v.mesh.crew) built = seats(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown) || built;
+          if (v.mesh && v.mesh !== mine && v.mesh.crew) built = seats(v.mesh.crew, on(v)) || built;
         } while (--left && !(built && until && performance.now() >= until));
       };
-      if (RC.frameBudget) RC.frameBudget.run(SEATING, look);
-      else look();
+      var work = function (until) {
+        var built = near(until);
+        if (!(built && until && performance.now() >= until)) look(until);
+      };
+      if (RC.frameBudget) RC.frameBudget.run(SEATING, work);
+      else work();
     }
     var flying = RC.flight && RC.flight.craft;
     if (RC.flight && RC.flight.crafts) {

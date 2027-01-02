@@ -1111,7 +1111,8 @@
     var W = 10, D = 12, H = 5, T = 0.3, GROUND = 3.7, FLOOR = 0.08;
     var css = '#d9b48a', plain = mat(css, 0.8);
     var glass = new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08,
-      metalness: 0.4, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide });
+      metalness: 0.4, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide,
+      forceSinglePass: true });
     /* ground floor: hollow walls with a real door and shopfront window */
     /* Side and back walls face out only: the room brings its own, and an inner
        side here would still stand across a hole rammed through the wall. */
@@ -1575,7 +1576,8 @@
         g.fill();
       }
     });
-    /* both sides in one draw: a flat pane never lies behind itself */
+    /* a pane is one flat sheet: drawing its back and its front one after the
+       other would cost twice, and each would pass for the front */
     clearGlass = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false,
       roughness: 0.06, metalness: 0.25, side: THREE.DoubleSide, forceSinglePass: true });
     /* from inside, hardly anything of it shows */

@@ -381,16 +381,35 @@ RC.models.sedanParts = (function () {
     return cabin;
   }
 
+  /* The saloons and van have the same cabin and axle spacing as the
+     player sedan, but their mesh origin is at road level. Seats, wheel,
+     dash and each door's inner card, before any door is split off. */
+  function furnish(car) {
+    if (car.name === 'ambulance' || car.name === 'fire-truck') return;
+    var body = car.getObjectByName('body');
+    if (!body || !car.userData.size || body.parent.getObjectByName('sedan-interior')) return;
+    var model = body.parent, cabin = roadCabin(car), defs = roadPanels(car);
+    /* out of sight under a shut bonnet */
+    cabin.getObjectByName('engine-block').visible = false;
+    model.add(cabin);
+    if (!RC.models.vehicleAccess) return;
+    [['doorLeft', -1], ['doorRight', 1]].forEach(function (door) {
+      var card = RC.models.vehicleAccess.card(car, door[1], defs[door[0]].hinge);
+      if (card) model.add(card);
+    });
+  }
+
   function attachRoad(car) {
     if (attached.has(car)) return attached.get(car);
     var body = car.getObjectByName('body');
     if (!body || !body.parent.userData.paint || !car.userData.size) return null;
     var model = body.parent, defs = roadPanels(car), pivots = {};
-    /* The saloons and van have the same cabin and axle spacing as the
-       player sedan, but their mesh origin is at road level. */
-    if (car.name !== 'ambulance' && car.name !== 'fire-truck' && !model.getObjectByName('sedan-interior')) {
-      model.add(roadCabin(car));
-    }
+    furnish(car);
+    var engine = model.getObjectByName('engine-block');
+    if (engine) engine.visible = true;
+    /* the split doors bring their own cards */
+    model.children.filter(function (o) { return o.name === 'door-lining'; })
+      .forEach(function (o) { model.remove(o); });
     skins(model).forEach(function (mesh) {
       // The atlas is single skinned. The back of a window is visible
       // through an open doorway and on the swinging door itself.
@@ -426,5 +445,5 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
-  return { rear: REAR, attach: attach, attachRoad: attachRoad, cabin: roadCabin, window: roadWindow };
+  return { rear: REAR, attach: attach, attachRoad: attachRoad, furnish: furnish, cabin: roadCabin, window: roadWindow };
 })();

@@ -2198,6 +2198,13 @@ RC.weapons = (function () {
     return RC.projectileCollision.first(scene, cast, function (o) { return stopping(o, cast); });
   }
 
+  /* the car or motorbike he is driving, or null */
+  function drivenMesh() {
+    var now = RC.player.state;
+    if (now.mode !== 'driving' || !now.car) return null;
+    return now.car.kind === 'own' ? RC.car.mesh : now.car.mesh;
+  }
+
   function aimFromWindow(drive) {
     var had = drive.car.userData.ownPlayer;
     drive.car.userData.ownPlayer = true;
@@ -2218,6 +2225,8 @@ RC.weapons = (function () {
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
+    /* a click there is the big gun's (tank-drive.js) */
+    if (RC.player && RC.player.state.mode === 'tank') return { fired: false, reason: 'in-tank' };
     /* it lies on the road: nothing to shoot with from a car either */
     if (state.dropped && !inHand()) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
@@ -2289,7 +2298,8 @@ RC.weapons = (function () {
 
     /* each pellet flies by itself; the pistol and the rest have one */
     var shots = [], victimRoot = null, pellets = long ? long.pellets : 1;
-    if (drive) drive.car.userData.ownPlayer = true;      /* his own car stops nothing */
+    var ownCar = drive ? drive.car : drivenMesh();
+    if (ownCar) ownCar.userData.ownPlayer = true;      /* his own car stops nothing */
     for (var n = 0; n < pellets; n++) {
       var dir = aim.clone();
       if (cone) {
@@ -2304,7 +2314,7 @@ RC.weapons = (function () {
       if (!victimRoot && shot1.hit && shot1.hit.tag.kind === 'person' &&
           !shot1.hit.tag.root.userData.lanSeat) victimRoot = shot1.hit.tag.root;
     }
-    if (drive) drive.car.userData.ownPlayer = false;
+    if (ownCar) ownCar.userData.ownPlayer = false;
 
     if (RC.crewThreats) {
       /* Include an untagged stop (walls, terrain). Only a clear ray

@@ -48,13 +48,31 @@
   function lean(mesh, camber) {
     (mesh.userData.wheels || []).forEach(function (w) {
       var z = stance({ camber: camber, toe: [0, 0] }, w.position).lean;
-      if (w.rotation.z === z) return;
-      if (z && w.isObject3D && !w.userData.spin) ownSpin(w);
-      w.rotation.order = 'ZYX';
-      w.rotation.z = z;
+      /* a bent wheel (models/wheel-damage.js) leans on from this one */
+      w.userData.camber = z;
+      var shown = z + (w.userData.bent || 0);
+      if (w.rotation.z === shown) return;
+      if (shown && w.isObject3D && !w.userData.spin) ownSpin(w);
+      w.rotation.order = 'YXZ';
+      w.rotation.z = shown;
     });
   }
-  RC.alignment = { lean: lean };
+  /* the workshop stands the wheels at a setting he is trying: the road must
+     not put the fitted one back over it */
+  function previewing(mesh) {
+    var st = RC.workshop && RC.workshop.state ? RC.workshop.state() : null;
+    if (!st || !st.open || st.slot !== 'alignment') return false;
+    /* his own sedan is a part of what the workshop visits */
+    for (var node = mesh; node; node = node.parent) if (node === st.mesh) return true;
+    return !st.mesh;
+  }
+
+  /* per frame for a car of his own: it stands on what is fitted to it */
+  function show(mesh, carId) {
+    if (mesh && carId && !previewing(mesh)) lean(mesh, RC.tuningChassis.forCar(carId).setup.camber);
+  }
+
+  RC.alignment = { lean: lean, show: show };
 
   RC.tuningParts.register({
     category: { id: 'alignment', name: 'Alignment', system: 'Chassis' },

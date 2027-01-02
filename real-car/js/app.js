@@ -220,12 +220,16 @@ RC.app = (function () {
      theirs for each number of lamps: what 3 ms allow each frame, and after
      one that needed a new shader no more until the next. */
   var late = null, lateCount = 0;   /* the newcomer being built, and for how many lamps */
+  /* compile() would go through the whole town for the lights, for each one */
+  var lateLights = [];
   function warmNewcomers() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
     if (!late && !lateQueue.length) {
       if (++lateWait >= LOOK_EVERY) {
         lateWait = 0;
         queueUnseen(scene, lateQueue);
+        lateLights = [];
+        if (lateQueue.length) scene.traverse(function (o) { if (o.isLight) lateLights.push(o); });
       }
       return;
     }
@@ -233,6 +237,11 @@ RC.app = (function () {
     var until = performance.now() + 3;
     var part = Object.create(scene);
     part.traverse = function (visit) { visit(late); };
+    part.traverseVisible = function (visit) {
+      lateLights.forEach(function (lamp) {
+        for (var o = lamp; o && o.visible; o = o.parent) if (o === scene) return visit(lamp);
+      });
+    };
     var compile = function () { renderer.compile(part, cam); };
     do {
       if (!late) { late = lateQueue.pop(); lateCount = 0; }
@@ -684,11 +693,16 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
-    /* Walking keeps the chase view. A passenger chooses for himself.
+    /* Walking keeps the chase view. A passenger and a tank's driver choose
+       for themselves.
        Flight handles its own camera. */
     var ps = RC.player && RC.player.state;
     if (ps && ps.mode === 'passenger') {
       if (RC.lanVehicles) RC.lanVehicles.toggleView();
+      return;
+    }
+    if (ps && ps.mode === 'tank') {
+      RC.tankDrive.toggleView();
       return;
     }
     if (ps && ps.mode === 'foot') return;

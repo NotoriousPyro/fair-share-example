@@ -141,27 +141,42 @@ test('a room that takes long to cut is cut over several frames', function () {
     center: new THREE.Vector3(1.12, 0.54, 3.93), size: new THREE.Vector3(0.25, 0.08, 0.14) };
   const left = new THREE.BufferGeometry().copy(whole);
   let started = 0;
-  RC.homes = { list: [{ shell: body, inside }] };
-  RC.buildingDamage = {
-    straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.geometry,
-    carve: function* () {
-      started++;
-      for (let i = 0; i < 6; i++) {
-        const from = performance.now();
-        while (performance.now() - from < 2) {}
-        yield;
+  /* A deterministic clock in place of the wall clock: a wall-clock wait
+     makes the number of carve steps a frame takes depend on the machine's
+     load, and a loaded machine starves the cut queue into taking its
+     maximum steps at once, finishing the whole cut in one frame. Here each
+     carve step spends 2 ms of the 4 ms slice, so two steps fit a frame and
+     the cut spans four, whatever the load. */
+  let clock = 0;
+  const realPerformance = context.performance;
+  context.performance = { now: () => clock };
+  try {
+    RC.homes = { list: [{ shell: body, inside }] };
+    RC.buildingDamage = {
+      straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.geometry,
+      carve: function* () {
+        started++;
+        for (let i = 0; i < 6; i++) {
+          clock += 2;
+          yield;
+        }
+        return { keep: left, took: new THREE.BufferGeometry() };
       }
-      return { keep: left, took: new THREE.BufferGeometry() };
+    };
+    RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
+    RC.models.interiorDamage.clear();
+    RC.models.interiorDamage.struck(body);
+    RC.models.interiorDamage.update();
+    assert.strictEqual(mesh.geometry, whole, 'not all in the first frame');
+    for (let i = 0; i < 6; i++) {
+      clock += 100;
+      RC.models.interiorDamage.update();
     }
-  };
-  RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
-  RC.models.interiorDamage.clear();
-  RC.models.interiorDamage.struck(body);
-  RC.models.interiorDamage.update();
-  assert.strictEqual(mesh.geometry, whole, 'not all in the first frame');
-  for (let i = 0; i < 6; i++) RC.models.interiorDamage.update();
-  assert.strictEqual(mesh.geometry, left);
-  assert.strictEqual(started, 1, 'carried on, not begun again');
+    assert.strictEqual(mesh.geometry, left);
+    assert.strictEqual(started, 1, 'carried on, not begun again');
+  } finally {
+    context.performance = realPerformance;
+  }
 });
 
 test('a cut room keeps its lists on the graphics card and remakes only the broken part', function () {

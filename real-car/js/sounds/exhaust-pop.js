@@ -24,9 +24,9 @@
  * pressure front decays down the pipe. A stronger pulse is brighter and
  * louder; a smaller follow-up crackle is softer and duller; inside the cabin
  * the top and some of the level come off. The low-mid body keeps the pop
- * distinct from the turbo's air rush (js/tuning-audio.js), and the levels
- * stay under the synth's compressor so a pop never clips against a tuned
- * engine. Pure functions: no WebAudio is touched here.
+ * distinct from the turbo's air rush (js/tuning-audio.js). The peaks are
+ * high on purpose: js/audio.js plays a pop through the synth's punch bus,
+ * whose soft limit keeps it from clipping. Pure functions: no WebAudio is touched here.
  */
 window.RC = window.RC || {};
 RC.exhaustPop = (function () {
@@ -56,18 +56,18 @@ RC.exhaustPop = (function () {
     /* the cabin takes the top off and some of the level; a small pulse is
        duller than a strong one, so follow-up crackles stay back */
     var bright = (1 - 0.75 * cabin) * (0.55 + 0.45 * power);
-    var soft = (1 - 0.45 * cabin) * (1 + (v - 1) * 0.5);
+    var soft = (1 - 0.3 * cabin) * (1 + (v - 1) * 0.5);
     var level = att * soft;
     return [
-      /* the crack: broadband pressure at the mouth, never a piercing tone */
-      { kind: 'noise', dur: 0.03 + 0.03 * power, peak: (0.14 + 0.20 * power) * level,
-        attack: 0.005, release: 0.02,
-        filter: { type: 'bandpass', freq: (900 + 1800 * power) * bright * v, q: 0.8 } },
-      /* the body: the weighty low-mid resonance of the pipe */
-      { kind: 'osc', type: 'triangle', freq: f0, freqEnd: f0 * 0.55,
-        dur: 0.10 + 0.08 * power, peak: (0.10 + 0.14 * power) * level, release: 0.06 },
+      /* the crack: a hard, brief edge of broadband pressure at the mouth */
+      { kind: 'noise', dur: 0.025 + 0.02 * power, peak: (0.5 + 0.8 * power) * level,
+        release: 0.015,
+        filter: { type: 'bandpass', freq: (1100 + 2200 * power) * bright * v, q: 0.6 } },
+      /* the thump: the low resonance of the pipe, falling fast */
+      { kind: 'osc', type: 'triangle', freq: f0, freqEnd: f0 * 0.4,
+        dur: 0.09 + 0.06 * power, peak: (0.35 + 0.55 * power) * level, release: 0.06 },
       /* the tail: the pressure front decaying down the pipe */
-      { kind: 'noise', dur: 0.14 + 0.10 * power, peak: (0.05 + 0.07 * power) * level,
+      { kind: 'noise', dur: 0.14 + 0.10 * power, peak: (0.12 + 0.2 * power) * level,
         release: 0.10,
         filter: { type: 'lowpass', freq: (500 + 700 * power) * bright, freqEnd: 160, q: 0.7 } }
     ];

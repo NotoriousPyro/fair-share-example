@@ -59,7 +59,7 @@
     var manifold = 0.3, filling = pole(1 / (2 * Math.PI * FILL), rate);
     var theta = 0, rpm = 800, load = 0, seed = 22222, pedal;
     var want = { rpm: 800, load: 0, cut: 0, boost: 0, rotor: 0, flow: 0, stage: 0, vents: 0, vented: 0,
-      shaft: 0, ratio: 0, final: 0, cvt: false };
+      shaft: 0, ratio: 0, final: 0, cvt: false, race: false };
     var gears = RC.engineGears.create(rate);
     var turbo = RC.engineBoost.create(rate);
     var glide = pole(1 / (2 * Math.PI * GLIDE), rate);
