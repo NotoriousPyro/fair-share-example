@@ -354,20 +354,17 @@ test('the eye stays above a bank beside the car', () => {
   assert.ok(g.camera.position.y >= 5.3, 'eye at ' + g.camera.position.y);
 });
 
-test('a cab pane that cannot roll down does not hold the arm in; a window still up does', () => {
-  const pane = g => {
+test('a window rolled down does not hold the arm in; one still up does', () => {
+  const held = down => {
+    const g = aiming();
     const m = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1, 0.02),
       new THREE.MeshBasicMaterial({ transparent: true }));
     m.position.set(-0.75, 1.2, -0.15);     /* across the arm, short of the hand */
     g.RC.car.mesh.add(m);
-    return m;
+    g.RC.models.vehicleGlass = { roll() {}, opened: o => down && o === m };
+    g.frames(30);
+    return g.RC.driveBy.shot().obstructed;
   };
-  const cab = aiming();
-  pane(cab);
-  cab.frames(30);
-  assert.ok(!cab.RC.driveBy.shot().obstructed);
-  const car = aiming();
-  pane(car).geometry.userData.rolledLeft = { at: [0], open: 0 };
-  car.frames(30);
-  assert.ok(car.RC.driveBy.shot().obstructed);
+  assert.ok(!held(true));
+  assert.ok(held(false));
 });

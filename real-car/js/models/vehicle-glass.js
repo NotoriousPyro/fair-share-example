@@ -7,7 +7,8 @@
  * look; this module only adds the see-through. It also rolls the driver's
  * window down for the drive-by (js/drive-by.js).
  *
- * RC.models.vehicleGlass = { apply(material, kind), roll(mesh, side, open), SEEN }
+ * RC.models.vehicleGlass = { apply(material, kind), roll(mesh, side, open),
+ *   opened(object, point), SEEN }
  *
  * apply(material, kind) wraps the material's own onBeforeCompile (so the
  * paint, lamp and sky-reflection shaders keep working) and appends an
@@ -24,6 +25,9 @@
  * door, dented, or shared with another car. It works on the packed sedan and
  * the atlas road cars alike, and js/drive-by.js ties it to the aim blend.
  * A cracked pane (vehicle-damage.js's crashDent star) stays shut.
+ * opened(object, point) says whether a world point on that mesh is where the
+ * window has been cut away, for what meets the car with a ray
+ * (js/drive-by-clearance.js): the geometry there is still whole.
  *
  * Classic script, self-registers on window.RC. No THREE at load time.
  */
@@ -126,5 +130,16 @@ RC.models.vehicleGlass = (function () {
     });
   }
 
-  return { apply: apply, roll: roll, SEEN: SEEN };
+  /* the shader's cut again, for one point (but for which texels are glass:
+     the cut's box holds only the window) */
+  function opened(object, point) {
+    var window_ = windows.get([].concat(object.material)[0]);
+    if (!window_) return false;
+    var p = object.worldToLocal(point.clone());
+    var edge = window_.rollEdge.value, end = window_.rollEnd.value;
+    return Math.abs(p.x) > edge[0] && p.y > window_.rollCut.value[p.x < 0 ? 0 : 1] && p.y < end[1] &&
+      p.z > edge[1] + edge[3] * (p.y - edge[2]) && p.z < end[0];
+  }
+
+  return { apply: apply, roll: roll, opened: opened, SEEN: SEEN };
 })();

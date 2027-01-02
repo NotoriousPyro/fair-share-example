@@ -97,3 +97,17 @@ test('a car without glass and a missing car are left alone', () => {
   vg.roll(bare, -1, 1);
   vg.roll(null, -1, 1);
 });
+
+test('a ray finds the window gone only where it has been cut away', () => {
+  const vg = rig();
+  const c = car(vg, 'atlas'), pane = c.group.children[0];
+  const at = (x, y, z) => vg.opened(pane, new THREE.Vector3(x, y, z));
+  assert.ok(!at(-0.8, 1.2, 0), 'shut');
+  vg.roll(c.group, -1, 0.5);                       /* down to 1.12 */
+  assert.ok(at(-0.8, 1.2, 0), 'above the glass that is left');
+  assert.ok(!at(-0.8, 1, 0), 'the glass that is left');
+  assert.ok(!at(0.8, 1.2, 0), 'the other side');
+  assert.ok(!at(-0.8, 1.4, 0), 'the roof');
+  assert.ok(!at(-0.8, 1.2, 0.4), 'behind the door');
+  assert.ok(!at(-0.8, 1.2, -0.8), 'the windscreen post');
+});

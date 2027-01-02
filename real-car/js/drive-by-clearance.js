@@ -40,24 +40,19 @@ RC.driveByClearance = (function () {
       .addScaledVector(out, move.out).addScaledVector(up, move.up);
   }
 
-  /* is there nothing of the car between the two points; `through` leaves
-     out what the arm may pass */
-  function open(list, from, to, through) {
+  /* is there nothing of the car between the two points */
+  function open(list, from, to) {
     var way = to.clone().sub(from), length = way.length();
     ray.set(from, way.divideScalar(length));
     ray.far = length;
-    return ray.intersectObjects(list, false).every(function (hit) { return through && through(hit); });
+    return ray.intersectObjects(list, false).every(cutAway);
   }
 
-  /* A cab's glass is part of its skin and never rolls down
-     (js/models/vehicle-glass.js): the arm goes out through it. A window
-     that can roll and is still up, or cracked, is in the way. */
-  function paneOfCab(list) {
-    var rolls = list.some(function (o) {
-      var rolled = o.geometry.userData.rolledLeft;
-      return !!rolled && rolled.at.length > 0;
-    });
-    return rolls ? null : function (hit) { return [].concat(hit.object.material)[0].transparent; };
+  /* what a rolled-down window has cut away is no longer there, though its
+     geometry still is (js/models/vehicle-glass.js) */
+  function cutAway(hit) {
+    var glass = RC.models && RC.models.vehicleGlass;
+    return !!glass && glass.opened(hit.object, hit.point);
   }
 
   function find(mesh, window_, dir, reach, barrel) {
@@ -72,12 +67,12 @@ RC.driveByClearance = (function () {
     list.forEach(function (o) {
       [].concat(o.material).forEach(function (m) { materials.push([m, m.side]); m.side = THREE.DoubleSide; });
     });
-    var found = null, through = paneOfCab(list);
+    var found = null;
     for (var i = 0; i < MOVES.length && !found; i++) {
       var move = { out: MOVES[i][0], up: MOVES[i][1] };
       var hand = grip(mesh, window_, dir, reach, move);
       /* out through the window to the hand, then along the gun and on */
-      if (open(list, window_, hand, through) &&
+      if (open(list, window_, hand) &&
           open(list, hand, hand.clone().addScaledVector(dir, barrel + SIGHT))) found = move;
     }
     /* newest first: a material shared by two parts gets its own side back */
