@@ -9,7 +9,11 @@
  * Also shared: which buildings burn, which weapons lie taken, and the time of day. What a friend
  * earns in another's town is not written to his own save.
  *
- * RC.lanState = { init(), update(dt) } */
+ * RC.lanState = { init(), update(dt), pickUp(kind, i) }
+ *
+ * In a dedicated city a pickup is the server's to give: pickUp() asks for it,
+ * and the game hands it over (grant) only when the answer comes. kind 0 is
+ * a place of weapons.spots(), 1 one of extraWeapons.spots(). */
 window.RC = window.RC || {};
 RC.lanState = (function () {
   'use strict';
@@ -18,7 +22,8 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0,
+    mend: 3 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -56,6 +61,11 @@ RC.lanState = (function () {
 
   /* Do one blow from the list. */
   function apply(kind, d, only) {
+    /* a blow this town cannot take is not worth the game */
+    try { strike(kind, d, only); } catch (e) { console.warn('lan blow ' + kind, e); }
+  }
+
+  function strike(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
       return;
@@ -67,6 +77,17 @@ RC.lanState = (function () {
     if (kind === 'restore') {
       var mended = all()[d[0]];
       if (mended) RC.buildingRestoration.restore(RC.buildingDamage.bodyOf(mended));
+      return;
+    }
+    /* a dedicated city mends by place: x, z and how far the blow reached */
+    if (kind === 'mend') {
+      all().forEach(function (o) {
+        var at = o.getWorldPosition(new THREE.Vector3()), size = o.userData.size || {};
+        var far = d[2] + Math.hypot(size.x || 0, size.z || 0) / 2;
+        if (Math.hypot(at.x - d[0], at.z - d[1]) <= far) {
+          RC.buildingRestoration.restore(RC.buildingDamage.bodyOf(o));
+        }
+      });
       return;
     }
     if (kind === 'parked') {
@@ -318,6 +339,9 @@ RC.lanState = (function () {
 
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
+      /* which building, and which of its columns */
+      !(/^(hit|porch|post|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0 && d[0] < 5000)) &&
+      !(kind === 'post' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 64)) &&
       /* no bigger than the biggest bomb */
       !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
       /* no wider than an aeroplane's body tears */
@@ -385,8 +409,10 @@ RC.lanState = (function () {
     if (elapsed < PERIOD) return;
     since += elapsed;
     elapsed = 0;
-    pickups();
-    longGuns();
+    if (!dedicated()) {            /* there the server keeps them */
+      pickups();
+      longGuns();
+    }
     if (RC.lan.role !== 'host') return;
     fires();
     RC.lan.peers.forEach(function (id) {
@@ -406,15 +432,45 @@ RC.lanState = (function () {
     }
   }
 
+  var ASKS = 200;                  /* ms before asking for the same one again */
+  var asked = {};
+
+  function dedicated() { return !!(RC.lan && RC.lan.id && RC.lan.dedicated); }
+
+  /* true: a dedicated city decides, so do not take it here */
+  function pickUp(kind, i) {
+    if (!dedicated()) return false;
+    var key = kind + ':' + i, now = performance.now();
+    if (!(now - asked[key] < ASKS)) {
+      asked[key] = now;
+      RC.lan.send('pickup', [kind, i]);
+    }
+    return true;
+  }
+
   function init() {
     window.addEventListener('rc:vehicle-destroyed', burnt);
     var lan = RC.lan;
     wrap();
     lan.define('op', { valid: validOp });
+    lan.define('alarm', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && typeof d[0] === 'string' && d[0].length <= 48 &&
+        d[1] >= 0 && d[1] < 600 ? d : null;
+    } });
+    lan.on('alarm', function (d) { if (lan.dedicated && RC.burglary) RC.burglary.remote(d[0], d[1]); });
     lan.define('blow', { valid: function (m) { return Array.isArray(m) && blow(m[0], m[1]) ? m : null; } });
     lan.define('again', { valid: function (d) { return d === 1 ? d : null; } });
     lan.define('from', { valid: function (d) { return Number.isSafeInteger(d) && d >= 0 ? d : null; } });
     lan.define('clock', { valid: function (d) { return typeof d === 'number' && d >= 0 && d < 1e8 ? d : null; } });
+    lan.define('pickup', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && (d[0] === 0 || d[0] === 1) &&
+        Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 60 ? d : null;
+    } });
+    lan.on('pickup', function (d) {
+      if (!lan.dedicated) return;
+      var owner = d[0] ? RC.extraWeapons : RC.weapons;
+      if (owner) owner.handOver(d[1]);
+    });
     lan.define('spots', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 60 && numbers(d, d.length) ? d : null;
     } });
@@ -437,7 +493,7 @@ RC.lanState = (function () {
     lan.on('blow', function (m) {
       /* only the host sets one off */
       if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt' ||
-          m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip') return;
+          m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip' || m[0] === 'mend') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
@@ -486,5 +542,6 @@ RC.lanState = (function () {
     });
   }
 
-  return { init: init, retired: retired, update: update };
+  /* blow: also what the dedicated server accepts (lan-host/dedicated/) */
+  return { init: init, retired: retired, update: update, blow: blow, pickUp: pickUp };
 })();
