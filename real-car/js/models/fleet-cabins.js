@@ -15,7 +15,6 @@ RC.models.fleetCabins = (function () {
   var MIRROR_AHEAD = 0.70;  /* m before the eye: how big and high the mirror looks */
   var MIRROR_ROOM = 0.27;   /* of a metre ahead: half the mirror and a margin */
   var GLASS_GAP = 0.04;     /* m between the windscreen and the mirror */
-  var STALK = 0.09;         /* m, the length cockpit.js gives the stalk */
   var FAMILIES = {
     sedan: { scale: 0.90, y: 0, z: 0, wheel: 1 },
     hatch: { scale: 0.88, y: 0.02, z: 0.02, wheel: 0.95 },
@@ -194,7 +193,7 @@ RC.models.fleetCabins = (function () {
     var run = to.clone().sub(from);
     stalk.position.copy(from).add(to).multiplyScalar(0.5);
     stalk.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), run.clone().normalize());
-    stalk.scale.set(size, run.length() / STALK, size);
+    stalk.scale.set(size, run.length() / stalk.geometry.parameters.height, size);
     cabin.mirrorSide = side;
   }
 
