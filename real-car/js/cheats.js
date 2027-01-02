@@ -63,8 +63,16 @@ RC.cheats = (function () {
     return RC.world.startPose().pos.clone();
   }
 
+  /* his own purse only; saved like any other money */
+  function addCash() {
+    if (!editable()) return false;
+    try { window.giveCash(1000000); }
+    catch (e) { return false; }      /* more than can be counted exactly */
+    return true;
+  }
+
   return {
-    editable: editable, set: set, grant: grant, escape: escape,
+    editable: editable, set: set, grant: grant, escape: escape, addCash: addCash,
     get invincible() { return invincible; },
     get infiniteAmmo() { return infiniteAmmo; }
   };
