@@ -41,6 +41,7 @@ RC.structuralDebris = (function () {
   var TIP = 14;                 /* rad/s2 that lays a standing sheet down */
   var CLIMB = 0.65;             /* m: as building-damage.js */
   var CELL = 0.4;               /* m, fineness of the piles and what they block */
+  var SAME = 0.1;               /* m a point may move and stand over the same ground */
   var SMALL = 0.45;             /* m, half the length of a fragment */
   var BESIDE = 1.5;             /* m: this near, fragments fly as one */
   var GROUP = 6;                /* followers of one fragment */
@@ -55,6 +56,7 @@ RC.structuralDebris = (function () {
   var blocked = new Map();      /* building -> rectangles */
   var owners = new Map();       /* building -> its cells of piles */
   var version = 0;
+  var frame = 0;                /* steps taken */
   var leader = null;            /* the latest small fragment to fly on its own */
 
   function ground(x, z) {
@@ -129,7 +131,7 @@ RC.structuralDebris = (function () {
       /* per unit of mass, about its own axes */
       inertia: new THREE.Vector3((half.y * half.y + half.z * half.z) / 3,
         (half.x * half.x + half.z * half.z) / 3, (half.x * half.x + half.y * half.y) / 3),
-      floor: o.floor || ground, points: [], age: 0, still: 0, asleep: false, hit: 0, owed: 0,
+      floor: o.floor || ground, points: [], under: [], age: 0, still: 0, asleep: false, hit: 0, owed: 0,
       /* for js/models/structural-contact.js: what each vehicle was pushed and
          harmed by this one, and the sections it has been clear of */
       pushed: new Map(), harmed: new Set(), apart: new Set()
@@ -162,8 +164,22 @@ RC.structuralDebris = (function () {
     return b;
   }
 
-  function support(b, p) {
-    var under = b.floor(p.x, p.z, b.at.y);
+  /* The ground under p. Asking is most of what a fall costs, and it does not
+     change within a frame: what point i of b was told serves while it stays
+     about there. */
+  function groundUnder(b, p, i) {
+    var last = b.under[i];
+    if (last && last.frame === frame && Math.abs(p.x - last.x) < SAME && Math.abs(p.z - last.z) < SAME) return last.y;
+    if (!last) last = b.under[i] = {};
+    last.frame = frame;
+    last.x = p.x;
+    last.z = p.z;
+    return (last.y = b.floor(p.x, p.z, b.at.y));
+  }
+
+  /* i: which of b's points p is, when it is one that will be asked again */
+  function support(b, p, i) {
+    var under = i === undefined ? b.floor(p.x, p.z, b.at.y) : groundUnder(b, p, i);
     var pile = piles.get(cellKey(p.x, p.z));
     /* only what is under its middle: nothing is thrown up onto a pile */
     return pile !== undefined && pile > under && pile < b.at.y + 0.1 ? pile : under;
@@ -245,7 +261,7 @@ RC.structuralDebris = (function () {
     var deepest = 0, touching = 0;
     for (var i = 0; i < b.points.length; i++) {
       r.copy(b.points[i]).applyQuaternion(b.q);
-      var p = vel.copy(b.at).add(r), depth = support(b, p) - p.y;
+      var p = vel.copy(b.at).add(r), depth = support(b, p, i) - p.y;
       if (depth <= 0) continue;
       var n = facing(b);
       touching++;
@@ -356,6 +372,7 @@ RC.structuralDebris = (function () {
       r = new THREE.Vector3(); vel = new THREE.Vector3(); arm = new THREE.Vector3(); tmp = new THREE.Vector3();
       inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); turning = new THREE.Matrix4(); UP = new THREE.Vector3(0, 1, 0);
     }
+    frame++;
     var cars = contact ? contact.vehicles() : [];
     if (contact) contact.stirred(cars).forEach(wake);
     var heavy = awake.filter(function (b) { return !b.light; });
