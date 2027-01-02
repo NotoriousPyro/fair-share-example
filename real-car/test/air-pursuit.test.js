@@ -161,3 +161,13 @@ test('touching the far end of its thin tail boom brings it down', () => {
   up(t);
   assert.ok(down(t));
 });
+
+test('the warhead\'s flash brings it down without a burst of its own', () => {
+  const t = load();
+  t.response.air = true;
+  t.air.update(1);
+  assert.ok(t.air.flash());
+  for (let i = 0; i < 100 && t.scene.size; i++) t.air.update(0.1);
+  assert.equal(t.scene.size, 0);
+  assert.equal(t.blasts.length, 0);
+});
