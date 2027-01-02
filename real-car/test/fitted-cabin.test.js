@@ -111,3 +111,131 @@ test('the hands aim at the rim the cockpit draws', () => {
   // carried over at the fitted offset, like every other point
   assert.ok(Math.abs(rim.y - (2 - 0.72)) < 1e-9 && Math.abs(rim.z - (-1 - 0.08)) < 1e-9);
 });
+
+test('the door card is measured on the closed door, through any swing and heading', () => {
+  const context = vm.createContext({});
+  context.window = context;
+  for (const file of ['vendor/three.min', 'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin']) {
+    loadScript.run((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+      fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
+  }
+  const { RC, THREE } = context;
+  const part = name => () => { const g = new THREE.Group(); g.name = name;
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1))); return g; };
+  RC.models = { cockpit: { dashboard: part('dash'), wheel: part('wheel'), seat: part('seat'),
+    frame: part('frame'), driver: part('driver'), weld: () => {}, footwell: 0.12,
+    rim: { y: 0.945, z: -0.5 },
+    rounded: (w, h, d, r, material, x, y, z) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+      m.position.set(x || 0, y || 0, z || 0);
+      return m; } } };
+
+  /* A road car's door the way js/models/sedan-parts.js attachRoad cuts it:
+     the pivot at the hinge on the belt line, the skin panel's geometry in
+     model metres above the road, offset by -hinge. Sedan numbers from
+     roadPanels: half width 0.9, belt 0.9, front -0.82, back 0.24, sill 0.35,
+     header 1.34, inner face at 0.59 of the half width. */
+  const W = 0.9, BELT = 0.9, FRONT = -0.82, BACK = 0.24, SILL = 0.35, HEAD = 1.34, IN = 0.59 * W;
+  function roadModel() {
+    const model = new THREE.Group();
+    const skin = new THREE.Mesh(new THREE.BoxGeometry(2 * W, 0.5, 4.2),
+      new THREE.MeshBasicMaterial());
+    skin.name = 'body-paint';
+    skin.position.set(0, 0.6, 0);
+    model.add(skin);
+    [-1, 1].forEach(side => {
+      const pivot = new THREE.Group();
+      pivot.name = side < 0 ? 'doorLeft' : 'doorRight';
+      pivot.position.set(side * W, BELT, FRONT);
+      const geo = new THREE.BoxGeometry(W - IN, HEAD - SILL, BACK - FRONT);
+      geo.translate(side * (IN + W) / 2, (SILL + HEAD) / 2, (FRONT + BACK) / 2);
+      const panel = new THREE.Mesh(geo, new THREE.MeshBasicMaterial());
+      panel.name = 'body-paint';
+      panel.position.copy(pivot.position).negate();
+      pivot.add(panel);
+      model.add(pivot);
+    });
+    return model;
+  }
+  const screen = { samples: [
+    [0, 0.62, -0.90, 1.7, 0, 0.95, -0.55],
+    [0.2, 0.63, -0.89, 1.7, 0.2, 0.95, -0.55],
+    [0.4, 0.66, -0.86, 1.7, 0.4, 0.95, -0.55],
+    [0.6, 0.72, -0.78, 1.7, 0.6, 0.95, -0.55],
+    [0.8, 0.80, -0.66, 1.7, 0.8, 0.95, -0.55] ],
+    post: [[0.62, 0.30, -0.90], [0.50, 0.95, -0.50]] };
+  /* the coupe family's fitting, as js/models/fleet-cabins.js profiles it */
+  const scale = 0.88, at = { x: -0.24 * scale, y: -0.08, z: 0.28 };
+  const profile = { name: 'fleet-cabin-coupe', scale, at, screen, driver: false, wheelScale: 0.85,
+    anchors: { seat: { x: -0.28 * scale + at.x, y: 0.5 + at.y, z: 0.18 * scale + at.z },
+      passengerSeat: { x: 0.76 * scale + at.x, y: 0.5 + at.y, z: 0.18 * scale + at.z },
+      eye: { x: -0.28 * scale + at.x, y: 1.2 + at.y, z: at.z },
+      rim: { x: -0.28 * scale + at.x, y: 0.945 + at.y, z: -0.5 + at.z },
+      pedals: { x: -0.28 * scale + at.x, y: 0.12 + at.y, z: -0.9 * scale + at.z },
+      doorLeft: null, doorRight: null } };
+
+  /* fit the cabin with the door at `swing` and the car at `heading`, then
+     measure both cards back in the model's metres with everything closed */
+  function fitCards(swing, heading) {
+    const model = roadModel();
+    model.rotation.y = heading;
+    [-1, 1].forEach(side => {
+      model.getObjectByName(side < 0 ? 'doorLeft' : 'doorRight').rotation.y = side * swing;
+    });
+    RC.fittedCabin.fit(model, profile);
+    [-1, 1].forEach(side => {
+      const door = model.getObjectByName(side < 0 ? 'doorLeft' : 'doorRight');
+      const cards = door.children.filter(o => o.name === 'door-card');
+      assert.strictEqual(cards.length, 1, 'exactly one card on the door, no stationary duplicate');
+      assert.strictEqual(cards[0].parent, door, 'the card is part of the door, so it swings');
+    });
+    [-1, 1].forEach(side => {
+      model.getObjectByName(side < 0 ? 'doorLeft' : 'doorRight').rotation.y = 0;
+    });
+    model.rotation.y = 0;
+    model.updateMatrixWorld(true);
+    const boxes = {}, panels = {};
+    [-1, 1].forEach(side => {
+      const card = model.getObjectByName(side < 0 ? 'doorLeft' : 'doorRight').getObjectByName('door-card');
+      boxes[side] = new THREE.Box3().setFromObject(card);
+      panels[side] = new THREE.Box3().setFromObject(card.children[0]);
+    });
+    RC.fittedCabin.dispose(model);
+    return { boxes, panels };
+  }
+
+  const closed = fitCards(0, 0).boxes;
+  const closedPanels = fitCards(0, 0).panels;
+  /* sanity: closed and level, the card hangs inside its own door skin */
+  [-1, 1].forEach(side => {
+    const b = closed[side];
+    assert.ok(b.min.x > side * (W + 0.01) || b.max.x < side * (W + 0.01), 'inside the skin');
+    assert.ok(Math.abs(b.min.z - (FRONT + 0.03)) < 0.2 && Math.abs(b.max.z - (BACK - 0.03)) < 0.2,
+      'the card spans the door, not the opening: z ' + b.min.z.toFixed(3) + '..' + b.max.z.toFixed(3));
+    assert.ok(b.min.y > SILL - 0.01 && b.max.y < HEAD + 0.01, 'between sill and header');
+  });
+  /* the card's main panel hugs its own door skin on both sides, not the
+     cabin: its inner face stays at the skin's inner face plus the designed
+     margin (the armrest and switches legitimately reach further in) */
+  [-1, 1].forEach(side => {
+    const panel = closedPanels[side];
+    const face = side < 0 ? Math.abs(panel.max.x) : Math.abs(panel.min.x);
+    assert.ok(face > IN - 0.06 && face < IN + 0.01, 'side ' + side + ' panel face at ' +
+      face.toFixed(3) + ' against the skin inner face at ' + IN.toFixed(3));
+  });
+
+  /* fitted while the door hangs open, or the car stands at an angle, the
+     card must come out exactly the same: the closed door is the measure */
+  for (const [swing, heading] of [[1.0, 0], [0, 0.6], [1.0, 0.6], [-0.7, -0.4]]) {
+    const boxes = fitCards(swing, heading).boxes;
+    [-1, 1].forEach(side => {
+      const a = closed[side], b = boxes[side];
+      assert.ok(Math.abs(a.min.x - b.min.x) < 1e-6 && Math.abs(a.max.x - b.max.x) < 1e-6 &&
+        Math.abs(a.min.y - b.min.y) < 1e-6 && Math.abs(a.max.y - b.max.y) < 1e-6 &&
+        Math.abs(a.min.z - b.min.z) < 1e-6 && Math.abs(a.max.z - b.max.z) < 1e-6,
+        'swing ' + swing + ' heading ' + heading + ' side ' + side + ': card moved from ' +
+        [a.min.x, a.max.x, a.min.z, a.max.z].map(v => v.toFixed(3)).join(',') + ' to ' +
+        [b.min.x, b.max.x, b.min.z, b.max.z].map(v => v.toFixed(3)).join(','));
+    });
+  }
+});
