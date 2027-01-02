@@ -83,3 +83,16 @@ test('the rings leave the walls to the wave, so none is hit twice', () => {
   game.RC.blast.update(0.1);
   assert.equal(walls.length, 1, 'other charges still break walls here');
 });
+
+test('the bunker takes one blow from each explosion, a warhead too', () => {
+  const game = load({ invincible: true }), blows = [];
+  game.RC.core = { scene: new game.THREE.Scene() };
+  game.RC.flameTexture = { flame: () => null, smoke: () => null };
+  game.RC.camera = { shake: () => {}, camera: null };
+  game.RC.armyBunker = { blast: (p, radius, joules) => blows.push(joules) };
+  game.RC.blast.detonate(at, { kind: 'warhead' });
+  for (let t = 0; t < 2; t += 0.1) game.RC.blast.update(0.1);
+  game.RC.blast.detonate(at, { kind: 'tnt' });
+  game.RC.blast.update(0.1);
+  assert.deepStrictEqual(blows, [2200000, 650000]);
+});

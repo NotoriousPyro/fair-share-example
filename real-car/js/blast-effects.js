@@ -610,6 +610,8 @@ RC.blast = (function () {
       sees.spared = e.spared;
       RC.buildingDamage.blast(at, kind.radius, kind.joules, sees);
     }
+    /* the bunker is no house: one blow of the whole charge, by its own plan */
+    if (!e.remote && RC.armyBunker && outer >= kind.radius) RC.armyBunker.blast(at, kind.radius, kind.joules);
     /* after the walls: it reaches in where they gave way */
     if (!e.remote && RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
   }

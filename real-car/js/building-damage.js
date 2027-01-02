@@ -23,6 +23,8 @@
  *   less the further off; returns how many buildings it reached.
  *   sees(building, nearestPoint) may leave one out: blast-effects.js
  *   only, a list of buildings, looks at those and no others
+ * RC.buildingDamage.exposed(entry, point, radius, sees) whether such a blast
+ *   gets at that building of the registry
  * RC.buildingDamage.update(dt)     what is falling
  * RC.buildingDamage.fallen(obj)    true once any of it has come down
  * RC.buildingDamage.furnished(obj) true once such a ruin shows its real rooms
@@ -1463,7 +1465,8 @@ RC.buildingDamage = (function () {
     /* a street house's storeys are those its walls are drawn in */
     var street = body.name === 'house';
     var storey = street ? (data.size.height - floor) / Math.max(1, Math.round(data.size.height / 3)) : f.storey;
-    return (f.structure = parts.register({ outline: plan.outline, windows: plan.windows, floor: floor,
+    return (f.structure = parts.register({ outline: plan.outline, windows: plan.windows,
+      levels: data.windowLevels, floor: floor,
       storey: storey, top: street ? data.size.height : f.eaves || f.storeys * f.storey,
       timber: boarded(body) || !!data.construction && data.construction.walls === 'timber',
       door: plan.front && { x: plan.front.x, z: plan.front.z, w: door.w, h: door.h } }));
@@ -1492,9 +1495,10 @@ RC.buildingDamage = (function () {
     var loose = result.broke.map(function (m) { return { m: m, v: push }; })
       .concat(result.fell.map(function (m) { return { m: m, v: null }; }))
       .filter(function (l) { return standing(f, l.m); });
+    floorsGiveWay(f);
     /* the heavy members before the boards, when there are too many */
     loose.sort(function (a, b) { return (a.m.kind === 'board') - (b.m.kind === 'board'); });
-    loose.slice(0, LOOSE).forEach(function (l, i) { cutLoose(f, s, l.m, l.v, i); });
+    loose.slice(0, LOOSE).forEach(function (l, i) { cutLoose(f, s, [l.m], l.v, i); });
     /* and the skin goes from what fell, side by side of the house */
     var fallen = {};
     result.fell.forEach(function (m) {
@@ -1511,6 +1515,61 @@ RC.buildingDamage = (function () {
     });
   }
 
+  /* The upper floors and flights of a house that have lost their wall. */
+  function floorsGiveWay(f) {
+    var body = f.body, data = body.userData, plan = data.plan;
+    var spans = RC.models.residentialSpans, stairs = RC.models.residentialStairs;
+    if (!spans || !stairs || body.name !== 'house' || !plan.stairs || !plan.stairs.flights.length) return;
+    var floor = data.floorY || plan.floorY || STREET_FLOOR;
+    if (!f.spans) {
+      var well = plan.stairs.openings[0];
+      f.spans = spans.register({ outline: plan.outline, floor: floor, levels: plan.stairs.levels,
+        well: [well.x0, well.x1, well.z0, well.z1] });
+      f.flights = stairs.register({ outline: plan.outline, floor: floor, stairs: plan.stairs });
+    }
+    var lost = stairs.fallen(f.flights, f.spans, function (wall, z0, z1, y) {
+      return spans.bears(f.structure, wall, z0, z1, y);
+    });
+    /* one cut to strips that lie together, not one to each; what stands
+       between two that do not is left whole */
+    var cuts = [];
+    lost.forEach(function (part, i) {
+      /* clear of the outer walls, which are cut by what fell of them */
+      var x0 = Math.max(part.box[0], -data.size.x / 2 + WALL), x1 = Math.min(part.box[1], data.size.x / 2 - WALL);
+      var flight = !!part.ends;
+      /* with what stood on it */
+      var box = [x0, x1, flight ? part.y - f.storey : part.y - 0.35, part.y + 1.1, part.box[2], part.box[3]];
+      var key = (flight ? part.id : part.level) + '/' + part.wall;
+      var cut = cuts.find(function (c) {
+        return c.key === key && box[4] <= c.box[5] + 0.01 && box[5] >= c.box[4] - 0.01;
+      });
+      if (!cut) cuts.push({ key: key, box: box });
+      else for (var k = 0; k < 6; k++) cut.box[k] = (k % 2 ? Math.max : Math.min)(cut.box[k], box[k]);
+      cutLoose(f, f.structure, part.parts, null, i);
+    });
+    cuts.forEach(function (cut) {
+      f.notches.push(cut.box);
+      f.exposed.push(cut.box);
+    });
+    if (lost.length) {
+      changes++;
+      body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
+    }
+  }
+
+  /* is the floor at (x, z), in the building's frame, gone from that storey? */
+  function floorGone(body, level, x, z) {
+    var f = frames.get(body);
+    var section = f && f.spans && RC.models.residentialSpans.at(f.spans, level, x, z);
+    return !!section && section.gone;
+  }
+
+  /* the flight that climbs from that storey */
+  function flightGone(body, level) {
+    var f = frames.get(body);
+    return !!(f && f.flights && f.flights[level] && f.flights[level].gone);
+  }
+
   /* the floor or ground under (x, z) for what falls from height y */
   function floorUnder(f, x, z, y) {
     var body = f.body, at = body.worldToLocal(new THREE.Vector3(x, y, z)), size = body.userData.size;
@@ -1521,16 +1580,17 @@ RC.buildingDamage = (function () {
     return Math.max(ground, body.position.y + floor + level * f.storey);
   }
 
-  /* one member breaks free and falls */
-  function cutLoose(f, s, m, push, i) {
-    var body = f.body, geo = RC.models.houseStructure.draw(s, [m]);
-    var at = new THREE.Vector3((m.box[0] + m.box[1]) / 2, (m.box[2] + m.box[3]) / 2, (m.box[4] + m.box[5]) / 2);
+  /* one member, or the parts of one span, breaks free and falls */
+  function cutLoose(f, s, parts, push, i) {
+    var body = f.body, geo = RC.models.houseStructure.draw(s, parts);
+    geo.computeBoundingBox();
+    var at = geo.boundingBox.getCenter(new THREE.Vector3());
     geo.translate(-at.x, -at.y, -at.z);
     var mesh = new THREE.Mesh(geo, RC.models.houseStructure.material()), piece = new THREE.Group();
     mesh.castShadow = true;
     piece.add(mesh);
     piece.name = 'member';
-    piece.userData.id = m.id;
+    piece.userData.id = parts[0].id;
     piece.userData.high = true;        /* nothing to stand on while it flies */
     piece.position.copy(body.localToWorld(at));
     body.getWorldQuaternion(piece.quaternion);
@@ -1613,7 +1673,7 @@ RC.buildingDamage = (function () {
       var at = body.worldToLocal(p.at.clone());
       if (holes.some(function (b) {
         return at.x > b[0] && at.x < b[1] && at.y > b[2] && at.y < b[3] && at.z > b[4] && at.z < b[5];
-      })) p.mesh.visible = false;
+      })) dropGlass(p);
     });
   }
 
@@ -1694,35 +1754,44 @@ RC.buildingDamage = (function () {
   /* How far `value` lies outside low..high. */
   function outside(value, low, high) { return Math.max(0, low - value, value - high); }
 
+  /* Whether a blast gets at a building of the registry: null if it is out of
+     reach or out of sight, else { body, under: at the hospital's canopy }. */
+  function exposed(entry, point, radius, sees) {
+    var body = entry.body, near = entry.solids.filter(function (o) {
+      o.updateWorldMatrix(true, false);
+      var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
+      return Math.hypot(outside(at.x, -size.x / 2, size.x / 2), outside(at.z, -size.z / 2, size.z / 2),
+        outside(at.y, 0, size.height || 5)) < radius;
+    });
+    /* the canopy stands out well beyond the walls, in the open */
+    var under = body.name === 'hospital' && !!RC.models.landmarkDamage &&
+      RC.models.landmarkDamage.reaches(body, point, radius);
+    /* not what another building stands in front of */
+    if (sees) near = near.filter(function (o) {
+      var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
+      at.set(Math.max(-size.x / 2, Math.min(size.x / 2, at.x)),
+        Math.max(0.5, Math.min((size.height || 5) - 0.1, at.y)),
+        Math.max(-size.z / 2, Math.min(size.z / 2, at.z)));
+      return sees(body, o.localToWorld(at));
+    });
+    return near.length || under ? { body: body, under: under } : null;
+  }
+
   function blast(point, radius, joules, sees, only) {
     var reached = only ? only.map(RC.buildingRegistry.of) : RC.buildingRegistry.near(point, radius);
     var count = 0;
     reached.forEach(function (entry) {
-      if (!entry) return;
-      var body = entry.body, near = entry.solids.filter(function (o) {
-        o.updateWorldMatrix(true, false);
-        var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
-        return Math.hypot(outside(at.x, -size.x / 2, size.x / 2), outside(at.z, -size.z / 2, size.z / 2),
-          outside(at.y, 0, size.height || 5)) < radius;
-      });
-      /* the canopy stands out well beyond the walls, in the open */
-      var under = body.name === 'hospital' && !!RC.models.landmarkDamage &&
-        RC.models.landmarkDamage.reaches(body, point, radius);
-      /* not what another building stands in front of */
-      if (sees) near = near.filter(function (o) {
-        var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
-        at.set(Math.max(-size.x / 2, Math.min(size.x / 2, at.x)),
-          Math.max(0.5, Math.min((size.height || 5) - 0.1, at.y)),
-          Math.max(-size.z / 2, Math.min(size.z / 2, at.z)));
-        return sees(body, o.localToWorld(at));
-      });
-      if (!near.length && !under) return;
+      var struck = entry && exposed(entry, point, radius, sees);
+      if (!struck) return;
+      var body = struck.body, under = struck.under;
       count++;
       hurt(body);
       straight(body, function () {
         /* the porch posts first: they stand out in front of the walls */
         if (RC.structuralParts && joules > SHRUG && !fallen(body) &&
             RC.structuralParts.blast(body, point, radius, joules)) changes++;
+        if (RC.residentialExtensions && joules > SHRUG && !fallen(body) &&
+            RC.residentialExtensions.blast(body, point, radius, joules)) changes++;
         if (under && joules > SHRUG &&
             RC.models.landmarkDamage.blast(body, point, radius, joules)) changes++;
         blastFrame(body, point, radius, joules);
@@ -3071,6 +3140,7 @@ RC.buildingDamage = (function () {
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
     if (RC.structuralParts) RC.structuralParts.update(dt);
+    if (RC.residentialExtensions) RC.residentialExtensions.update(dt);
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.update(dt);
     var deformation = RC.models.structuralDeformation;
     for (var i = falling.length - 1; i >= 0; i--) {
@@ -3171,7 +3241,12 @@ RC.buildingDamage = (function () {
 
   function hit(obj, contact, speed, wallSpot, painted, mass) {
     if (speed >= 1) hurt(buildingOf(obj));
-    straight(buildingOf(obj), function () { blow(obj, contact, speed, wallSpot, painted, mass); });
+    var body = buildingOf(obj);
+    straight(body, function () {
+      if (RC.residentialExtensions &&
+          RC.residentialExtensions.hit(body, contact, 0.5 * (mass || 1400) * speed * speed)) changes++;
+      blow(obj, contact, speed, wallSpot, painted, mass);
+    });
   }
 
   /* The walls between the rooms of a broken house, less where one has been
@@ -3280,6 +3355,7 @@ RC.buildingDamage = (function () {
     RC.rotorStrike.clear();
     rebuild();     /* first: a railing was taken before any of it fell */
     if (RC.structuralParts) RC.structuralParts.clear();
+    if (RC.residentialExtensions) RC.residentialExtensions.clear();
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear();
     RC.models.fracturedWall.clear();
     if (RC.vehicleBreach) RC.vehicleBreach.clear();
@@ -3325,6 +3401,7 @@ RC.buildingDamage = (function () {
     }
     RC.models.interiorDamage.clear(body);
     if (RC.structuralParts) RC.structuralParts.clear(body);
+    if (RC.residentialExtensions) RC.residentialExtensions.clear(body);
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear(body);
     RC.models.fracturedWall.restore(body);
     if (RC.vehicleBreach) RC.vehicleBreach.clear(body);
@@ -3356,8 +3433,8 @@ RC.buildingDamage = (function () {
     return rec && mesh.geometry === rec.geo ? rec.base : mesh.geometry;
   }
 
-  return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
+  return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, exposed: exposed, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
-    openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
+    openings: openings, follow: follow, floorGone: floorGone, flightGone: flightGone, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();

@@ -116,7 +116,8 @@ test('a petrol engine coasting at speed is still heard about as much as idling',
   }
 });
 
-test('without a worklet blocks follow each other without a gap, over slow frames too', () => {
+/* a voice on the page's own timer, on a clock the test moves */
+function buffered() {
   const starts = [], made = [];
   const ac = { currentTime: 1, sampleRate: 8000,
     createGain: () => ({ gain: {}, connect() {} }),
@@ -132,11 +133,39 @@ test('without a worklet blocks follow each other without a gap, over slow frames
   const voice = game.RC.engineAcoustics.create(ac, {});
   voice.update(game.RC.engineFamilies.FAMILIES.everyday.motor, { rpm: 2000, load: 0.5 });
   assert.strictEqual(voice.kind(), 'buffer');
+  return { ac, voice, starts, made, tick: () => tick && tick(), ticking: () => !!tick };
+}
+
+test('without a worklet blocks follow each other without a gap, over slow frames too', () => {
+  const { ac, voice, starts, made, tick, ticking } = buffered();
   for (let i = 0; i < 100; i++) { ac.currentTime += 0.02; tick(); }
   starts.slice(1).forEach((at, i) => assert.ok(Math.abs(at - starts[i] - 1024 / 8000) < 1e-9, 'block ' + i));
   assert.ok(starts[starts.length - 1] > ac.currentTime, 'ahead of the clock');
   assert.ok(made.length <= 4, 'buffers are written over, not made anew: ' + made.length);
   voice.stop(ac.currentTime);
   tick();
-  assert.strictEqual(tick, null, 'the timer ends with the voice');
+  assert.ok(!ticking(), 'the timer ends with the voice');
+});
+
+test('a stall costs one gap, then enough is queued to cover the next, for a while', () => {
+  const { ac, starts, made, tick } = buffered();
+  const gaps = () => starts.slice(1).filter((at, i) => at - starts[i] > 1024 / 8000 + 1e-9).length;
+  const pass = (seconds, step = 0.02) => {
+    for (let t = 0; t < seconds - 1e-9; t += step) { ac.currentTime += step; tick(); }
+  };
+  const queued = () => starts[starts.length - 1] + 1024 / 8000 - ac.currentTime;
+  pass(1);
+  const short = queued();
+  assert.ok(short < 0.3, 'little queued while all is well: ' + short);
+  pass(0.3, 0.3);                       /* one slow frame */
+  pass(0.2);
+  assert.strictEqual(gaps(), 1);
+  pass(0.16, 0.16);                     /* shorter than the queue now */
+  assert.strictEqual(gaps(), 1, 'covered');
+  for (let i = 0; i < 10; i++) { pass(2, 2); pass(0.1); }
+  pass(1);
+  assert.ok(queued() < 0.36 + 1024 / 8000, 'the queue has a limit');
+  assert.ok(made.length <= 6, 'and so have the buffers: ' + made.length);
+  pass(90);
+  assert.ok(queued() <= short + 0.04, 'given up again once it keeps up');
 });

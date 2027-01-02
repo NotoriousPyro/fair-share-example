@@ -25,12 +25,12 @@ function thing(d) {
   return Array.isArray(d) && d.length === 2 && typeof d[0] === 'string' && d[0].length <= 48 && whole(d[1], 0, 63);
 }
 
-function create(rules, now = Date.now) {
+function create(rules, now = Date.now, sight) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
   const farmDoors = new Map();    /* the barn doors and silo hatches standing open */
   let cheats = null, weather = null, number = 0;
-  const city = cities.create(rules, now);
+  const city = cities.create(rules, now, sight);
   const where = places.create(rules);
   const farms = new Map([...rules.buildingRegistry.catalogue()]
     .filter(([, b]) => /^nature\./.test(b.model)));
