@@ -13,7 +13,8 @@ const errands = require('./missions.js');
 
 function create({ read, name, capacity, password, log = () => {}, town = true }) {
   const game = rules.load(read);
-  const world = worlds.create(game), snapshot = snapshots.create(game);
+  const world = worlds.create(game, Date.now, (...ask) => population.sight(...ask)),
+    snapshot = snapshots.create(game);
   const left = new Map();     /* a browser's key -> where its player stood */
   const session = sessions.create(world.seed, {
     join(player) {

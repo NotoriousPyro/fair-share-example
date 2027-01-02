@@ -351,7 +351,9 @@ test('an empty city mends its buildings and runs the warhead down', () => {
   pass(29);
   assert.strictEqual(city.log.length, 2);
   pass(2);                                     /* nobody need be there */
-  assert.deepStrictEqual(city.log.slice(2).map(e => e[0]), ['warhead', 'blast', 'furniture']);
+  assert.deepStrictEqual(city.log.slice(2, 4).map(e => e[0]), ['warhead', 'furniture']);
+  pass(5);
+  assert.ok(city.log.length > 4 && city.log.slice(4).every(e => e[0] === 'wave'), 'and the front sets out');
   pass(300);
   assert.strictEqual(said.filter(d => d[0] === 'state').pop()[1][0], 1, 'a new one on the cradle');
 });
@@ -662,4 +664,51 @@ test('a barn door one opens is open for the others, and for who comes later', as
   const d = await friend();
   await pause(100);
   assert.deepStrictEqual(d.doors, []);
+});
+
+test('the warhead reaches each building as its front does, also when two go off', () => {
+  let now = 0;
+  const game = rules.load(read);
+  const city = require('../lan-host/dedicated/city.js').create(game, () => now);
+  const session = { players: new Map(), send() {}, broadcast() {} };
+  const pass = s => { now += s * 1000; city.tick(session, []); };
+  const cradle = { x: -440, y: 0, z: 419, h: 0 };
+  const plant = (seat, at) => {
+    city.bunker(session, { id: seat }, ['take', 0], cradle);
+    city.bunker(session, { id: seat }, ['press'], at);
+    now += 1000;
+    city.bunker(session, { id: seat }, ['arm'], at);
+  };
+  plant(2, { x: HOUSE_AT.x, y: 0, z: HOUSE_AT.z, h: 0 });
+  pass(30);
+  const waves = () => city.log.filter(e => e[0] === 'wave').map(e => e[1]);
+  assert.strictEqual(waves()[0][3], HOUSE, 'the nearest in the flash');
+  const early = waves().length;
+  pass(5);
+  assert.ok(waves().length > early, 'more as the front runs on');
+  pass(100);
+  const first = waves().map(d => d.join());
+  assert.strictEqual(new Set(first).size, first.length, 'each building once');
+  /* the next one off the cradle, set down on the same spot */
+  pass(200);
+  plant(3, { x: HOUSE_AT.x, y: 0, z: HOUSE_AT.z, h: 0 });
+  const before = city.log.length;
+  pass(30);
+  pass(100);
+  const second = city.log.slice(before).filter(e => e[0] === 'wave').map(e => e[1].join());
+  assert.deepStrictEqual(second.sort(), first.sort(), 'and all of them again for the second');
+  const catalogue = game.buildingRegistry.catalogue();
+  assert.ok(waves().every(([x, , z, id]) => Math.hypot(catalogue.get(id).x - x, catalogue.get(id).z - z) < 520 + 40));
+});
+
+test('a blow the city passes on names only what is in sight of it', () => {
+  const asked = [], heard = [];
+  const city = require('../lan-host/dedicated/city.js').create(GAME, () => 0,
+    (at, radius, done) => asked.push({ at, radius, done }));
+  city.blow({ id: 2 }, ['blast', [HOUSE_AT.x, 1, HOUSE_AT.z, 20, 1000], BESIDE.id]);
+  assert.strictEqual(city.log.length, 0, 'the town is asked first');
+  asked[0].done([HOUSE, BESIDE.id]);
+  city.tick({ players: new Map([[3, { id: 3 }]]), send: (p, type, d) => heard.push(d), broadcast() {} }, []);
+  assert.deepStrictEqual(heard[0].slice(2), ['blast', [HOUSE_AT.x, 1, HOUSE_AT.z, 20, 1000], [HOUSE]],
+    'not the one the jet flew into');
 });
