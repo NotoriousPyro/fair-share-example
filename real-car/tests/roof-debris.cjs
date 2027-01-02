@@ -2,6 +2,7 @@
    another, onto the ground, and what lies is batched again. */
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 /* collapse work is spread over frames by the clock: here it stands still, so a
    frame does all of it however slow the machine is */
@@ -11,7 +12,7 @@ vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
   'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
   'rotor-strike', 'world/building-registry', 'building-damage']
-  .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+  .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
 const { THREE, RC } = game;
 /* panes need a canvas to draw their cracks on */
 RC.models.brokenPane = { create: () => { const g = new THREE.Group(); g.userData.hit = () => {}; g.userData.dispose = () => {}; return g; } };

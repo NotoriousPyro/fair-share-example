@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
@@ -13,7 +14,7 @@ function town() {
   const context = { console, performance: { now: () => 0 }, document: { createElement: () => ({ getContext: () => ink }) } };
   context.window = context.self = context;
   vm.createContext(context);
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  const load = file => loadScript(context, path.join(__dirname, '..', file));
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
     'js/models/nature.js', 'js/models/civic-detail.js',
     'js/models/landmark-damage.js', 'js/models/exposed-room.js', 'js/models/roof-debris.js',
