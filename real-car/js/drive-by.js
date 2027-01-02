@@ -14,7 +14,10 @@
  *   kick()                 a round was fired: the barrel jumps
  *   recoil                 rad it is still up, for whoever poses the gun
  *   aim()                  unit vector, or null when not aiming
- *   hand()                 where the gun hand goes (world), or null
+ *   hand()                 where the gun hand goes (world), or null; kept
+ *                          while the view eases back, so the arm retracts
+ *   pose()                 { blend, turn, recoil } for the seated pose, or
+ *                          null when the view is fully back
  *   gun()                  the gun in that hand, or null
  *   muzzle(v)              the barrel's mouth (world), or null
  *   shot()                 { weapon, from, window, aim, car } or null
@@ -150,6 +153,7 @@ RC.driveBy = (function () {
     blend = Math.max(0, Math.min(1, blend + (on ? dt : -dt) / EASE));
     cross(active);
     if (gun) gun.visible = false;
+    var kept = spot;                 /* where the gun hand was, for the retract */
     gun = spot = window_ = null;
     if (!points) blend = 0;
     if (!blend) return;
@@ -162,12 +166,17 @@ RC.driveBy = (function () {
       gun = prop(weapon());
       gun.visible = true;
       place(dir);
+    } else {
+      spot = kept;       /* the hand eases back from where the gun was */
     }
     /* across the car, to his right, the view has to clear the roof */
     var h = RC.car.state.heading;
     var across = Math.max(0, dir.x * Math.cos(h) - dir.z * Math.sin(h));
-    var eye = window_.clone().addScaledVector(dir, -0.75).addScaledVector(side, 0.24);
-    eye.y += 0.3 + 0.7 * across;
+    /* over his own shoulder: the upper arm stays in frame, connected to the
+       hand on the gun out of the window, instead of entering from off screen */
+    var shoulder = points.shoulder || window_;
+    var eye = shoulder.clone().addScaledVector(dir, -0.5).addScaledVector(side, 0.16);
+    eye.y += 0.10 + 0.6 * across;
     /* a wall beside him: in towards the window, and up over the roof */
     var free = RC.camera.freeShare(window_, eye, mesh, dt);
     if (free < 1) {
@@ -232,6 +241,15 @@ RC.driveBy = (function () {
     });
   }
 
+  /* the aim off the car's nose, wrapped to one turn: the shoulder follows */
+  function offNose() {
+    var h = RC.car && RC.car.state ? RC.car.state.heading || 0 : 0;
+    var t = yaw - h;
+    while (t > Math.PI) t -= 2 * Math.PI;
+    while (t < -Math.PI) t += 2 * Math.PI;
+    return t;
+  }
+
   var api = {
     get active() { return active; },
     get blend() { return blend; },
@@ -239,7 +257,13 @@ RC.driveBy = (function () {
     kick: kick,
     weapon: weapon,
     aim: function () { return active ? direction() : null; },
-    hand: function () { return active && spot ? spot : null; },
+    hand: function () { return (active || blend > 0) && spot ? spot : null; },
+    /* what the seated pose needs while the view is at the window or easing
+       back from it: how far in, how far the aim is off the nose, the kick */
+    pose: function () {
+      return active || blend > 0 ?
+        { blend: blend, turn: offNose(), recoil: recoil } : null;
+    },
     gun: function () { return active ? gun : null; },
     muzzle: function (v) {
       return active && gun ? gun.userData.muzzle.getWorldPosition(v || new THREE.Vector3()) : null;
