@@ -170,7 +170,8 @@ RC.models.airfieldFittings = (function () {
     return rec;
   }
 
-  /* the object's box in the building's own frame */
+  /* the object's box in the building's own frame, which is `frame`'s: the
+     shell itself, or its room, built before it is put into the shell */
   function localBox(body, obj) {
     body.updateWorldMatrix(true, true);
     var box = new THREE.Box3().setFromObject(obj);
@@ -187,8 +188,8 @@ RC.models.airfieldFittings = (function () {
 
   /* one fitting: every copy of it (a leaf stands on each level of detail),
      the mounting points of the wall section that holds it, where it hung */
-  function addFitting(body, obj, kind) {
-    var rec = fittingsOfHangar(body), box = localBox(body, obj);
+  function addFitting(body, frame, obj, kind) {
+    var rec = fittingsOfHangar(body), box = localBox(frame, obj);
     var cx = (box[0] + box[1]) / 2, cz = (box[4] + box[5]) / 2;
     var side = kind === 'leaf' ? obj.userData.side : (cx < 0 ? -1 : 1);
     var key = kind + side + ':' + cx.toFixed(1) + ',' + cz.toFixed(1);
@@ -214,27 +215,32 @@ RC.models.airfieldFittings = (function () {
         dropped: false, piece: null, saved: null };
       list.push(r);
     }
+    /* a room built again brings new lamps in place of the old */
+    if (kind === 'light') { r.objs = []; r.home = []; }
     if (r.objs.indexOf(obj) < 0) {
-      body.updateWorldMatrix(true, true);
+      frame.updateWorldMatrix(true, true);
       var pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
       obj.matrixWorld.decompose(pos, q, s);
-      var bq = body.getWorldQuaternion(new THREE.Quaternion()).invert();
+      var bq = frame.getWorldQuaternion(new THREE.Quaternion()).invert();
       /* as the building's own frame has it, for the fall; and as its parent
          has it, for putting it back */
-      var local = { position: body.worldToLocal(pos.clone()), quaternion: q.premultiply(bq), scale: s };
+      var local = { position: frame.worldToLocal(pos.clone()), quaternion: q.premultiply(bq), scale: s };
       r.objs.push(obj);
       r.home.push({ parent: obj.parent, position: obj.position.clone(),
         quaternion: obj.quaternion.clone(), scale: obj.scale.clone(), material: obj.material });
       if (!r.local) r.local = local;
+      if (r.dropped) obj.parent.remove(obj);   /* it lies outside already */
     }
   }
 
   function readLeaves(body) {
-    body.traverse(function (o) { if (o.name === 'hangar-door') addFitting(body, o, 'leaf'); });
+    body.traverse(function (o) { if (o.name === 'hangar-door') addFitting(body, body, o, 'leaf'); });
   }
 
   function readLights(body, room) {
-    room.traverse(function (o) { if (o.name === 'strip-light' && o.isMesh) addFitting(body, o, 'light'); });
+    var lamps = [];      /* first all found: addFitting may take one out */
+    room.traverse(function (o) { if (o.name === 'strip-light' && o.isMesh) lamps.push(o); });
+    lamps.forEach(function (o) { addFitting(body, room, o, 'light'); });
   }
 
   /* the access register is where the control hangs the leaves and sets the
