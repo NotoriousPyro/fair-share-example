@@ -1,19 +1,16 @@
-/* Real Car — js/sounds/engine-families.js: which recorded engine a vehicle
- * has, by its model. Fitted parts never swap the recording — the car keeps
- * its own voice and the parts show in the revs, the load and the induction.
+/* Real Car — js/sounds/engine-families.js: which engine a vehicle has, by
+ * its model. Fitted parts never swap the engine — the car keeps its own
+ * voice and the parts show in the revs, the load and the breathing.
  *
  * RC.engineFamilies = { FAMILIES, of(mesh, parts) -> name }
  *
- * set     the loops, assets/audio/engines/<set>/ (engine-bank.js loads them)
- * pitch   how much higher or lower they are played than the revs say.
- *         The bank is asked for rpm/30, a four-cylinder's firing rate, so
- *         pitch scales that to the engine's own cadence: a four-stroke
- *         fires half its cylinders per revolution, and pitch is that
- *         count over two — 1 for a four-cylinder, 1.5 for a six.
- * low     Hz under which the engine is thinned out, 0 for none
- * tone    how far the low-pass is opened, times the stock car's
+ * motor   the layout engine-cycle.js runs (see its spec). The cars are
+ *         fictional, so these are assumed: inline fours, a V6 with an
+ *         uneven beat for the muscle coupe, and an inline-six diesel for
+ *         vans and trucks.
+ * set     the recordings under assets/audio/engines this was read from
+ * pitch   cylinders over four
  * level   loudness, times the stock car's
- * pull    how much louder again under full load
  * Classic script, self-registers on window.RC. */
 window.RC = window.RC || {};
 RC.engineFamilies = (function () {
@@ -26,16 +23,25 @@ RC.engineFamilies = (function () {
      500, too slow to idle), and the diesel at 39.5, which fits a
      six-cylinder near 790 rpm (a four-cylinder would need 1185, too fast
      for a diesel idle). */
+  var FOUR = { fire: [0, 540, 180, 360], bank: [0, 0, 0, 0] };
+  /* cylinders 1-6-5-4-3-2, banks in turn, 90 and 150 degrees apart */
+  var VEE_SIX = { fire: [0, 570, 480, 330, 240, 90], bank: [0, 1, 0, 1, 0, 1] };
+  var STRAIGHT_SIX = { fire: [0, 480, 240, 600, 120, 360], bank: [0, 0, 0, 0, 0, 0] };
+  function motor(layout, compression, muffle, diesel) {
+    return { fire: layout.fire, bank: layout.bank, compression: compression,
+      muffle: muffle, diesel: !!diesel };
+  }
+
   var FAMILIES = {
-    everyday: { set: 'stock', pitch: 1, low: 0, tone: 1, level: 1, pull: 0 },
-    light: { set: 'variants/light', pitch: 1, low: 70, tone: 1.25, level: 0.9, pull: 0.25 },
-    muscle: { set: 'variants/muscle', pitch: 1.5, low: 0, tone: 0.9, level: 1.2, pull: 0.35 },
-    sports: { set: 'variants/sports', pitch: 1, low: 60, tone: 1.6, level: 1.05, pull: 0.2 },
-    heavy: { set: 'variants/heavy', pitch: 1.5, low: 0, tone: 0.55, level: 1.25, pull: 0.15 }
+    everyday: { set: 'stock', pitch: 1, level: 1, motor: motor(FOUR, 10, 1500) },
+    light: { set: 'variants/light', pitch: 1, level: 0.9, motor: motor(FOUR, 10.5, 2100) },
+    muscle: { set: 'variants/muscle', pitch: 1.5, level: 1.2, motor: motor(VEE_SIX, 9.5, 1300) },
+    sports: { set: 'variants/sports', pitch: 1, level: 1.05, motor: motor(FOUR, 11.5, 2800) },
+    heavy: { set: 'variants/heavy', pitch: 1.5, level: 1.25, motor: motor(STRAIGHT_SIX, 17, 800, true) }
   };
   /* by how the model drives (vehicle-handling.js) */
   var BY_KIND = { compact: 'light', sports: 'muscle', police: 'sports', bike: 'sports',
-    van: 'heavy', truck: 'heavy' };
+    van: 'heavy', truck: 'heavy', firetruck: 'heavy' };
 
   function of(mesh, parts) {
     var handling = RC.vehicleHandling;
@@ -45,9 +51,9 @@ RC.engineFamilies = (function () {
       for (var k in handling.PROFILES) if (handling.PROFILES[k] === profile) kind = k;
     }
     /* Fitted cams or a turbo change how the engine pulls, not which
-       recording it is: the car keeps its own voice, and the extra air and
+       engine it is: the car keeps its own voice, and the extra air and
        fuel show in the revs, the load and the induction layer. Swapping in
-       another car's whole recording would change the engine's identity. */
+       another car's whole engine would change the engine's identity. */
     return BY_KIND[kind] || 'everyday';
   }
 

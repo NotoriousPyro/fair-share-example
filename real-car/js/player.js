@@ -2054,6 +2054,7 @@ RC.player = (function () {
     if (RC.cheats && RC.cheats.invincible) return null;
     releaseGrip();
     if (state.mode !== 'foot' || !figure || !state.pos) return null;
+    if (RC.vehicleEntry.active) RC.vehicleEntry.cancel();   /* he falls from upright */
     var len = Math.sqrt(dx * dx + dz * dz);
     if (len > 0.01) { dx /= len; dz /= len; }
     else { dx = Math.sin(state.heading); dz = Math.cos(state.heading); }
@@ -2742,9 +2743,9 @@ RC.player = (function () {
 
     if (figure) {
       figure.position.copy(state.pos);
-      figure.rotation.y = state.heading;
       figure.position.y = footY;
-      figure.rotation.x = 0;
+      /* all three angles: a turn left by the door would lay him underground */
+      figure.rotation.set(0, state.heading, 0, 'XYZ');
       /* The walk sets every bone from the way he really went (still, face
          to a wall); poseGrip lays the pistol arms over it afterwards. */
       if (crouch) crouch.restore();

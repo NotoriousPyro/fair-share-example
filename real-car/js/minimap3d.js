@@ -700,11 +700,12 @@ RC.minimap3d = (function () {
 
   function compactTitle(place) {
     if (!launcher) return;
-    var target = RC.satnav.state.target;
+    var target = RC.missionGuide.guided().state.target;
     var title = target ? '◆ ' + distanceLabel(target) : 'Map';      /* the N is on the rim: it is north */
     if (place) title += ' · ' + place;
     if (launcher.textContent !== title) launcher.textContent = title;
-    launcher.style.color = target ? '#ff99ca' : '';
+    /* in the colour of the marker it measures to */
+    launcher.style.color = target ? target.mission ? '#ffd21f' : '#ff99ca' : '';
     launcher.style.fontSize = target || place ? '11px' : '';
   }
 
@@ -821,8 +822,8 @@ RC.minimap3d = (function () {
         if (quad.every(Boolean)) surfaces.push({ points: quad, pad: 1 });
       });
     });
-    var nav = RC.satnav.state;
-    if (nav.status === 'driving' && nav.route) {
+    [RC.satnav.state, RC.satnav.mission.state].forEach(function (nav) {
+      if (nav.status !== 'driving' || !nav.route) return;
       var prev = null;
       nav.route.points.forEach(function (point) {
         var next = screenPoint(point);
@@ -833,7 +834,7 @@ RC.minimap3d = (function () {
       if (goal && prev && nav.route.gap > 1) {
         surfaces.push({ points: [prev, goal], pad: 8 });
       }
-    }
+    });
     return surfaces;
   }
 
@@ -877,9 +878,7 @@ RC.minimap3d = (function () {
     ink.clearRect(0, 0, lastW, lastH);
     /* under the route and the pins */
     RC.policeRadar.draw(ink, screenPoint);
-    if (RC.satnav.state.status === 'driving') {
-      RC.satnavUI.drawMini(ink, screenPoint, lastW, lastH);
-    }
+    RC.satnavUI.drawMini(ink, screenPoint, lastW, lastH);
     // The player dart and mission beacon are in the WebGL layer below.
     ink.save();
     ink.globalCompositeOperation = 'destination-out';

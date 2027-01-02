@@ -62,3 +62,52 @@ test('off the road, the side of the spot is seen from where he faces', () => {
   assert.strictEqual(side(0, 30, -Math.PI / 2), 'right');
   assert.strictEqual(side(0, 30, Math.PI / 2), 'left');
 });
+
+test('two routes run side by side, each planned anew on its own', () => {
+  const pos = { x: -150, z: 0 };
+  const car = { pos, heading: -Math.PI / 2, speed: 0 };
+  const RC = load('js/satnav.js', {
+    car: { state: car }, satnavPosition: { state: () => car }, core: { scene: { getObjectByName: () => ({ children: [] }) } },
+    world: { roadSegments: [], nearestRoad: p => ({ dist: Math.abs(p.z), class: 'street' }),
+      graph: { nodes: { A: { x: -200, z: 0 }, B: { x: 200, z: 0 } },
+        edges: [{ a: 'A', b: 'B', class: 'street' }] } },
+    roads: { widths: { street: 12 } }
+  });
+  const own = RC.satnav, mission = RC.satnav.mission;
+  own.start({ x: 100, z: 0 });
+  mission.start({ x: -10, z: 0, radius: 6, mission: 'clinic' });
+  pos.x = -60;
+  own.update(0.1);
+  assert.strictEqual(own.state.status, 'driving');
+  assert.ok(Math.abs(own.state.progress - 90) < 1 && Math.abs(mission.state.progress - 90) < 1);
+  pos.x = -10;
+  own.update(0.1);
+  assert.strictEqual(mission.state.status, 'arrived', 'one update moves both');
+  assert.strictEqual(own.state.status, 'driving');
+  own.stop();
+  assert.strictEqual(mission.state.target.mission, 'clinic');
+});
+
+test('a street both routes share shows both colours', () => {
+  const route = { points: [{ x: 0, z: 0, at: 0 }, { x: 100, z: 0, at: 100 }], length: 100, manoeuvres: [], gap: 0 };
+  const live = () => ({ status: 'driving', route, progress: 0, target: { x: 100, z: 0 } });
+  const own = live(), mission = live();
+  const RC = load('js/satnav-route-layer.js', {
+    satnav: { state: own, mission: { state: mission } }, satnavPosition: { here: () => null },
+    missionGuide: { guided: () => ({ state: own }) }
+  });
+  const strokes = [];
+  let dash = [];
+  const ctx = new Proxy({ setLineDash: d => { dash = d; },
+    stroke() { strokes.push([this.strokeStyle, dash.length > 0]); } },
+  { get: (t, k) => k in t ? t[k] : () => {} });
+  const map = { width: 200, height: 200, project: p => ({ x: p.x, y: p.z }) };
+  const colours = () => strokes.filter(s => s[0] === '#ffd21f' || s[0] === '#1769ff');
+  RC.satnavRoute.drawAll(ctx, map);
+  assert.deepStrictEqual(colours(), [['#ffd21f', false], ['#1769ff', false], ['#ffd21f', true]],
+    'gold, his blue over it, gold dashes over the blue');
+  strokes.length = 0;
+  own.status = 'idle';
+  RC.satnavRoute.drawAll(ctx, map);
+  assert.deepStrictEqual(colours(), [['#ffd21f', false]], 'the mission alone is solid');
+});

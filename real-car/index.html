@@ -200,7 +200,9 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/bed-step.js"></script>
 <script type="rc/part" data-src="js/models/interior-latch.js"></script>
 <script type="rc/part" data-src="js/models/structural-deformation.js"></script>
+<script type="rc/part" data-src="js/models/building-parts.js"></script>
 <script type="rc/part" data-src="js/models/fractured-wall.js"></script>
+<script type="rc/part" data-src="js/models/breach-lining.js"></script>
 <script type="rc/part" data-src="js/models/interior-damage.js"></script>
 <script type="rc/part" data-src="js/models/army-tank.js"></script>
 <script type="rc/part" data-src="js/assets/glass-crack.js"></script>
@@ -304,7 +306,9 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/sounds/road-audio.js"></script>
 <script type="rc/part" data-src="js/sounds/engine-families.js"></script>
 <script type="rc/part" data-src="js/sounds/engine-state.js"></script>
-<script type="rc/part" data-src="js/sounds/engine-layers.js"></script>
+<script type="rc/part" data-src="js/sounds/engine-cycle.js"></script>
+<script type="rc/part" data-src="js/sounds/engine-buffer.js"></script>
+<script type="rc/part" data-src="js/sounds/engine-acoustics.js"></script>
 <script type="rc/part" data-src="js/audio.js"></script>
 <script type="rc/part" data-src="js/world/city-lots.js"></script>
 <script type="rc/part" data-src="js/world/home-driveways.js"></script>
@@ -318,6 +322,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/world/hills.js"></script>
 <script type="rc/part" data-src="js/world/placement-work.js"></script>
 <script type="rc/part" data-src="js/world/building-placements.js"></script>
+<script type="rc/part" data-src="js/world/building-registry.js"></script>
 <script type="rc/part" data-src="js/world/placement.js"></script>
 <script type="rc/part" data-src="js/world/markings.js"></script>
 <script type="rc/part" data-src="js/world/asphalt-wear.js"></script>
@@ -333,11 +338,13 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/roof-crush.js"></script>
 <script type="rc/part" data-src="js/vehicle-handling.js"></script>
 <script type="rc/part" data-src="js/transmission.js"></script>
+<script type="rc/part" data-src="js/firetruck-drive.js"></script>
 <script type="rc/part" data-src="js/tyre-forces.js"></script>
 <script type="rc/part" data-src="js/road-grip.js"></script>
 <script type="rc/part" data-src="js/models/exposed-room.js"></script>
 <script type="rc/part" data-src="js/models/roof-debris.js"></script>
 <script type="rc/part" data-src="js/models/landmark-damage.js"></script>
+<script type="rc/part" data-src="js/physics-detail.js"></script>
 <script type="rc/part" data-src="js/structural-debris.js"></script>
 <script type="rc/part" data-src="js/building-damage.js"></script>
 <script type="rc/part" data-src="js/building-restoration.js"></script>
@@ -348,6 +355,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/stingers.js"></script>
 <script type="rc/part" data-src="js/vehicle-breach.js"></script>
 <script type="rc/part" data-src="js/car.js"></script>
+<script type="rc/part" data-src="js/smoke-lighting.js"></script>
 <script type="rc/part" data-src="js/warhead-effects.js"></script>
 <script type="rc/part" data-src="js/flame-texture.js"></script>
 <script type="rc/part" data-src="js/blast-effects.js"></script>
@@ -404,6 +412,8 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/emergency-lighting.js"></script>
 <script type="rc/part" data-src="js/assets/models.js" data-kb="5500"></script>
 <script type="rc/part" data-src="js/models/sedan-parts.js"></script>
+<script type="rc/part" data-src="js/models/cabin-materials.js"></script>
+<script type="rc/part" data-src="js/models/cabin-trim.js"></script>
 <script type="rc/part" data-src="js/models/fitted-cabin.js"></script>
 <script type="rc/part" data-src="js/models/vehicle-access.js"></script>
 <script type="rc/part" data-src="js/assets/sounds.js" data-kb="2300"></script>
@@ -445,6 +455,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/melee.js"></script>
 <script type="rc/part" data-src="js/impact-spark.js"></script>
 <script type="rc/part" data-src="js/models/triage-tent.js"></script>
+<script type="rc/part" data-src="js/mission-rules.js"></script>
 <script type="rc/part" data-src="js/missions.js"></script>
 <script type="rc/part" data-src="js/jobs.js"></script>
 <script type="rc/part" data-src="js/taxi-jobs.js"></script>
@@ -507,9 +518,13 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/workshop-art.js"></script>
 <script type="rc/part" data-src="js/workshop-focus.js"></script>
 <script type="rc/part" data-src="js/workshop-camera.js"></script>
+<script type="rc/part" data-src="js/workshop-lighting.js"></script>
 <script type="rc/part" data-src="js/workshop-graphs.js"></script>
 <script type="rc/part" data-src="js/models/workshop-engine.js"></script>
+<script type="rc/part" data-src="js/models/workshop-upgrades.js"></script>
 <script type="rc/part" data-src="js/models/workshop-hood.js"></script>
+<script type="rc/part" data-src="js/models/workshop-running-gear.js"></script>
+<script type="rc/part" data-src="js/models/workshop-drivetrain.js"></script>
 <script type="rc/part" data-src="js/tuning-menu.js"></script>
 <script type="rc/part" data-src="js/garage-paint.js"></script>
 <script type="rc/part" data-src="js/garage.js"></script>
@@ -531,6 +546,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/lan/arrest-view.js"></script>
 <script type="rc/part" data-src="js/lan/structural-hits.js"></script>
 <script type="rc/part" data-src="js/lan/state.js"></script>
+<script type="rc/part" data-src="js/lan/mission-state.js"></script>
 <script type="rc/part" data-src="js/lan/vehicle-visuals.js"></script>
 <script type="rc/part" data-src="js/lan/tuning.js"></script>
 <script type="rc/part" data-src="js/lan/passenger-camera.js"></script>

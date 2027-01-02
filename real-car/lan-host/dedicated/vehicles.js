@@ -226,7 +226,13 @@ function create(read, session, walkers, taken = () => {}) {
   /* a second of the city's time: what lies left long enough is cleared */
   function tick() { RC.vehicleRespawn.update(1); }
 
-  return { message, join, leave, tick, handles: type => type === 'stands' || types.has(type) };
+  /* the kind of vehicle that seat is driving, or null */
+  function driving(id) {
+    const row = rows.get(id);
+    return row && row[DRIVEN] && !burnt.has(id) ? RC.lanVehicles.TYPES[row[0]] : null;
+  }
+
+  return { message, join, leave, tick, driving, handles: type => type === 'stands' || types.has(type) };
 }
 
 module.exports = { create, FILES, STRAY };

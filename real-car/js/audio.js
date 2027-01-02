@@ -1,6 +1,6 @@
 /* Real Car — audio: the RC.audio interface, backed by the
  * synthesized WebAudio module RC.synth (js/sounds/synth.js). The engine is
- * recorded (assets/audio/engines); all else is oscillators and generated noise.
+ * worked out as it runs (js/sounds/engine-cycle.js).
  *
  * Interface (kept from the skeleton): RC.audio = { init(), engine(rpm),
  * siren(type), crash(), click(), arrest(name), updateSkid(state), horn(down),
@@ -22,19 +22,16 @@
  * (clamped 800..6000), speed, gear, pedal, through js/sounds/engine-state.js
  * — and drives ONE continuous
  * voice built on the synth foundation (context and master come from
- * RC.synth.outputNode()): recorded engine loops (js/sounds/engine-bank.js),
- * crossfaded by firing rate f0 = rpm/30 Hz and pulling or overrun by the
- * load, through one low-pass (Q 0.7) and a 30 Hz high-pass, plus a looped
- * noise layer band-passed at 4*f0 (Q 0.8, gain 0.008 + 0.020*r), then tire
+ * RC.synth.outputNode()): the live engine (js/sounds/engine-acoustics.js),
+ * given the revs, load, overrun, fitted parts and the car's motor
+ * (js/sounds/engine-families.js), through a 30 Hz high-pass, then tire
  * (low-pass 250 Hz, gain 0.018*v) and wind (high-pass 700 Hz, gain
  * 0.035*v*v) layers from one reused 2 s noise buffer — silent fallbacks
  * once the recorded road layers (js/sounds/road-audio.js, assets/audio/road)
  * have decoded — with
  * v = clamp(speedKmh/140, 0, 1) and
  * r = clamp((rpm-800)/5200, 0, 1); engine gain = 0.035 + 0.085*r +
- * 0.025*load (overrun down to *0.80,
- * braking *0.85); cutoff as below, clamped to
- * 900..5400 Hz (cutoff 900 + 3000*r + 1500*load). Frequency smoothing 0.04 s, gain/filter 0.04-0.08 s,
+ * 0.025*load (overrun down to *0.80, braking *0.85). Gain smoothing 0.05 s,
  * tire/wind smoothing 0.10/0.15 s; sources are never recreated
  * per frame. The revs are the gearbox's own; at idle they carry a slow
  * 4 Hz +/-15 rpm modulation. At standstill there is no wind layer. Gear changes (physics
@@ -118,7 +115,7 @@
  * unlock rule; before the unlock everything stays silent.
  *
  * Diagnostic: skidInfo() returns the last skid pass values for probes.
- * engineInfo() returns a snapshot of the voice (f0, cutoff,
+ * engineInfo() returns a snapshot of the voice (f0, engine host,
  * gains, trim, gear, app state) for probes, or null when silent.
  *
  * Classic script, self-registers on window.RC, touches WebAudio only
@@ -134,6 +131,7 @@ RC.audio = (function () {
   var warned = false;
 
   /* siren manager state */
+  var PLAIN = { level: 1, motor: undefined };
   var SIREN_CAP = 4;          /* simultaneous sirens, the cap */
   var SIREN_MARGIN = 4;       /* m advantage for a voice already playing */
   var SIREN_FAR = 150;        /* m — the attenuation is silent here */
@@ -213,13 +211,9 @@ RC.audio = (function () {
     var out = ac.createGain(); out.gain.value = 0.0001;
     var trim = ac.createGain(); trim.gain.value = 1;   /* shift envelopes */
     var eg = ac.createGain(); eg.gain.value = 0.0001;
-    var lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 450; lp.Q.value = 0.7;
     var hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 30;
-    var noise = ac.createBufferSource(); noise.buffer = buf; noise.loop = true;
-    var bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 180; bp.Q.value = 0.8;
-    var ng = ac.createGain(); ng.gain.value = 0.0001;
-    noise.connect(bp); bp.connect(ng); ng.connect(lp);
-    lp.connect(hp); hp.connect(eg); eg.connect(trim); trim.connect(out); out.connect(master);
+    hp.connect(eg); eg.connect(trim); trim.connect(out); out.connect(master);
+    var engine = RC.engineAcoustics.create(ac, hp);
     var tire = ac.createBufferSource(); tire.buffer = buf; tire.loop = true;
     var tlp = ac.createBiquadFilter(); tlp.type = 'lowpass'; tlp.frequency.value = 250;
     var tg = ac.createGain(); tg.gain.value = 0.0001;
@@ -229,16 +223,15 @@ RC.audio = (function () {
     var wg = ac.createGain(); wg.gain.value = 0.0001;
     wind.connect(whp); whp.connect(wg); wg.connect(out);
     var t = ac.currentTime;
-    noise.start(t); tire.start(t); wind.start(t);
+    tire.start(t); wind.start(t);
     out.gain.setValueAtTime(0.0001, t);
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
-    return { out: out, trim: trim, eg: eg, lp: lp, hp: hp,
-             bank: null, layers: null, road: null, f0: 0,   /* the recorded loops, once decoded */
-             bp: bp, ng: ng, noise: noise,
+    return { out: out, trim: trim, eg: eg, hp: hp,
+             engine: engine, road: null, f0: 0,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
-             sources: [noise, tire, wind],
-             nodes: [out, trim, eg, lp, hp, bp, ng, noise, tire, tlp, tg, wind, whp, wg] };
+             sources: [tire, wind],
+             nodes: [out, trim, eg, hp, tire, tlp, tg, wind, whp, wg] };
   }
 
   function stopVoice() {
@@ -249,6 +242,7 @@ RC.audio = (function () {
     v.out.gain.cancelScheduledValues(t);
     v.out.gain.setValueAtTime(Math.max(v.out.gain.value, 0.0001), t);
     v.out.gain.exponentialRampToValueAtTime(0.0001, t + 0.20);   /* fade out 0.20 s */
+    v.engine.stop(t + 0.25);
     /* stop every live source; ones already stopped (or never started)
        throw and are left out, so the anchor below is a real live source */
     var live = [];
@@ -263,7 +257,7 @@ RC.audio = (function () {
     function release() {
       if (released) return;
       released = true;
-      v.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+      v.nodes.concat(v.engine.nodes).forEach(function (n) { try { n.disconnect(); } catch (e) {} });
     }
     var anchor = live.length ? live[live.length - 1] : null;
     if (anchor) anchor.onended = release;
@@ -310,32 +304,18 @@ RC.audio = (function () {
     return Math.pow(clamp(1 - (d - ENGINE_NEAR) / (ENGINE_FAR - ENGINE_NEAR), 0, 1), 2);
   }
 
-  /* The engine of the car being heard. Changing it drops the old loops at
-     once; on foot it stays that of the car he left. */
+  /* The engine of the car being heard; on foot it stays that of the car he
+     left. */
   function engineFamily(v, rode) {
     var families = RC.engineFamilies;
-    if (!families) return { set: 'stock', pitch: 1, low: 0, tone: 1, level: 1, pull: 0 };
+    if (!families) return PLAIN;
     var ps = RC.player && RC.player.state, ridden = rode && RC.lanVehicles.ridden();
     var mesh = ridden ? ridden.mesh : ps && ps.car && ps.car.mesh || RC.car && RC.car.mesh;
     if (!v.family || ridden || !ps || ps.mode === 'driving') {
       var parts = rode && rode.engine ? rode.engine.parts : RC.tuningEngine && RC.tuningEngine.state.parts;
-      var name = families.of(mesh, parts);
-      if (name !== v.family) {
-        if (v.bank) dropBank(v);
-        v.family = name;
-      }
+      v.family = families.of(mesh, parts);
     }
     return families.FAMILIES[v.family];
-  }
-
-  function dropBank(v) {
-    var bank = v.bank;
-    bank.sources.forEach(function (s) { try { s.stop(); } catch (e) {} });
-    bank.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
-    function other(list) { return function (n) { return list.indexOf(n) < 0; }; }
-    v.sources = v.sources.filter(other(bank.sources));
-    v.nodes = v.nodes.filter(other(bank.nodes));
-    v.bank = null;
   }
 
   /* Per-frame mapping from the car state onto the voice. */
@@ -360,37 +340,19 @@ RC.audio = (function () {
       rpm: rpmArg === undefined ? st.rpm : rpmArg });
     var rpm = engine.rpm, load = engine.load;
     var r = clamp((rpm - 800) / 5200, 0, 1);
-    var f0 = v.f0 = RC.engineBank.firing(rpm);   /* the note follows the revs */
+    var f0 = v.f0 = RC.engineBank.firing(rpm);   /* the turbo and intake's cadence */
     var gain = 0.035 + 0.085 * r + 0.025 * load;
     gain *= 1 - 0.2 * engine.overrun;                     /* closed-throttle overrun */
     if (brake) gain *= 0.85;                              /* braking load cue */
-    var cutoff = clamp(900 + 3000 * r + 1500 * load, 900, 5400);
     var family = engineFamily(v, rode);
-    cutoff = clamp(cutoff * family.tone, 500, 8000);
-    if (!v.bank) {
-      var loops = RC.engineBank.buffers(ac, family.set);
-      if (loops) {
-        var into = v.lp;
-        if (family.low) {
-          into = ac.createBiquadFilter();
-          into.type = 'highpass';
-          into.frequency.value = family.low;
-          into.connect(v.lp);
-        }
-        v.bank = RC.engineBank.player(ac, loops, into);
-        if (family.low) v.bank.nodes.push(into);
-        v.sources.push.apply(v.sources, v.bank.sources);
-        v.nodes.push.apply(v.nodes, v.bank.nodes);
-      }
-    }
-    /* the loops are quieter than full scale; the load, not the revs, says
-       whether the engine pulls or is dragged round */
-    if (v.bank) v.bank.set(f0 * family.pitch, load, 1.8 * family.level * (1 + family.pull * load), t);
-    v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
-    v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
-    v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);
+    var parts = (rode ? rode.engine && rode.engine.parts : drivetrain && drivetrain.parts) || {};
+    var ps = RC.player && RC.player.state;
+    var driving = !!rode || !ps || ps.mode === 'driving';
+    var boost = driving && (rode ? rode.engine && rode.engine.boost : drivetrain && drivetrain.boost) || 0;
+    v.engine.update(family.motor, { rpm: rpm, load: load, cut: engine.overrun, boost: boost,
+      exhaust: !!parts.exhaust, intake: !!(parts.intake || parts.filter), cams: !!parts.cams });
     var fade = rode ? 1 : engineFade();
-    v.eg.gain.setTargetAtTime(Math.max(gain * fade, 0.0001), t, 0.05);
+    v.eg.gain.setTargetAtTime(Math.max(gain * family.level * fade, 0.0001), t, 0.05);
     var vv = clamp(speedKmh / 140, 0, 1);
     if (!v.road && RC.roadAudio) {
       var rloops = RC.roadAudio.buffers(ac);
@@ -416,25 +378,11 @@ RC.audio = (function () {
       v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
       v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
     }
-    var ps = RC.player && RC.player.state;
-    /* exhaust, block, intake and transmission beside the recordings, once
-       those are there; after the shift envelope, so a change takes them too */
-    if (RC.engineLayers && v.bank) {
-      var machine = { f0: f0 * family.pitch, rpm: rpm, load: load, overrun: engine.overrun,
-        speed: speed, tone: family.tone, gain: Math.max(gain * fade * family.level, 0.0001),
-        parts: rode ? rode.engine && rode.engine.parts : drivetrain && drivetrain.parts };
-      if (v.layers) v.layers.update(machine, t);
-      else if (RC.engineLayers.ready(ac)) {
-        v.layers = RC.engineLayers.create(ac, v.trim, machine);
-        v.sources.push.apply(v.sources, v.layers.sources);
-        v.nodes.push.apply(v.nodes, v.layers.nodes);
-      }
-    }
     /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
     if (RC.tuningAudio) {
       RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: load,
         fade: fade,
-        engine: rode && rode.engine, driving: !!rode || !ps || ps.mode === 'driving' });
+        engine: rode && rode.engine, driving: driving });
     }
     var gear = st.gear || 1;
     if (gear !== lastGear) {
@@ -746,7 +694,7 @@ RC.audio = (function () {
         var ac;
         try { ac = new AC(); } catch (e) { return; }  /* retry on the next gesture */
         s.attach(ac);
-        if (RC.engineBank) RC.engineBank.load(ac);   /* decoded before the first drive */
+        if (RC.engineAcoustics) RC.engineAcoustics.load(ac);   /* ready before the first drive */
         window.removeEventListener('pointerdown', unlock);
         window.removeEventListener('touchstart', unlock);
         window.removeEventListener('keydown', unlock);
@@ -1063,18 +1011,15 @@ RC.audio = (function () {
   function isMuted() { return muted; }
 
   /* Diagnostic snapshot of the engine voice for probes (null when
-     silent): f0, cutoff, gains, trim, gear and the app state. */
+     silent): f0, engine host, gains, trim, gear and the app state. */
   function engineInfo() {
     if (!voice || !voiceCtx) return null;
     var st = (RC.car && RC.car.state) || {};
     return {
       f0: Math.round(voice.f0 * 10) / 10,
       family: voice.family,
-      loops: voice.bank && voice.bank.weights,
-      layers: voice.layers && voice.layers.levels,
-      cutoff: Math.round(voice.lp.frequency.value),
+      kind: voice.engine.kind(),
       engineGain: Math.round(voice.eg.gain.value * 10000) / 10000,
-      noiseGain: Math.round(voice.ng.gain.value * 10000) / 10000,
       tireGain: Math.round(voice.tg.gain.value * 10000) / 10000,
       windGain: Math.round(voice.wg.gain.value * 10000) / 10000,
       outGain: Math.round(voice.out.gain.value * 10000) / 10000,

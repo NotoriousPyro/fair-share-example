@@ -124,6 +124,7 @@ RC.app = (function () {
   function makeChaseParts() {
     if (chaseParts) return;
     chaseParts = RC.models.vehicles.cruiser();
+    if (RC.blast) RC.blast.prepare();
     if (RC.world.grassSample) chaseParts.add(RC.world.grassSample());
     var walker = RC.pedestrians && RC.pedestrians.sample && RC.pedestrians.sample();
     if (walker) chaseParts.add(walker);

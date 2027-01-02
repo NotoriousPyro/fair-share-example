@@ -6,9 +6,10 @@
  *   bay    { half, cowl, nose, top(z), edge(z), side(z) }  the opening, in the
  *          car model's metres (-Z ahead): the height of the bonnet's crown and
  *          of its side edge over it, and how far out that edge is
- *   parts  { turbo, intercooler }  what is fitted or on trial
- *   userData.anchors  name -> Vector3 in the same metres: engine, intake,
- *          cooling, battery, fluids and, when there, turbo, intercooler */
+ *   parts  the fitted or proposed slot map
+ *   slot   the selected catalogue slot, for its outline or internal view
+ *   userData.anchors  name -> Vector3 in the same metres: engine, cooling,
+ *          battery, fluids and the selected hardware's component anchors */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
@@ -37,14 +38,16 @@ RC.models.workshopEngine = (function () {
     return materials[name];
   }
 
-  function build(bay, parts) {
-    parts = parts || {};
-    var bins = {}, anchors = {};
+  /* What a bay is built with: shapes placed in it, welded by finish() into
+     one mesh for each material, named prefix-material, added to group. */
+  function kit(bay) {
+    var bins = {};
     var W = bay.half, L = bay.cowl - bay.nose;
 
     /* one mesh for each material */
     function put(name, geometry, x, y, z, rx, ry, rz) {
       var g = geometry.index ? geometry.toNonIndexed() : geometry;
+      if (g !== geometry) geometry.dispose();
       var m = new THREE.Matrix4().compose(new THREE.Vector3(x || 0, y || 0, z || 0),
         new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
         new THREE.Vector3(1, 1, 1));
@@ -86,6 +89,32 @@ RC.models.workshopEngine = (function () {
     function z(v) { return bay.cowl - v * L; }
     /* `down` metres under the bonnet */
     function under(v, down) { return bay.top(z(v)) - down; }
+    function finish(group, prefix) {
+      Object.keys(bins).forEach(function (name) {
+        var positions = [], normals = [];
+        bins[name].forEach(function (g) {
+          Array.prototype.push.apply(positions, g.attributes.position.array);
+          Array.prototype.push.apply(normals, g.attributes.normal.array);
+          g.dispose();
+        });
+        var merged = new THREE.BufferGeometry();
+        merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        var mesh = new THREE.Mesh(merged, material(name));
+        mesh.name = prefix + '-' + name;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      });
+    }
+    return { W: W, L: L, put: put, box: box, can: can, pipe: pipe, hose: hose, bolt: bolt,
+      x: x, z: z, under: under, finish: finish };
+  }
+
+  function build(bay, parts, slot) {
+    parts = parts || {};
+    var k = kit(bay), anchors = {};
+    var put = k.put, box = k.box, can = k.can, pipe = k.pipe, hose = k.hose, bolt = k.bolt;
+    var x = k.x, z = k.z, under = k.under, W = k.W, L = k.L;
     var floor = Math.min(under(0, 0), under(0.5, 0), under(1, 0)) - 0.4;
 
     /* the tub: nothing is seen through it */
@@ -152,26 +181,6 @@ RC.models.workshopEngine = (function () {
       bolt(ex - eW * 0.45 + n * eW * 0.15, eTop - 0.072, ez + eD * 0.44);
     }
     anchors.engine = new THREE.Vector3(ex, eTop, ez);
-
-    /* intake: a plenum toward the scuttle and four runners into the head */
-    var pz = z(0.18), py = under(0.18, 0.1);
-    can('plastic', 0.055, eW * 0.86, ex, py, pz, 0, Math.PI / 2);
-    for (var i = 0; i < 4; i++) {
-      var rx = ex - eW * 0.33 + i * eW * 0.22;
-      pipe('alloy', 0.026, [[rx, py, pz], [rx, under(0.24, 0.065), z(0.25)], [rx, eTop - 0.08, ez + eD * 0.42]]);
-      can('steel', 0.03, 0.012, rx, py, pz, 0, Math.PI / 2);
-    }
-    anchors.intake = new THREE.Vector3(ex, py, pz);
-
-    /* air filter box with its lid and clips, and the duct to the plenum */
-    var ax = x(-0.72), ay = under(0.6, 0.15), az = z(0.6);
-    box('black', 0.36 * W, 0.13, 0.3 * L, ax, ay - 0.04, az);
-    box('plastic', 0.38 * W, 0.045, 0.32 * L, ax, ay + 0.045, az);
-    for (var g = -2; g <= 2; g++) box('black', 0.3 * W, 0.008, 0.014, ax, ay + 0.07, az + g * 0.045 * L);
-    [-1, 1].forEach(function (k) { box('steel', 0.012, 0.06, 0.028, ax + k * 0.19 * W, ay + 0.02, az); });
-    hose(0.042, [[ax, ay + 0.02, az + 0.16 * L], [x(-0.72), under(0.3, 0.12), z(0.28)],
-      [ex - eW * 0.52, py, pz]]);
-    can('alloy', 0.05, 0.07, ex - eW * 0.49, py, pz, 0, Math.PI / 2);
 
     /* coolant hoses, top and bottom */
     hose(0.028, [[x(0.35), rTop - 0.03, rz + 0.03], [x(0.3), under(0.72, 0.07), z(0.72)],
@@ -250,47 +259,19 @@ RC.models.workshopEngine = (function () {
     hose(0.013, [[ex + eW * 0.2, eTop - 0.03, ez], [x(0.34), under(0.25, 0.09), z(0.22)],
       [x(0.46), floor + 0.2, z(0.03)]]);
 
-    if (parts.turbo) {
-      var tx = x(0.45), ty = under(0.27, 0.11), tz = z(0.27);
-      put('heat', new THREE.TorusGeometry(0.062, 0.038, 12, 28), tx, ty, tz, Math.PI / 2);
-      can('alloy', 0.042, 0.075, tx, ty + 0.005, tz);
-      can('black', 0.026, 0.012, tx, ty + 0.044, tz);
-      can('steel', 0.01, 0.016, tx, ty + 0.05, tz, 0, 0, 6);
-      for (var h = 0; h < 6; h++) bolt(tx + Math.cos(h * 1.047) * 0.062, ty + 0.038, tz + Math.sin(h * 1.047) * 0.062);
-      hose(0.032, [[tx, ty, tz + 0.09], [x(0.47), under(0.45, 0.1), z(0.48)], [x(0.42), under(0.7, 0.14), z(0.72)],
-        [x(0.4), under(0.84, 0.16), z(0.84)]], parts.intercooler ? 'alloy' : 'blue');
-      anchors.turbo = new THREE.Vector3(tx, ty, tz);
-    }
-    if (parts.intercooler) {
-      var iy = under(0.96, 0.11), iz = z(0.955);
-      box('black', 1.0 * W, 0.15, 0.03, 0, iy - 0.08, iz);
-      for (var q = 0; q <= 26; q++) box('alloy', 0.007, 0.15, 0.045, x(-0.48 + q * 0.96 / 26), iy - 0.08, iz);
-      [-1, 1].forEach(function (k) { can('alloy', 0.045, 0.16, x(k * 0.54), iy - 0.08, iz); });
-      hose(0.032, [[x(-0.54), iy - 0.01, iz], [x(-0.5), under(0.75, 0.09), z(0.72)],
-        [ex - eW * 0.55, under(0.35, 0.07), z(0.33)], [ex - eW * 0.44, py + 0.03, pz]], 'blue');
-      anchors.intercooler = new THREE.Vector3(0, iy, iz);
-    }
-
     var group = new THREE.Group();
     group.name = 'engine-bay';
-    Object.keys(bins).forEach(function (name) {
-      var positions = [], normals = [];
-      bins[name].forEach(function (g) {
-        Array.prototype.push.apply(positions, g.attributes.position.array);
-        Array.prototype.push.apply(normals, g.attributes.normal.array);
-        g.dispose();
-      });
-      var merged = new THREE.BufferGeometry();
-      merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-      var mesh = new THREE.Mesh(merged, material(name));
-      mesh.name = 'bay-' + name;
-      mesh.receiveShadow = true;
-      group.add(mesh);
+    k.finish(group, 'bay');
+    var upgrades = RC.models.workshopUpgrades.build(bay, parts, slot);
+    group.add(upgrades);
+    Object.keys(upgrades.userData.anchors).forEach(function (name) {
+      anchors[name] = upgrades.userData.anchors[name];
     });
+    group.userData.cutaway = upgrades.userData.cutaway;
+    group.userData.outline = upgrades.userData.outline;
     group.userData.anchors = anchors;
     return group;
   }
 
-  return { build: build, material: material };
+  return { build: build, kit: kit, material: material };
 })();
