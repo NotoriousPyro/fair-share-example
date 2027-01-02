@@ -650,6 +650,13 @@ RC.car = (function () {
         }
       }
     }
+    /* the high country round the map stands on the same lines and roll as
+       its mesh (js/models/backdrop.js rangeHeight), so a foot, a wheel or
+       a low flight meets the slope that is drawn instead of passing
+       through it; inside its first row it is the flat ground */
+    var outer = RC.models && RC.models.backdrop && RC.models.backdrop.rangeHeight ?
+      RC.models.backdrop.rangeHeight(x, z) : 0;
+    if (outer > height) { height = outer; groundRidge = true; }
     /* fallen roofs and floors are ground too */
     var debris = RC.buildingDamage && RC.buildingDamage.surface(x, z);
     if (debris !== null && debris !== undefined && debris > height) {
@@ -3972,6 +3979,7 @@ RC.car = (function () {
     solidsNear: solidsNear,
     contactVehicles: contactVehicles,
     contactPush: contactPush,
+    crash: crashDamage,                /* (mesh, m/s of impact) */
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
     sweepMarks: sweepMarks,
@@ -3981,6 +3989,9 @@ RC.car = (function () {
     groundHeight: groundHeight,
     surfaceAt: surfaceAt,
     state: state,
+    /* the brake lamps of the vehicle he drives, as his own screen shows
+       them (lightBrakes above): what a friend's copy should show too */
+    braking: function () { return !!atWheel.braking; },
     mesh: null,
     maxSpeed: DEFAULTS.maxSpeed
   };

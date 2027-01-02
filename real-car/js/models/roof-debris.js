@@ -3,7 +3,9 @@
  * support; this cuts that into panels, lays rafters and boards under them,
  * lets each go in turn and tumble, and batches them again once they lie.
  *
- * RC.roofDebris.cells(bounds)          boxes [x0,x1,y0,y1,z0,z1] to cut along
+ * RC.roofDebris.cells(bounds, across)  boxes [x0,x1,y0,y1,z0,z1] to cut along;
+ *                                      across: m, sections of walls that wide,
+ *                                      whole from bottom to top
  * RC.roofDebris.sheets(geo, place)     slopes and walls of a panel, apart
  * RC.roofDebris.timbers(bay, ys)       rafters and boards: [{ geo, flat }]
  * RC.roofDebris.wood()                 their material
@@ -28,11 +30,11 @@ RC.roofDebris = (function () {
     return timber || (timber = new THREE.MeshStandardMaterial({ color: 0x8a6440, roughness: 0.9 }));
   }
 
-  function cells(bounds) {
+  function cells(bounds, across) {
     var w = bounds.max.x - bounds.min.x, d = bounds.max.z - bounds.min.z;
-    var size = Math.max(PANEL, Math.sqrt(w * d / MOST));
+    var size = across || Math.max(PANEL, Math.sqrt(w * d / MOST));
     var nx = Math.max(1, Math.round(w / size)), nz = Math.max(1, Math.round(d / size));
-    var h = bounds.max.y - bounds.min.y, ny = h > 2.6 ? Math.round(h / 2) : 1;
+    var h = bounds.max.y - bounds.min.y, ny = h > 2.6 && !across ? Math.round(h / 2) : 1;
     if (nx * nz * ny < 2) return [];
     var list = [];
     for (var i = 0; i < nx; i++) {

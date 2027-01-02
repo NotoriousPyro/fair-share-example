@@ -99,6 +99,83 @@ test('a fleet cabin puts both hands on its own rim', () => {
   }
 });
 
+test('a pedal anchor plants both heels and skips the fixed leg bend', () => {
+  const car = new THREE.Group(), f = figure();
+  f.rig.footL = new THREE.Bone(); f.rig.legL.add(f.rig.footL);
+  f.rig.footR = new THREE.Bone(); f.rig.legR.add(f.rig.footR);
+  const planted = [];
+  RC.vehicleEntry = { plant: (leg, knee, foot, target, weight) => {
+    planted.push({ leg, knee, foot, target: target.clone(), weight });
+  } };
+  try {
+    const at = new THREE.Vector3(-0.4, 0.55, -0.1), pedals = new THREE.Vector3(-0.4, 0.1, -0.9);
+    RC.models.driveByArm.sit(f.root, f.rig, car, at, 0, null, null, null, pedals);
+    assert.strictEqual(planted.length, 2, 'both heels are planted');
+    const left = car.localToWorld(new THREE.Vector3(-0.57, 0.02, -0.68));
+    const right = car.localToWorld(new THREE.Vector3(-0.38, 0.02, -0.78));
+    assert.ok(planted[0].target.distanceTo(left) < 1e-9, 'left heel beside the pedals');
+    assert.ok(planted[1].target.distanceTo(right) < 1e-9, 'right heel at the pedals');
+    assert.strictEqual(planted[0].leg, f.rig.legL);
+    assert.strictEqual(planted[0].knee, f.rig.kneeL);
+    assert.strictEqual(planted[0].foot, f.rig.footL);
+    assert.strictEqual(planted[1].foot, f.rig.footR);
+    assert.strictEqual(planted[0].weight, 1);
+    /* the fixed bend is not laid over the plant */
+    assert.strictEqual(f.rig.legL.rotation.x, 0, 'no fixed bend with a plant');
+    assert.strictEqual(f.rig.kneeL.rotation.x, 0);
+  } finally {
+    delete RC.vehicleEntry;
+  }
+});
+
+test('without a plant to run the legs keep their old fixed bend', () => {
+  const car = new THREE.Group(), f = figure();
+  const at = new THREE.Vector3(-0.4, 0.55, -0.1), pedals = new THREE.Vector3(-0.4, 0.1, -0.9);
+  /* no RC.vehicleEntry at all: the anchor alone must not leave the legs out */
+  RC.models.driveByArm.sit(f.root, f.rig, car, at, 0, null, null, null, pedals);
+  assert.strictEqual(f.rig.legL.rotation.x, 1.5);
+  assert.strictEqual(f.rig.kneeL.rotation.x, -0.7);
+  assert.strictEqual(f.rig.legR.rotation.x, 1.5);
+  /* and with no pedal anchor either, as before */
+  const g = figure();
+  RC.models.driveByArm.sit(g.root, g.rig, car, at, 0, null, null, null, null);
+  assert.strictEqual(g.rig.legL.rotation.x, 1.5);
+  assert.strictEqual(g.rig.kneeL.rotation.x, -0.7);
+});
+
+test('the car\'s own cabin anchors the driver before the family fallback', () => {
+  const car = new THREE.Group(), f = figure();
+  RC.models.cabinOccupants = { place: mesh => ({
+    point: new THREE.Vector3(-0.3, 0.5, -0.1), frame: mesh,
+    rim: { x: -0.3, y: 0.95, z: -0.6, r: 0.2, tilt: -0.35 }, pedals: null
+  }) };
+  RC.models.fleetCabins = { place: () => { throw new Error('the fallback must not run'); } };
+  try {
+    assert.ok(RC.models.driveByArm.seat(f.root, f.rig, car, 0));
+    const centre = car.localToWorld(new THREE.Vector3(-0.3, 0.95, -0.6));
+    for (const hand of hands(f)) assert.ok(Math.abs(hand.distanceTo(centre) - 0.2) < 0.03);
+  } finally {
+    delete RC.models.cabinOccupants;
+    delete RC.models.fleetCabins;
+    RC.models.driveByArm.forget(car);
+  }
+});
+
+test('rest resets the feet too, and tolerates a rig without them', () => {
+  const f = figure();
+  f.rig.footL = new THREE.Bone(); f.rig.footR = new THREE.Bone();
+  f.rig.seated = true;
+  f.rig.footL.rotation.set(0.3, 0, 0);
+  f.rig.legL.rotation.set(1.5, 0, 0);
+  RC.models.driveByArm.rest(f.rig);
+  assert.strictEqual(f.rig.footL.rotation.x, 0, 'feet flat again');
+  assert.strictEqual(f.rig.legL.rotation.x, 0);
+  const bare = figure();               /* no foot bones on this rig */
+  bare.rig.seated = true;
+  RC.models.driveByArm.rest(bare.rig);
+  assert.strictEqual(bare.rig.seated, false);
+});
+
 test('aiming leans the torso out of the window, fits the gun hand and kicks the arm', () => {
   const car = new THREE.Group(), f = figure();
   let gripped = null, fisted = null, reached = null;

@@ -32,6 +32,8 @@ RC.app = (function () {
   var LOOK_EVERY = 90;       /* frames between looks for newcomers */
   var START_HOLD = 10000;    /* ms of a new round that Auto does not judge */
   var PAINT_WAIT = 8000, paintAsked = 0;   /* ms for the car's paint to decode */
+  var LOADING_MS = 30;       /* of each frame while the loading screen is up */
+  var townDrawn = false;     /* for the first time; what joins later is drawn on later */
   var shaderSeen = {};       /* materials and ways of drawing them already queued */
   var lateQueue = [], lateWait = 0;   /* added to the town since */
   var chaseParts = null;     /* a police car and smoke, never drawn, see below */
@@ -215,12 +217,11 @@ RC.app = (function () {
              performance.now() < until);
   }
 
-  /* Each shader program takes about 0.05 s to build, and a town has some
+  /* Each shader program takes some ms to build, and a town has some
      hundred. Built by the first frame that draws them, the page would hang
-     for seconds and ignore its buttons. So the menu builds them, all that
-     the game has, and only then draws the town. A graphics card that can
-     build beside the page is handed them as fast as the frames allow;
-     without that they go one a frame. */
+     for seconds and ignore its buttons. So they are all built before the
+     town is drawn, as many a frame as leave the loading screen alive: one a
+     frame would take longer in waiting than in building. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
     if (shaderQueue && !shaderQueue.length && lampCounts.length) {
@@ -245,14 +246,20 @@ RC.app = (function () {
     if (!shaderQueue.length) return;
     /* compile() takes lights and fog from the scene it is given, but builds
        every mesh in it at once: hand it the scene with a shorter list. */
-    var built = renderer.info.programs.length;
-    var until = performance.now() + 4;
+    var until = performance.now() + LOADING_MS;
     var part = Object.create(scene);
     part.traverse = function (visit) {
-      while (shaderQueue.length && (beside || renderer.info.programs.length === built) &&
-             performance.now() < until) visit(shaderQueue.pop());
+      while (shaderQueue.length && performance.now() < until) visit(shaderQueue.pop());
     };
     RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
+  }
+
+  /* The first drawing, behind the loading screen. True once done. */
+  function drawTown(cam) {
+    var until = performance.now() + LOADING_MS, done;
+    do done = drawSlice(cam);
+    while (!done && performance.now() < until);
+    return done;
   }
 
   /* During the intro: startRound has just respawned traffic and built the
@@ -867,9 +874,9 @@ RC.app = (function () {
       if (holdScene && shadersBuilt()) {
         if (!carPaintDecoded()) {
           loaded('textures', 0, 1, 'Painting your car');
-        } else if (!drawSlice(cam)) {
+        } else if (!townDrawn && !(townDrawn = drawTown(cam))) {
           loaded('draw', firstDraw.drawn(), firstDraw.drawn() + firstDraw.left(), STREETS);
-        } else if (!waiting && !warmPlayViews()) {
+        } else if (!waiting && (drawSlice(cam), !warmPlayViews())) {   /* and what joins meanwhile */
           loaded('views', playParts ? 7 - playParts.length : 0, 7, 'Preparing your view from the road');
         } else {
           if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
