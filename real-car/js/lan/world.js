@@ -340,6 +340,7 @@ RC.lanWorld = (function () {
     RC.lanPopulation.init();
     RC.lanArrest.init();
     RC.lanState.init();
+    if (RC.lanMissions) RC.lanMissions.init();
     if (RC.gardenBoundaries) RC.gardenBoundaries.init();
     if (RC.farm) RC.farm.init();
     RC.lanVehicles.init();
