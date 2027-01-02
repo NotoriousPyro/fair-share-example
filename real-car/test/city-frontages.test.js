@@ -89,7 +89,8 @@ test('a distant shop wears its front only; the rest comes on approach and stays 
   assert.strictEqual(size(full), front, 'let go far behind');
   assert.strictEqual(stand.parent, full);
 
-  RC.buildingStream.ensure(shop);               /* a blow, before he ever came back */
+  RC.buildingDamage = { harmed: b => b === shop, fallen: () => false };
+  for (const step of RC.buildingStream.steps(shop)) ;  /* it falls, before he ever came back */
   assert.strictEqual(size(full), whole);
   at(0);
   at(1000);

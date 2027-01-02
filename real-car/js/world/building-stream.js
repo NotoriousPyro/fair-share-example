@@ -3,15 +3,16 @@
  * house is set down without them, with plain panes in its window openings,
  * some lit at night; js/world/streaming.js has them made a step at a time
  * before he reaches the street, and lets them go far behind him. A damaged
- * or collapsing house keeps what it has.
+ * or collapsing house keeps what it has; one that is only struck waits for
+ * its turn like any other.
  *
  * RC.buildingStream = { add(building, kind, plan, lofts, panes),
- *                       defer(building, detail), ensure(building) }
+ *                       defer(building, detail), steps(building) }
  * add     a placed house (models/buildings.js); its userData.rooms works at once
  * defer   any other building's detail (the shopfronts of models/city-frontages.js):
  *         detail = { build() -> generator of it, attach(it), detach(), dispose(it),
  *         far(shown) optional }
- * ensure  the detail now and for good, for a blow that cuts it */
+ * steps   a generator that puts the detail on, for a collapse that cuts it */
 window.RC = window.RC || {};
 RC.buildingStream = (function () {
   'use strict';
@@ -40,19 +41,19 @@ RC.buildingStream = (function () {
   }
 
   function defer(building, detail) {
-    var worn = null, kept = false;
+    var worn = null;
     function* make() { return worn || (yield* detail.build()); }
     function attach(made) {
       if (worn) return;
       worn = made;
       detail.attach(made);
     }
-    records.set(building, function () {
-      kept = true;
-      if (worn) return;
-      var work = make(), step;
-      do step = work.next(); while (!step.done);
-      attach(step.value);
+    records.set(building, function* () {
+      var work = detail.build(), step;
+      /* the camera may have had it put on meanwhile */
+      while (!worn && !(step = work.next()).done) yield;
+      if (worn) work.return();
+      else attach(step.value);
     });
     RC.streaming.add({
       /* it is set down after it is made */
@@ -61,7 +62,7 @@ RC.buildingStream = (function () {
       build: make,
       attach: attach,
       detach: function () {
-        if (!worn || kept || harmed(building)) return;
+        if (!worn || harmed(building)) return;
         detail.detach();
         worn = null;
       },
@@ -104,10 +105,10 @@ RC.buildingStream = (function () {
     });
   }
 
-  function ensure(building) {
-    var now = records.get(building);
-    if (now) now();
+  function* steps(building) {
+    var detail = records.get(building);
+    if (detail) yield* detail();
   }
 
-  return { add: add, defer: defer, ensure: ensure };
+  return { add: add, defer: defer, steps: steps };
 })();
