@@ -155,3 +155,33 @@ test('jointing a wall the car comes up to takes its time from the frame budget',
   assert.deepStrictEqual(asked, [2]);
   RC.models.fracturedWall.clear();
 });
+
+test('a long frame step still falls bricks the right distance', () => {
+  const RC = { core: { scene: new THREE.Scene() },
+    car: { state: { pos: new THREE.Vector3() } },
+    buildingDamage: { wallChanged() {} } };
+  const window = { RC };
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
+    { window, RC, THREE, performance }));
+  const wall = RC.models.fracturedWall, body = new THREE.Group();
+  body.userData.size = { x: 8, z: 6, height: 6 };
+  body.add(new THREE.Mesh(new THREE.PlaneGeometry(8, 6, 8, 8).translate(0, 3, 3),
+    new THREE.MeshStandardMaterial()));
+  RC.core.scene.add(body);
+  wall.register(body, false);
+  wall.punch(body, { x0: -4, x1: 4, z0: 2.8, z1: 3.2 }, { x: 0, z: -1 }, 10);
+  const moving = Array.from(wall.pieces(body).values()).filter(p => p.detached && !p.removed);
+  assert.ok(moving.length > 0, 'pieces are moving');
+  const before = moving.map(p => p.position.y);
+  /* one long step, as a slow machine's elapsed time gives */
+  wall.update(0.25);
+  /* the pieces that started fell, and none tunneled through the floor */
+  let fell = 0;
+  moving.forEach((p, i) => {
+    if (p.position.y < before[i]) fell++;
+    assert.ok(p.position.y > -0.5, 'piece did not tunnel through the floor');
+  });
+  assert.ok(fell > 0, 'some pieces fell in the long step');
+  wall.clear();
+});

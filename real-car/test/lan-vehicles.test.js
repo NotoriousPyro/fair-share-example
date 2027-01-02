@@ -495,6 +495,30 @@ test('a rear passenger leaves by the emergency cabin’s own exit anchors', () =
   assert.strictEqual(g.player.state.pos.z, 4);
 });
 
+test('two drivers claiming one town van: only the confirmed driver moves it', () => {
+  const g = game();
+  /* a town van: net id 5 at index 7 of the row */
+  const van = (x, driven) => { const r = g.car(x, driven); r[7] = 5; return r; };
+  g.feet[2] = { x: 10, z: 0 };
+  g.feet[3] = { x: 12, z: 0 };
+  /* the first driver takes the van */
+  g.on.car(van(10, 1), 2);
+  assert.ok(g.last('drive'), 'the first claim is confirmed');
+  assert.strictEqual(g.last('drive')[1][0], 2);
+  g.on.car(g.car(200, 0), 3);
+  const drives = g.sent.filter(m => m[0] === 'drive').length;
+  /* the second driver walked over from a parked car of their own; claiming
+     the same net is rejected, without throwing them back to that car */
+  g.on.car(van(12, 1), 3);
+  assert.strictEqual(g.last('fix'), undefined, 'nobody is moved to another car');
+  assert.strictEqual(g.sent.filter(m => m[0] === 'drive').length, drives,
+    'the second claim of one net is not confirmed');
+  /* the first driver parks: the net is free for a legitimate handoff */
+  g.on.car(van(10, 0), 2);
+  g.on.car(van(12, 1), 3);
+  assert.strictEqual(g.last('drive')[1][0], 3, 'the parked van passes to the next driver');
+});
+
 test('the host at the wheel of an empty car moves that car, not a second one', () => {
   const g = game();
   g.feet[2] = { x: 10, z: 0 };
