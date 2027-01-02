@@ -664,11 +664,16 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
-    /* Walking keeps the chase view. A passenger chooses for himself.
+    /* Walking keeps the chase view. A passenger and a tank's driver choose
+       for themselves.
        Flight handles its own camera. */
     var ps = RC.player && RC.player.state;
     if (ps && ps.mode === 'passenger') {
       if (RC.lanVehicles) RC.lanVehicles.toggleView();
+      return;
+    }
+    if (ps && ps.mode === 'tank') {
+      RC.tankDrive.toggleView();
       return;
     }
     if (ps && ps.mode === 'foot') return;

@@ -137,3 +137,10 @@ test('a click at the wheel without taking aim does not shoot the own car', () =>
   assert.ok(g.weapons.fire(0, 0).fired);
   assert.deepStrictEqual(hurt, ['other']);
 });
+
+test('in a tank a click is the big gun\'s: no round leaves the pistol as well', () => {
+  const g = start(null, RC => { RC.player.state.mode = 'tank'; });
+  const before = g.weapons.ammoState('pistol').mag;
+  assert.ok(!g.weapons.fire(0, 0).fired);
+  assert.strictEqual(g.weapons.ammoState('pistol').mag, before);
+});

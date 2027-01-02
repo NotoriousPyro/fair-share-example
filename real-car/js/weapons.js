@@ -2225,6 +2225,8 @@ RC.weapons = (function () {
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
+    /* a click there is the big gun's (tank-drive.js) */
+    if (RC.player && RC.player.state.mode === 'tank') return { fired: false, reason: 'in-tank' };
     /* it lies on the road: nothing to shoot with from a car either */
     if (state.dropped && !inHand()) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };

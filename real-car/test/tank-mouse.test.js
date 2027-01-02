@@ -9,7 +9,7 @@ const fs = require('fs');
 const vm = require('vm');
 
 function boot() {
-  const listeners = {}, docListeners = {}, shots = [], steady = [];
+  const listeners = {}, docListeners = {}, shots = [], steady = [], views = [];
   let takingPress = false;
   const canvas = { style: {} };
   const el = () => ({ style: {}, classList: { toggle() {}, add() {}, remove() {} },
@@ -18,7 +18,8 @@ function boot() {
   const tank = { state, group: { position: state.pos, userData: {} },
     bounds: { halfWidth: 1.8, halfLength: 3.5 },
     muzzle: { getWorldPosition: v => v.set(0, 1, 0), getWorldQuaternion: q => q },
-    turret: { getWorldPosition: v => v.set(0, 1.5, 0) },
+    hatch: { x: 0.5, y: 1, z: 0.3 },
+    turret: { getWorldPosition: v => v.set(0, 1.5, 0), localToWorld: v => { v.y += 1.5; return v; } },
     update() {}, aim: () => 0, drive() {}, corners: () => [] };
   const RC = {
     car: { solidsNear: () => [], groundHeight: () => -100,
@@ -30,7 +31,7 @@ function boot() {
       board() { RC.player.state.mode = 'tank'; }, alight() { RC.player.state.mode = 'foot'; } },
     core: { input: { state: () => ({}) }, renderer: { domElement: canvas },
       scene: { add() {}, remove() {} } },
-    camera: { setMode() {}, snap() {}, update() {},
+    camera: { setMode: (...m) => views.push(m), snap() {}, update(dt, v) { RC.followed = v; },
       camera: null, takingPress: () => takingPress, steady: on => steady.push(on) },
     hud: { flash() {} }, app: { getState: () => 'play' },
     tankShells: { fire: () => { shots.push(1); return { fly: () => true, remove() {} }; },
@@ -61,7 +62,7 @@ function boot() {
   /* aboard, with the one-second settle after taking it run off */
   assert.ok(drive.take(tank));
   for (let i = 0; i < 25; i++) drive.update(0.05);
-  return { drive, fire, press, lock, shots, steady,
+  return { RC, drive, fire, press, lock, shots, steady, views,
     setTaking: v => { takingPress = v; }, canvas };
 }
 
@@ -132,4 +133,21 @@ test('after Escape the press that takes the mouse back is not a shot', () => {
   b.lock();
   b.press();                     /* asking again, after Escape */
   assert.strictEqual(b.shots.length, 0);
+});
+
+test('the camera key looks out of the hatch and back, without touching his own car', () => {
+  const b = boot();
+  assert.strictEqual(b.RC.followed.eye, undefined);
+  b.drive.toggleView();
+  b.drive.update(0.05);
+  const { eye } = b.RC.followed;
+  assert.ok(Math.abs(eye.x - 0.5) < 1e-6 && Math.abs(eye.z - 0.3) < 1e-6);
+  assert.ok(eye.y > 2.8 && eye.y < 3.2, 'head out of a hatch 2.5 m up, got ' + eye.y);
+  b.drive.toggleView();
+  b.drive.update(0.05);
+  assert.strictEqual(b.RC.followed.eye, undefined);
+  assert.deepStrictEqual(b.views.slice(-2), [['cockpit', true], ['chase', true]]);
+  b.drive.toggleView();
+  b.drive.leave();
+  assert.deepStrictEqual(b.views.at(-1), ['chase', true], 'on foot he is seen from behind again');
 });
