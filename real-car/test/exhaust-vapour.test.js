@@ -126,11 +126,12 @@ test('a start gives a short stronger plume, idle stays faint', () => {
   drive(RC, car(THREE, 10, 20));
   run(RC, 0.2);
   const plume = maxA0(RC.models.exhaustVapour.sample());
-  assert.ok(plume > 0.3, 'the start plume is strong: ' + plume);
+  assert.ok(plume > 0.6, 'the start plume is strong: ' + plume);
   run(RC, 6);
   const idle = maxA0(RC.models.exhaustVapour.sample());
   assert.ok(idle > 0, 'idle still pulses');
-  assert.ok(idle < 0.2, 'idle stays faint: ' + idle);
+  assert.ok(idle < 0.55, 'idle stays faint: ' + idle);
+  assert.ok(idle < plume * 0.7, 'fainter than the plume');
   assert.ok(RC.models.exhaustVapour.warmth() > 0.05, 'the engine warms while running');
 });
 
@@ -141,12 +142,12 @@ test('a throttle blip gives a plume again after a rest', () => {
   run(RC, 1);
   RC.tuningEngine.state.load = 0.9;
   run(RC, 0.15);
-  assert.ok(maxA0(RC.models.exhaustVapour.sample()) > 0.3, 'the blip plumes');
+  assert.ok(maxA0(RC.models.exhaustVapour.sample()) > 0.6, 'the blip plumes');
   RC.tuningEngine.state.load = 0;
   run(RC, 3);
   RC.tuningEngine.state.load = 0.9;
   run(RC, 0.15);
-  assert.ok(maxA0(RC.models.exhaustVapour.sample()) > 0.3, 'and again after the rest');
+  assert.ok(maxA0(RC.models.exhaustVapour.sample()) > 0.6, 'and again after the rest');
   RC.tuningEngine.state.load = 0;
 });
 
@@ -265,10 +266,10 @@ test('night shades the wisps darker than day', () => {
   drive(RC, car(THREE, 10, 20));
   run(RC, 0.5);
   const day = RC.models.exhaustVapour.sample();
-  assert.ok(day.length > 0 && day.every(w => w.r > 0.6), 'day wisps are pale');
+  assert.ok(day.length > 0 && day.every(w => w.r > 0.7), 'day wisps are pale');
   RC.daycycle.phase = { name: 'night', from: 'night', to: 'night', blend: 0 };
   run(RC, 3.5);
   const night = RC.models.exhaustVapour.sample();
-  assert.ok(night.length > 0 && night.every(w => w.r < 0.3), 'night wisps are dark');
+  assert.ok(night.length > 0 && night.every(w => w.r < 0.4), 'night wisps are dark');
   RC.daycycle.phase = { name: 'day', from: 'day', to: 'day', blend: 0 };
 });

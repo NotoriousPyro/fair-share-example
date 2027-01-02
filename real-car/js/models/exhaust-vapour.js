@@ -27,11 +27,11 @@ RC.models.exhaustVapour = (function () {
   var SHARE = 0.08;         /* this effect's part of the smoke budget */
   var WARM_TAU = 75;        /* s a cold engine takes to warm through */
   var COOL_TAU = 240;       /* s it takes to cool back down */
-  var IDLE_EVERY = 0.62;    /* s between two idle pulses at rest */
+  var IDLE_EVERY = 0.5;     /* s between two idle pulses at rest */
   var PLUME_EVERY = 0.055;  /* s between puffs of a start or blip plume */
   var PLUME_T = 0.36;       /* s a plume keeps coming */
   var BLIP_LOAD = 0.55, BLIP_FROM = 0.25, BLIP_REST = 0.9;
-  var DRAG = 1.6, RISE = 0.32;   /* a wisp's slow-down and buoyancy */
+  var DRAG = 1.6, RISE = 0.5;    /* a wisp's slow-down and buoyancy */
 
   var car = null, marks = [], live = [], pool = [];
   var warmth = 0, time = 0, load = 0, wasRunning = false, prevLoad = 0, rest = 0;
@@ -110,19 +110,19 @@ RC.models.exhaustVapour = (function () {
       var big = high && i === 1, side = (rand() - 0.5) * 0.24;
       var w = pool.pop() || {};
       w.x = pos.x + dir.x * 0.06 + px * side * 0.05;
-      w.y = pos.y + 0.02;
+      w.y = pos.y + 0.06;
       w.z = pos.z + dir.z * 0.06 + pz * side * 0.05;
       var v = (big ? 0.25 + 0.6 * load : 0.45 + 1.1 * load) * push;
       w.vx = dir.x * v + px * side * 0.2;
-      w.vy = big ? 0.16 : 0.10;
+      w.vy = big ? 0.30 : 0.22;
       w.vz = dir.z * v + pz * side * 0.2;
       w.age = 0;
       w.life = big ? 2.1 + rand() * 0.8 : high ? 1.5 + rand() * 0.7 : 1.0 + rand() * 0.5;
-      w.s0 = m.radius * (big ? 3.6 : high ? 2.4 : 2.8) * (0.85 + rand() * 0.3);
-      w.a0 = strength * (big ? 0.10 : high ? 0.20 : 0.16);
-      w.r = 0.68 + (0.22 - 0.68) * dark + (rand() - 0.5) * 0.05;
-      w.g = 0.70 + (0.24 - 0.70) * dark + (rand() - 0.5) * 0.05;
-      w.b = 0.72 + (0.28 - 0.72) * dark + (rand() - 0.5) * 0.05;
+      w.s0 = m.radius * (big ? 5.0 : high ? 3.2 : 3.6) * (0.85 + rand() * 0.3);
+      w.a0 = strength * (big ? 0.26 : high ? 0.5 : 0.42);
+      w.r = 0.82 + (0.30 - 0.82) * dark + (rand() - 0.5) * 0.05;
+      w.g = 0.84 + (0.32 - 0.84) * dark + (rand() - 0.5) * 0.05;
+      w.b = 0.86 + (0.38 - 0.86) * dark + (rand() - 0.5) * 0.05;
       w.seed = rand();
       w.turb = high ? 1 : 0;
       live.push(w);
@@ -177,7 +177,7 @@ RC.models.exhaustVapour = (function () {
         'varying vec2 vUv; varying vec4 vLook; varying float vPick; varying float vAge;\n' +
         'void main() { vec4 t = vPick < 0.5 ? texture2D(first, vUv) : texture2D(second, vUv);\n' +
         /* eaten from the thin places inward as it ages, and shaded by its own grain */
-        'float a = smoothstep(vAge * 0.5, vAge * 0.5 + 0.3, t.a);\n' +
+        'float a = smoothstep(vAge * 0.35, vAge * 0.35 + 0.3, t.a);\n' +
         'float light = 0.5 + 0.7 * t.r;\n' +
         'gl_FragColor = vec4(vLook.rgb * light, vLook.a * a); }'
     });
@@ -192,7 +192,7 @@ RC.models.exhaustVapour = (function () {
   }
 
   function sizeOf(w) {
-    return w.s0 * (1 + 1.9 * Math.sqrt(w.age / w.life));
+    return w.s0 * (1 + 2.6 * Math.sqrt(w.age / w.life));
   }
 
   /* draw what the budget allows, the newest wisps first */
@@ -281,7 +281,7 @@ RC.models.exhaustVapour = (function () {
       while (plumeAcc >= PLUME_EVERY) {
         plumeAcc -= PLUME_EVERY;
         for (var j = 0; j < marks.length; j++) {
-          emit(marks[j], dense * plumePower * 2.2, 2.4, level, q);
+          emit(marks[j], dense * plumePower * 1.7, 1.8, level, q);
         }
       }
       if (plume <= 0) plumeAcc = 0;
