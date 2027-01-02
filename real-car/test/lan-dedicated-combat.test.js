@@ -71,15 +71,9 @@ function measure() {
     if (name === 'js/textures.js') context.RC.textures = nothing();
   }
   const { RC, THREE } = context;
-  let src = null;
-  RC.models.characters.driver().traverse(o => { if (o.isMesh && !src) src = o; });
-  const made = RC.models.characters.skin(src, 'driver');
-  const root = new THREE.Group();
-  root.add(made.pivot);
-  root.scale.setScalar(1.68 / made.size.height);
-  root.updateMatrixWorld(true);
+  const made = RC.lanWorld.figure();
   return {
-    reach: RC.fightPoses.make(made.rig, root).reach,
+    reach: RC.fightPoses.make(made.rig, made.root).reach,
     bike: RC.models.motorbike.vehicle().userData.size,
     truck: RC.models.vehicles.firetruck().userData.size,
   };
