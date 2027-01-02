@@ -11,7 +11,7 @@ test('the right foot crosses to the brake and back, the arms reach the elbows', 
   const RC = { models: {} };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/cockpit-driver.js', 'utf8'),
     { window: { RC }, RC, THREE });
-  const car = new THREE.Group(), driver = RC.models.cockpitDriver();
+  const car = new THREE.Group(), driver = RC.models.cockpitDriver(undefined, 0.12);
   const elbow = new THREE.Object3D();
   elbow.name = 'driver-elbow-L';
   car.add(driver, elbow);

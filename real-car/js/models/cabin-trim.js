@@ -40,6 +40,7 @@ RC.cabinTrim = (function () {
   function centre() {
     var m = RC.cabinMaterials(), g = part('cabin-console');
     var x = 0.1;                      /* midway between the seats */
+    var floor = RC.models.cockpit.footwell;
 
     /* the stack leans from the tunnel up into the dash */
     var stack = part('');
@@ -59,7 +60,7 @@ RC.cabinTrim = (function () {
       add(stack, 0.016, 0.004, 0.003, 0.001, m.lamp, at, -0.027, 0.059);
     });
 
-    add(g, 0.23, 0.44, 1.12, 0.05, m.plastic, x, 0.25, -0.24);          /* tunnel */
+    add(g, 0.23, 0.44 - floor, 1.12, 0.05, m.plastic, x, 0.25 + floor / 2, -0.24);  /* tunnel */
     add(g, 0.2, 0.012, 0.27, 0.005, m.satin, x, 0.47, -0.42);           /* selector plate */
     add(g, 0.11, 0.05, 0.14, 0.022, m.rubber, x, 0.49, -0.42);          /* its boot */
     var lever = add(g, 0.022, 0.13, 0.022, 0.008, m.satin, x, 0.56, -0.41);
@@ -76,9 +77,9 @@ RC.cabinTrim = (function () {
     add(g, 0.2, 0.08, 0.34, 0.035, m.cloth, x, 0.49, 0.2);              /* armrest */
 
     [-0.28, 0.48].forEach(function (seat) {                            /* floor mats */
-      add(g, 0.44, 0.014, 0.5, 0.006, m.cloth, seat, 0.055, -0.56);
+      add(g, 0.44, 0.014, 0.5, 0.006, m.cloth, seat, floor + 0.055, -0.56);
       [-0.68, -0.6, -0.52, -0.44].forEach(function (z) {
-        add(g, 0.3, 0.008, 0.028, 0.003, m.rubber, seat, 0.064, z);
+        add(g, 0.3, 0.008, 0.028, 0.003, m.rubber, seat, floor + 0.064, z);
       });
     });
     return finish(g);
