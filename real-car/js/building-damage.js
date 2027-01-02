@@ -2415,7 +2415,8 @@ RC.buildingDamage = (function () {
         var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld),
           contact = { x: spot.x, z: spot.z, nx: out.x, nz: out.z };
         if (w.level) contact.y = spot.y;
-        breakWall(body, contact, speed);
+        /* not this frame's work where the wall has yet to be jointed */
+        RC.models.fracturedWall.strikeSoon(body, contact, speed, isTimber(body));
       });
     });
   }

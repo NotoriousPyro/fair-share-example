@@ -36,7 +36,7 @@ function town(mode) {
   RC.car = { groundHeight: () => 0, state: { pos: new THREE.Vector3(500, 0, 500) } };
   RC.app = { getState: () => 'play' };
   RC.rotorStrike = { update() {} };
-  RC.models.fracturedWall = { pieces: () => null, strike: () => ({ hole: true }), update() {},
+  RC.models.fracturedWall = { pieces: () => null, strike: () => ({ hole: true }), strikeSoon() {}, update() {},
     changed: () => false, register() {}, clear() {}, punch() {}, restore() {},
     cut: () => () => 0, collapse() {} };
   RC.models.interiorDamage = { struck() {}, update() {}, clear() {}, gap() {} };
