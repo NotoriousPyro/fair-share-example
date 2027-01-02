@@ -20,9 +20,9 @@
  *    turned, or the parked scene has had time to change (traffic lights
  *    move), so a mirror render never repeats itself for nothing.
  *  - The probe sees only the nearby city (far plane 90 m).
- *  - A render into the probe's target needs shaders of its own. Before the
- *    first face they are made a few things a frame (js/first-draw.js): all
- *    at once they cost seconds, and can cost the GL context.
+ *  - A face is drawn into a corner of the canvas and copied into the cube
+ *    (js/corner-view.js). Drawn into the cube itself, everything in town
+ *    would need a second shader: half a minute of long frames.
  *  - The car is hidden while its own probe renders: no self-reflection.
  *    A probe that sits where the car sits also cannot reflect through
  *    walls — walls occlude exactly as they do for the driver.
@@ -50,6 +50,14 @@ RC.ultraReflections = (function () {
   var IDLE = 250;              /* ms between faces while parked */
   var PAINT = 0.2, GLASS = 0.45;
 
+  /* The cube holds finished screen colors, which are turned back to light. */
+  var PARS = [
+    'uniform samplerCube uCityMap;',
+    'uniform float uCityStrength;',
+    'vec3 cityLight( vec3 dir ) { return pow( textureCube( uCityMap, dir ).rgb, vec3( 2.2 ) ); }',
+    ''
+  ].join('\n');
+
   /* Sampled at lights_fragment_end, where normal, vViewPosition,
    * roughnessFactor and reflectedLight are all in scope. The cube a
    * render target holds is x-flipped against a loaded one, hence -ray.x.
@@ -63,18 +71,17 @@ RC.ultraReflections = (function () {
     '  vec3 side = normalize( cross( dir, vec3( 0.0, 1.0, 0.0 ) ) + vec3( 0.001, 0.0, 0.0 ) );',
     '  vec3 up = cross( dir, side );',
     '  float spread = roughnessFactor * 0.35;',
-    '  vec3 city = textureCube( uCityMap, dir ).rgb * 0.4;',
-    '  city += textureCube( uCityMap, normalize( dir + side * spread ) ).rgb * 0.15;',
-    '  city += textureCube( uCityMap, normalize( dir - side * spread ) ).rgb * 0.15;',
-    '  city += textureCube( uCityMap, normalize( dir + up * spread ) ).rgb * 0.15;',
-    '  city += textureCube( uCityMap, normalize( dir - up * spread ) ).rgb * 0.15;',
+    '  vec3 city = cityLight( dir ) * 0.4;',
+    '  city += cityLight( normalize( dir + side * spread ) ) * 0.15;',
+    '  city += cityLight( normalize( dir - side * spread ) ) * 0.15;',
+    '  city += cityLight( normalize( dir + up * spread ) ) * 0.15;',
+    '  city += cityLight( normalize( dir - up * spread ) ) * 0.15;',
     '  reflectedLight.indirectSpecular += city * uCityStrength;',
     '}'
   ].join('\n');
 
   var cityMap = { value: null };   /* the shared samplerCube uniform */
   var target = null, probe = null;
-  var warming = null;              /* the step left to do before the first face */
   var face = 0, lastAt = -Infinity, lastX = 0, lastZ = 0, lastH = 0;
   var active = false;
   var root = null;                 /* the car mesh last scanned */
@@ -94,7 +101,6 @@ RC.ultraReflections = (function () {
     });
     probe = new THREE.CubeCamera(NEAR, FAR, target);
     cityMap.value = target.texture;
-    warming = RC.firstDraw ? RC.firstDraw.create() : null;
     watchContext();
   }
 
@@ -168,7 +174,7 @@ RC.ultraReflections = (function () {
       shader.uniforms.uCityStrength = strength;
       /* a dress under a later wrapper has put the chunk in already */
       if (shader.fragmentShader.indexOf('uCityMap') >= 0) return;
-      shader.fragmentShader = 'uniform samplerCube uCityMap;\nuniform float uCityStrength;\n' +
+      shader.fragmentShader = PARS +
         shader.fragmentShader.replace(
           '#include <lights_fragment_end>',
           '#include <lights_fragment_end>\n' + CHUNK);
@@ -248,13 +254,6 @@ RC.ultraReflections = (function () {
        rendering into the dead target would only waste the frame */
     var gl = renderer.getContext && renderer.getContext();
     if (gl && gl.isContextLost && gl.isContextLost()) return;
-    if (warming) {
-      /* the shadow map is the sun's own business: nothing asks for it here */
-      if (intoTarget(renderer, function () { return warming(renderer, scene, { shadow: {} }, probe.children[0]); })) {
-        warming = null;
-      }
-      return;
-    }
     var now = performance.now();
     if (!due(now)) return;
     scan();
@@ -264,28 +263,25 @@ RC.ultraReflections = (function () {
     mesh.visible = false;
     probe.position.set(st.pos.x, st.pos.y + 1.2, st.pos.z);
     probe.updateMatrixWorld(true);
-    intoTarget(renderer, function () { renderer.render(scene, probe.children[face]); });
+    RC.cornerView.draw(renderer, scene, probe.children[face], SIZE, SIZE, copyFace);
     mesh.visible = shown;
     face = (face + 1) % 6;
     lastAt = now;
     lastX = st.pos.x; lastZ = st.pos.z; lastH = st.heading || 0;
   }
 
-  /* Runs `draw` with the probe's current face as the canvas, the shadow map
-     reused rather than rendered again; returns what it returns. */
-  function intoTarget(renderer, draw) {
-    var shadows = renderer.shadowMap, auto = shadows ? shadows.autoUpdate : null;
-    var prev = renderer.getRenderTarget();
-    if (shadows) shadows.autoUpdate = false;
-    /* The wet road in view is dressed too, and a cube may not be sampled
-       while it is drawn into: WebGL refuses that whole draw call. */
-    cityMap.value = null;
-    renderer.setRenderTarget(target, face);
-    var done = draw();
-    cityMap.value = target.texture;
-    renderer.setRenderTarget(prev);
-    if (shadows) shadows.autoUpdate = auto;
-    return done;
+  /* the corner of the canvas becomes the cube's current face */
+  function copyFace(renderer) {
+    var gl = renderer.getContext();
+    var held = renderer.properties.get(target.texture);
+    if (!held.__webglTexture) {
+      /* three makes a target's texture when it is first drawn into */
+      renderer.setRenderTarget(target);
+      renderer.setRenderTarget(null);
+    }
+    renderer.state.bindTexture(gl.TEXTURE_CUBE_MAP, held.__webglTexture);
+    gl.copyTexSubImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, 0, 0, 0, 0, SIZE, SIZE);
+    renderer.state.unbindTexture();
   }
 
   return {

@@ -212,7 +212,8 @@ RC.models.wheelDamage = (function () {
       var side = w.x < 0 ? -1 : 1;
       if (node.rotation.order !== 'YXZ') node.rotation.reorder('YXZ');
       /* top leaning in, and pointing a little wide */
-      node.rotation.z = side * w.bend * 0.2;
+      node.userData.bent = side * w.bend * 0.2;
+      node.rotation.z = (node.userData.camber || 0) + node.userData.bent;
       if (w.z >= 0) node.rotation.y = -side * w.bend * 0.1;
       else node.rotation.y += -side * w.bend * 0.1;
       bulge(w);
@@ -251,7 +252,8 @@ RC.models.wheelDamage = (function () {
     s.wheels.forEach(function (w) {
       var node = w.node;
       if (!node) return;
-      node.rotation.set(node.rotation.x, 0, 0);
+      delete node.userData.bent;
+      node.rotation.set(node.rotation.x, 0, node.userData.camber || 0);
       node.position.y = w.restY;
       if (w.bulge && w.bulge.parent) w.bulge.parent.remove(w.bulge);
     });

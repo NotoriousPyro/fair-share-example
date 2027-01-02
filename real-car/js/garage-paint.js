@@ -184,7 +184,7 @@ RC.garagePaint = (function () {
     view.outcome.textContent = said.text;
     view.outcome.style.color = said.spotted ? '#ff8f7a' : '#8fe39a';
     var money = RC.save.wallet(), short = money < PRICE;
-    view.price.textContent = 'Price $' + PRICE + ' - wallet $' + money;
+    view.price.textContent = 'Price $' + PRICE + ' - wallet $' + money.toLocaleString('en-US');
     var payText = short ? 'Not enough money' : 'Respray - $' + PRICE;
     if (hooks && hooks.label) hooks.label(view.pay, payText);
     else view.pay.textContent = payText;

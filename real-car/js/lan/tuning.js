@@ -31,9 +31,9 @@ RC.lanTuning = (function () {
 
   var COUNT = 12, OLD = 7;     /* OLD: before the rotor was sent */
   var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100],
-    [0, 99999999], [-500, 500], [-500, 500],
+    [0, 199999999], [-500, 500], [-500, 500],
     [0, 1619]];            /* the highest number of chassis-parts.js */
-  var FINAL = 1000, SHIFT = 1000000;      /* places in the driveline number */
+  var FINAL = 1000, SHIFT = 1000000, RACE = 100000000;  /* places in the driveline number */
   var seen = null;          /* what the passenger heard last */
 
   function level(id) { return !id ? 0 : /-race$/.test(id) ? 2 : 1; }
@@ -57,13 +57,13 @@ RC.lanTuning = (function () {
 
   function packLine(d) {
     return d ? Math.round(d.ratio * 100) + FINAL * Math.round(d.final * 100) +
-      SHIFT * Math.round(d.shiftTime * 100) : 0;
+      SHIFT * Math.round(d.shiftTime * 100) + (d.race ? RACE : 0) : 0;
   }
 
   function unpackLine(n, mesh, cvt) {
     if (!n) return undefined;
     return { ratio: n % FINAL / 100, final: Math.floor(n % SHIFT / FINAL) / 100,
-      shiftTime: Math.floor(n / SHIFT) / 100, cvt: cvt,
+      shiftTime: Math.floor(n % RACE / SHIFT) / 100, cvt: cvt, race: n >= RACE,
       radius: RC.transmission.wheelRadius(mesh) };
   }
 

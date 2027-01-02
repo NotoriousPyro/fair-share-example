@@ -21,7 +21,8 @@ function town(mode) {
     'js/rotor-strike.js', 'js/world/building-registry.js', 'js/models/support-motion.js',
     'js/models/residential-parts.js', 'js/models/residential-spans.js', 'js/models/residential-stairs.js',
     'js/models/residential-rafters.js', 'js/models/residential-roof.js',
-    'js/models/house-structure.js', 'js/physics-detail.js', 'js/structural-debris.js',
+    'js/models/house-structure.js', 'js/models/house-stairs.js', 'js/models/interiors.js', 'js/assets/glass-crack.js', 'js/models/broken-pane.js',
+    'js/physics-detail.js', 'js/structural-debris.js',
     'js/models/blast-members.js', 'js/building-damage.js', 'js/building-restoration.js',
     'js/flame-texture.js'
   ].filter(file => fs.existsSync(path.join(__dirname, '..', file)))
@@ -35,7 +36,7 @@ function town(mode) {
   RC.car = { groundHeight: () => 0, state: { pos: new THREE.Vector3(500, 0, 500) } };
   RC.app = { getState: () => 'play' };
   RC.rotorStrike = { update() {} };
-  RC.models.fracturedWall = { pieces: () => null, strike: () => ({ hole: true }), update() {},
+  RC.models.fracturedWall = { pieces: () => null, strike: () => ({ hole: true }), strikeSoon() {}, update() {},
     changed: () => false, register() {}, clear() {}, punch() {}, restore() {},
     cut: () => () => 0, collapse() {} };
   RC.models.interiorDamage = { struck() {}, update() {}, clear() {}, gap() {} };
@@ -310,6 +311,21 @@ test('what falls is made ready over several frames before it is let go', () => {
   for (; frame < 400; frame++) RC.buildingDamage.update(0.05);
   assert.ok(releasedAt.length > 0, 'the house came down');
   assert.ok(releasedAt[0] > cutAt[0], 'cut in frame ' + cutAt[0] + ', let go in ' + releasedAt[0]);
+});
+
+test('a rocket that drops an upper floor as its first blow goes through', () => {
+  const { RC, THREE, scene, settle } = town();
+  for (let variant = 0; variant < 4; variant++) {
+    const house = RC.models.buildings.house(variant);
+    house.position.set(100 * variant, 0, 0);
+    scene.add(house);
+    RC.buildingDamage.prepare(house);
+    const { x: wide, z: deep } = house.userData.size;
+    for (const [x, z] of [[-wide / 2, deep / 2 + 1], [wide / 2 + 1, 0], [0, -deep / 2 - 1], [-wide / 2 - 1, 0]]) {
+      RC.buildingDamage.blast(new THREE.Vector3(100 * variant + x, 1.2, z), 9, 320000);
+    }
+  }
+  settle();
 });
 
 test('loose timbers do not rest on the floor of a storey that has come down', () => {

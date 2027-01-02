@@ -24,10 +24,11 @@ RC.lanState = (function () {
   var BUNKER = -1;                   /* for 'restore': not a building but the bunker */
   /* a blow on the bunker carries, as `only`, the roofs the host left open */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, column: 3, rotor: 9, furniture: 5, bunker: 5, bunkerHit: 6, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, column: 3, rotor: 9, furniture: 5, bunker: 5, bunkerHit: 6, breach: 11, contact: 4, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
+  var noted = [];                    /* ms, when each blow of the list was struck */
   var seen = { epoch: 0, next: 0, asked: false };
   var moved = [];                    /* parked cars still sliding or going over */
   var taken = '', guns = '', burning = '', shown = [], elapsed = 0, since = 0;
@@ -43,7 +44,13 @@ RC.lanState = (function () {
 
   function note(kind, data, only) {
     if (log.length >= MOST) return;
+    noted[log.length] = performance.now();
     log.push(only === undefined ? [kind, data] : [kind, data, only]);
+  }
+
+  /* what a browser has decided for all: told to the host, or by him to all */
+  function share(kind, d) {
+    if (!forward(kind, d)) note(kind, d);
   }
 
   /* Do one blow from the list. */
@@ -101,6 +108,10 @@ RC.lanState = (function () {
       if (!reached) return;
       var force = RC.warheadWave.blow(at, reached);
       own.blast(at, force[0], force[1], undefined, [reached]);
+      return;
+    }
+    if (kind === 'contact') {
+      RC.lanCollapse.hear(d);
       return;
     }
     var body = solid(d[0]);
@@ -353,6 +364,7 @@ RC.lanState = (function () {
   /* a guest's town as new */
   function wipe() {
     show([]);
+    RC.lanCatchUp.clear();
     if (RC.player && RC.player.standBack) RC.player.standBack();
     own.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
@@ -372,9 +384,12 @@ RC.lanState = (function () {
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
       /* which building, and which of its columns */
-      !(/^(hit|porch|post|column|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0)) &&
+      !(/^(hit|porch|post|column|rotor|breach|contact)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0)) &&
       !(kind === 'post' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 64)) &&
       !(kind === 'column' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 1024)) &&
+      /* a wall, column or floor of it, and joules or a storey */
+      !(kind === 'contact' && !(d.slice(1).every(function (v) { return Number.isInteger(v) && v >= 0; }) &&
+        d[1] <= 4 && d[2] < 4096 && d[3] <= 2000000)) &&
       /* no bigger than the biggest bomb */
       !(/^(blast|furniture|bunker)$/.test(kind) && (d[3] > 520 || d[4] > 2200000)) &&
       /* a car's blow on the bunker: no harder than a crash can be */
@@ -390,6 +405,7 @@ RC.lanState = (function () {
     var only = m[4];
     if (only !== undefined && only !== null &&
         !(Array.isArray(only) && only.length <= 100 && numbers(only, only.length))) return null;
+    if (m[5] !== undefined && !(m[5] >= 0 && m[5] <= 1e8)) return null;
     return m;
   }
 
@@ -405,7 +421,10 @@ RC.lanState = (function () {
     if (m[1] > seen.next) return ask();
     seen.next++;
     seen.asked = false;
-    apply(m[2], m[3], m[4]);
+    var strikes = function () { apply(m[2], m[3], m[4]); };
+    /* a warhead's look is told its own age, and harms nothing */
+    if (m[2] === 'warhead') return strikes();
+    RC.lanCatchUp.take(m[5], strikes);
   }
 
   /* one was lost on the way: from there again */
@@ -439,6 +458,7 @@ RC.lanState = (function () {
 
   function update(dt) {
     if (moved.length) parked();
+    RC.lanCatchUp.update();
     if (!RC.lan.id) return;
     elapsed += dt;
     if (elapsed < PERIOD) return;
@@ -457,7 +477,7 @@ RC.lanState = (function () {
         if (op[0] === 'warhead') {
           op = [op[0], op[1].slice(0, 3).concat(Math.round((performance.now() - op[1][3]) / 1000))];
         }
-        RC.lan.send('op', [epoch, n].concat(op), id);
+        RC.lan.send('op', RC.lanCatchUp.dated([epoch, n].concat(op), performance.now() - noted[n]), id);
       }
       sent[id] = n;
     });
@@ -528,7 +548,7 @@ RC.lanState = (function () {
     lan.on('blow', function (m) {
       /* only the host sets one off */
       if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'wave' || m[0] === 'parked' || m[0] === 'burnt' ||
-          m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip') return;
+          m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip' || m[0] === 'contact') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
@@ -582,5 +602,5 @@ RC.lanState = (function () {
   }
 
   /* blow: also what the dedicated server accepts (lan-host/dedicated/) */
-  return { init: init, retired: retired, update: update, blow: blow, pickUp: pickUp };
+  return { share: share, init: init, retired: retired, update: update, blow: blow, pickUp: pickUp };
 })();

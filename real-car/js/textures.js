@@ -92,13 +92,14 @@
     return Math.max(0, Math.min(255, Math.round(value)));
   }
 
-  function noiseImage(context, size, base, amount, seed, channels) {
+  function noiseImage(context, size, base, amount, seed, channels, broadScale) {
     var image = context.createImageData(size, size);
     var data = image.data;
     var factors = channels || [1, 1, 1];
+    var broadAmount = amount * (broadScale === undefined ? 1 : broadScale);
     for (var y = 0; y < size; y++) {
       for (var x = 0; x < size; x++) {
-        var broad = (fbm(x, y, size, seed) - 0.5) * amount;
+        var broad = (fbm(x, y, size, seed) - 0.5) * broadAmount;
         var fine = (noise(x / size * 128, y / size * 128, 128, seed + 101) - 0.5) * amount * 0.22;
         var grain = (noise(x, y, size, seed + 201) - 0.5) * amount * 0.50;
         var delta = broad + fine + grain;
@@ -226,7 +227,10 @@
     var canvas = makeCanvas(size);
     var context = canvas.getContext('2d');
     var random = randomSource(300);
-    noiseImage(context, size, [66, 106, 55], 36, 31, [0.75, 1.15, 0.65]);
+    /* The broad tone stays faint: whatever is larger than a blade shows as
+       a pattern repeating every 8 m. The large patches come from the lawn
+       tint in world.js, which does not repeat. */
+    noiseImage(context, size, [66, 106, 55], 36, 31, [0.75, 1.15, 0.65], 0.35);
     /* Short blades lying every way: all one way, they read as streaks. */
     for (var i = 0; i < 1600; i++) {
       var x = random() * size;

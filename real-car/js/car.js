@@ -173,6 +173,7 @@ RC.car = (function () {
   var interior = null;
   var wheelSpin = null;
   var wheels = [];
+  var ownSedan = null;
   var updateLights = null;
   /* the car at the wheel and the sedan's own brake lamps */
   var atWheel = { brakeLamps: [] }, ownTails = [];
@@ -920,6 +921,9 @@ RC.car = (function () {
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
+  /* m: what can stand in for an obstacle, such as all walls of the building
+     it is part of, reaches no farther from it */
+  var REPLACED_WITHIN = 80;
   function nearbySolids(reach, x0, z0, withParked, keep) {
     var list = [];
     if (x0 === undefined) { x0 = state.pos.x; z0 = state.pos.z; }
@@ -934,6 +938,8 @@ RC.car = (function () {
       list.push(o);
     }
     obstacles.forEach(function (o) {
+      var far = reach + o.hx + o.hz + REPLACED_WITHIN;
+      if (Math.abs(x0 - o.x) > far || Math.abs(z0 - o.z) > far) return;
       if (keep && !keep(o)) return;      /* before a ruin's boxes are worked out */
       if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
         var ruin = ruinSolids(o) || RC.vehicleBreach && RC.vehicleBreach.solids(o);
@@ -2870,7 +2876,7 @@ RC.car = (function () {
     exterior.name = 'car-exterior';
     bodyTilt.add(exterior);
     if (RC.models && RC.models.sedan) {
-      var sedan = RC.models.sedan({ headlightPool: true });
+      var sedan = ownSedan = RC.models.sedan({ headlightPool: true });
       exterior.add(sedan);
       if (RC.carLod) RC.carLod.attachOwn(sedan, root);
       sedanSize = sedan.userData.size;
@@ -3715,6 +3721,11 @@ RC.car = (function () {
     if (RC.models.chassisBracing && RC.tuningParts) {
       RC.models.chassisBracing.sync(mesh, mesh === root ? 'own' : RC.tuningParts.current());
     }
+    /* the camber of his alignment, on the wheels (js/parts/alignment.js) */
+    if (RC.alignment && RC.tuningParts) {
+      RC.alignment.show(mesh === root ? ownSedan : mesh,
+        mesh === root ? 'own' : RC.tuningParts.current());
+    }
     if (mesh !== tyreCar) {
       resetTyres(mesh);
       applyTerrain(0, true);
@@ -3783,7 +3794,7 @@ RC.car = (function () {
     state.rpm = gearbox.rpm;
     state.cvt = !!box.cvt;      /* the dash says D, there is no gear to count */
     state.driveline = { ratio: RC.transmission.ratio(gearbox, box), final: box.final,
-      radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
+      radius: tyreRadius, cvt: state.cvt, race: !!box.race, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime, Math.abs(state.speed)) : 1;
     /* for the cabin's boost dial: nothing where no turbo is fitted */
