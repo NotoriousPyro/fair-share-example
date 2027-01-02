@@ -21,8 +21,8 @@ RC.cabinTrim = (function () {
   }
 
   /* nothing in here stops a bullet or takes a dent */
-  function finish(group) {
-    RC.models.cockpit.weld(group);
+  function finish(group, deep) {
+    RC.models.cockpit.weld(group, deep);
     group.traverse(function (o) {
       if (!o.isMesh) return;
       o.raycast = function () {};
@@ -82,7 +82,7 @@ RC.cabinTrim = (function () {
         add(g, 0.3, 0.008, 0.028, 0.003, m.rubber, seat, floor + 0.064, z);
       });
     });
-    return finish(g);
+    return finish(g, true);
   }
 
   function doorCard(side, bounds) {
