@@ -44,8 +44,14 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   let looked = now();
   const waves = [];              /* fronts under way: { at, since, queue } */
 
-  /* whether the city has such a building: a shed or garage is learnt of
-     when it is first struck, and from then on mended like any other */
+  /* the sheds and garages, from the town once it is built
+     (dedicated/population.js): [[id, { x, z, half }]] */
+  function built(list) {
+    list.forEach(([id, b]) => catalogue.set(id, b));
+  }
+
+  /* whether the city has such a building. Until the town has told of its
+     sheds and garages, or with no town, one is learnt of when first struck */
   function known(id) {
     if (catalogue.has(id)) return true;
     if (!Number.isSafeInteger(id)) return false;
@@ -240,7 +246,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
 
   /* note(kind, data): also for later rules of the city's own, such as its
      mending or the warhead's wave; each browser takes them in order */
-  return { blow, bunker, welcome, leave, tick, log, note,
+  return { blow, bunker, welcome, leave, tick, log, note, built,
     /* one who started his own town over, or missed some */
     again(player) { sent.set(player, 0); },
     from(player, n) { if (Number.isSafeInteger(n) && n >= 0) sent.set(player, Math.min(n, log.length)); }

@@ -72,7 +72,7 @@ function loadAudio(opts) {
       create: () => { throw new Error('create must not run while loading'); } };
   }
   vm.createContext(context);
-  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-cycle', 'engine-parts', 'engine-buffer', 'engine-acoustics',
+  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-gears', 'engine-cycle', 'engine-parts', 'engine-buffer', 'engine-acoustics',
     'engine-perspective']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), context));
   vm.runInContext(read('js/audio.js'), context);

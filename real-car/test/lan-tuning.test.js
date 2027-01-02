@@ -15,7 +15,7 @@ const sent = tuning.fields(RC.car.mesh, true);
 assert(tuning.valid(sent));
 assert.deepStrictEqual(sent.slice(0, 2), [-50, -40]);
 assert(!tuning.valid([-500].concat(sent.slice(1))), 'no car sits that low');
-assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0], 'parked: looks only');
+assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0, 0], 'parked: looks only');
 
 const verge = { position: { x: 10, z: 0 }, rotation: { y: 0 }, userData: {
   wheels: [-1, 1].map(x => ({ position: { x, z: 1 } })) } };
@@ -68,4 +68,15 @@ assert.strictEqual(pops, 0, 'bursts from before the friend saw the car do not sh
 drawn.row = drawn.row.slice(); drawn.row[19] = 5;
 tuning.update(drawn, 0.016);
 assert.strictEqual(pops, 1);
+/* the box: its ratio, final drive and time a change takes; gear 0 is a cvt */
+RC.transmission = { wheelRadius: () => 0.33 };
+RC.car.state.driveline = { ratio: 2.31, final: 5.4, shiftTime: 0.11 };
+const ride = () => tuning.heard({ row: car.row.slice(0, 13).concat(tuning.fields(RC.car.mesh, true)), speed: 12, mesh: verge });
+RC.car.state.gear = 8;
+heard = ride();
+assert.deepStrictEqual([heard.gear, heard.driveline], [8, { ratio: 2.31, final: 5.4, shiftTime: 0.11, cvt: false, radius: 0.33 }]);
+Object.assign(RC.car.state, { cvt: true, gear: 1, driveline: { ratio: 4.5, final: 5, shiftTime: 0 } });
+heard = ride();
+assert.deepStrictEqual([heard.gear, heard.driveline.cvt, heard.driveline.ratio], [0, true, 4.5]);
+assert(tuning.valid(tuning.fields(RC.car.mesh, true)));
 console.log('lan tuning ok');

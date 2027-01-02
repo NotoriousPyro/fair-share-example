@@ -11,6 +11,7 @@
  *                                wheels of radius r (m)
  *   speed(box, gear, rpm, r)     and the other way round
  *   create()                     { gear, rpm, load, ... } of one running box
+ *   ratio(s, box)                the ratio that one is in now
  *   reach(box, s, dt, r)         m/s at the tyre the engine can have the
  *                                wheels at after dt seconds
  *                                a cvt box has no gears: gear 1 and 2 stand
@@ -182,6 +183,6 @@ RC.transmission = (function () {
     return Math.min(engine.redline, s.rpm + engine.spinUp * dt) / geared(box, ratioOf(s, box), radius);
   }
 
-  return { of: of, wheelRadius: wheelRadius, rpm: rpm, speed: speed, reach: reach, create: create, step: step, IDLE: IDLE, REDLINE: REDLINE,
+  return { of: of, wheelRadius: wheelRadius, rpm: rpm, speed: speed, reach: reach, create: create, ratio: ratioOf, step: step, IDLE: IDLE, REDLINE: REDLINE,
     DOWN_RPM: PETROL.down[0] + PETROL.down[1] };
 })();
