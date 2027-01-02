@@ -11,7 +11,14 @@
  *          newest() asks for a list kept oldest first from its end, so a new
  *          burst shows and the fading ones give way; sphere(puff) is
  *          [x, y, z, radius], or null for one that costs nothing.
- * Sources ask through RC.effectsQuality.smoke(share, camera). */
+ * Sources ask through RC.effectsQuality.smoke(share, camera).
+ *
+ * Burning cars and houses are drawn sheet by sheet, and share their detail:
+ * .column(danger) -> { x, z, danger }, one per fire or wreck; keep x and z
+ *   where it stands. .drop(column) when it is gone; .columns() counts them.
+ * .detail(column, camera) -> { flame, smoke }, 0..1 of its own sheets: all of
+ *   them for the nearest that still threatens, less for each one after, little
+ *   smoke where another column stands in the same spot, none far off. */
 window.RC = window.RC || {};
 RC.smokeBudget = (function () {
   'use strict';
@@ -60,5 +67,42 @@ RC.smokeBudget = (function () {
     return view;
   }
 
-  return { LIMITS: LIMITS, allot: allot };
+  var FULL = 60, GONE = 320, SAME = 2.5;    /* m */
+  var columns = [];
+
+  function column(danger) {
+    var c = { x: 0, z: 0, danger: !!danger };
+    columns.push(c);
+    return c;
+  }
+
+  function drop(c) {
+    var i = columns.indexOf(c);
+    if (i >= 0) columns.splice(i, 1);
+  }
+
+  function detail(c, camera) {
+    if (!camera) return { flame: 1, smoke: 1 };
+    var eye = camera.position;
+    function far(o) { return Math.hypot(o.x - eye.x, o.z - eye.z); }
+    var mine = far(c), index = columns.indexOf(c), rank = 0, merged = false;
+    if (mine > GONE) return { flame: 0, smoke: 0 };
+    for (var i = 0; i < columns.length; i++) {
+      var o = columns[i], d = far(o);
+      if (o === c || d > GONE) continue;
+      if (o.danger !== c.danger ? !o.danger : d > mine || d === mine && i > index) continue;
+      rank++;
+      if (Math.hypot(o.x - c.x, o.z - c.z) < SAME) merged = true;
+    }
+    var share = 1 / (1 + 0.7 * rank) * Math.min(1, FULL / mine);
+    return { flame: share, smoke: merged ? share * 0.25 : share };
+  }
+
+  /* n sheets at that share, not under `least` of them while any are drawn */
+  function part(n, share, least) {
+    return share > 0 ? Math.max(Math.min(least, n), Math.ceil(n * share)) : 0;
+  }
+
+  return { LIMITS: LIMITS, allot: allot, column: column, drop: drop, detail: detail, part: part,
+    columns: function () { return columns.length; } };
 })();

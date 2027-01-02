@@ -171,3 +171,4 @@ body.workshop-open :is(#hud, .shop-msg, .combat-choice, #player-enter-exit, #btn
   #workshop-tray, .ws-compare #workshop-tray { left: 4px; max-height: 40%; }
   #garage-paint > div:nth-child(2) { grid-template-columns: repeat(4, 1fr) !important; }
 }
+#workshop-refocus[hidden] { display: none; }

@@ -45,6 +45,15 @@ RC.workshopGraphs = (function () {
       }
       return list;
     }
+    if (system === 'Transmission') {
+      return [
+        row('Gears', '', a.box.ratios.length, b.box.ratios.length, 0),
+        row('Final drive', '', a.box.final, b.box.final, 0, 1),
+        row('Gear change', 's', a.box.shiftTime, b.box.shiftTime, -1, 2),
+        row('Top speed', 'km/h', a.top, b.top, 1),
+        row('0\u2013100 km/h', 's', a.sprint, b.sprint, -1, 1)
+      ];
+    }
     return [
       row('Peak power', 'kW', a.power, b.power, 1),
       row('Peak torque', 'Nm', a.torque, b.torque, 1),
@@ -216,7 +225,8 @@ RC.workshopGraphs = (function () {
       add(host, 'div', 'wg-note', 'Condition ' + o.condition + '%: dents and scratches do not slow the car');
     }
     table(host, rows(o.system, o.slot, a, b));
-    if (o.system === 'Chassis') return;
+    /* neither changes the engine's pull */
+    if (o.system === 'Chassis' || o.system === 'Transmission') return;
     var r = ranges(a, b), words = add(host, 'div', 'wg-note');
     words.id = 'workshop-ranges';
     if (r.gain.length) add(words, 'div', 'wg-up', 'Pulls harder at ' + spans(r.gain));

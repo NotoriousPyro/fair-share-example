@@ -2,7 +2,7 @@
  * would change before paying for it, buy, fit, take off and set up.
  *
  * RC.tuningMenu = {
- *   open(o)     o: { system: 'Engine'|'Turbo'|'Chassis',
+ *   open(o)     o: { system: 'Engine'|'Turbo'|'Chassis'|'Transmission',
  *                 car() -> { id, name, model, mesh },
  *                 base: { maxSpeed, knots } the stock pull and top speed,
  *                 list, actions, detail: where the choices, what can be done
@@ -18,7 +18,7 @@ window.RC = window.RC || {};
 RC.tuningMenu = (function () {
   'use strict';
 
-  var SYSTEMS = ['Engine', 'Turbo', 'Chassis'];
+  var SYSTEMS = ['Engine', 'Turbo', 'Chassis', 'Transmission'];
   /* the stock sedan's engine: what a factor of 1 reads as */
   var STOCK_NM = [[1000, 128], [2000, 175], [3000, 192], [4000, 196], [5000, 182], [6500, 142]];
   var WHEEL_R = 0.33;
@@ -91,16 +91,21 @@ RC.tuningMenu = (function () {
     });
     /* a full-throttle start through the gears: the limiter, or sooner the
        air and the road (js/tyre-forces.js), end it */
-    var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') });
+    var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') },
+      parts.transmission);
     var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
-    if (wear) cap = Math.min(cap, wear.maxSpeed);
     while (v < cap && t < 120) {
       var pull = RC.transmission.step(run, box, dt,
         { road: v, wheel: v, throttle: 1, radius: WHEEL_R });
       var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull *
         (wear ? wear.drive : 1) - 0.0009 * m.kind.drag * v * v - 0.14;
-      if (wear) gain -= wear.drag + RC.models.wheelDamage.resistance(wear, v, 1, 1);
+      /* what the driven car loses to its wheels (js/car.js), at rest loads;
+         wear.drag and wear.maxSpeed are for AI drivers only */
+      if (wear) {
+        var loads = RC.data.physicsTuning.weightTransfer;
+        gain -= RC.models.wheelDamage.resistance(wear, v, loads.staticFrontLoadN, loads.staticRearLoadN);
+      }
       if (gain < 0.005 && !run.shift) break;
       v += gain * dt;
       t += dt;
@@ -108,6 +113,7 @@ RC.tuningMenu = (function () {
     }
     var top = Math.min(v, cap);
     return {
+      box: box,
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
       grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / chassis.turnIn,
@@ -280,8 +286,12 @@ RC.tuningMenu = (function () {
     card(choices, 'tuning-part-stock-' + picked.slot, 'stock', 'Stock',
       parts[picked.slot] ? 'Free' : 'Fitted', picked.id === null, choose(picked.slot, null),
       false, parts[picked.slot] && picked.id === null ? 'fitted' : '');
-    view.filter(function (p) { return p.slot === picked.slot; }).forEach(function (p) {
-      var note = p.fitted ? 'Fitted' : !p.compatible ? 'Needs other parts' : p.owned ? 'Owned' : '$' + p.price;
+    var offered = view.filter(function (p) { return p.slot === picked.slot; });
+    /* what fits this car comes first */
+    offered.sort(function (a, b) { return b.compatible - a.compatible; });
+    offered.forEach(function (p) {
+      var note = p.fitted ? 'Fitted' : !p.compatible ? (p.slot === 'transmission' ? p.reason : 'Needs other parts') :
+        p.owned ? 'Owned' : '$' + p.price;
       var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,
         choose(p.slot, p.id), !p.compatible, state);
