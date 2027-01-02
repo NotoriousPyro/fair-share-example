@@ -3,7 +3,8 @@
  * preview both work from these.
  *
  * RC.transmission = {
- *   of(mesh)                     its stock box (js/data/transmissions.js)
+ *   of(mesh, fitted)             its box: the fitted one's id, else stock
+ *                                (js/data/transmissions.js)
  *   rpm(box, gear, speed, r)     engine speed at that road speed (m/s) on
  *                                wheels of radius r (m)
  *   speed(box, gear, rpm, r)     and the other way round
@@ -24,7 +25,8 @@ RC.transmission = (function () {
   /* [rpm, share of the best pull]: weak when lugging, and at the very top */
   var PULL = [[700, 0.9], [1800, 0.96], [2800, 1.03], [5500, 1.03], [6500, 0.97]];
 
-  function of(mesh) {
+  function of(mesh, fitted) {
+    if (fitted && RC.data.gearboxes[fitted]) return RC.data.gearboxes[fitted];
     var profile = RC.vehicleHandling.of(mesh), all = RC.vehicleHandling.PROFILES;
     var kind = Object.keys(all).find(function (k) { return all[k] === profile; });
     return RC.data.transmissions[kind] || RC.data.transmissions.sedan;

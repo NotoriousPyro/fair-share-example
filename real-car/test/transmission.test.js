@@ -19,6 +19,7 @@ function town(kind) {
   game.RC.vehicleHandling.of = () => own;
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
   game.RC.car.init(game.RC.core.scene);
+  game.RC.car.fit = box => { game.RC.transmission.of = () => box; };
   return game.RC.car;
 }
 
@@ -64,3 +65,23 @@ test('the revs belong to the gear and the road speed', () => {
   }
   assert.ok(shifted, 'another change came');
 });
+
+const bought = (() => {
+  const window = { RC: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/data/transmissions.js'), 'utf8'), { window, RC: window.RC });
+  return Object.entries(window.RC.data.gearboxes);
+})();
+for (const [id, box] of bought) {
+  test(`the car itself reaches top gear with ${id}, with road to spare`, () => {
+    const car = town(box.kind);
+    car.fit(box);
+    let into = null;
+    for (let t = 0; t < 90 * 60; t++) {
+      car.update(1 / 60, { throttle: 1, steer: 0, brake: 0 });
+      if (into === null && car.state.gear === box.ratios.length) into = car.state.speed;
+    }
+    assert.ok(into !== null, 'stayed in gear ' + car.state.gear);
+    /* a taller tyre, grass or a slope take a little off the top */
+    assert.ok(into < 0.92 * car.state.speed, 'top gear only at ' + (into / car.state.speed).toFixed(2));
+  });
+}
