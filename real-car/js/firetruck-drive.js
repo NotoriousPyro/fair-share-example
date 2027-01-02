@@ -32,7 +32,7 @@ RC.data = RC.data || {};
   }
 
   RC.data.transmissions.firetruck = {
-    ratios: [3.49, 1.86, 1.41, 1.00, 0.75, 0.65], final: 5.38, upRpm: 2100, shiftTime: 0.3,
+    ratios: [3.49, 1.86, 1.41, 1.00, 0.75, 0.65], final: 5.38, upRpm: 2070, shiftTime: 0.3,
     engine: {
       redline: 2300,         /* where the governor has let go */
       stall: 800,            /* rpm over idle the converter allows at a start */

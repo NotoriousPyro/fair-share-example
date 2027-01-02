@@ -313,7 +313,7 @@ RC.tuningParts = (function () {
     return SETTINGS.map(function (s) {
       var have = byId[on[s.needs]];
       var open = !!have && have.level >= (s.level || 1), v = r.settings[s.key];
-      return { key: s.key, name: s.name, min: s.min, max: s.max, step: s.step,
+      return { key: s.key, name: s.name, needs: s.needs, min: s.min, max: s.max, step: s.step,
         stock: s.stock, unit: s.unit, format: s.format, unlocked: open,
         value: open && typeof v === 'number' ? v : s.stock };
     });
