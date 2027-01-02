@@ -740,9 +740,20 @@ RC.models.roadCars = (function () {
         }, 'under', [0, 0.3, a]);
       });
     });
-    trim.sheet(1, 1, function (i, j) {
-      return [(i ? 1 : -1) * 0.62, 0.2, j ? spec.rear - 0.1 : spec.front + 0.1];
-    }, 'under', [0, 1, 0]);
+    /* the underbody closure at the sill line. Where a fitted floor pan
+       already closes the cabin from below (spec.floorCut: the pan's reach
+       along z, wider than this plate across x), the plate is cut away over
+       it: met from inside, the plate would otherwise show as the floor
+       above the pan the soles rest on. */
+    var z0 = spec.front + 0.1, z1 = spec.rear - 0.1, cut = spec.floorCut;
+    var keep = cut ? [[z0, cut[0]], [cut[1], z1]] : [[z0, z1]];
+    keep.forEach(function (span) {
+      var a = Math.max(z0, span[0]), b = Math.min(z1, span[1]);
+      if (b - a < 0.02) return;
+      trim.sheet(1, 1, function (i, j) {
+        return [(i ? 1 : -1) * 0.62, 0.2, j ? b : a];
+      }, 'under', [0, 1, 0]);
+    });
   };
 
   /* A patch between the places s0 and s1 and the heights y0 and y1. s may
@@ -1088,8 +1099,15 @@ RC.models.roadCars = (function () {
    * inboard of the bulkhead and clear of the cargo shelves, while both
    * still roof the tyres. Every box starts 1 cm into the pan below it, so
    * no two faces are coplanar and no slit is left at a junction. */
+  /* the floor pan: width, height, depth and its middle. Its top (0.16)
+   * lies under the soles of the driver planted at the pedals anchor */
+  var VAN_PAN = [1.40, 0.04, 3.63, 0, 0.14, 0.365];
+  /* the pan's reach along z: the skin's underbody plate is cut away over
+     it (KINDS.van floorCut), because the pan already closes the cabin from
+     below and its top is the floor the soles rest on */
+  var VAN_PAN_Z = [VAN_PAN[5] - VAN_PAN[2] / 2, VAN_PAN[5] + VAN_PAN[2] / 2];
   function vanInterior(t) {
-    t.box([1.40, 0.04, 3.63], [0, 0.14, 0.365], 'under');            /* floor pan, top 0.16 */
+    t.box([VAN_PAN[0], VAN_PAN[1], VAN_PAN[2]], [VAN_PAN[3], VAN_PAN[4], VAN_PAN[5]], 'under'); /* floor pan, top 0.16 */
     BOTH.forEach(function (side) {
       t.box([0.13, 0.04, 2.18], [side * 0.765, 0.14, 0], 'under');   /* floor strip between the wheels */
       t.box([0.13, 0.04, 0.43], [side * 0.765, 0.14, 1.965], 'under'); /* floor strip behind the rear wheel */
@@ -1112,7 +1130,8 @@ RC.models.roadCars = (function () {
         sill: [[-2.3, 0.21], [-1.8, 0.2], [0, 0.2], [1.8, 0.23], [2.3, 0.29]],
         side: [[0.18, -0.05], [0.28, -0.012], [0.45, 0], [0.72, 0.006], [0.80, 0.014], [0.86, 0.002], [1, -0.03], [1.1, -0.05]],
         nose: [[0.18, -0.09], [0.3, -0.01], [0.45, 0], [0.55, -0.015], [0.7, -0.07], [0.8, -0.13], [0.95, -0.2]],
-        tail: [[0.2, -0.08], [0.34, 0], [0.52, 0.01], [0.58, -0.02], [0.8, -0.03], [1.05, -0.05]]
+        tail: [[0.2, -0.08], [0.34, 0], [0.52, 0.01], [0.58, -0.02], [0.8, -0.03], [1.05, -0.05]],
+        floorCut: VAN_PAN_Z
       },
       hood: [[-2.3, 0.815], [-1.9, 0.92], [-1.5, 1.01], [-1.1, 1.075]],
       deck: [[1.9, 1.04], [2.3, 1.03]],
@@ -1243,6 +1262,73 @@ RC.models.roadCars = (function () {
       wheel: [0.37, 0.24, 0.225, 'wheelCruiser'] };
   };
 
+  /* The inside of the fire engine's cab. The skin is one surface facing out,
+   * so from the crew seats the sides below the glass, the pillars, the roof
+   * and the front bulkhead showed straight through to the street, and the
+   * exterior grab rail and mirror floated in mid air. This lines the cab
+   * around the real glass and seats: side panels that follow the skin and
+   * its wheel arch five centimeters inside it, inner faces on the pillars
+   * and the rear wall, a headliner under the roof, a sill capping the belt
+   * line, a floor edge strip out to the panels, and the bulkhead under the
+   * windscreen. The door cut of sedan-parts.js takes the lining's slice
+   * above y 1 with the door, so the card swings with the panel whenever the
+   * door is fitted; below y 1 it stays with the body, as the outer skin
+   * does. Every panel stays inside the outer skin and nothing covers the
+   * glass, so the exterior and the windows are unchanged. */
+  function cabLining(c, cabin, t) {
+    var spec = cabin.spec, drop = spec.drop || 0.03;
+    /* along the whole side outline, around the corner arcs as well */
+    var s0 = c.sideFrom - 7, s1 = c.sideTo + 7, COLS = 28;
+    function place(i) {
+      var s = lerp(s0, s1, i / COLS);
+      var k = Math.max(0, Math.min(c.last - 1, Math.floor(s)));
+      return { s: s, z: lerp(c.pts[k][1], c.pts[k + 1][1], s - k) };
+    }
+    BOTH.forEach(function (side) {
+      /* side panels, following the skin and its wheel arch */
+      t.sheet(COLS, 6, function (i, j) {
+        var at = place(i), low = Math.max(c.low(at.z) + 0.02, 0.78);
+        return mirrored(c.at(at.s, lerp(low, 1.42, j / 6), -0.05), side);
+      }, 'trim', [side * 5, 1.0, -2.2]);
+      /* floor edge strip from the fitted pans out to the panels */
+      t.sheet(COLS, 1, function (i, j) {
+        var p = c.at(place(i).s, 0.80, -0.05);
+        return mirrored([lerp(0.88, p[0], j), lerp(0.775, p[1], j), p[2]], side);
+      }, 'trim', [0, -5, -2.2]);
+      /* sill capping the belt line, under the glass */
+      t.sheet(COLS, 1, function (i, j) {
+        var s = place(i).s, inner = c.at(s, 1.42, -0.05), outer = c.at(s, 1.41, -0.03);
+        return mirrored([lerp(inner[0], outer[0], j), lerp(inner[1], outer[1], j),
+          lerp(inner[2], outer[2], j)], side);
+      }, 'trim', [0, -5, -2.2]);
+      /* inner faces of the pillars, following the glass house */
+      [[0.94, 1.05], [1.45, 1.55], [1.93, 2]].forEach(function (post) {
+        t.sheet(2, 4, function (i, j) {
+          return mirrored(cabin.at(lerp(post[0], post[1], i / 2), j / 4, -0.05), side);
+        }, 'trim', [side * 5, 1.8, -2.2]);
+      });
+      /* the rail above the glass, inside */
+      t.box([0.05, 0.14, 1.40], [side * 0.985, 2.27, -2.15], 'trim');
+      /* headliner, under the roof skin, its edge tucked inboard */
+      t.sheet(24, 6, function (i, j) {
+        var p = 3 * i / 24, v = j / 6, e = cabin.at(p, 1, 0);
+        var u = p / 3, zm = lerp(spec.roofZ[0], spec.roofZ[3], u * u * (3 - 2 * u));
+        var full = Math.min(1, 5 * u * (1 - u));
+        full *= full * (3 - 2 * full);
+        var crown = cabin.roof(zm) + lerp(-drop + 0.008, spec.crown || 0.035, full);
+        var x = e[0] * (1 - v);
+        return [side * (v ? x : Math.max(0, x - 0.06)),
+          lerp(e[1], crown, 1 - Math.pow(1 - v, 2.6)) - 0.05, lerp(e[2], zm, v)];
+      }, 'trim', [0, 5, -2.2]);
+      /* inner face of the rear wall, above the pump bulkhead */
+      t.sheet(8, 4, function (i, j) {
+        return mirrored(cabin.at(lerp(2, 3, i / 8), lerp(0.45, 1, j / 4), -0.05), side);
+      }, 'trim', [0, 1.8, 5]);
+    });
+    /* bulkhead under the windscreen */
+    t.box([1.90, 0.65, 0.06], [0, 1.085, -3.09], 'trim');
+  }
+
   KINDS.firetruck = function () {
     var part = { trim: new Part(), tail: new Part() }, t = part.trim;
     part.paint = t;
@@ -1276,6 +1362,7 @@ RC.models.roadCars = (function () {
       t.box([0.24, 0.05, 0.40], [side * step[0], step[1], step[2]], 'steel', 0.01);
       t.rod([side * 0.52, 1.45, -3.21], [side * 0.05, 1.50, -3.205], 0.011, 'gap', 5);
     });
+    cabLining(c, cabin, t);
 
     /* body: pump panel, three lockers a side, hose bed */
     var b = boxSkin(-1.24, 3.2, 1.08, 0.46, 2.05, 0.06, [1.72], 0.47, 0.56);

@@ -1,7 +1,7 @@
 /* node --test — the turbo's gauge shows what the driven car reads, and is
  * gone from a car with none. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const path = require('node:path');
 const vm = require('node:vm');

@@ -104,6 +104,14 @@ RC.app = (function () {
     if (!carPaintDecoded()) return false;
     if (!playParts) {
       var view = function (draw) { return function () { warmUpPlayView(draw); }; };
+      /* for a warm-up that says whether more of it is left */
+      var slices = function (warm) {
+        return function () {
+          var more = false;
+          warmUpPlayView(function (cam) { more = warm(cam); });
+          return more;
+        };
+      };
       playParts = [
         /* a few things a call until the view has been sent */
         function () {
@@ -112,15 +120,11 @@ RC.app = (function () {
           return !sent;
         },
         view(function (cam) { RC.core.renderer.render(RC.core.scene, cam); }),
-        function () {
-          var more = false;
-          warmUpPlayView(function (cam) { more = RC.arrest.warmUp(cam); });
-          return more;
-        },
+        slices(RC.arrest.warmUp),
         view(function (cam) { RC.models.patientStretcher.warmUp(cam); }),
         view(function (cam) { RC.armyResponse.warmUp(cam); }),
         function () { RC.models.interiors.warmPlayer(RC.core.renderer); },
-        view(RC.core.warmShadows),
+        slices(RC.core.warmShadows),
         RC.core.sharpen
       ];
     }
@@ -624,7 +628,7 @@ RC.app = (function () {
       RC.models.patientStretcher.warmUp(RC.camera.camera);
       RC.armyResponse.warmUp(RC.camera.camera);
       RC.models.interiors.warmPlayer(RC.core.renderer);
-      RC.core.warmShadows(RC.camera.camera);
+      while (RC.core.warmShadows(RC.camera.camera));
       RC.core.sharpen();
     }
     buildChaseShaders();
@@ -882,7 +886,7 @@ RC.app = (function () {
         } else if (!townDrawn && !(townDrawn = drawTown(cam))) {
           loaded('draw', firstDraw.drawn(), firstDraw.drawn() + firstDraw.left(), STREETS);
         } else if (!waiting && (drawSlice(cam), !warmPlayViews())) {   /* and what joins meanwhile */
-          loaded('views', playParts ? 7 - playParts.length : 0, 7, 'Preparing your view from the road');
+          loaded('views', playParts ? 7 - playParts.length + RC.core.shadowsDone() % 1 : 0, 7, 'Preparing your view from the road');
         } else {
           if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
           menuEl.classList.remove('preparing');

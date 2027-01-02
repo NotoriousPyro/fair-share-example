@@ -51,3 +51,33 @@ test('a scene that keeps gaining things does not keep the caller waiting', () =>
   let calls = 0;
   while (!step(renderer, scene, sun, cam)) assert.ok(++calls < 100, 'still not done');
 });
+
+test('shadow stand-ins are drawn once for each number of emergency lamps, over many calls', () => {
+  const window = { RC: {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/first-draw.js', 'utf8'),
+    { window, RC: window.RC, performance });
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera();
+  const sun = new THREE.DirectionalLight();
+  scene.add(sun, new THREE.Mesh());                 /* the town: not drawn */
+  const samples = Array.from({ length: 10 }, () => new THREE.Mesh());
+  let count = null;
+  const lamps = { count: 2, withCount(n, work) { count = n; work(); count = null; } };
+  const drawn = [[], [], []];
+  const renderer = { render() {
+    assert.ok(sun.layers.test(cam.layers), 'lit as the town is');
+    drawn[count].push(...scene.children.filter(o => o.isMesh && o.layers.test(cam.layers)));
+  } };
+  const step = window.RC.firstDraw.standIns(samples, lamps);
+  let calls = 1;
+  while (!step(renderer, scene, sun, cam)) {
+    calls++;
+    assert.strictEqual(scene.children.length, 2, 'nothing left behind between calls');
+    sun.shadow.needsUpdate = false;
+  }
+  assert.ok(calls > 3);
+  drawn.forEach(one => assert.deepStrictEqual(one, samples));
+  assert.strictEqual(step.drawn(), step.total());
+  assert.strictEqual(scene.children.length, 2);
+  assert.strictEqual(cam.layers.mask, 1);
+  assert.ok(sun.shadow.needsUpdate, 'the next frame draws the town\'s shadows');
+});

@@ -43,6 +43,10 @@ RC.workshopGraphs = (function () {
         list.push(row('Front height', 'mm', a.front * 1000, b.front * 1000, 0),
           row('Rear height', 'mm', a.rear * 1000, b.rear * 1000, 0), pct('Body roll', 'roll', -1));
       }
+      if (slot === 'pads' || slot === 'brakes') {
+        list.push(pct('Brake torque', 'brake', 1), pct('Fade resistance', 'fade', 1),
+          pct('Front bias', 'bias', 0));
+      }
       return list;
     }
     if (system === 'Transmission') {

@@ -33,19 +33,8 @@ RC.emergencyLighting = (function () {
     beams.forEach(function (lamp, n) { lamp.visible = n < count; });
   }
 
-  /* Run work() with the scene lit as by each number of lamps that is not
-     the present one, for compiling its shaders. */
-  function eachCount(work) {
-    var was = beams.map(function (lamp) { return lamp.visible; });
-    var now = was.filter(Boolean).length;
-    for (var count = 0; count <= beams.length; count++) {
-      if (count === now) continue;
-      beams.forEach(function (lamp, n) { lamp.visible = n < count; });
-      work(count);
-    }
-    beams.forEach(function (lamp, n) { lamp.visible = was[n]; });
-  }
-
+  /* Run work() with the scene lit as by that number of lamps, for compiling
+     its shaders. */
   function withCount(count, work) {
     var was = beams.map(function (lamp) { return lamp.visible; });
     beams.forEach(function (lamp, n) { lamp.visible = n < count; });
@@ -167,6 +156,6 @@ RC.emergencyLighting = (function () {
     }
   }
 
-  return { init: init, borrow: borrow, giveBack: giveBack, rest: rest, update: update, eachCount: eachCount, withCount: withCount,
+  return { init: init, borrow: borrow, giveBack: giveBack, rest: rest, update: update, withCount: withCount,
     get count() { return beams.length; } };
 })();

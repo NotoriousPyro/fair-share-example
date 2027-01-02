@@ -3808,11 +3808,13 @@ RC.car = (function () {
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
       /* never below the ground speed: the road may always turn a wheel */
       rimMax: Math.max(Math.abs(v), RC.transmission.reach(box, gearbox, dt, tyreRadius)),
-      frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
+      frontBias: clamp(kind.bias + (tune ? tune.biasShift : 0), 0.55, 0.9),
+      drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
       brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * ground.tyreGrip *
-        (hurt ? hurt.brake : 1)
+        (hurt ? hurt.brake : 1),
+      fade: tune ? tune.fade : 1
     });
     if (hurt) {
       var resist = RC.models.wheelDamage.resistance(hurt, motion.speed,
