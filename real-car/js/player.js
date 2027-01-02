@@ -2198,14 +2198,16 @@ RC.player = (function () {
   function showDriver() {
     var own = state.car && state.car.kind === 'own';
     var mesh = state.car && (own ? RC.car.exposedCabin() : state.car.kind !== 'motorbike' && state.car.mesh);
-    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
+    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit' &&
+      !(RC.workshopCamera && RC.workshopCamera.outside()) &&   /* the workshop looks in */
+      !(RC.driveBy && RC.driveBy.blend);                       /* so does an aim */
     var arm = RC.models.driveByArm;
     var shown = !!mesh && !inside && !!arm && !!rig;
     if (shown && !rig.seated) { releaseGrip(); clearCrouch(); }
     showFigure(shown);
     if (!shown) return;
     if (rig.pistol) rig.pistol.visible = false;
-    if (!arm.seat(figure, rig, mesh, RC.car.state.steer)) showFigure(false);
+    if (!arm.seat(figure, rig, mesh, RC.car.state.steer, RC.driveBy && RC.driveBy.hand())) showFigure(false);
     if (contactShadow) contactShadow.visible = false;
   }
 

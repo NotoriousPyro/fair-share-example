@@ -110,6 +110,7 @@ test('A steers left and D steers right, the gun follows the camera ray and fire 
   const state = { pos: V(0, 0, 0), heading: 0, speed: 0 };
   const tank = { state, group: { position: state.pos, userData: {} },
     bounds: { halfWidth: 1.75, halfLength: 3.45 }, corners: () => [],
+    turret: { getWorldPosition(v) { return v.copy({ x: 0, y: 1.57, z: 0.15 }); } },
     drive(dt, inp) { driven.push(inp); },
     update() {},
     aim(point) { aimed.push({ x: point.x, y: point.y, z: point.z }); return 0; },
@@ -185,4 +186,85 @@ test('A steers left and D steers right, the gun follows the camera ray and fire 
   step(25);                                /* reload waits out */
   assert.ok(drive.fire());
   assert.ok(Math.abs(reports[0].x - 3) < 0.01, 'fires from the barrel as it lies now');
+});
+
+test('a car between the camera and the turret does not drag the gun back, and the ring keeps up with a swing', () => {
+  const aimed = [];
+  let err = 0, paths = 0, from = { x: 0, y: 5, z: 10 }, dir = { x: 0, y: -0.1, z: -1 };
+  let input = { steer: 0, throttle: 0, brake: 0 };
+  function V(x, y, z) {
+    return { x, y, z,
+      clone() { return V(this.x, this.y, this.z); },
+      copy(o) { this.x = o.x; this.y = o.y; this.z = o.z; return this; },
+      addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; },
+      applyQuaternion() { return this; },
+      distanceTo(o) { return Math.hypot(this.x - o.x, this.y - o.y, this.z - o.z); } };
+  }
+  const state = { pos: V(0, 0, 0), heading: 0, speed: 0 };
+  const tank = { state, group: { position: state.pos, userData: {} },
+    bounds: { halfWidth: 1.75, halfLength: 3.45 }, corners: () => [],
+    turret: { getWorldPosition(v) { return v.copy({ x: 0, y: 1.57, z: 0.15 }); } },
+    drive() {}, update() {},
+    aim(point) { aimed.push({ x: point.x, y: point.y, z: point.z }); return err; },
+    muzzle: { getWorldPosition(v) { return v.copy({ x: 0, y: 2, z: -4 }); },
+      getWorldQuaternion(q) { return q; } } };
+  const RC = {
+    car: { solidsNear: () => [], groundHeight: () => 0,
+      health: { state: () => 'ok', damage() {}, reset() {} },
+      shoveVehicle: () => true, shoveStanding: () => false, removeDynamicStatic() {} },
+    knockdown: { hit() {}, update() {}, reset() {}, inHull: () => false },
+    traffic, police: { roadblocks: [], report() {} },
+    blast: { clear: () => true, detonate() {} },
+    player: { state: { pos: V(), heading: 0, speed: 0 }, touch: () => false, board() {}, alight() {} },
+    core: { input: { state: () => input }, scene: { add() {}, remove() {} } },
+    camera: { setMode() {}, snap() {}, update() {},
+      camera: { getWorldPosition(v) { return v.copy(from); },
+        getWorldDirection(v) { return v.copy(dir); } } },
+    hud: { flash() {} }, app: { getState: () => 'play' },
+    audio: { explosion() {} },
+    tankSights: { update() {}, show() {} },
+    tankShells: { path: from2 => { paths++; return V(from2.x, from2.y, from2.z - 50); },
+      fire: () => ({ fly: () => false, remove() {} }) },
+    data: { inputMap: { keys: { fire: ['Space'] } } }
+  };
+  const any = () => ({ style: {}, addEventListener() {}, disabled: false });
+  const context = { window: { RC, addEventListener() {} }, RC,
+    document: { createElement: any, body: { appendChild() {}, classList: { toggle() {} } } },
+    THREE: { Vector3: function (x, y, z) { return V(x || 0, y || 0, z || 0); },
+      Quaternion: function () { return {}; },
+      Mesh: function () { return { position: V(), quaternion: { copy() {} }, geometry: {}, material: {} }; },
+      RingGeometry: function () {}, SphereGeometry: function () {},
+      MeshBasicMaterial: function () { return {}; } } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/tank-drive.js'), 'utf8'), context);
+  const drive = context.window.RC.tankDrive;
+  const step = (n = 1) => { for (let i = 0; i < n; i++) drive.update(0.05); };
+
+  assert.ok(drive.take(tank));
+  /* a cruiser right behind the hull, between the eye and the turret pivot:
+     the ray must reach past it, not aim at it */
+  traffic.vehicles.push({ mesh: { parent: {}, position: V(0, 0, 6) } });
+  step();
+  const at = aimed[aimed.length - 1];
+  assert.ok(at.z < -30, 'aims past the cruiser to the road ahead, got ' + JSON.stringify(at));
+  traffic.vehicles.pop();
+
+  /* intentional rear aim: the view swung round in front of the tank looks
+     back, and the gun follows it behind the hull */
+  from = { x: 0, y: 5, z: -10 }; dir = { x: 0, y: -0.1, z: 1 };
+  step();
+  const back = aimed[aimed.length - 1];
+  assert.ok(back.z > 30, 'rear aim still reaches behind the hull, got ' + JSON.stringify(back));
+  from = { x: 0, y: 5, z: 10 }; dir = { x: 0, y: -0.1, z: -1 };
+
+  /* the predicted burst is refreshed often while the gun swings and slowly
+     once it has settled */
+  const steady0 = paths;
+  step(6);
+  const steady = paths - steady0;
+  assert.ok(steady <= 3, 'settled: a few refreshes, got ' + steady);
+  err = 1;                                   /* the turret is still swinging */
+  const swing0 = paths;
+  step(6);
+  const swing = paths - swing0;
+  assert.ok(swing >= 5, 'swinging: the ring keeps up, got ' + swing);
 });

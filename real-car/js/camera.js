@@ -40,6 +40,10 @@
  * round, stays while he looks and eases back after a pause
  * (js/car-orbit.js). In the cockpit, tank and aircraft it reaches
  * lookAroundLimit radians per side and returns at recenterSpeed rad/s.
+ * In a tank the view goes all the way round like the car orbit and stays
+ * where it is left (no idle return), keeping its world direction while the
+ * hull pivots under it, so the mouse alone lays the gun. A held right
+ * button brings a closer sight that turns finer and keeps the direction.
  * Cockpit: the eye sits at tuning camera.cockpitEye in car-local space
  * (currently (-0.28, 1.2, 0): the driver sits left of the interior
  * origin, which is the floor pan at y = 0), rigid to the car; dragging
@@ -106,6 +110,8 @@ RC.camera = (function () {
   var mode = 'chase';
   var lookYaw = 0;
   var lookPitch = 0;
+  var tankHeading = null;   /* the hull's last heading: the view stays world-fixed */
+  var steady = false;       /* right button held in a tank: a closer, finer sight */
   var dragPointer = null;
   function cancelDrag(e) {
     if (dragPointer === null || e && e.pointerId !== dragPointer) return;
@@ -276,9 +282,11 @@ RC.camera = (function () {
       var dy = locked ? e.movementY : e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (locked && ((!aiming && !onFoot() && !inCar()) ||
+      if (locked && ((!aiming && !onFoot() && !inCar() && !inTank()) ||
           Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
       if (dx || dy) lookedAt = performance.now();
+      /* shooting from the wheel, the mouse lays the gun (js/drive-by.js) */
+      if (RC.driveBy && RC.driveBy.active) return;
       if (aiming) {
         /* aiming: the drag turns the aim itself (look right = yaw
            decreases, the cockpit convention) and it holds there — no
@@ -289,10 +297,14 @@ RC.camera = (function () {
         aimPitch = clamp(aimPitch - dy * PITCH_SENS * fine, -PITCH_LIMIT, PITCH_LIMIT);
         return;
       }
+      /* a held right button in a tank: the same direction, turned finer */
+      var slow = steady && inTank() ? 0.4 : 1;
       if (onFoot() && footYaw !== null) footYaw -= dx * YAW_SENS;   /* all the way round */
-      else if (orbiting()) lookYaw = RC.carOrbit.turn(lookYaw, dx * YAW_SENS);
+      else if (orbiting() || inTank()) lookYaw = RC.carOrbit.turn(lookYaw, dx * YAW_SENS * slow);
       else lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
-      lookPitch = clamp(lookPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
+      lookPitch = clamp(lookPitch - dy * PITCH_SENS * slow, -PITCH_LIMIT, PITCH_LIMIT);
+      /* the centre sight leads a fine move (js/tank-sights.js) */
+      if (inTank() && RC.tankSights && RC.tankSights.nudge) RC.tankSights.nudge(dx, dy);
     });
     window.addEventListener('pointerup', cancelDrag, true);
     window.addEventListener('pointercancel', cancelDrag, true);
@@ -301,9 +313,10 @@ RC.camera = (function () {
     api.camera = camera;
   }
 
-  /* On foot or in a car a click in the view takes the mouse: it then looks
-     around without a button held. Escape, a menu or panel, a tank or
-     aircraft and a lost window give it back; where the browser refuses, dragging still looks. */
+  /* On foot, in a car or in a tank a click in the view takes the mouse: it
+     then looks around without a button held. Escape, a menu or panel, an
+     aircraft and a lost window give it back; where the browser refuses,
+     dragging still looks. */
   var mouseKept = false, takingPress = false, lockRefused = false, watching = false;
   var held = false, escapedAt = -1e9, told = false;
   var ESCAPE_MS = 200;
@@ -311,7 +324,7 @@ RC.camera = (function () {
   var PANELS = '.overlay, .dealership-choice, #garage-panel, dialog[open]';
 
   function mayHoldMouse() {
-    if (!(onFoot() || inCar()) || !RC.app || RC.app.getState() !== 'play') return false;
+    if (!(onFoot() || inCar() || inTank()) || !RC.app || RC.app.getState() !== 'play') return false;
     /* the open map and the More menu are there to be clicked */
     if (document.body.matches('.map-open, .more-open')) return false;
     var panels = document.querySelectorAll(PANELS);
@@ -466,9 +479,10 @@ RC.camera = (function () {
 
   function chaseDistance() {
     if (onFoot()) return FOOT_DIST * narrow();
-    /* his chosen distance, glided; a tank keeps its own higher view */
+    /* his chosen distance, glided; a tank keeps its own higher view, or a
+       closer one while the steady sight is held */
     var d = userDist !== null && inCar() && RC.carOrbit ? zoomDist : tuning.chaseDistance;
-    return d * (inTank() ? 1.7 : 1);
+    return d * (inTank() ? (steady ? 0.95 : 1.7) : 1);
   }
 
   /* May the wheel, a pinch or V move the distance right now? */
@@ -1547,6 +1561,15 @@ RC.camera = (function () {
     if (carState.guarding) footYaw = carState.heading;
     var wasAiming = aiming;
     aiming = !!carState.aim;
+    /* In a tank the view keeps its world direction while the hull pivots
+       under it: the hull's turn is taken back out of the drag offset, so
+       the mouse alone lays the gun. */
+    if (inTank() && RC.carOrbit) {
+      if (tankHeading !== null) lookYaw = RC.carOrbit.turn(lookYaw, carState.heading - tankHeading);
+      tankHeading = carState.heading;
+    } else {
+      tankHeading = null;
+    }
     if (aiming && !wasAiming) {
       /* entering aim: the aim starts along the current view direction */
       aimYaw = camAngle === null ? carState.heading : camAngle;
@@ -1784,6 +1807,7 @@ RC.camera = (function () {
     freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },
     takingPress: function () { return takingPress; },
+    steady: function (on) { steady = !!on; },
     setMode: setMode,
     getMode: getMode,
     toggleDistance: toggleEnds,

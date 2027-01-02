@@ -2628,7 +2628,7 @@ RC.car = (function () {
           if (nose) h = surfacePoint(cx - sinH * 3, 0.63, cz - cosH * 3, sinH, cosH, target);
         }
         /* an open hole shows the damage: no dent on the seats or engine */
-        if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
+        if (h && !h.object.userData.noDent && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
             h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz,
             nose ? 0.16 : impact < DENT_IMPACT ? 0.28 : 0.9, seed, 'crashDent');
@@ -3493,7 +3493,10 @@ RC.car = (function () {
     var topSpeed = tuning.maxSpeed * kind.top;
     var tune = chassisTune;
     var tyreGrip = tune ? grass ? tune.grass : tune.grip : 1;
-    mu *= handling * kind.grip * tyreGrip;
+    /* water and snow on this surface, unless something is overhead */
+    var slick = RC.roadGrip ? RC.roadGrip.factor(surface,
+      RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z), tune) : 1;
+    mu *= handling * kind.grip * tyreGrip * slick;
     pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
@@ -3517,7 +3520,10 @@ RC.car = (function () {
     /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
-    var shifted = RC.transmission.step(gearbox, RC.transmission.of(mesh === root ? null : mesh), dt,
+    var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
+    var box = RC.transmission.of(mesh === root ? null : mesh,
+      tuneId && RC.tuningParts.fitted(tuneId).transmission);
+    var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
     state.gear = gearbox.gear;
@@ -3536,8 +3542,10 @@ RC.car = (function () {
     /* Led by its unsteered end a car turns ever sharper with speed, so
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
+    /* a driver is gentler with the wheel on a slippery road, at speed */
+    var gentle = 1 - (1 - slick) * 0.5 * clamp(absV / 15, 0, 1);
     var target = steer * Math.min(rack.maxAngleDeg,
-      handling * kind.steer * tyreGrip * interpolate(rack.angleBySpeed, lockV));
+      handling * kind.steer * tyreGrip * gentle * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling * kind.rate;
@@ -3565,6 +3573,8 @@ RC.car = (function () {
       drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
+      rimMax: RC.transmission.speed(RC.transmission.of(mesh === root ? null : mesh), gearbox.gear,
+        RC.transmission.REDLINE, tyreRadius),
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
@@ -3796,6 +3806,8 @@ RC.car = (function () {
       if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
       return true;
     },
+    /* the bonnet, doors and boot of any car, cut if they were not yet */
+    panels: function (mesh) { return mountsOf(mesh === api.mesh ? root : mesh); },
     /* a car left at speed rolls on by itself until it stands or hits */
     coast: function (mesh, vx, vz) {
       setSkid(atMesh(mesh), { vx: vx, vz: vz, yawRate: 0 });

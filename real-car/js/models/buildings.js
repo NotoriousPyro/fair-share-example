@@ -273,6 +273,13 @@
     return m;
   }
 
+  /* without shine or reflections, for large surfaces seen from close by */
+  function matte(css) {
+    var m = new THREE.MeshLambertMaterial({ color: css });
+    m.onBeforeCompile = nightShader;
+    return m;
+  }
+
   function prep(m) {
     m.castShadow = true;
     m.receiveShadow = true;
@@ -1462,9 +1469,11 @@
       level.object.add(glass);
     });
     if (!RC.models.distantRooms || !lod.userData.plan) return;
-    var rooms = RC.models.distantRooms.create(lod.userData.plan.kind || lod.userData.kind,
-      lod.userData.plan, lod.userData.lofts);
+    var kind = lod.userData.plan.kind || lod.userData.kind, lofts = lod.userData.lofts;
     delete lod.userData.lofts;
+    /* in the game they wait until he comes near */
+    if (RC.buildingStream) return RC.buildingStream.add(lod, kind, lod.userData.plan, lofts, geo);
+    var rooms = RC.models.distantRooms.create(kind, lod.userData.plan, lofts);
     lod.add(rooms);
     lod.userData.rooms = rooms.userData.show;
   }
@@ -2554,7 +2563,7 @@
     homePlans: HOMES,
     tintPaleBuilding: tintPaleBuilding,
     /* for models/residential-detail.js */
-    kit: { mat: mat, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
+    kit: { mat: mat, matte: matte, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
       plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
     setNight: setNight

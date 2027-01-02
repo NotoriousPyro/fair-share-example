@@ -2,7 +2,7 @@
  * would change before paying for it, buy, fit, take off and set up.
  *
  * RC.tuningMenu = {
- *   open(o)     o: { system: 'Engine'|'Turbo'|'Chassis',
+ *   open(o)     o: { system: 'Engine'|'Turbo'|'Chassis'|'Transmission',
  *                 car() -> { id, name, model, mesh },
  *                 base: { maxSpeed, knots } the stock pull and top speed,
  *                 list, actions, detail: where the choices, what can be done
@@ -18,7 +18,7 @@ window.RC = window.RC || {};
 RC.tuningMenu = (function () {
   'use strict';
 
-  var SYSTEMS = ['Engine', 'Turbo', 'Chassis'];
+  var SYSTEMS = ['Engine', 'Turbo', 'Chassis', 'Transmission'];
   /* the stock sedan's engine: what a factor of 1 reads as */
   var STOCK_NM = [[1000, 128], [2000, 175], [3000, 192], [4000, 196], [5000, 182], [6500, 142]];
   var WHEEL_R = 0.33;
@@ -90,7 +90,8 @@ RC.tuningMenu = (function () {
     });
     /* a full-throttle start through the gears: the limiter, or sooner the
        air and the road (js/tyre-forces.js), end it */
-    var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') });
+    var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') },
+      parts.transmission);
     var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
     while (v < cap && t < 120) {
@@ -105,6 +106,7 @@ RC.tuningMenu = (function () {
     }
     var top = Math.min(v, cap);
     return {
+      box: box,
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip, grass: chassis.grass, response: 1 / chassis.turnIn,
       front: chassis.front, rear: chassis.rear, roll: chassis.roll
@@ -121,10 +123,15 @@ RC.tuningMenu = (function () {
     return node;
   }
 
-  function button(parent, id, text, run, tone) {
-    var b = add(parent, 'button', tone || 'ws-btn', text);
+  function button(parent, id, text, run, tone, art) {
+    var b = add(parent, 'button', tone || 'ws-btn');
     b.id = id;
     b.type = 'button';
+    if (art) {
+      var ico = add(b, 'span', 'ws-ico');
+      ico.innerHTML = art;
+    }
+    add(b, 'span', 'ws-btn-label', text);
     b.addEventListener('click', function () {
       if (b.blur) b.blur();
       run();
@@ -150,16 +157,20 @@ RC.tuningMenu = (function () {
   };
   function icon(parent, slot) {
     var span = add(parent, 'span', 'ws-art');
+    if (RC.workshopArt) {
+      span.innerHTML = RC.workshopArt.part(slot);
+      return;
+    }
     span.innerHTML = '<svg viewBox="0 0 32 32" width="30" height="30" fill="none" ' +
       'stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' +
-      '<path d="' + ART[slot] + '"/></svg>';
+      '<path d="' + (ART[slot] || ART.stage) + '"/></svg>';
   }
 
-  function card(parent, id, slot, name, note, on, run, dim) {
+  function card(parent, id, slot, name, note, on, run, dim, state) {
     var b = button(parent, id, '', run, 'ws-card' + (on ? ' ws-on' : '') + (dim ? ' ws-dim' : ''));
     icon(b, slot);
     add(b, 'span', 'ws-name', name);
-    add(b, 'small', '', note);
+    add(b, 'small', 'ws-state' + (state ? ' ws-' + state : ''), note);
     return b;
   }
 
@@ -177,12 +188,23 @@ RC.tuningMenu = (function () {
     ];
   }
 
+  function gearing(box) {
+    return [
+      ['Gears', box.ratios.length],
+      ['Final drive', box.final.toFixed(1)],
+      ['Gear change', box.shiftTime.toFixed(2) + ' s']
+    ];
+  }
+
   function table(columns) {
     var t = add(el.detail, 'table', 'ws-table');
     var head = add(t, 'tr');
     add(head, 'th');
     columns.forEach(function (c) { add(head, 'th', '', c.name).style.color = c.color; });
-    var rows = columns.map(function (c) { return fmt(c.figures); });
+    var rows = columns.map(function (c) {
+      var all = fmt(c.figures);
+      return system === 'Transmission' ? gearing(c.figures.box).concat(all.slice(2, 4)) : all;
+    });
     rows[0].forEach(function (line, i) {
       var tr = add(t, 'tr');
       add(tr, 'td', '', line[0]);
@@ -334,14 +356,21 @@ RC.tuningMenu = (function () {
     }
     slots.forEach(function (c) {
       button(el.slots, 'tuning-slot-' + c.id, c.name, choose(c.id, parts[c.id] || null),
-        'ws-chip' + (c.id === picked.slot ? ' ws-on' : ''));
+        'ws-chip' + (c.id === picked.slot ? ' ws-on' : ''),
+        RC.workshopArt ? RC.workshopArt.part(c.id) : null);
     });
-    card(choices, 'tuning-part-stock-' + picked.slot, picked.slot, 'Stock', parts[picked.slot] ? 'Free' : 'Fitted',
-      picked.id === null, choose(picked.slot, null));
-    view.filter(function (p) { return p.slot === picked.slot; }).forEach(function (p) {
-      var note = p.fitted ? 'Fitted' : !p.compatible ? 'Needs other parts' : p.owned ? 'Owned' : '$' + p.price;
+    card(choices, 'tuning-part-stock-' + picked.slot, 'stock', 'Stock',
+      parts[picked.slot] ? 'Free' : 'Fitted', picked.id === null, choose(picked.slot, null),
+      false, parts[picked.slot] && picked.id === null ? 'fitted' : '');
+    var offered = view.filter(function (p) { return p.slot === picked.slot; });
+    /* what fits this car comes first */
+    offered.sort(function (a, b) { return b.compatible - a.compatible; });
+    offered.forEach(function (p) {
+      var note = p.fitted ? 'Fitted' : !p.compatible ? (p.slot === 'transmission' ? p.reason : 'Needs other parts') :
+        p.owned ? 'Owned' : '$' + p.price;
+      var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,
-        choose(p.slot, p.id), !p.compatible);
+        choose(p.slot, p.id), !p.compatible, state);
     });
     share(car, parts);
     detail(car, parts);

@@ -1571,7 +1571,7 @@ RC.hud = (function () {
     if (!moneyValueEl || !moneyValueEl.parentNode) return;
     moneyValueEl.parentNode.style.display = '';
     var w = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
-    var text = '$' + w;
+    var text = '$' + w.toLocaleString('en-US');
     if (text !== lastMoney) {
       lastMoney = text;
       moneyValueEl.textContent = text;
@@ -1583,7 +1583,8 @@ RC.hud = (function () {
   function updateLoot(onFoot) {
     var worth = onFoot && RC.loot ? RC.loot.totalValue() : 0;
     lootEl.style.display = worth ? '' : 'none';
-    if (worth && lootValueEl.textContent !== '$' + worth) lootValueEl.textContent = '$' + worth;
+    var loot = '$' + worth.toLocaleString('en-US');
+    if (worth && lootValueEl.textContent !== loot) lootValueEl.textContent = loot;
   }
 
   /* Action buttons (phone layout only): RELOAD and BUY AMMO drive the same
@@ -1890,7 +1891,7 @@ RC.hud = (function () {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
+            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
         }
         if (!inRange) {
           var extra = dealer || garage || fence;
