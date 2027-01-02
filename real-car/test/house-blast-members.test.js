@@ -111,3 +111,11 @@ test('repair puts the house back whole', () => {
   settle();
   assert.ok(members().length > 0, 'hit again after repair, members break again');
 });
+
+test('the warhead\'s wide blast sends no single members flying from each house', () => {
+  const { RC, THREE, home, members, settle } = town();
+  home(0);
+  RC.buildingDamage.blast(new THREE.Vector3(0, 1.0, 8), 520, 120000);
+  settle();
+  assert.strictEqual(members().length, 0);
+});

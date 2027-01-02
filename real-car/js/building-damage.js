@@ -1452,6 +1452,9 @@ RC.buildingDamage = (function () {
 
   var DOOR = { w: 0.96, h: 2.16 };
   var LOOSE = 48;               /* members one blow sends flying, at most */
+  /* m: a wider blast (the warhead's wave, house after house) brings walls
+     down whole: single members from each would be thousands of pieces */
+  var CLOSE = 25;
 
   /* the walls of a house part by part, made when it is first struck */
   function structureOf(f) {
@@ -1756,7 +1759,7 @@ RC.buildingDamage = (function () {
     });
     /* the studs and boards of a house take the blast where it lands, unless
        the strike already wrecked them (a rotor's own hole) */
-    if (!alreadyWrecked && structureOf(f)) blastWreck(f, at, radius, joules);
+    if (!alreadyWrecked && radius <= CLOSE && structureOf(f)) blastWreck(f, at, radius, joules);
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
