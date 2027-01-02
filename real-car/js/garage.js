@@ -809,7 +809,7 @@ RC.garage = (function () {
       tag.className = 'ws-tag';
       tag.appendChild(art('transmission'));
       var text = document.createElement('span');
-      text.textContent = gearbox.ratios.length + '-speed';
+      text.textContent = gearbox.cvt ? 'CVT' : gearbox.ratios.length + '-speed';
       tag.appendChild(text);
       el.model.appendChild(tag);
     }

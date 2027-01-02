@@ -46,10 +46,14 @@ RC.workshopGraphs = (function () {
       return list;
     }
     if (system === 'Transmission') {
+      /* a cvt has no gears to count and no change to time */
+      function stepped(f, key) { return f.box.cvt ? null : key(f.box); }
+      function gears(box) { return box.ratios.length; }
+      function change(box) { return box.shiftTime; }
       return [
-        row('Gears', '', a.box.ratios.length, b.box.ratios.length, 0),
+        row('Gears', '', stepped(a, gears), stepped(b, gears), 0),
         row('Final drive', '', a.box.final, b.box.final, 0, 1),
-        row('Gear change', 's', a.box.shiftTime, b.box.shiftTime, -1, 2),
+        row('Gear change', 's', stepped(a, change), stepped(b, change), -1, 2),
         row('Top speed', 'km/h', a.top, b.top, 1),
         row('0\u2013100 km/h', 's', a.sprint, b.sprint, -1, 1)
       ];
@@ -225,6 +229,10 @@ RC.workshopGraphs = (function () {
       add(host, 'div', 'wg-note', 'Condition ' + o.condition + '%: dents and scratches do not slow the car');
     }
     table(host, rows(o.system, o.slot, a, b));
+    if (o.system === 'Transmission' && (a.box.cvt || b.box.cvt)) {
+      add(host, 'div', 'wg-title', 'Engine speed (rpm) by road speed');
+      RC.workshopGearingChart.draw(host, a.box, b.box, b.radius);
+    }
     /* neither changes the engine's pull */
     if (o.system === 'Chassis' || o.system === 'Transmission') return;
     var r = ranges(a, b), words = add(host, 'div', 'wg-note');
