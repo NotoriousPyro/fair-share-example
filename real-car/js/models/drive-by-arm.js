@@ -1,12 +1,18 @@
 /* Real Car — js/models/drive-by-arm.js: the driver at the wheel, seen from
  * outside: the character himself, sitting on the seat of that car with both
- * hands on its wheel, which they follow as he steers.
+ * hands on its wheel, which they follow as he steers. Aiming out of the
+ * window (js/drive-by.js) leans his torso after the aim, turns the shoulder
+ * within joint limits, fits the gun hand to the grip and kicks the arm with
+ * each round.
  *
  * RC.models.driveByArm = {
- *   seat(root, rig, mesh, steer, hand)  every frame; steer -1 left .. 1 right;
- *                                 hand: where the left goes instead (world).
- *                                 false for a car without a door to a seat
- *   sit(root, rig, frame, at, steer, hand)  the pose itself, on a
+ *   seat(root, rig, mesh, steer, hand, aim)  every frame; steer -1 left ..
+ *                                 1 right; hand: where the left goes instead
+ *                                 (world), false for a car without a door to
+ *                                 a seat; aim: null or { blend, turn, recoil }
+ *                                 - blend 0..1 into the aim, turn rad the aim
+ *                                 is off the car's nose, recoil rad of kick
+ *   sit(root, rig, frame, at, steer, hand, aim)  the pose itself, on a
  *                                 cushion at `at`; steer null: a passenger
  *   rest(rig)                     arms as they were, once he is out of it
  *   points(mesh, rig)             world places for aiming: shoulder, elbow,
@@ -25,6 +31,10 @@ RC.models.driveByArm = (function () {
   /* the cabs' own seats (vehicle-cabins.js): top of the cushion, place */
   var CABS = { ambulance: [-0.46, 0.93, -0.9], 'fire-truck': [-0.55, 1.26, -2.05] };
   var places = new WeakMap();
+  var KICK = new THREE.Quaternion(), EULER = new THREE.Euler();
+  /* rad the shoulder turns and the torso leans at full aim, and the most
+     the shoulder may turn after the aim (joint limits) */
+  var LEAN = 0.30, TURN_MAX = 0.5;
 
   /* the seat point in its sprung frame, so the frame can move under it */
   function place(mesh) {
@@ -71,17 +81,33 @@ RC.models.driveByArm = (function () {
   }
 
   /* the sitting pose: hips on the cushion at `at` (in `frame`), hands on the
-     wheel, or in the lap when steer is null; `out` takes the left hand */
-  function sit(root, rig, frame, at, steer, out) {
+     wheel, or in the lap when steer is null; `out` takes the left hand.
+     `aim` (null or { blend, turn, recoil }) leans the torso out of the
+     window, turns the shoulder after the aim within joint limits, eases the
+     gun hand out to `out` and back with blend, and kicks the arm with the
+     recoil of each round */
+  function sit(root, rig, frame, at, steer, out, aim) {
     frame.updateWorldMatrix(true, false);
     root.quaternion.copy(frame.getWorldQuaternion(new THREE.Quaternion()));
     rig.seated = true;
-    rig.armR.parent.rotation.set(0.24, 0, 0);       /* leaning on the backrest */
+    var lean = aim ? aim.blend : 0;
+    var aimTurn = aim ? Math.max(-TURN_MAX, Math.min(TURN_MAX, aim.turn)) : 0;
+    /* leaning on the backrest, and out of the window after the aim */
+    rig.armR.parent.rotation.set(0.24 - 0.10 * lean, aimTurn * lean, LEAN * lean);
     ['L', 'R'].forEach(function (side) {
       rig['leg' + side].rotation.set(1.5, 0, 0);
       rig['knee' + side].rotation.set(-0.7, 0, 0);
     });
-    if (rig.fists && steer !== null) rig.fists(1, 1);
+    if (steer !== null) {
+      /* the wheel hand keeps its wrap; the gun hand closes on the grip the
+         way the right hand does on foot (characters.js grip's third weight),
+         so the pistol sits in the fingers and not just off them */
+      if (out && rig.grip) rig.grip(1, 0, 1);
+      else {
+        if (rig.grip) rig.grip(0, 0);
+        if (rig.fists) rig.fists(1, 1);
+      }
+    }
     /* his hips go onto the cushion, whatever his size */
     root.updateMatrixWorld(true);
     var hips = rig.legL.getWorldPosition(new THREE.Vector3())
@@ -98,16 +124,38 @@ RC.models.driveByArm = (function () {
           at.y + WHEEL.y + up * Math.cos(WHEEL.tilt),
           at.z + WHEEL.z + up * Math.sin(WHEEL.tilt));
       to.applyMatrix4(frame.matrixWorld);
-      reach(rig['arm' + hand[0]], rig['elbow' + hand[0]], rig['palm' + hand[0]],
-        out && hand[0] === 'L' ? out : to, hand[1]);
+      var target = to, weight = 0;
+      if (out && hand[0] === 'L') {
+        /* out to the gun and back with the aim's blend, so letting go
+           retracts the arm to the wheel instead of snapping it */
+        weight = aim ? aim.blend : 1;
+        target = to.clone().lerp(out, weight);
+      }
+      var chars = RC.models.characters;
+      if (weight > 0 && chars && chars.reachGrip) {
+        /* reachGrip solves in spine space and bends the elbow like a hand
+           closing on a grip, not a hand on a rim */
+        chars.reachGrip(rig.armL, rig.elbowL, rig.palmL,
+          rig.armL.parent.worldToLocal(target.clone()), -1, 1);
+      } else {
+        reach(rig['arm' + hand[0]], rig['elbow' + hand[0]], rig['palm' + hand[0]],
+          target, hand[1]);
+      }
     });
+    /* the round kicks wrist, forearm and shoulder together, from the one
+       impulse js/drive-by.js keeps - never a second one here */
+    if (aim && aim.recoil > 0) {
+      var k = Math.min(1, aim.recoil);
+      rig.armL.quaternion.multiply(KICK.setFromEuler(EULER.set(-0.45 * k, 0, 0)));
+      rig.elbowL.quaternion.multiply(KICK.setFromEuler(EULER.set(-0.8 * k, 0, 0)));
+    }
     root.updateMatrixWorld(true);
   }
 
-  function seat(root, rig, mesh, steer, out) {
+  function seat(root, rig, mesh, steer, out, aim) {
     var placed = place(mesh);
     if (!placed) return false;
-    sit(root, rig, placed.frame, placed.point, steer || 0, out);
+    sit(root, rig, placed.frame, placed.point, steer || 0, out, aim);
     return true;
   }
 
@@ -118,6 +166,7 @@ RC.models.driveByArm = (function () {
     ['armL', 'armR', 'elbowL', 'elbowR', 'legL', 'legR', 'kneeL', 'kneeR'].forEach(function (name) {
       rig[name].rotation.set(0, 0, 0);
     });
+    if (rig.grip) rig.grip(0, 0);
     if (rig.fists) rig.fists(0, 0);
   }
 

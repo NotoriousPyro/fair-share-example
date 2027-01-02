@@ -20,7 +20,8 @@ function game(options) {
     camera: { camera, freeShare: () => free, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
     weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned, flashTexture: () => null },
     hud: { flash: t => flashes.push(t) },
-    models: { driveByArm: { points: () => ({ window: new THREE.Vector3(-0.8, 1.2, 0) }) },
+    models: { driveByArm: { points: () => ({ window: new THREE.Vector3(-0.8, 1.2, 0),
+      shoulder: new THREE.Vector3(-0.45, 1.01, 0) }) },
       pistol: () => gun(), extraWeapons: { make: () => gun() } }
   };
   function gun() {
@@ -248,4 +249,63 @@ test('a wall beside him brings the view in over the roof, looking the same way',
   assert.ok(flat(at) < 0.3 * flat(open), 'this side of the wall');
   assert.ok(at.y > window.y + 0.5, 'clear of the roof');
   assert.ok(g.camera.quaternion.angleTo(way) < 1e-6);
+});
+
+test('the view stays out at his window, and the hand stays while the view eases back', () => {
+  const g = game();
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  const pose = g.RC.driveBy.pose();
+  assert.ok(pose && pose.blend > 0.9, 'blended in');
+  assert.ok(Math.abs(pose.turn) < 1e-9, 'the aim is along the nose at first');
+  const window = new THREE.Vector3(-0.8, 1.2, 0), shoulder = new THREE.Vector3(-0.45, 1.01, 0);
+  assert.ok(g.camera.position.x < shoulder.x - 0.05,
+    'out at the window, not inside the cabin behind the head, got x=' + g.camera.position.x.toFixed(2));
+  assert.ok(g.camera.position.distanceTo(window) < 1.0,
+    'at the window opening, got ' + g.camera.position.distanceTo(window).toFixed(2));
+  g.fire('pointerup', { button: 2, buttons: 0 });
+  g.frames(2);
+  assert.ok(g.RC.driveBy.blend > 0 && g.RC.driveBy.blend < 1, 'easing back');
+  assert.ok(g.RC.driveBy.hand(), 'the hand is still out while easing back');
+  assert.ok(g.RC.driveBy.pose(), 'the pose eases with it');
+  g.frames(10);
+  assert.strictEqual(g.RC.driveBy.hand(), null, 'the hand is back at the wheel');
+  assert.strictEqual(g.RC.driveBy.pose(), null);
+});
+
+test('the pose turns after the aim off the nose, wrapped to one turn', () => {
+  const g = game();
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  g.fire('pointermove', { button: -1, buttons: 2, movementX: 200 });
+  g.frames(1);
+  assert.ok(g.RC.driveBy.pose().turn < -0.05, 'turned after the aim');
+  g.RC.car.state.heading = 1.2;
+  g.frames(1);
+  const turned = g.RC.driveBy.pose().turn;
+  assert.ok(Math.abs(turned) <= Math.PI + 1e-9, 'wrapped to one turn, got ' + turned);
+  g.fire('pointermove', { button: -1, buttons: 2, movementX: 100000 });
+  g.frames(1);
+  assert.ok(Math.abs(g.RC.driveBy.pose().turn) <= Math.PI + 1e-9, 'still one turn');
+});
+
+test('the driver window rolls down with the aim and shuts with it', () => {
+  const g = game();
+  const calls = [];
+  g.RC.models.vehicleGlass = { roll: (mesh, side, open) => calls.push([side, +open.toFixed(3)]) };
+  g.frames(2);
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  const down = calls[calls.length - 1];
+  assert.strictEqual(down[0], -1, 'the driver side');
+  assert.ok(down[1] > 0.9, 'rolled down with the aim, got ' + down[1]);
+  const steady = calls.length;
+  g.frames(10);
+  assert.strictEqual(calls.length, steady, 'no roll calls once the window is down');
+  g.fire('pointerup', { button: 2, buttons: 0 });
+  g.frames(10);
+  assert.strictEqual(calls[calls.length - 1][1], 0, 'shut again');
+  const shut = calls.length;
+  g.frames(10);
+  assert.strictEqual(calls.length, shut, 'no roll calls once the window is shut');
 });
