@@ -488,7 +488,7 @@ RC.models.workshopRunningGear = (function () {
   /* lean and turn a wheel, whatever angle it stopped spinning at */
   function stand(node, stance) {
     now.stood.push({ node: node, was: node.rotation.clone() });
-    node.rotation.reorder('ZYX');
+    node.rotation.reorder('YXZ');
     node.rotation.z = stance.lean;
     node.rotation.y += stance.turn;
   }
