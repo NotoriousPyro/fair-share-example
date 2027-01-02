@@ -1,13 +1,13 @@
 /* Real Car — tuning audio: what fitted parts do to the sound of the car.
- * A freer exhaust opens the engine note and burbles under it, most on the
- * overrun; a freer intake adds the roar of the air drawn in under load; a
+ * A freer exhaust burbles under the engine, most on the overrun (its pulses
+ * and their brightness are engine-layers.js's); a freer intake adds the roar of the air drawn in under load; a
  * turbo whistles as high as its rotor turns, rushes with the air it moves
  * and lets its pressure go in one breath when the throttle shuts on it. A
  * stock car sounds as before. The sounds are js/sounds/induction.js's.
  *
  * RC.tuningAudio = { drive(voice, now), info() }
  * drive   js/audio.js, each frame, after it has set its own engine voice.
- *         now = { ac, rpm, f0, load, fade, gain, cutoff, driving, engine };
+ *         now = { ac, rpm, f0, load, fade, driving, engine };
  *         engine stands in for RC.tuningEngine.state.
  *         The layers hang on that voice, so they fade, pause, mute and
  *         stop with it.
@@ -65,12 +65,6 @@ RC.tuningAudio = (function () {
     var tuned = exhaust || intake || turbo;
     var t = now.ac.currentTime;
     if (!tuned && !v.tuned) { seen = last = null; return; }
-
-    /* on top of the stock note, which audio.js has just set */
-    if (exhaust) {
-      v.lp.frequency.setTargetAtTime(Math.min(6000, now.cutoff * (1 + 0.22 * exhaust)), t, 0.06);
-      v.eg.gain.setTargetAtTime(Math.max(now.gain * (1 + 0.15 * exhaust), 0.0001), t, 0.05);
-    }
 
     if (!v.tuned) {
       var sounds = RC.induction && RC.induction.buffers(now.ac);

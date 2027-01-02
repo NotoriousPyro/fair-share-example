@@ -29,7 +29,7 @@ function load() {
       ac.currentTime += 0.05;
       RC.tuningEngine.step(0.05, 4000, load, (more && more.gear) || 2);
       RC.tuningAudio.drive(voice, Object.assign({ ac, noise: {}, rpm: 4000, f0: 140, load,
-        fade: 1, gain: 0.1, cutoff: 2000, driving: true }, more));
+        fade: 1, driving: true }, more));
     }
   };
   return { RC, voice, run, hisses };
@@ -56,7 +56,7 @@ test('a turbo spools up under load, hisses on lift-off and on a gear change', ()
   run(3, 1);
   const full = RC.tuningAudio.info();
   assert.ok(full.boost > early.boost * 3 && full.whistle > early.whistle * 1.5, 'the whistle climbs');
-  assert.ok(voice.lp.frequency.value > 2000, 'the race exhaust opens the note');
+  assert.strictEqual(voice.lp.frequency.value, 0, 'the parts leave the engine note itself alone');
   assert.strictEqual(voice.sources.length, 4);
   run(0.3, 0);
   assert.strictEqual(hisses.length, 1);
