@@ -40,3 +40,26 @@ test('what lies upstairs is not merged with what lies on the ground', () => {
   assert.strictEqual(heights.length, 2);
   assert.ok(Math.max(...heights) > 3, 'the upper pile can still fall on its own');
 });
+
+const run = parts => {
+  const steps = debris.gather(parts, new THREE.Matrix4());
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+test('items cut out in one cell but not touching do not fall as one', () => {
+  const geo = box(0.2, 0.1, 2);
+  const apart = box(0.2, 0.1, 2).translate(0, 1.5, 0);
+  const both = new THREE.BufferGeometry();
+  both.setAttribute('position', new THREE.Float32BufferAttribute(
+    [...geo.attributes.position.array, ...apart.attributes.position.array], 3));
+  assert.strictEqual(run([{ mesh: { matrixWorld: new THREE.Matrix4() }, geo: both }]).length, 2);
+});
+
+test('touching parts stay together and scraps at one height share a body', () => {
+  const mesh = { matrixWorld: new THREE.Matrix4() };
+  const part = (size, x) => ({ mesh, geo: box(size, 0.1, 0.1).translate(x, 1, 0) });
+  assert.strictEqual(run([part(1, 0), part(1, 0.9)]).length, 1);
+  assert.strictEqual(run([part(0.2, 0), part(0.2, 3), part(0.2, 6)]).length, 1);
+});
