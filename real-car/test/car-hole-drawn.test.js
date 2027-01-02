@@ -13,7 +13,7 @@ test('a car breach knocks the boards out of the wall it goes through', () => {
   const context = vm.createContext({ window: { RC }, RC, performance: { now: () => 0 }, console });
   loadScript.run(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
   context.THREE = context.THREE || context.window.THREE;
-  for (const file of ['world/building-registry.js', 'models/support-motion.js', 'building-damage.js']) {
+  for (const file of ['models/wall-courses.js', 'world/building-registry.js', 'models/support-motion.js', 'building-damage.js']) {
     loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
   }
   const house = new context.THREE.Object3D();

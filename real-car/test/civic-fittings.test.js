@@ -32,7 +32,7 @@ function damage() {
   const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
   game.window = game.self = game;
   vm.createContext(game);
-  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
+  ['vendor/three.min', 'models/wall-courses', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/civic-detail', 'models/civic-structure', 'models/pane-fittings', 'models/civic-fittings', 'models/structural-parts',
     'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'models/house-structure', 'models/residential-spans',

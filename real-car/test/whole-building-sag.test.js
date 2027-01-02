@@ -16,7 +16,7 @@ function game() {
     apply: () => ink, set: () => true });
   context.document = { createElement: () => ({ getContext: () => ink, style: {} }) };
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'models/buildings', 'models/house-structure',
-    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/building-parts',
+    'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/building-parts',
     'models/business-parts', 'models/town-garage', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'models/structural-deformation', 'rotor-strike', 'world/building-registry',
     'models/support-motion', 'structural-debris', 'building-damage'].forEach(name => {

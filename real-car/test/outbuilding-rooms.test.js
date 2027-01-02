@@ -61,7 +61,7 @@ function town() {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings', 'models/structural-parts',
-    'models/building-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
+    'models/building-parts', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
     'rotor-strike', 'building-damage', 'models/outbuilding-rooms']
     .forEach(f => loadScript.run(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), game));
   game.RC.core = { scene: new game.THREE.Scene() };

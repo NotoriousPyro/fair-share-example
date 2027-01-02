@@ -14,7 +14,7 @@ function street() {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'models/buildings', 'models/neighbourhood-houses', 'models/structural-parts',
-    'models/residential-extensions', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry',
+    'models/residential-extensions', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry',
     'building-damage'].forEach(name => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const { RC, THREE } = game;
   RC.core = { scene: new THREE.Scene() };

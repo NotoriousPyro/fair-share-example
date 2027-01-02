@@ -7,7 +7,9 @@
  * carries its room side in its own levels (userData.roomSide, as the town
  * workshop sets) is cut the same way, into the layers its marker names.
  *
- * RC.models.interiorDamage.update() once a frame, clear() after a rebuild */
+ * RC.models.interiorDamage.update() once a frame, clear() after a rebuild
+ * .newlyHoled() the bodies whose wall skin went since last asked, and drains
+ * the list */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.interiorDamage = (function () {
@@ -19,7 +21,11 @@ RC.models.interiorDamage = (function () {
   var HUNG = 1.2;               /* m over the floor, where a fitting has only the wall */
   var GRAIN = 0.12;             /* m, how closely a wall is asked about openings */
   var SLICE = 4;                /* ms a frame for cutting a room */
-  var houses = new Map(), material = null;
+  var STEPS = 8;                /* carve steps a call takes when the shared budget
+                                   has nothing left: a starved queue still opens
+                                   the hole this round, and 8 steps are about a
+                                   millisecond */
+  var houses = new Map(), newHoles = [], material = null;
 
   function house(body) {
     var h = houses.get(body);
@@ -201,10 +207,7 @@ RC.models.interiorDamage = (function () {
   }
 
   function timber(body) {
-    var data = body.userData, finish = data.wallFinish;
-    if (finish) return finish === 'lap' || finish === 'batten';
-    if (data.construction) return data.construction.walls === 'timber';
-    return RC.buildingDamage && RC.buildingDamage.timber && RC.buildingDamage.timber(body);
+    return RC.models.wallCourses.timber(body);
   }
 
   /* Cracks and fallen plaster on the wall that is left; round the holes the
@@ -306,6 +309,8 @@ RC.models.interiorDamage = (function () {
     if (stamp === h.stamp || (!gone.length && !hurt.length)) return;
     h.stamp = stamp;
     if (gone.length) {
+      /* skin newly gone: the rooms behind the hole are wanted now */
+      if (gone.some(function (p) { return !h.cut.has(p); })) newHoles.push(body);
       gone.forEach(function (p) { h.cut.add(p); });
       h.boxes = holes(body, Array.from(h.cut), rooms);
       h.key = JSON.stringify(h.boxes);
@@ -395,6 +400,28 @@ RC.models.interiorDamage = (function () {
     return true;
   }
 
+  /* What shows through the hole is what the hole boxes meet, so those
+     meshes are cut first: even a queue the frame budget starves opens the
+     hole this round. The plain rooms kept for houses far off come last. */
+  function order(list, boxes, body) {
+    var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert(),
+      first = [], rest = [], last = [];
+    list.forEach(function (mesh) {
+      if (mesh.name === 'distant-rooms') { last.push(mesh); return; }
+      mesh.updateWorldMatrix(true, false);
+      var geo = bareOf(body, mesh);
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      var bb = geo.boundingBox.clone()
+        .applyMatrix4(new THREE.Matrix4().copy(toBody).multiply(mesh.matrixWorld));
+      var hit = boxes.some(function (b) {
+        return bb.min.x <= b[1] && bb.max.x >= b[0] && bb.min.y <= b[3] && bb.max.y >= b[2] &&
+          bb.min.z <= b[5] && bb.max.z >= b[4];
+      });
+      (hit ? first : rest).push(mesh);
+    });
+    return first.concat(rest, last);
+  }
+
   /* A little a frame, so a blow never stalls the drive. */
   function cut(body, h, until) {
     var boxes = h.boxes.concat(h.gaps);
@@ -403,6 +430,14 @@ RC.models.interiorDamage = (function () {
     var list = targets(body, !!side), home = homeOf(body);
     /* the light of a room is baked after it appears: cut again then */
     var key = h.key + '/' + h.gaps.length + (home && home.job ? 'unlit' : '');
+    if (h.orderKey !== key || !h.order || h.order.length !== list.length) {
+      h.orderKey = key;
+      h.order = order(list, boxes, body);
+    }
+    list = h.order;
+    /* the caller's time budget covers the whole list: a room of many
+       thousand faces takes it all, but small ones are cut as many as it
+       allows, so a furnishing of a hundred pieces is not a hundred frames */
     for (var i = 0; i < list.length; i++) {
       var mesh = list[i], done = mesh.userData.holed;
       /* furniture moves inside the whole geometry: cut that again */
@@ -425,11 +460,15 @@ RC.models.interiorDamage = (function () {
           at: bare.attributes.position.array.slice(),
           cut: RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), boxes, true) };
       }
-      /* a room of many thousand faces: a few ms of it a frame */
-      var step;
-      do { step = job.cut.next(); } while (!step.done && performance.now() < until);
-      if (step.done) put(body, job, step.value);
-      return true;
+      /* one step at least however late the frame is, and when the shared
+         budget has nothing left for this queue, a few steps more, so a
+         starved queue still opens the hole this round instead of next */
+      var step, n = 0, starved = until - performance.now() < 1;
+      do { step = job.cut.next(); n++; } while (!step.done &&
+        (performance.now() < until || starved && n < STEPS));
+      if (!step.done) return true;        /* out of time: the same mesh next frame */
+      put(body, job, step.value);
+      if (performance.now() >= until) return true;
     }
     return false;
   }
@@ -621,7 +660,12 @@ RC.models.interiorDamage = (function () {
       });
       houses.delete(body);
     });
+    newHoles = only ? newHoles.filter(function (b) { return b !== only; }) : [];
   }
 
-  return { struck: struck, gap: gap, cleared: cleared, bareOf: bareOf, update: update, clear: clear };
+  /* bodies whose wall skin newly went since last asked; asking drains the list */
+  function newlyHoled() { var out = newHoles; newHoles = []; return out; }
+
+  return { struck: struck, gap: gap, cleared: cleared, bareOf: bareOf, update: update, clear: clear,
+    newlyHoled: newlyHoled };
 })();

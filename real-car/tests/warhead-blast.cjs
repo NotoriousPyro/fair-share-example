@@ -9,7 +9,7 @@ const game = { console: { log: console.log, warn() {}, error() {} }, performance
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-  'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+  'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
   'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion',
   'models/residential-parts', 'models/residential-spans', 'models/residential-stairs', 'models/residential-rafters',
   'models/residential-roof', 'models/house-structure', 'physics-detail', 'models/structural-contact',

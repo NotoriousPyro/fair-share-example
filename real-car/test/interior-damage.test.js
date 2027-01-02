@@ -10,7 +10,7 @@ const loadScript = require('./helpers/load-script.js');
 const context = { console, performance };
 context.window = context.self = context;
 vm.createContext(context);
-['js/vendor/three.min.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
+['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
   loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 });
 const { RC, THREE } = context;
@@ -398,4 +398,38 @@ test('timber cut edges keep paint and wood colours while masonry keeps its broke
   assert.strictEqual(usesBrickRed(timber), false, 'no generic brick-red slivers on a painted timber wall');
   assert.ok(hasColour(timber, '#e9e1cd'), 'the damaged boards keep their paint');
   assert.ok(usesBrickRed(rammed(1.5, 2.6, [0.2], { hurt: true })), 'the masonry control keeps its broken tint');
+});
+
+test('a body whose wall skin newly went is reported once, and asking drains the list', function () {
+  const body = new THREE.Group(), inside = new THREE.Group();
+  body.name = 'home';
+  body.userData = { floorY: 0.3 };
+  new THREE.Scene().add(body, inside);
+  inside.add(new THREE.Group());
+  const face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
+  const piece = (col) => ({ detached: true, face, row: 2, col, damage: 1, lo: [1, 0.5, 3.86], hi: [1.25, 0.58, 4],
+    center: new THREE.Vector3(1.12, 0.54, 3.93), size: new THREE.Vector3(0.25, 0.08, 0.14) });
+  const pieces = new Map([['a', piece(3)]]);
+  RC.models.interiorDamage.clear();
+  RC.homes = { list: [{ shell: body, inside, upper: [] }] };
+  RC.buildingDamage = {
+    straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, mesh) => mesh.geometry,
+    carve: function* () { return null; }
+  };
+  RC.models.fracturedWall = { pieces: () => pieces };
+  RC.models.interiorDamage.struck(body);
+  RC.models.interiorDamage.update();
+  /* the list is made inside the page's context: compare its parts, not it */
+  let holed = RC.models.interiorDamage.newlyHoled();
+  assert.strictEqual(holed.length, 1, 'reported when the skin goes');
+  assert.strictEqual(holed[0], body);
+  assert.strictEqual(RC.models.interiorDamage.newlyHoled().length, 0, 'asking drains the list');
+  RC.models.interiorDamage.update();
+  assert.strictEqual(RC.models.interiorDamage.newlyHoled().length, 0,
+    'not reported again while nothing new goes');
+  pieces.set('b', piece(4));
+  RC.models.interiorDamage.update();
+  holed = RC.models.interiorDamage.newlyHoled();
+  assert.strictEqual(holed.length, 1, 'reported again when more skin goes');
+  assert.strictEqual(holed[0], body);
 });

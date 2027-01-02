@@ -49,7 +49,7 @@ test('rafters stay under the roof when it sags', () => {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']
     .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
   const { THREE: T, RC } = game;
@@ -82,7 +82,7 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/fractured-wall', 'models/residential-parts', 'models/house-structure', 'models/exposed-room',
+    'models/structural-parts', 'models/wall-courses', 'models/fractured-wall', 'models/residential-parts', 'models/house-structure', 'models/exposed-room',
     'models/house-stairs', 'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'models/support-motion', 'building-damage']
     .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
   const { THREE: T, RC } = game;
@@ -111,7 +111,7 @@ test('glass never stretches: a pane whose frame splits falls out as shards', () 
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/structural-deformation',
+    'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/structural-deformation',
     'models/house-structure', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
     'rotor-strike', 'models/support-motion', 'building-damage']
     .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
@@ -154,7 +154,7 @@ test('a floor falls with the wall under it, is not walked on, and comes back', (
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/support-motion', 'models/residential-parts', 'models/residential-spans',
+    'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/support-motion', 'models/residential-parts', 'models/residential-spans',
     'models/residential-stairs', 'models/house-structure', 'models/exposed-room', 'models/house-stairs',
     'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']
     .forEach(name => loadScript.run(read(name + '.js'), game));

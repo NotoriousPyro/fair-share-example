@@ -186,7 +186,7 @@ test('exposed rooms stop at the storeys and upper walls that still stand', () =>
 
 function integration() {
   const game = context(['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces',
-    'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/rubble-support', 'models/fractured-wall',
+    'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/rubble-support', 'models/wall-courses', 'models/fractured-wall',
     'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']);
   const { RC, THREE } = game;
   RC.models.brokenPane = { create: () => {
@@ -204,6 +204,9 @@ test('the game loads the field before its users and a jet strike deforms only it
   const moduleAt = html.indexOf('js/models/structural-deformation.js');
   assert.ok(moduleAt >= 0 && moduleAt < html.indexOf('js/models/fractured-wall.js') &&
     moduleAt < html.indexOf('js/building-damage.js'));
+  const coursesAt = html.indexOf('js/models/wall-courses.js');
+  assert.ok(coursesAt >= 0 && coursesAt < html.indexOf('js/models/fractured-wall.js') &&
+    coursesAt < html.indexOf('js/building-damage.js'));
   const game = integration(), { RC, THREE } = game;
   const body = new THREE.Group();
   body.name = 'hospital';

@@ -11,7 +11,7 @@ const loadScript = require('./helpers/load-script.js');
 const context = { console, performance };
 context.window = context.self = context;
 vm.createContext(context);
-['js/vendor/three.min.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
+['js/vendor/three.min.js', 'js/models/wall-courses.js', 'js/models/breach-lining.js', 'js/models/interior-damage.js'].forEach(function (file) {
   loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
 });
 const { RC, THREE } = context;

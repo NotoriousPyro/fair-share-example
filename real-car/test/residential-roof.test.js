@@ -182,7 +182,7 @@ function town() {
   ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
   ['js/vendor/three.min.js', 'js/data/tuning.js', 'js/models/buildings.js',
-    'js/models/structural-parts.js', 'js/models/rubble-support.js', 'js/models/fractured-wall.js',
+    'js/models/structural-parts.js', 'js/models/rubble-support.js', 'js/models/wall-courses.js', 'js/models/fractured-wall.js',
     'js/models/exposed-room.js', 'js/models/interior-damage.js', 'js/models/roof-debris.js',
     'js/rotor-strike.js', 'js/world/building-registry.js', 'js/models/support-motion.js',
     'js/models/residential-parts.js', 'js/models/residential-spans.js', 'js/models/residential-stairs.js',
