@@ -141,3 +141,23 @@ test('a house made good before its rooms are built wants no rooms', () => {
   for (let i = 0; i < 5; i++) RC.homes.update();
   assert.ok(!home.job && !home.inside, 'no rooms are built for a wall made good');
 });
+
+test('a blast that opens a whole street builds the nearest, and drops none to build another', () => {
+  const window = boot();
+  const RC = window.RC, THREE = window.THREE;
+  const street = [0, 1, 2, 3, 4, 5, 6].map(i => house(window, i * 6, 30));
+  world(window, new THREE.Vector3(0, 0, -300), 5, new THREE.Vector3(0, 4, 34));
+  street.forEach(h => blast(window, h.shell));
+  RC.frameBudget = { run: (most, work) => work(Infinity) };   /* a room a frame */
+  const built = new Set();
+  let dropped = 0;
+  for (let i = 0; i < 60; i++) {
+    RC.homes.update();
+    street.forEach((h, n) => {
+      if (h.home.inside) built.add(n);
+      else if (built.delete(n)) dropped++;
+    });
+  }
+  assert.strictEqual(dropped, 0, 'no rooms are thrown away to build others');
+  assert.ok(built.has(0) && built.size < street.length, 'the nearest: ' + [...built]);
+});

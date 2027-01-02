@@ -47,6 +47,10 @@ RC.homes = (function () {
   var STREET = 2;          /* nearest detailed views, the rest use the batched plans */
   var preparing = null, waiting = null;   /* a door asked for before its room is ready */
   var opened = new Set();   /* shells with a wall broken through: their rooms are wanted now */
+  /* of those, the nearest whose rooms are built and held: what the street
+     views and the house he is in leave of KEPT. A blast opens a whole street,
+     and more than are held would be built and dropped over and over. */
+  var HOLED = KEPT - STREET - 1;
   var hintEl = null;
   var swing = null;        /* the door on the move */
   var ray = null;
@@ -396,7 +400,7 @@ RC.homes = (function () {
     var held = list.filter(function (h) { return h.inside; });
     if (held.length < KEPT) return;
     held.filter(function (h) {
-      return !h.near && h !== active && h !== waiting && !(RC.lanMotion && RC.lanMotion.occupied(h));
+      return !h.near && !h.holed && h !== active && h !== waiting && !(RC.lanMotion && RC.lanMotion.occupied(h));
     }).sort(function (a, b) {
       return b.shell.position.distanceToSquared(at) - a.shell.position.distanceToSquared(at);
     }).slice(0, held.length - KEPT + 1).forEach(function (h) {
@@ -1119,6 +1123,13 @@ RC.homes = (function () {
     var pos = ps && (ps.mode === 'foot' ? ps.pos : RC.car.state.pos);
     var nearby = streetRooms(pos);
     var eye = RC.camera && RC.camera.camera ? RC.camera.camera.position : pos;
+    function gap(h) { return Math.min(h.distance, h.shell.position.distanceTo(eye)); }
+    var holed = list.filter(function (h) {
+      h.holed = false;
+      return !h.near && openedNear(h, eye) &&
+        !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
+    }).sort(function (a, b) { return gap(a) - gap(b); }).slice(0, HOLED);
+    holed.forEach(function (h) { h.holed = true; });
     if (ps && !RC.player.down && playing) {
       /* Do not build the neighbours while exploring a house. */
       /* Keep the basic rooms behind the glass during a road pursuit.
@@ -1132,10 +1143,7 @@ RC.homes = (function () {
       /* a wall broken through: its rooms are wanted now, not only in the two
          nearest street views, so the hole shows rooms, not the plain rooms
          kept for houses seen from afar */
-      var broken = eye && list.find(function (h) {
-        return openedNear(h, eye) && unfinished(h) &&
-          !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
-      });
+      var broken = holed.find(unfinished);
       var home = waiting || entered || (active ? (unfinished(active) && active) :
         broken || (!pursuing && nearby.find(unfinished)));
       if (home && !(waiting && home.inside)) {
