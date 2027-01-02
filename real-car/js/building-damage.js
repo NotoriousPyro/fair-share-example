@@ -1441,7 +1441,7 @@ RC.buildingDamage = (function () {
     }
     if (RC.impactDebris) RC.impactDebris.emit(boarded(body) ? 'timber' : 'masonry',
       point, normal, Math.min(28, 6 + Math.sqrt(energy / 1000)));
-    straight(body, function () { blastFrame(body, point, radius + 1.6, energy); });
+    straight(body, function () { blastFrame(body, point, radius + 1.6, energy, true); });
     changes++;
   }
 
@@ -1454,6 +1454,9 @@ RC.buildingDamage = (function () {
 
   var DOOR = { w: 0.96, h: 2.16 };
   var LOOSE = 48;               /* members one blow sends flying, at most */
+  /* m: a wider blast (the warhead's wave, house after house) brings walls
+     down whole: single members from each would be thousands of pieces */
+  var CLOSE = 25;
 
   /* the walls of a house part by part, made when it is first struck */
   function structureOf(f) {
@@ -1510,7 +1513,7 @@ RC.buildingDamage = (function () {
     Object.keys(fallen).forEach(function (side) {
       var b = fallen[side], thin = b[1] - b[0] < b[5] - b[4] ? 0 : 4;
       b[thin] -= WALL; b[thin + 1] += WALL;
-      f.notches.push(b);
+      (f.notches || (f.notches = [])).push(b);
       f.exposed.push(b);
     });
   }
@@ -1800,7 +1803,7 @@ RC.buildingDamage = (function () {
     return count;
   }
 
-  function blastFrame(body, point, radius, joules) {
+  function blastFrame(body, point, radius, joules, alreadyWrecked) {
     shatter(body, point, radius);     /* before any wall gives */
     if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
     var f = frameOf(body), broke = false;
@@ -1823,6 +1826,9 @@ RC.buildingDamage = (function () {
         breakThrough(f, w);
       }
     });
+    /* the studs and boards of a house take the blast where it lands, unless
+       the strike already wrecked them (a rotor's own hole) */
+    if (!alreadyWrecked && radius <= CLOSE && structureOf(f)) blastWreck(f, at, radius, joules);
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
@@ -1838,6 +1844,45 @@ RC.buildingDamage = (function () {
         breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
       });
     });
+  }
+
+  /* The studs and boards of a house take a blast where it lands: one box on
+   * the wall that faces it, about the nearest point, through the wall's
+   * thickness, at the height the blast reached, with the joules faded by
+   * distance. A wall behind an intact one takes nothing, and what is out of
+   * reach takes nothing. A blast from inside takes the nearest wall. */
+  function blastWreck(f, at, radius, joules) {
+    var body = f.body, plan = body.userData.plan, outline = plan && plan.outline;
+    if (!outline) return;
+    var within = inside(outline, at.x, at.z), best = null;
+    for (var i = 0; i < outline.length; i++) {
+      var a = outline[i], b = outline[(i + 1) % outline.length];
+      var alongX = a[1] === b[1];
+      var dx = b[0] - a[0], dz = b[1] - a[1], len2 = dx * dx + dz * dz || 1;
+      var nx = alongX ? 0 : -Math.sign(b[1] - a[1]), nz = alongX ? Math.sign(b[0] - a[0]) : 0;
+      var t = Math.max(0, Math.min(1, ((at.x - a[0]) * dx + (at.z - a[1]) * dz) / len2));
+      var x = a[0] + dx * t, z = a[1] + dz * t;
+      var d = Math.hypot(at.x - x, at.z - z);
+      if (d >= radius) continue;
+      if (!within && (at.x - x) * nx + (at.z - z) * nz <= 0) continue;
+      if (!best || d < best.d) {
+        best = { d: d, x: x, z: z, nx: nx, nz: nz,
+          ax: alongX ? Math.sign(dx) : 0, az: alongX ? 0 : Math.sign(dz) };
+      }
+    }
+    if (!best) return;
+    var load = joules * (1 - best.d / radius) - SHRUG;
+    if (load <= 0) return;
+    var half = Math.min(1.8, Math.max(0.6, radius * 0.45));
+    var y = Math.max(0.2, at.y);
+    var box = [best.x - Math.abs(best.ax) * half - Math.abs(best.nx) * WALL,
+      best.x + Math.abs(best.ax) * half + Math.abs(best.nx) * WALL,
+      y - 0.9, y + 0.9,
+      best.z - Math.abs(best.az) * half - Math.abs(best.nz) * WALL,
+      best.z + Math.abs(best.az) * half + Math.abs(best.nz) * WALL];
+    box.struck = true;
+    wreck(f, box, load,
+      new THREE.Vector3(best.nx, 0, best.nz).multiplyScalar(-Math.min(6, Math.sqrt(load / 8000))));
   }
 
   /* ---- cutting the fallen part out of the drawn building ---- */
@@ -3322,6 +3367,28 @@ RC.buildingDamage = (function () {
     return true;
   }
 
+  /* A blow that opened a house's wall takes the studs and boards in the hole
+   * with it: a box along the struck wall, through its thickness, at the
+   * height a car reaches, pushed in the way the blow went. */
+  function hitWreck(body, contact, speed, mass) {
+    var f = frameOf(body);
+    if (!structureOf(f)) return;
+    var joules = 0.5 * (mass || 1400) * speed * speed;
+    if (joules <= SHRUG) return;
+    var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
+    var floor = body.userData.floorY || 0;
+    var wide = Math.min(1.4, 0.5 + speed * 0.03);
+    var ax = -contact.nz, az = contact.nx;      /* along the struck wall */
+    var box = [at.x - Math.abs(ax) * wide - Math.abs(contact.nx) * WALL,
+      at.x + Math.abs(ax) * wide + Math.abs(contact.nx) * WALL,
+      floor + 0.1, floor + 2.0,
+      at.z - Math.abs(az) * wide - Math.abs(contact.nz) * WALL,
+      at.z + Math.abs(az) * wide + Math.abs(contact.nz) * WALL];
+    box.struck = true;
+    wreck(f, box, joules,
+      new THREE.Vector3(contact.nx, 0, contact.nz).multiplyScalar(-Math.min(6, Math.sqrt(joules / 8000))));
+  }
+
   function blow(obj, contact, speed, wallSpot, painted, mass) {
     var body = buildingOf(obj);
     if (studBlow(body, contact, speed)) return;
@@ -3339,6 +3406,8 @@ RC.buildingDamage = (function () {
     if (!down && speed >= PATCH_SPEED && !(glass && !SOLID[body.name])) {
       spot = breakWall(obj, contact, speed);
     }
+    /* the studs and boards in the hole the blow opened go with the wall */
+    if (spot) hitWreck(body, contact, speed, mass);
     strain(body, contact, 0.5 * (mass || 1400) * speed * speed);
     if (!RC.impactDebris || speed < PATCH_SPEED) return;
     var normal = { x: contact.nx, y: 0, z: contact.nz };
