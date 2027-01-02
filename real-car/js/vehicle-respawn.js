@@ -31,8 +31,7 @@ RC.vehicleRespawn = (function () {
     return Math.min(camera && camera.far || 1600, fog && fog.far || Infinity);
   }
 
-  /* a dedicated city shares no vehicles */
-  function lan() { return RC.lan && RC.lan.id && !RC.lan.dedicated ? RC.lan : null; }
+  function lan() { return RC.lan && RC.lan.id ? RC.lan : null; }
 
   function people() {
     var list = [RC.player.state.pos];

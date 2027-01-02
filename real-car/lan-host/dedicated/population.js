@@ -133,6 +133,16 @@ function town() {
 
   parentPort.on('message', ([type, data, from]) => {
     if (type === 'players') return players(data);
+    /* a player has got into that car: it is the town's no longer */
+    if (type === 'taken') {
+      const list = RC.traffic.vehicles;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].net !== data) continue;
+        RC.traffic.removeVehicle(list[i]);
+        list.splice(i, 1);
+      }
+      return;
+    }
     const kind = kinds.get(type);
     const clean = kind && walkers.has(from) && kind.valid(data);
     if (clean) emit(type, clean, from);
@@ -202,12 +212,16 @@ function create({ read, walkers, send, log = () => {} }) {
     if (thread && !over) thread.postMessage([type, data, id]);
   }
 
+  function taken(net) {
+    if (thread && !over) thread.postMessage(['taken', net]);
+  }
+
   function stop() {
     over = true;
     if (thread) thread.terminate();
   }
 
-  return { tick, message, stop, STEP };
+  return { tick, message, taken, stop, STEP };
 }
 
 module.exports = { create, gameFiles };
