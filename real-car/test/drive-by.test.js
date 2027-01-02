@@ -9,12 +9,12 @@ const THREE = require('../js/vendor/three.min.js');
 function game() {
   const on = {}, canvas = {}, car = new THREE.Group();
   const state = { mode: 'driving', car: { kind: 'own' } };
-  let owned = true, app = 'play';
+  let owned = true, app = 'play', free = 1;
   const camera = new THREE.PerspectiveCamera();
   const RC = {
     app: { getState: () => app }, core: { scene: new THREE.Scene(), renderer: { domElement: canvas } },
     player: { state, body: { rig: {} } }, car: { state: { heading: 0 }, exposedCabin: () => car, mesh: car },
-    camera: { camera, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
+    camera: { camera, freeShare: () => free, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
     weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned },
     models: { driveByArm: { points: () => ({ window: new THREE.Vector3(-0.8, 1.2, 0) }) },
       pistol: () => gun(), extraWeapons: { make: () => gun() } }
@@ -33,7 +33,7 @@ function game() {
   const fire = (type, e) => (on[type] || []).forEach(f => f(Object.assign(
     { pointerType: 'mouse', target: canvas, preventDefault() {} }, e)));
   const frames = n => { for (let i = 0; i < n; i++) RC.camera.update(0.05, {}); };
-  return { RC, camera, fire, frames, state, menu: s => { app = s; }, lose: () => { owned = false; } };
+  return { RC, camera, fire, frames, state, wall: share => { free = share; }, menu: s => { app = s; }, lose: () => { owned = false; } };
 }
 
 test('holding the right button goes to the window, and letting go gives the view back', () => {
@@ -76,4 +76,18 @@ test('Q takes only a gun he owns; a menu, getting out or a motorbike end the aim
     g.frames(1);
     assert.ok(!g.RC.driveBy.active);
   }
+});
+
+test('a wall beside him brings the view in over the roof, looking the same way', () => {
+  const g = game();
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  const open = g.camera.position.clone(), way = g.camera.quaternion.clone();
+  g.wall(0.3);
+  g.frames(1);
+  const window = g.RC.driveBy.shot().window, at = g.camera.position;
+  const flat = p => Math.hypot(p.x - window.x, p.z - window.z);
+  assert.ok(flat(at) < 0.3 * flat(open), 'this side of the wall');
+  assert.ok(at.y > window.y + 0.5, 'clear of the roof');
+  assert.ok(g.camera.quaternion.angleTo(way) < 1e-6);
 });
