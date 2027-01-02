@@ -70,7 +70,11 @@ RC.models.workshopDrivetrain = (function () {
   function remove(group) {
     if (!group) return;
     if (group.parent) group.parent.remove(group);
-    group.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
+    group.traverse(function (o) {
+      if (!o.isMesh) return;
+      o.geometry.dispose();
+      if (o.userData.ownMaterial) o.material.dispose();
+    });
   }
 
   function close() {
@@ -90,7 +94,7 @@ RC.models.workshopDrivetrain = (function () {
     var onTrial = !!parts.transmission && parts.transmission !== (state.fitted || {}).transmission;
     var skin = onTrial ? 'proposed' : 'cast';
     var size = car.userData && car.userData.size || { x: 1.8, z: 4.5, height: 1.45 };
-    var b = rg.builder(resolve);
+    var b = rg.builder(resolve), line = rg.builder(resolve);
 
     var zs = wheels.map(function (w) { return w.z; });
     var frontZ = Math.min.apply(null, zs), rearZ = Math.max.apply(null, zs);
@@ -124,20 +128,20 @@ RC.models.workshopDrivetrain = (function () {
     if (drive === 'rear') {
       /* the prop shaft back to the differential, and half shafts out */
       var back = zc + l / 2;
-      b.can('steel', 0.026, Math.max(0.05, rearZ - back), 0, mid, (back + rearZ) / 2,
+      line.can('steel', 0.026, Math.max(0.05, rearZ - back), 0, mid, (back + rearZ) / 2,
         Math.PI / 2, 0, 12);
-      b.can('cast', 0.085, 0.17, 0, radius * 0.85, rearZ, 0, Math.PI / 2, 16);
+      line.can('cast', 0.085, 0.17, 0, radius * 0.85, rearZ, 0, Math.PI / 2, 16);
       wheels.forEach(function (wh) {
         if (wh.z !== rearZ) return;
         var x0 = Math.sign(wh.x) * 0.09, x1 = wh.x * 0.82;
-        b.can('steel', 0.022, Math.abs(x1 - x0), (x0 + x1) / 2, radius * 0.85, rearZ,
+        line.can('steel', 0.022, Math.abs(x1 - x0), (x0 + x1) / 2, radius * 0.85, rearZ,
           0, Math.PI / 2, 10);
       });
     } else {
       /* a transaxle: half shafts forward and out to the front wheels */
       wheels.forEach(function (wh) {
         if (wh.z !== frontZ) return;
-        b.pipe('steel', 0.024, [
+        line.pipe('steel', 0.024, [
           [Math.sign(wh.x) * w * 0.4, mid, zc],
           [wh.x * 0.6, radius * 0.9, (zc + frontZ) / 2],
           [wh.x * 0.82, radius * 0.85, frontZ]
@@ -145,7 +149,11 @@ RC.models.workshopDrivetrain = (function () {
       });
     }
 
-    var g = b.group('workshop-drivetrain');
+    var g = new THREE.Group();
+    g.name = 'workshop-drivetrain';
+    /* the focus measures the housing, while the attachment shafts stay in view */
+    g.add(b.group('workshop-gearbox', 'workshop-drivetrain'));
+    g.add(line.group('workshop-driveline'));
     car.add(g);
     return g;
   }

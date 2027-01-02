@@ -229,6 +229,7 @@ RC.homes = (function () {
       add(w[0] - dx, w[4] - FRAME, w[1] - dz, w[0] + dx, w[4] + w[3] + FRAME, w[1] + dz);
     });
     add(plan.front.x - 0.8, -FRAME, plan.front.z - REVEAL, plan.front.x + 0.8, 2.4, plan.front.z + REVEAL);
+    (plan.openings || []).forEach(function (o) { add.apply(null, o); });
     var st = stairsOf(home);
     if (st) {
       var well = st.openings[0];
@@ -247,8 +248,8 @@ RC.homes = (function () {
   function shelter(eye) {
     var home = nearest(eye.x, eye.z, 12);
     if (!home || !home.inside || !home.inside.visible || ruin(home)) return null;
-    /* the showroom's glass front and the workshop's doors are told by no window */
-    if (!home.shell.userData.plan.windows.length) return null;
+    /* a front that tells of no way to see out may be all glass */
+    if (!home.shell.userData.plan.windows.length && !home.shell.userData.plan.openings) return null;
     var shell = home.shell, plan = shell.userData.plan;
     var at = shell.worldToLocal(new THREE.Vector3(eye.x, eye.y, eye.z));
     var up = at.y - shell.userData.floorY;

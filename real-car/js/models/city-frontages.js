@@ -44,7 +44,8 @@
     return variant >= 12 ? { w: 8.4, d: 9, storeys: f.storeys } : f;
   }
 
-  function signs(text, bg, band) {
+  /* The sign face itself: the trade's wording on its paint. */
+  function signFace(text, bg, band) {
     var cv = kit.canvas(512, 64, function (g, w, h) {
       g.fillStyle = bg; g.fillRect(0, 0, w, h);
       g.fillStyle = '#f7f1e1';
@@ -52,10 +53,18 @@
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(text, w / 2, h / 2 + 2);
     });
-    if (!cv) return kit.mat(bg, 0.6);
+    if (!cv) return null;
     var map = kit.texture(cv);
     return band === 'far' ? new THREE.MeshLambertMaterial({ map: map }) :
       new THREE.MeshStandardMaterial({ map: map, roughness: 0.6 });
+  }
+
+  function signs(text, bg, band) {
+    /* one material per wording, colour and band, shared town-wide (shop-plan.js) */
+    var plan = root.RC.shopPlan;
+    var mat = plan ? plan.sign(text, bg, band, function () { return signFace(text, bg, band); }) :
+      signFace(text, bg, band);
+    return mat || kit.mat(bg, 0.6);
   }
 
   /* flat quads in one geometry, six corners to each; a colour if they have one */
@@ -392,6 +401,7 @@
   function free(look) {
     meshes(look, function (o) {
       o.geometry.dispose();
+      if (o.material.userData.shared) return;
       if (o.material.map) o.material.map.dispose();
       o.material.dispose();
     });

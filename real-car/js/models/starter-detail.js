@@ -95,7 +95,7 @@ RC.models.starterDetail = (function () {
     for (var j = 6; j >= 0; j--) arc.push([DISC - 0.16, from + (to - from) * j / 6]);
     var caliper = plate(arc, w * 0.40, w * 0.40);
 
-    return { tyre: tyre, alloy: merged(alloy), disc: merged(disc), back: back,
+    return { tyre: merged([tyre, back]), alloy: merged(alloy), disc: merged(disc),
       caliper: merged([caliper]) };
   }
 
@@ -105,7 +105,7 @@ RC.models.starterDetail = (function () {
         metalness: metalness, side: THREE.DoubleSide });
     }
     return { tyre: of(0x17181a, 0.92, 0), alloy: of(0xc3c8ce, 0.32, 0.6),
-      disc: of(0x6d7075, 0.45, 0.7), back: of(0x101012, 0.9, 0), caliper: of(0x9aa0a8, 0.45, 0.5) };
+      disc: of(0x6d7075, 0.45, 0.7), caliper: of(0x9aa0a8, 0.45, 0.5) };
   }
 
   function wheel(radius, out) {
@@ -126,7 +126,7 @@ RC.models.starterDetail = (function () {
       m.name = 'wheel-' + name;
       return m;
     }
-    return { spin: ['tyre', 'alloy', 'disc', 'back'].map(mesh), caliper: mesh('caliper') };
+    return { spin: ['tyre', 'alloy', 'disc'].map(mesh), caliper: mesh('caliper') };
   }
 
   return { wheel: wheel };

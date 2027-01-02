@@ -2,7 +2,8 @@
  *
  * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
  *                friends() -> [{ id, letter, colour, pos }],
- *                colour(id) -> the seat's jacket colour }
+ *                colour(id) -> the seat's jacket colour,
+ *                figure() -> { root, rig } the figure every player is drawn as }
  *
  * The host resolves on-foot movement. Motion owns the wire format and timing. */
 window.RC = window.RC || {};
@@ -391,6 +392,6 @@ RC.lanWorld = (function () {
     } });
   }
 
-  return { init: init, update: update, friends: friends, colour: colourOf,
+return { init: init, update: update, friends: friends, colour: colourOf, figure: figure,
     avatar: function (id) { return avatars[id] || null; } };
 })();

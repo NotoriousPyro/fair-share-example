@@ -57,7 +57,7 @@ RC.models.characters = (function () {
 
   var PASSENGER_SEAT_X = 0.28; /* passenger seat local x: driver seat pre-offset -0.28 + car.js clone shift +0.56 */
   var SEATED_X = PASSENGER_SEAT_X; /* figure center: centered on the passenger cushion */
-  var SEATED_FLOOR_Y = 0.04;   /* cockpit floor pan top (cockpit.js frame) */
+  var SEATED_FLOOR_Y = 0.04;   /* its feet; the floor pan of cockpit.js frame lies footwell higher, its shoes out of the intro's sight under the dash */
   var SEATED_BACK_Z = 0.40;    /* backrest front face at seat height; the figure's back rests here */
   var SEATED_SCALE = 0.77;     /* the packed seated model is baked at standing proportions (1.8 m feet-to-head, seat contact 0.63 m above the feet); scaled to a seated adult so the feet reach the floor pan, the seat contact meets the cushion top (y 0.52) and the head clears the roof (underside y 1.525) */
 

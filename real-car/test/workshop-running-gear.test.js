@@ -179,6 +179,24 @@ test('the cutaway glasses the bodywork with cloned materials and gives it back',
   assert.strictEqual(c.body.castShadow, true);
 });
 
+test('the stock coil reads as bright steel without changing the shared material', () => {
+  const RC = rig(), c = car(RC), rg = RC.models.workshopRunningGear;
+  rg.update(0.016, c.root, state(c, { slot: 'suspension' }));
+  const shared = rg.material('steel');
+  const springs = named(c.root, /^workshop-spring$/);
+  assert.strictEqual(springs.length, 4);
+  springs.forEach(g => {
+    const parts = g.children.filter(o => o.isMesh);
+    const coil = parts.sort((a, b) => b.geometry.attributes.position.count -
+      a.geometry.attributes.position.count)[0];
+    assert.strictEqual(coil.material.color.getHex(), shared.color.getHex(),
+      'the coil, not just its damper rod, is bright steel');
+    assert.notStrictEqual(coil.material, shared, 'the bay material is not changed globally');
+    assert.ok(coil.material.emissiveIntensity > shared.emissiveIntensity, 'local work-light contrast');
+  });
+  rg.close();
+});
+
 test('the exhaust hardware follows the part and hides the stock tips only while shown', () => {
   const RC = rig(), c = car(RC);
   const rg = RC.models.workshopRunningGear;
@@ -241,6 +259,61 @@ test('the kind of gearbox follows the model, and a hatch drives from the front',
   RC.models.workshopDrivetrain.update(0.016, c.root, st);
   assert.strictEqual(named(c.root, /^workshop-drivetrain$/).length, 1);
   RC.models.workshopDrivetrain.close();
+});
+
+test('the transmission cutaway clears the wheel in front of the gearbox and restores it', () => {
+  const RC = rig(), c = car(RC);
+  RC.camera = { camera: new THREE.PerspectiveCamera() };
+  RC.camera.camera.position.set(-2, 0.5, -1.38);
+  const tire = c.wheels[0].userData.spin.children[0];
+  const original = tire.material;
+  const st = state(c, { system: 'Transmission', slot: 'transmission' });
+  RC.models.workshopRunningGear.update(0.016, c.root, st);
+  RC.models.workshopDrivetrain.update(0.016, c.root, st);
+  assert.notStrictEqual(tire.material, original, 'the near wheel wears a cutaway clone');
+  assert.strictEqual(tire.material.transparent, true);
+  assert.strictEqual(tire.material.opacity, 0.22);
+  RC.models.workshopRunningGear.close();
+  RC.models.workshopDrivetrain.close();
+  assert.strictEqual(tire.material, original, 'leaving restores the wheel material');
+});
+
+test('road-car wheel pivots without a separate spin group still get springs and a gearbox', () => {
+  const RC = rig(), c = car(RC);
+  c.wheels.forEach(w => {
+    w.userData.spin = null;
+    w.userData.front = w.userData.axle === 'front';
+  });
+  const hatch = { id: 'hatch', model: 'vehicles.hatch', mesh: c.root };
+  const suspension = state(c, { slot: 'suspension', car: hatch });
+  RC.models.workshopRunningGear.update(0.016, c.root, suspension);
+  assert.strictEqual(named(c.root, /^workshop-spring$/).length, 4,
+    'the pivots themselves spin on a road car');
+  const transmission = state(c, { system: 'Transmission', slot: 'transmission', car: hatch });
+  RC.models.workshopRunningGear.update(0.016, c.root, transmission);
+  RC.models.workshopDrivetrain.update(0.016, c.root, transmission);
+  assert.strictEqual(named(c.root, /^workshop-gearbox$/).length, 1,
+    'the compact transaxle has measured housing bounds');
+  RC.models.workshopRunningGear.close();
+  RC.models.workshopDrivetrain.close();
+});
+
+test('workshop hardware has local contrast and releases its own materials', () => {
+  const RC = rig(), c = car(RC);
+  const dt = RC.models.workshopDrivetrain;
+  const shared = RC.models.workshopRunningGear.material('cast');
+  const intensity = shared.emissiveIntensity;
+  dt.update(0.016, c.root, state(c, { system: 'Transmission', slot: 'transmission' }));
+  const housing = named(c.root, /^workshop-drivetrain-cast$/)[0];
+  assert.ok(housing, 'the fitted housing is shown');
+  assert.notStrictEqual(housing.material, shared, 'the bay material is not changed globally');
+  assert.ok(housing.material.emissiveIntensity > intensity, 'local work-light contrast');
+  assert.strictEqual(shared.emissiveIntensity, intensity, 'the shared material stays as it was');
+  let released = false;
+  const dispose = housing.material.dispose.bind(housing.material);
+  housing.material.dispose = () => { released = true; dispose(); };
+  dt.close();
+  assert.ok(released, 'leaving releases the local material');
 });
 
 test('changing the car moves the hardware, and closing the visit clears everything', () => {
