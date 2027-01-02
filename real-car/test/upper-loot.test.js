@@ -83,7 +83,9 @@ test('a guest takes only what the host grants, and keeps no record of the others
   assert.deepStrictEqual(Object.keys(g.save.robbed), []);
 });
 
-test('a city gives a thing to the first who asks and tells who comes later', async () => {
+/* the survey of the blue house runs the town in real time, and this test is
+   the first in the file to ask for it, so it pays that wait itself */
+test('a city gives a thing to the first who asks and tells who comes later', { timeout: 60000 }, async () => {
   const root = require('node:path').join(__dirname, '..');
   const world = require('../lan-host/dedicated/world.js').create(
     require('../lan-host/dedicated/rules.js').load(require('../lan-host/server.js').fromFolder(root)));

@@ -678,7 +678,9 @@ test('the vault opens only to a drill started, kept up and finished', () => {
   assert.deepStrictEqual(heard().map(m => m[2]), [[7, 7], [3, 7]]);
 });
 
-test('a door opens only to one at it, on its floor', async () => {
+/* the first test in the file to await the blue house survey, which runs the
+   town in real time; the later ones reuse what it surveyed */
+test('a door opens only to one at it, on its floor', { timeout: 60000 }, async () => {
   const { world, session, heard } = town();
   const home = await blueHouse();
   world.surveyed(home);
