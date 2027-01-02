@@ -116,7 +116,7 @@ test('terrain draping leaves shared geometry whole and the fallen copy aligned',
   assert.deepStrictEqual(positions(root), unsettled, 'drape leaves the already shaped shared geometry alone');
   let total = 0;
   geometry.groups.forEach(group => {
-    assert.strictEqual(group.start, total, 'groups stay contiguous after subdividing');
+    assert.strictEqual(group.start, total, 'groups stay contiguous');
     total += group.count;
   });
   assert.strictEqual(total, geometry.attributes.position.count);

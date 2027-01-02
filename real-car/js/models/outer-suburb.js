@@ -327,6 +327,11 @@ RC.models.outerSuburb = (function () {
     return root;
   }
 
+  /* the railing a run draws by itself */
+  function ownMesh(run) {
+    return run.children.filter(function (o) { return o.isMesh; })[0];
+  }
+
   /* Standing runs share a mesh per 100 m cell and material. The run groups
      keep their collision and LAN indices; their own meshes draw only when
      that run is lying down, so a fallen run has no standing duplicate. */
@@ -347,7 +352,7 @@ RC.models.outerSuburb = (function () {
           run.updateMatrixWorld(true);
         }
       }
-      var mesh = run.children.filter(function (o) { return o.isMesh; })[0];
+      var mesh = ownMesh(run);
       if (!mesh) return;
       var material = mesh.name.slice('worn-'.length);
       var key = Math.floor(run.position.x / 100) + ':' + Math.floor(run.position.z / 100) + ':' + material;
@@ -401,8 +406,8 @@ RC.models.outerSuburb = (function () {
     });
   }
 
-  /* The fallen copy comes from the run's current shared range, after any
-     terrain draping and subdivision, and goes back into the run's own frame. */
+  /* The fallen copy comes from the run's range of the shared mesh, which is
+     already set onto the land, and goes back into the run's own frame. */
   function cut(run, shared, group) {
     var source = shared.mesh.geometry, geometry = new THREE.BufferGeometry();
     Object.keys(source.attributes).forEach(function (name) {
@@ -422,7 +427,7 @@ RC.models.outerSuburb = (function () {
   function lay(i, side) {
     var run = rails[i];
     if (!run || run.rotation.x) return;
-    var shared = run.userData.shared, mesh = run.children.filter(function (o) { return o.isMesh; })[0];
+    var shared = run.userData.shared, mesh = ownMesh(run);
     if (shared) {
       var group = shared.mesh.geometry.groups[shared.part],
         attribute = shared.mesh.geometry.attributes.position,
@@ -450,7 +455,7 @@ RC.models.outerSuburb = (function () {
   function reset() {
     rails.forEach(function (run) {
       run.rotation.x = 0;
-      var shared = run.userData.shared, mesh = run.children.filter(function (o) { return o.isMesh; })[0];
+      var shared = run.userData.shared, mesh = ownMesh(run);
       if (mesh) {
         if (shared && mesh.geometry !== shared.own) {
           mesh.geometry.dispose();
