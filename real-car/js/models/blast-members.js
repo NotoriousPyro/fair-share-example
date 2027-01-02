@@ -1,0 +1,120 @@
+/* Real Car — js/models/blast-members.js: what a wide blast does to a house's
+ * frame. A close blast (building-damage.js blastWreck) sends single studs and
+ * boards flying, at most LOOSE to a blow; a wide one — the warhead's wave,
+ * house after house — would draw thousands of them, so it used to break
+ * nothing at all. This is the wide response: the members and joints in the
+ * struck box break all the same, the matching collision is cut and the
+ * sections that lose their support give way, while the debris goes as one
+ * grouped piece a side and floor, within a live bound across all houses.
+ * building-damage.js reads where the blast lands (its blastBox) and passes
+ * it in; only what the wide blast does with the frame lives here.
+ *
+ * RC.models.blastMembers = { blast(f, s, hit, push, hooks) }
+ *   f      the house's frame, as building-damage.js keeps it
+ *   s      its registered members (models/residential-parts.js)
+ *   hit    { box, load, nx, nz } from building-damage.js blastBox, or null
+ *   push   the world velocity the debris leaves at, m/s
+ *   hooks  from building-damage.js:
+ *          wall      m, half a standing wall's thickness (how deep a notch cuts)
+ *          floors(f) give the upper floors whose wall was lost
+ *          roofs(f, push)  give the roof sections that lost their eaves wall
+ *          standing(f, m)  whether a member still stands in its bay
+ *          floor(f, x, z, y)  the floor or ground under a falling piece
+ * The frame breaks the same in Reduced and Full — structural-debris.js does
+ * the further grouping where physics detail is reduced. The frame still
+ * breaks when the drawing waits: only the pieces are bounded.
+ */
+window.RC = window.RC || {};
+RC.models = RC.models || {};
+
+RC.models.blastMembers = (function () {
+  'use strict';
+
+  var MOST = 24;                /* grouped pieces in the air over all houses */
+  var flying = [];              /* { object, flight } not down and settled yet */
+
+  function live() {
+    flying = flying.filter(function (p) {
+      return p.object.parent && !(p.flight && p.flight.asleep);
+    });
+    return flying.length;
+  }
+
+  /* one grouped piece for the members of a side and floor that broke; what
+     only lost its support falls without the blast's push, as a close hit's
+     fell members do */
+  function piece(f, s, members, push, i, hooks) {
+    if (live() >= MOST) return;      /* the frame breaks; only the drawing waits */
+    var body = f.body, geo = RC.models.houseStructure.draw(s, members);
+    geo.computeBoundingBox();
+    var at = geo.boundingBox.getCenter(new THREE.Vector3());
+    geo.translate(-at.x, -at.y, -at.z);
+    var mesh = new THREE.Mesh(geo, RC.models.houseStructure.material()), group = new THREE.Group();
+    mesh.castShadow = true;
+    group.add(mesh);
+    group.name = 'members';
+    group.userData.id = members[0].id;
+    group.userData.members = members.map(function (m) { return m.id; });
+    group.userData.high = true;        /* nothing to stand on while it flies */
+    group.position.copy(body.localToWorld(at));
+    body.getWorldQuaternion(group.quaternion);
+    RC.core.scene.add(group);
+    f.pieces.push(group);
+    var flight = null;
+    if (RC.structuralDebris) {
+      /* each a little its own way, the same in every game */
+      var odd = function (n) { var v = Math.sin((i + 1) * n) * 43758.5453; return v - Math.floor(v) - 0.5; };
+      var v = push ? push.clone().multiplyScalar(1 + odd(12.9898)) : new THREE.Vector3();
+      v.x += odd(78.233); v.y += push ? 1 + odd(3.17) : 0; v.z += odd(39.42);
+      flight = RC.structuralDebris.body(group, { v: v,
+        w: new THREE.Vector3(odd(5.1) * 6, odd(9.7) * 4, odd(2.3) * 6),
+        floor: function (x, z, y) { return hooks.floor(f, x, z, y); } });
+      (f.loose || (f.loose = [])).push(flight);
+    }
+    flying.push({ object: group, flight: flight });
+  }
+
+  /* The wide blast's member response, where building-damage.js reads the
+     blast lands (hit). The supports break as a close hit's would; only the
+     debris is grouped and bounded. */
+  function blast(f, s, hit, push, hooks) {
+    if (!hit || !s) return;
+    var result = RC.models.residentialParts.strike(s, hit.box, hit.load);
+    (f.exposed || (f.exposed = [])).push(hit.box);
+    /* one piece a side and floor, heavy members and boards together; a piece
+       with broken members in it leaves with the blast's push, one of only
+       what lost its support falls as a close hit's fell members do */
+    var groups = {};
+    function add(m, pushed) {
+      if (!hooks.standing(f, m)) return;
+      var key = m.id.slice(0, m.id.lastIndexOf('/'));
+      var g = groups[key] || (groups[key] = { members: [], pushed: false });
+      g.members.push(m);
+      if (pushed) g.pushed = true;
+    }
+    result.broke.forEach(function (m) { add(m, true); });
+    result.fell.forEach(function (m) { add(m, false); });
+    Object.keys(groups).forEach(function (key, i) {
+      var g = groups[key];
+      piece(f, s, g.members, g.pushed ? push : null, i, hooks);
+    });
+    hooks.floors(f);
+    hooks.roofs(f, push);
+    /* the skin goes from what fell, side by side of the house */
+    var fallen = {};
+    result.fell.forEach(function (m) {
+      if (m.kind === 'board') return;
+      var side = m.id.split('/')[0], b = fallen[side];
+      if (!b) fallen[side] = m.box.slice();
+      else for (var k = 0; k < 6; k++) b[k] = (k % 2 ? Math.max : Math.min)(b[k], m.box[k]);
+    });
+    Object.keys(fallen).forEach(function (side) {
+      var b = fallen[side], thin = b[1] - b[0] < b[5] - b[4] ? 0 : 4;
+      b[thin] -= hooks.wall; b[thin + 1] += hooks.wall;
+      (f.notches || (f.notches = [])).push(b);
+      f.exposed.push(b);
+    });
+  }
+
+  return { blast: blast };
+})();
