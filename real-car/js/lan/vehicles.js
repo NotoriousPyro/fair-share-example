@@ -125,8 +125,8 @@ RC.lanVehicles = (function () {
     discard(c);
   }
 
-  /* a solid copy of a friend's car */
-  function make(type, colour, owner) {
+  /* the copy of a friend's car a browser draws, out of the town */
+  function copy(type, colour) {
     var mesh;
     if (TYPES[type] === 'own') {
       mesh = RC.models.sedan({});
@@ -136,9 +136,25 @@ RC.lanVehicles = (function () {
     } else if (TYPES[type] === 'motorbike') mesh = RC.models.motorbike.vehicle();
     else mesh = RC.traffic.build(TYPES[type], colour % 28);
     if (RC.garagePaint) RC.garagePaint.decode(mesh, colour);
+    return mesh;
+  }
+
+  /* a solid copy of a friend's car */
+  function make(type, colour, owner) {
+    var mesh = copy(type, colour);
     mesh.userData.lanGhost = owner;
     RC.core.scene.add(mesh);
     return mesh;
+  }
+
+  /* The size a shot is judged by for this car: the copy's own, measured once
+     per kind of car. A city with no host player draws no copies, so its town
+     asks here rather than guessing one size for every car (dedicated/combat.js). */
+  var sizes = {};
+  function sizeOf(type, colour) {
+    var key = type + ':' + (colour % 28);
+    if (!(key in sizes)) sizes[key] = copy(type, colour).userData.size || null;
+    return sizes[key];
   }
 
   /* ---- the cars they bought ---- */
@@ -754,6 +770,7 @@ RC.lanVehicles = (function () {
   return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, engines: engines, sitting: sitting,
     TYPES: TYPES, bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
+    sizeOf: sizeOf,
     last: function () { return latest; },
     get riding() { return riding; },
     /* the car a passenger sits in, for what he hears (tuning.js) */
