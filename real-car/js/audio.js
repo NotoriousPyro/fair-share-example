@@ -81,6 +81,23 @@
  * unchanged; setMuted ramps the synth master and the flag is remembered
  * so a context created later starts muted.
  *
+ * exhaustPop(mesh, intensity, rpm): one ignition pulse at a tailpipe,
+ * called by js/models/exhaust-flames.js at each pulse onset, for the driven
+ * car and for a friend's car on a LAN (there without rpm). The voices are
+ * shaped by js/sounds/exhaust-pop.js (a broadband crack, a low-mid pipe
+ * resonance that follows the revs when they are known, and a short tail);
+ * this wrapper localises the pop at the tailpipe — the outlets
+ * js/models/exhaust-tips.js marks, attenuated with the listener's distance
+ * (full within 3 m, silent at 40 m, the crackle shape), panned to its side
+ * (clamp(relX/30,-1,1)*0.8, the siren pan) through one StereoPanner per pop
+ * that is released when the pop ends — and muffles it by where the listener
+ * is: inside a car the cabin filter of js/sounds/engine-perspective.js
+ * applies (in chase the camera is outside and the pop stays bright). Voices
+ * are bounded (two dozen live one-shots, the oldest stopped first), stop
+ * with every other sound when the game leaves play or is muted, and nothing
+ * is scheduled outside the play state, so no stale pop sounds on joining,
+ * switching cars or resuming. Silent no-op before the unlock.
+ *
  * Section 3 (crash, skid, horn, click): the synth voices carry the
  * numbers (crash intensity mapping, skid gain vs slip, horn
  * envelope, click sweep) — verified by node-level probes on a scratch
@@ -443,6 +460,7 @@ RC.audio = (function () {
       lastAppState = st;
       if (st !== 'play') {
         stopPlayerSounds();
+        stopPopSounds();
         if (RC.passingEngines) RC.passingEngines.stop();
       }
       if (st === 'pause') stopArrestSounds();
@@ -922,6 +940,100 @@ RC.audio = (function () {
     });
   }
 
+  /* ---- exhaust pops: one ignition pulse at a tailpipe ---- */
+
+  var popVoices = [];       /* live one-shot voices of the pops */
+  var POP_CAP = 24;         /* about eight pops at three voices each */
+
+  function stopPopSounds() {
+    while (popVoices.length) popVoices.pop().stop(0.03);
+  }
+
+  /* the tailpipe's world position and mean bore: the outlets
+     js/models/exhaust-tips.js marks, or the mesh's own origin */
+  function tailpipe(mesh) {
+    var list = RC.models && RC.models.exhaustTips &&
+      typeof RC.models.exhaustTips.outlets === 'function'
+      ? RC.models.exhaustTips.outlets(mesh) : [];
+    if (list.length) {
+      var x = 0, y = 0, z = 0, bore = 0;
+      list.forEach(function (o) {
+        x += o.position.x; y += o.position.y; z += o.position.z;
+        bore += o.radius > 0 ? o.radius : 0.058;
+      });
+      return { x: x / list.length, y: y / list.length, z: z / list.length,
+        bore: bore / list.length };
+    }
+    if (mesh && mesh.updateWorldMatrix) mesh.updateWorldMatrix(true, false);
+    var e = mesh && mesh.matrixWorld && mesh.matrixWorld.elements;
+    return e ? { x: e[12], y: e[13], z: e[14], bore: 0 } : null;
+  }
+
+  /* how much the listener sits inside a cabin: the camera's own perspective
+     on the car he is in (bright in chase, muffled from the seat), none on
+     foot */
+  function listenerCabin() {
+    var ps = RC.player && RC.player.state;
+    var riding = RC.lanVehicles && typeof RC.lanVehicles.ridden === 'function'
+      ? RC.lanVehicles.ridden() : null;
+    var own = riding || (ps && ps.mode === 'driving'
+      ? (ps.car && ps.car.mesh || (RC.car && RC.car.mesh)) : null);
+    if (!own) return 0;
+    var cam = RC.camera && RC.camera.camera;
+    if (cam && RC.enginePerspective && typeof RC.enginePerspective.from === 'function') {
+      try { return RC.enginePerspective.from(cam, own).cabin || 0; } catch (e) {}
+    }
+    try {
+      return RC.camera && typeof RC.camera.getMode === 'function' &&
+        RC.camera.getMode() === 'cockpit' ? 1 : 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  /* One pop, localised at the tailpipe and shaped by exhaust-pop.js. Silent
+     before the unlock, outside play, when muted, and when the pulse is too
+     weak or too far away to hear. */
+  function exhaustPop(mesh, intensity, rpm) {
+    var s = synth();
+    if (!s || !contextReady(s) || muted || appState() !== 'play') return;
+    var shape = RC.exhaustPop && RC.exhaustPop.shape;
+    if (typeof shape !== 'function') return;
+    var ac = audioCtx();
+    if (!ac) return;
+    var pipe = tailpipe(mesh), pf = playerFrame();
+    var d = 0, relX = 0;
+    if (pipe && pf) {
+      var dx = pipe.x - pf.x, dz = pipe.z - pf.z;
+      d = Math.hypot(dx, dz);
+      relX = dx * Math.cos(pf.h) - dz * Math.sin(pf.h);
+    }
+    var specs = shape(intensity, rpm, { distance: d, cabin: listenerCabin(),
+      bore: pipe ? pipe.bore : 0 }, 0.92 + Math.random() * 0.16);
+    if (!specs.length) return;
+    var t = ac.currentTime, dest = null;
+    if (pipe && pf && typeof ac.createStereoPanner === 'function') {
+      dest = ac.createStereoPanner();
+      dest.pan.value = clamp(relX / 30, -1, 1) * 0.8;
+      dest.connect(s.outputNode());
+    }
+    popVoices = popVoices.filter(function (v) { return !v.stopped; });
+    while (popVoices.length > POP_CAP - specs.length) popVoices.shift().stop(0.02);
+    var longest = 0;
+    specs.forEach(function (sp) {
+      var o = { when: t, dur: sp.dur, peak: sp.peak, attack: sp.attack,
+        release: sp.release, filter: sp.filter };
+      if (sp.kind === 'osc') { o.type = sp.type; o.freq = sp.freq; o.freqEnd = sp.freqEnd; }
+      if (dest) o.dest = dest;
+      popVoices.push(sp.kind === 'osc' ? s.oscVoice(o) : s.noiseVoice(o));
+      longest = Math.max(longest, sp.dur);
+    });
+    if (dest && typeof setTimeout === 'function') {
+      /* the panner outlives its voices: release it when the pop has ended */
+      setTimeout(function () { try { dest.disconnect(); } catch (e) {} },
+        (longest + 0.1) * 1000);
+    }
+  }
+
   /* The sounds of an arrest beside the car, by name:
    *   'doorOpen'  0.7 s — handle, latch, the door swings to its stop
    *   'doorClose' 0.4 s — the door swings shut, panel thump and latch
@@ -1039,6 +1151,7 @@ RC.audio = (function () {
     muted = !!m;
     if (muted) {
       stopPlayerSounds();
+      stopPopSounds();
       stopArrestSounds();
       if (RC.passingEngines) RC.passingEngines.stop();
     }
@@ -1341,6 +1454,7 @@ RC.audio = (function () {
     explosion: explosion,
     roar: roar,
     crackle: crackle,
+    exhaustPop: exhaustPop,
     click: click,
     arrest: arrest,
     updateSkid: updateSkid,
