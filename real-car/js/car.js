@@ -3799,6 +3799,10 @@ RC.car = (function () {
       { kg: mass, added: 0, swing: 0, turnIn: 1 };
     drive *= mass / load.kg;
     if (mesh && mesh.userData) mesh.userData.addedKg = load.added;
+    /* the visible body work of a fitted lightening stage, on the road too */
+    if (mesh && RC.models && RC.models.lightweightBody) {
+      RC.models.lightweightBody.sync(mesh, tuneId);
+    }
 
     var absV = Math.abs(v), rack = physics.steering;
     /* Led by its unsteered end a car turns ever sharper with speed, so
