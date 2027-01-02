@@ -471,6 +471,15 @@ RC.car = (function () {
           piece.post = i;
         });
       }
+      if (RC.models.canopyParts && RC.models.canopyParts.owns(o) && !(o.parent && o.parent.isLOD)) {
+        RC.models.canopyParts.posts(o).forEach(function (p, i) {
+          var at = o.localToWorld(new THREE.Vector3(p.x, 0, p.z));
+          solid(at.x, at.z, p.r, p.r, null);
+          var piece = obstacles[obstacles.length - 1];
+          piece.porch = o;
+          piece.post = i;
+        });
+      }
       var recess = o.userData.recess;
       if (recess) {
         /* One footprint for the LOD, with two short returns beside the
@@ -810,6 +819,9 @@ RC.car = (function () {
     var damage = RC.buildingDamage;
     if (!o.porch || !damage) return false;
     if (o.porch.name === 'hospital') return RC.models.landmarkDamage.gone(o.porch, o.post);
+    if (RC.models.canopyParts && RC.models.canopyParts.owns(o.porch)) {
+      return RC.models.canopyParts.gone(o.porch, o.post);
+    }
     return damage.fallenAt(o.porch, o.x, o.z) ||
       o.post !== undefined && !!RC.structuralParts && RC.structuralParts.gone(o.porch, o.post) ||
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);

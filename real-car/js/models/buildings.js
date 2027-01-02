@@ -1126,10 +1126,6 @@
     /* platform deck + canopy on +X (faces the road) */
     var cw = 5;
     g.add(box(cw, 0.3, D - 4, mat('#c8c4b8', 0.8), W / 2 + cw / 2, 0, 0));
-    g.add(box(cw, 0.4, D - 4, mat('#7a6a4a', 0.7), W / 2 + cw / 2, 4.5, 0));
-    [-1, 0, 1].forEach(function (i) {
-      g.add(cyl(0.35, 4.2, mat('#5a4a3a', 0.6), W / 2 + cw - 0.5, 0.3, i * (D / 2 - 3), 8));
-    });
     var sm = facePlane(8, 1.4, signMat('STATION', '#2f3a5a', '#f5f0e0'), W / 2 + 0.07, 5.7, 0);
     sm.rotation.y = Math.PI / 2;
     g.add(sm);
@@ -1170,11 +1166,38 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
     g.userData.canopy = { side: '+x', width: cw };
-    /* Plain parts (roof boxes, deck, canopy, columns, door) merge into
-       one vertex-colored draw with each part's roughness baked in, the
-       same pattern as the houses; the facade box (array material),
-       sign and clock keep their own materials. 14 draws become 6. */
+    /* Plain parts (roof boxes, deck, door) merge into one vertex-colored
+       draw with each part's roughness baked in, the same pattern as the
+       houses; the facade box (array material), sign and clock keep their
+       own materials. */
     mergeStaticParts(g);
+    /* The canopy stands apart from the wall, in pieces that break one by
+       one (models/canopy-parts.js): each span of the roof and each column.
+       Built apart from g and added after its merge, so the pieces stay
+       separate draws that the damage can take out one by one. */
+    var canopy = {};
+    function piece(name) {
+      if (!canopy[name]) {
+        canopy[name] = new THREE.Group();
+        canopy[name].userData.canopyPart = name;
+      }
+      return canopy[name];
+    }
+    var half = (D - 4) / 2;
+    [-1, 1].forEach(function (s) {
+      piece(s < 0 ? 'roof0' : 'roof1')
+        .add(box(cw, 0.4, half, mat('#7a6a4a', 0.7), W / 2 + cw / 2, 4.5, s * half / 2));
+    });
+    [-1, 0, 1].forEach(function (i) {
+      piece('column' + (i + 1))
+        .add(cyl(0.35, 4.2, mat('#5a4a3a', 0.6), W / 2 + cw - 0.5, 0.3, i * (D / 2 - 3), 8));
+    });
+    Object.keys(canopy).forEach(function (name) {
+      var group = canopy[name];
+      mergeStaticParts(group);
+      group.traverse(function (o) { o.userData.canopy = true; });
+      g.add(group);
+    });
     return g;
   }
 
