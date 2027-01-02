@@ -1872,10 +1872,6 @@ RC.hud = (function () {
     var dealer = RC.dealership && typeof RC.dealership.hint === 'function' ?
       RC.dealership.hint() : null;
     if (dealer) inRange = false;  /* The display car takes priority over the ammo shop. */
-    /* ...and opens the garage: garage.js owns the panel and the hint,
-       the button only drives the same interact key, labeled Garage */
-    var garage = RC.garage && typeof RC.garage.hint === 'function' ?
-      RC.garage.hint() : null;
     /* ...and sells the stolen goods at the cash and carry (fence-shop.js) */
     var fence = RC.fenceShop && typeof RC.fenceShop.hint === 'function' ?
       RC.fenceShop.hint() : null;
@@ -1890,16 +1886,16 @@ RC.hud = (function () {
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer || !!garage || !!fence || !!take || !!job);
+      var showBuy = phone && (inRange || !!dealer || !!fence || !!take || !!job);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
+            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button));
         }
         if (!inRange) {
-          var extra = dealer || garage || fence;
+          var extra = dealer || fence;
           buyBtn.style.opacity = extra && extra.reason ? '0.55' : '';
         }
       }

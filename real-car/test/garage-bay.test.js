@@ -32,14 +32,15 @@ function town() {
   const RC = context.RC, save = { carParts: {}, ownedCars: [] };
   RC.save = { load: () => save, save() {}, wallet: () => 500 };
   RC.core = { input: { keys: {}, touch: {} }, scene: new THREE.Scene() };
-  RC.car = { state: { pos: new THREE.Vector3(), speed: 0 } };
-  RC.player = { state: { mode: 'driving' } };
+  RC.car = { state: { pos: new THREE.Vector3(), speed: 0, heading: -Math.PI / 2 }, mesh: {} };
+  RC.player = { state: { mode: 'driving', car: { kind: 'own', mesh: RC.car.mesh } } };
   RC.police = { state: { wanted: 0 } };
   const bay = RC.data.pois.garage.building, car = RC.car.state;
   const panel = () => ids['garage-panel'].style.display === 'block';
-  /* metres east of the building's middle, in line with the open bay */
-  function at(dx, speed, seconds) {
-    car.pos.set(bay.x + dx, 0, bay.z - 2.9);
+  /* metres east of the building's middle, in line with the open bay,
+     nose east into it; dz shifts him sideways out of the bay */
+  function at(dx, speed, seconds, dz) {
+    car.pos.set(bay.x + dx, 0, bay.z - 2.9 + (dz || 0));
     car.speed = speed;
     for (let t = 0; t < (seconds || 1); t += 0.05) RC.garage.update(0.05);
   }
@@ -54,10 +55,72 @@ function town() {
   return { RC, car, at, panel, press, prevented: () => prevented, ids, save, close: () => ids['garage-close'].click() };
 }
 
-test('the forecourt and the front of the bay do not open it', () => {
+test('the forecourt, the threshold, an overshoot and the side do not open it', () => {
   const t = town();
   t.at(-9, 2);
   t.at(-4, 2);
+  assert.ok(!t.panel());
+  t.at(-4.2, 2);                       /* just the bumper over the threshold */
+  assert.ok(!t.panel());
+  assert.strictEqual(t.car.speed, 2, 'nothing takes the car at the threshold');
+  t.at(6, 2);                           /* overshot: the nose is past the back wall */
+  assert.ok(!t.panel());
+  t.at(-2, 2, 1, 3);                    /* alongside the bay, not in it */
+  assert.ok(!t.panel());
+});
+
+test('parked across the bay, nothing takes the car', () => {
+  const t = town();
+  t.car.heading = 0;                   /* nose north, across the bay */
+  t.at(-9, 4);
+  t.at(-2, 4);
+  assert.ok(!t.panel());
+  assert.strictEqual(t.car.speed, 4);
+});
+
+test('reversing into the bay opens it too', () => {
+  const t = town();
+  t.car.heading = Math.PI / 2;         /* nose out, backing in over the door */
+  t.at(-9, -4);
+  t.at(-2, -4);
+  assert.ok(t.panel());
+  assert.strictEqual(t.car.speed, 0);
+});
+
+test('mounting a car already parked in the bay does not open it', () => {
+  const t = town();
+  t.at(-2, 12);                        /* in too fast: the visit is spent */
+  assert.ok(!t.panel());
+  t.car.speed = 0;                     /* parked there */
+  t.RC.player.state.mode = 'foot';     /* he walks around... */
+  t.RC.garage.update(0.05);
+  t.RC.player.state.mode = 'driving';  /* ...and mounts it */
+  t.at(-2, 0, 0.2);
+  assert.ok(!t.panel());
+});
+
+test('pushed out while stopping, the controls come back', () => {
+  const t = town();
+  t.at(-9, 4);
+  t.RC.core.input.keys.KeyW = true;
+  t.at(-2.4, 4, 0.1);                  /* the stop has begun */
+  assert.strictEqual(t.RC.core.input.keys.KeyW, false, 'the pedal is held off');
+  t.at(-6, 2.8, 0.1);                  /* shoved back out of the bay */
+  assert.strictEqual(t.RC.core.input.keys.KeyW, true, 'the pedal is his again');
+  assert.strictEqual(t.car.speed, 2.8, 'and nothing brakes it');
+  assert.ok(!t.panel());
+});
+
+test('E at the sign and on foot inside opens nothing', () => {
+  const t = town();
+  t.at(-9, 0);                         /* at the sign on the forecourt */
+  assert.ok(t.press('KeyE', false), 'E is just a key again');
+  assert.ok(!t.panel());
+  t.RC.player.state.mode = 'foot';     /* on foot inside the bay */
+  t.RC.player.state.pos = t.car.pos;
+  t.at(-2, 0, 0.2);
+  assert.ok(!t.panel());
+  assert.ok(t.press('KeyE', false));
   assert.ok(!t.panel());
 });
 
@@ -109,15 +172,16 @@ test('coming too fast, nothing takes the car', () => {
   assert.ok(!t.panel());
 });
 
-test('Esc or the garage key shuts it, without pausing or opening it again', () => {
-  for (const code of ['Escape', 'KeyE']) {
-    const t = town();
-    t.at(-9, 4);
-    t.at(-2, 4);
-    assert.ok(!t.press(code, false), code + ' goes no further');
-    assert.ok(!t.panel());
-    assert.ok(t.press('Escape', false), 'shut, Esc pauses as ever');
-  }
+test('Esc shuts it; the old garage key does nothing', () => {
+  const t = town();
+  t.at(-9, 4);
+  t.at(-2, 4);
+  assert.ok(t.panel());
+  assert.ok(!t.press('KeyE', false), 'E is swallowed while browsing');
+  assert.ok(t.panel(), 'E does not shut it');
+  assert.ok(!t.press('Escape', false), 'Esc goes no further');
+  assert.ok(!t.panel());
+  assert.ok(t.press('Escape', false), 'shut, Esc pauses as ever');
 });
 
 test('browsing, no key plays and the browser keeps its own', () => {
@@ -140,6 +204,7 @@ function sedan(t) {
     mesh.add(part);
   });
   t.RC.car.mesh = mesh;
+  t.RC.player.state.car.mesh = mesh;
   let money = 100, cleared = 0;
   t.RC.save.wallet = () => money;
   t.RC.save.spendWallet = n => n <= money && (money -= n, true);
@@ -170,9 +235,9 @@ test('wanted: the bay takes the car for a respray and nothing else', () => {
   assert.deepStrictEqual([car.money(), car.cleared()], [100, 0]);
 
   t.at(-2, 0);
-  t.press('KeyE', false);
-  t.RC.core.input.keys.KeyE = true;
-  t.at(-2, 0, 0.1);
+  t.at(-9, 0, 0.2);                    /* out to the clear: the bay re-arms */
+  t.at(-2, 4);                         /* in again: it opens by itself */
+  assert.ok(t.panel(), 'the second drive-in opens it');
   car.click('garage-respray');
   car.click('garage-paint-buy');          /* the colour it has */
   assert.strictEqual(car.money(), 100);
