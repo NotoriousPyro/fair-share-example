@@ -2102,12 +2102,16 @@ RC.buildingDamage = (function () {
       if (o.isMesh && !o.isInstancedMesh && !o.userData.ruin && o !== f.ruin) meshes.push(o);
     }
     body.traverse(collect);
-    rooms.forEach(function (room) { room.traverse(collect); });
+    /* a fallen house's furnished rooms are out of sight, and the copy shown
+       instead is cut by these boxes too (cutInside): theirs would be wasted */
+    var down = fallen(body);
+    if (!down) rooms.forEach(function (room) { room.traverse(collect); });
     /* panels cut open while their bay stands come away as debris, once */
     var falling = boxes.filter(function (b) { return b.debris; });
     var rest = boxes.filter(function (b) { return !b.debris; });
     falling.forEach(function (b) { b.debris = false; });
-    for (var mesh of meshes) {
+    /* one mesh with the boxes taken out of it, not yet shown; null if untouched */
+    function* tear(mesh) {
       mesh.updateWorldMatrix(true, false);
       var matrix = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
       var rec = f.kept.get(mesh);
@@ -2117,34 +2121,38 @@ RC.buildingDamage = (function () {
       if (!boxes.some(function (b) {
         return bound.min.x < b[1] && bound.max.x > b[0] && bound.min.y < b[3] &&
           bound.max.y > b[2] && bound.min.z < b[5] && bound.max.z > b[4];
-      })) continue;
+      })) return null;
       /* only what lies in a box that comes away as debris falls as pieces */
       var out = falling.length ? yield* carve(base, matrix, falling) : null;
       var plain = rest.length ? yield* carve(out ? out.keep : base, matrix, rest) : null;
-      if (!out && !plain) continue;
+      if (!out && !plain) return null;
       if (plain) {
         plain.took.dispose();
         if (out) out.keep.dispose();
       }
       var keep = (plain || out).keep;
-      torn.push({ mesh: mesh, from: base, geo: keep, took: out && out.took,
-        bent: yield* bentCopy(f, keep, matrix) });
+      return { mesh: mesh, from: base, geo: keep, took: out && out.took,
+        bent: yield* bentCopy(f, keep, matrix) };
+    }
+    for (var mesh of meshes) {
+      var t = yield* tear(mesh);
+      if (t) torn.push(t);
     }
     var holes = boxes.filter(function (b) { return b.struck; });
     var drawn = yield* framing(f);
+    /* what someone else cut or made anew meanwhile is done over, that alone:
+       the rest is still good, and all of it is swapped in one step */
+    for (var at; (at = torn.findIndex(function (t) { return unbent(body, t.mesh) !== t.from; })) >= 0;) {
+      var old = torn.splice(at, 1)[0];
+      old.geo.dispose();
+      if (old.took) old.took.dispose();
+      if (old.bent) old.bent.geo.dispose();
+      var again = yield* tear(old.mesh);
+      if (again) torn.push(again);
+    }
     straight(body, function () {
-      var stale = false;
       torn.forEach(function (t) {
-        var mesh = t.mesh;
-        /* cut or made anew by someone else meanwhile: do it over */
-        if (unbent(body, mesh) !== t.from) {
-          stale = true;
-          t.geo.dispose();
-          if (t.took) t.took.dispose();
-          if (t.bent) t.bent.geo.dispose();
-          return;
-        }
-        var saved = f.saved.find(function (s) { return s.mesh === mesh; });
+        var mesh = t.mesh, saved = f.saved.find(function (s) { return s.mesh === mesh; });
         drop(f, mesh);
         if (!saved) f.saved.push(saved = { mesh: mesh, was: mesh.geometry });
         else {
@@ -2158,15 +2166,11 @@ RC.buildingDamage = (function () {
         if (!t.bent) tearEdge(f, { mesh: mesh, torn: edgeOf(body, saved.was, t.geo) });
         if (t.took) releaseDebris(f, mesh, t.took);
       });
-      if (stale) {
-        f.notches.push.apply(f.notches, boxes);
-        drawn.forEach(function (frame) { frame.geo.dispose(); if (frame.bent) frame.bent.geo.dispose(); });
-        return;
-      }
       unframe(f);
       drawn.forEach(function (frame) { hang(f, frame); });
       dropPanes(body, holes);
     });
+    if (down) f.cut = !!f.inside;
   }
 
   /* The sections cut out of a cladding mesh come away as local debris: they
@@ -2442,6 +2446,12 @@ RC.buildingDamage = (function () {
       v.fromBufferAttribute(pos, p).applyMatrix4(matrix).toArray(placed, p * 3);
     }
     function corner(n) { return index ? index.getX(n) : n; }
+    /* only the boxes that reach the mesh at all are asked of its triangles */
+    var bounds = new THREE.Box3().setFromArray(placed), lo = bounds.min, hi = bounds.max;
+    boxes = boxes.filter(function (b) {
+      return lo.x < b[1] && hi.x > b[0] && lo.y < b[3] && hi.y > b[2] && lo.z < b[5] && hi.z > b[4];
+    });
+    if (!boxes.length && !share) return null;
     /* whether the triangle reaches into any of the boxes */
     function meets(i, j, k) {
       for (var b = 0; b < boxes.length; b++) {
@@ -3315,7 +3325,8 @@ RC.buildingDamage = (function () {
   function cutInside(f) {
     f.cut = false;
     roomCopies().request(f, f.bays.filter(function (b) { return b.top < f.storeys; })
-      .map(function (b) { return reachOf(b, b.top ? b.top * f.storey : SKIRT, 40); }));
+      .map(function (b) { return reachOf(b, b.top ? b.top * f.storey : SKIRT, 40); })
+      .concat(f.cuts || []));
   }
 
   /* rooms made anew since the ruin was opened: theirs are the ones to copy */
