@@ -883,6 +883,10 @@ RC.buildingDamage = (function () {
     /* what is solid changed with it: the car and the walker look again */
     f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     if (w.level) puncture(f, w);
+    else {
+      var hole = holeOf(w);
+      dropPanes(f.body, [[hole.x0, hole.x1, 0, f.storey, hole.z0, hole.z1]]);
+    }
     tell('rc:structure-damaged', { body: f.body, level: w.level, x0: Math.min(w.ax, w.bx), x1: Math.max(w.ax, w.bx),
       z0: Math.min(w.az, w.bz), z1: Math.max(w.az, w.bz) });
     if (!RC.impactDebris) return;
