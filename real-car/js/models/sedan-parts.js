@@ -160,6 +160,9 @@ RC.models.sedanParts = (function () {
       }
     }
     var dark = 0x191e24, fabric = 0x343942, metal = 0x798089;
+    /* what a fitted cockpit (models/fitted-cabin.js) takes the place of */
+    var shell = { positions: positions, colors: colors }, front = { positions: [], colors: [] };
+    function into(list) { positions = list.positions; colors = list.colors; }
     function finish(name) {
       var g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -185,11 +188,14 @@ RC.models.sedanParts = (function () {
       return finish('engine-block');
     }
     box(0, -0.44, 0, 1.51, 0.06, 1.75, dark);
+    into(front);
     box(0, -0.04, -0.88, 1.38, 0.23, 0.23, dark);
     box(0, 0.065, -0.86, 1.43, 0.07, 0.29, fabric);
     box(0, 0.015, -0.759, 1.31, 0.012, 0.024, metal);
     box(0, -0.30, -0.04, 0.22, 0.24, 1.2, dark);
+    into(shell);
     box(0, -0.02, 0.84, 1.42, 0.48, 0.16, fabric);
+    into(front);
     [-0.4, 0.4].forEach(function (x) {
       // Recessed rails, cushion and bolsters. The centre of the
       // cushion stays at the original seated height.
@@ -218,12 +224,15 @@ RC.models.sedanParts = (function () {
     rim.dispose();
     box(-0.4, 0.165, -0.6, 0.3, 0.034, 0.028, dark);
     box(-0.4, 0.096, -0.69, 0.068, 0.072, 0.245, dark, -0.64);
+    into(shell);
     /* Carpeted luggage well and rear bulkhead. */
     box(0, -0.34, 1.67, 1.02, 0.06, 0.68, fabric);
     box(0, -0.04, 1.46, 1.08, 0.62, 0.1, dark);
     box(0, -0.17, 1.99, 1.02, 0.34, 0.06, dark);
     [-0.51, 0.51].forEach(function (x) { box(x, -0.08, 1.73, 0.06, 0.52, 0.53, dark); });
     var cabin = finish('sedan-interior');
+    into(front);
+    cabin.add(finish('front-furniture'));
     cabin.add(interior(true));
     return cabin;
   }
