@@ -44,7 +44,7 @@ test('rafters follow a standing slope and stop where the roof is gone', () => {
 });
 
 test('rafters stay under the roof when it sags', () => {
-  const game = { console: { log() {}, warn() {}, error() {} }, performance };
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
