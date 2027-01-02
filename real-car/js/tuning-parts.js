@@ -104,7 +104,8 @@ RC.tuningParts = (function () {
        mass(parts, settings)   weight it adds (js/tuning-mass.js)
        rows(a, b, row)         its comparison (js/workshop-graphs.js)
        art { part, render }    its drawings (js/workshop-art.js)
-       focus                   where the camera looks (js/workshop-focus.js)
+       focus                   where the camera looks (js/workshop-focus.js),
+                               or a function of the candidate map giving that
        cutaway, hardware(settings, build, car, parts)
                                what shows on the car in the workshop
                                (js/models/workshop-running-gear.js); parts

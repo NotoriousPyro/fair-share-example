@@ -101,10 +101,15 @@
         'fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>',
       render: render
     },
-    /* the cabin from the side, through the bodywork turned to glass:
-     * forward fractions of the car's length, so the box sits over the
-     * seats, not the engine bay */
-    focus: { box: [-0.3, 0.15, -0.5, 0.5, 0.25, 1.0], az: 70, el: 12, fov: 42 },
+    /* each fitting where it sits: the brace across the engine bay from
+     * above, the rails along the sills, the hoop and cage round the seats.
+     * Boxes are fractions of the car's length, width and height */
+    focus: function (parts) {
+      var level = (of(parts) || {}).level;
+      if (level === 1) return { box: [0.18, 0.5, -0.5, 0.5, 0.4, 0.72], az: 28, el: 40, fov: 40 };
+      if (level === 2) return { box: [-0.3, 0.3, -0.5, 0.5, 0, 0.35], az: 75, el: 10, fov: 42 };
+      return { box: [-0.3, 0.15, -0.5, 0.5, 0.25, 1.0], az: 70, el: 12, fov: 42 };
+    },
     cutaway: 'body',
     hardware: hardware
   });

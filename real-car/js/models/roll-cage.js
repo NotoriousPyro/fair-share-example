@@ -387,7 +387,8 @@ RC.models.rollCage = (function () {
         if (fX === null || bX === null) return;
         var dx = Math.min(fX, bX) - GAP_DOOR - BAR_R;
         var lo = new V(s * dx, ap.sill + PLATE_H + BAR_R, ap.front + 0.08);
-        var hi = new V(s * dx, ap.header - 0.06, ap.back - 0.08);
+        /* up to the belt line: higher and it bars the side window */
+        var hi = new V(s * dx, Math.min(beltY, ap.header - 0.06), ap.back - 0.08);
         bar('cage-doors', lo, hi);
         bar('cage-doors', lo, new V(s * dx, lo.y, ap.back - 0.08));
         joints.push(lo, hi);
