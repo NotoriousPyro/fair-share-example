@@ -129,7 +129,19 @@ RC.cabinTrim = (function () {
     var trim = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.2, radius * 1.65, length, 16),
       RC.cabinMaterials().headlining);
     trim.position.copy(foot).addScaledVector(along, 0.5);
-    trim.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize());
+    var dir = along.clone().normalize();
+    /* Sit the trim's inner face on the post line instead of straddling
+       it: offset outboard by the mean radius, perpendicular to the post,
+       so the cylinder does not protrude into the cabin beside the
+       driver's eye. */
+    var side = foot.x < 0 ? -1 : 1;
+    var out = new THREE.Vector3(side, 0, 0);
+    out.addScaledVector(dir, -out.dot(dir));
+    if (out.lengthSq() > 1e-9) {
+      out.normalize().multiplyScalar(radius * 1.425);
+      trim.position.add(out);
+    }
+    trim.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
     trim.raycast = function () {};
     return trim;
   }
