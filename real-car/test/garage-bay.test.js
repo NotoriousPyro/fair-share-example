@@ -69,11 +69,44 @@ test('the forecourt, the threshold, an overshoot and the side do not open it', (
   assert.ok(!t.panel());
 });
 
-test('driving in from the forecourt, metre by metre, opens it', () => {
+/* rolls him from one place to another, frame by frame, until something brakes him */
+function roll(t, from, to, speed) {
+  const step = Math.sign(to - from) * 0.2;
+  t.at(from, speed, 0.05);
+  for (let i = 1; i <= Math.round((to - from) / step); i++) {
+    const braked = Math.abs(t.car.speed) < Math.abs(speed);
+    t.at(from + i * step, braked ? t.car.speed : speed, 0.05);
+    if (braked) { t.at(from + i * step, t.car.speed); return; }
+  }
+}
+
+test('driving in from the forecourt opens it, nose or tail first, again after reversing out', () => {
+  for (const [heading, speed] of [[-Math.PI / 2, 4], [Math.PI / 2, -4]]) {
+    const t = town();
+    t.car.heading = heading;
+    for (let visit = 0; visit < 2; visit++) {
+      roll(t, -12, -2, speed);
+      assert.ok(t.panel(), 'visit ' + visit);
+      t.close();
+      roll(t, -2, -12, -speed);
+    }
+  }
+});
+
+test('stopping half way in spends nothing: pulling on into the marks opens it', () => {
   const t = town();
-  for (let dx = -12; dx <= -2; dx += 0.2) t.at(dx, t.car.speed || dx < -11.9 ? 4 : 0, 0.05);
-  t.at(-2, t.car.speed);                /* the brake brings it to rest */
+  roll(t, -12, -4, 4);
+  t.at(-4, 0);
+  assert.ok(!t.panel());
+  roll(t, -4, -2, 4);
   assert.ok(t.panel());
+});
+
+test('through the marks too fast, braking inside them opens nothing', () => {
+  const t = town();
+  roll(t, -12, -1, 12);
+  t.at(-1, 0);
+  assert.ok(!t.panel());
 });
 
 test('a car that is not his own is served too, once driven in', () => {
