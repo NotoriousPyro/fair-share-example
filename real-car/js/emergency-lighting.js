@@ -4,6 +4,7 @@ RC.emergencyLighting = (function () {
   'use strict';
   var beams = [], mounts = new WeakMap(), range = 19, budget = 2;
   var nearest, second, nearD, nextD;
+  var lent = false;           /* the second lamp is someone else's for now */
   var forward = new THREE.Vector3(), side = new THREE.Vector3();
 
   function init(scene) {
@@ -53,7 +54,24 @@ RC.emergencyLighting = (function () {
   }
 
   function clear() {
-    for (var i = 0; i < beams.length; i++) beams[i].intensity = 0;
+    for (var i = 0; i < beams.length; i++) if (!lent || i !== 1) beams[i].intensity = 0;
+  }
+
+  /* The second lamp for another light (warhead-light.js), which sets all of
+     it but its place in the scene; null where there is none to spare. The
+     roof lamps set theirs afresh every frame they use it. */
+  function borrow() {
+    if (budget < 2 || beams.length < 2) return null;
+    lent = true;
+    var lamp = beams[1];
+    lamp.userData.own = lamp.userData.own || { angle: lamp.angle, penumbra: lamp.penumbra, decay: lamp.decay };
+    return lamp;
+  }
+
+  function giveBack() {
+    if (!lent) return;
+    lent = false;
+    Object.assign(beams[1], beams[1].userData.own);
   }
 
   /* Play stops: the lamps go out, and what the budget took or gave back
@@ -137,7 +155,7 @@ RC.emergencyLighting = (function () {
     var phase = RC.daycycle.phase;
     var dark = (phase.from === 'night' ? 1 - phase.blend : 0) +
       (phase.to === 'night' ? phase.blend : 0);
-    var two = beams.length > 1 && budget > 1;
+    var two = beams.length > 1 && budget > 1 && !lent;
     var split = second && nextD < nearD + 180;
     var sign = two && !split ? -1 :
       emitter(nearest).name.indexOf('red') >= 0 ? -1 : 1;
@@ -149,6 +167,6 @@ RC.emergencyLighting = (function () {
     }
   }
 
-  return { init: init, rest: rest, update: update, eachCount: eachCount, withCount: withCount,
+  return { init: init, borrow: borrow, giveBack: giveBack, rest: rest, update: update, eachCount: eachCount, withCount: withCount,
     get count() { return beams.length; } };
 })();
