@@ -2339,6 +2339,8 @@ RC.pedestrians = (function () {
       d >= SPAWN_MIN && d <= SPAWN_MAX;
   }
 
+  var drawn = {};      /* slot id -> its lot: asked for every slot, often */
+
   function trySpawn(sc, px, pz) {
     var list = routeData();
     if (!list.length) return false;
@@ -2356,7 +2358,9 @@ RC.pedestrians = (function () {
         for (var s = 0; s < entry.slots.length; s++) {
           var slotId = entry.slots[s];
           if (occupied[slotId]) continue;
-          if (hash01('walk|' + slotId) >= chance) continue;
+          var lot = drawn[slotId];
+          if (lot === undefined) lot = drawn[slotId] = hash01('walk|' + slotId);
+          if (lot >= chance) continue;
           var wp = route.waypoints[s];
           var d2 = dist2(wp.x, wp.z, px, pz);
           var vis = inView(wp.x, 1, wp.z);
@@ -2948,7 +2952,11 @@ RC.pedestrians = (function () {
       }
       if (!w.bailout && !w.task && walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
           (d2 > RECYCLE_AFTER * RECYCLE_AFTER ||
-           (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND))) {
+           (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND)) &&
+          /* not from beside a friend who is somewhere else */
+          friends.every(function (f) {
+            return dist2(w.x, w.z, f.x, f.z) > RECYCLE_BEHIND * RECYCLE_BEHIND;
+          })) {
         removeWalker(i);
       }
     }
