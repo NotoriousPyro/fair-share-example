@@ -209,26 +209,37 @@ test('a failed buy cancels the proposed hardware instead of leaving it on trial'
   assert.strictEqual(t.RC.tuningParts.fitted('own').turbo, undefined);
 });
 
-test('buying a conversion and stage, cancelling another choice and reopening keep fitted parts', () => {
-  const t = menuGame(2000);
+test('buying a conversion, cooler and stage in order, cancelling a choice and reopening keep fitted parts', () => {
+  const t = menuGame(20000);
   t.open('Turbo');
   t.ids['tuning-part-turbo-conversion'].click();
   t.ids['tuning-act'].click();
   assert.strictEqual(t.RC.tuningParts.fitted('own').turbo, 'turbo-conversion');
+  /* the stage waits for its cooler, and the menu says so by name */
   t.ids['tuning-slot-stage'].click();
   t.ids['tuning-part-turbo-stage-1'].click();
+  assert.match(t.ids['tuning-note'].textContent, /intercooler/i);
   t.ids['tuning-act'].click();
-  assert.strictEqual(t.RC.tuningParts.fitted('own').stage, 'turbo-stage-1');
+  assert.strictEqual(t.RC.tuningParts.fitted('own').stage, undefined);
+  /* the cooler first, with a cancelled choice in between */
   t.ids['tuning-slot-intercooler'].click();
   t.ids['tuning-part-intercooler-sports'].click();
   assert.strictEqual(t.RC.workshop.state().proposed.intercooler, 'intercooler-sports');
   t.ids['tuning-part-stock-intercooler'].click();
   assert.strictEqual(t.RC.workshop.state().proposed.intercooler, undefined);
   assert.strictEqual(t.RC.tuningParts.fitted('own').intercooler, undefined);
+  t.ids['tuning-part-intercooler-sports'].click();
+  t.ids['tuning-act'].click();
+  assert.strictEqual(t.RC.tuningParts.fitted('own').intercooler, 'intercooler-sports');
+  /* then the stage */
+  t.ids['tuning-slot-stage'].click();
+  t.ids['tuning-part-turbo-stage-1'].click();
+  t.ids['tuning-act'].click();
   assert.strictEqual(t.RC.tuningParts.fitted('own').stage, 'turbo-stage-1');
   t.RC.tuningMenu.close();
   t.open('Turbo');
   assert.strictEqual(t.RC.workshop.state().fitted.turbo, 'turbo-conversion');
+  assert.strictEqual(t.RC.workshop.state().fitted.intercooler, 'intercooler-sports');
   assert.strictEqual(t.RC.workshop.state().fitted.stage, 'turbo-stage-1');
   assert.strictEqual(t.RC.workshop.state().proposed.turbo, 'turbo-conversion');
   assert.strictEqual(t.RC.workshop.state().proposed.stage, 'turbo-stage-1');

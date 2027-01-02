@@ -303,7 +303,7 @@ RC.tuningMenu = (function () {
     /* what fits this car comes first */
     offered.sort(function (a, b) { return b.compatible - a.compatible; });
     offered.forEach(function (p) {
-      var note = p.fitted ? 'Fitted' : !p.compatible ? (system === 'Transmission' ? p.reason : 'Needs other parts') :
+      var note = p.fitted ? 'Fitted' : !p.compatible ? p.reason :
         p.owned ? 'Owned' : '$' + p.price;
       var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,

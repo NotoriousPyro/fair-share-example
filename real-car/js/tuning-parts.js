@@ -20,8 +20,8 @@ RC.tuningParts = (function () {
     { id: 'pistons', name: 'Pistons', system: 'Engine' },
     { id: 'balancing', name: 'Engine balancing', system: 'Engine' },
     { id: 'turbo', name: 'Turbo conversion', system: 'Turbo' },
-    { id: 'stage', name: 'Turbo stage', system: 'Turbo' },
     { id: 'intercooler', name: 'Intercooler', system: 'Turbo' },
+    { id: 'stage', name: 'Turbo stage', system: 'Turbo' },
     { id: 'tyres', name: 'Tyres', system: 'Chassis' },
     { id: 'suspension', name: 'Suspension', system: 'Chassis' },
     { id: 'pads', name: 'Brake pads', system: 'Chassis' },
@@ -41,53 +41,60 @@ RC.tuningParts = (function () {
     PARTS.push(p);
     byId[id] = p;
   }
-  add('intake-sports', 'intake', 1, 'Sports intake', 100, { accel: 0.04, speed: 0.04 });
-  add('intake-race', 'intake', 2, 'Race intake', 220, { accel: 0.06, speed: 0.05 });
-  add('filter-sports', 'filter', 1, 'Sports air filter', 40, { accel: 0.01 });
-  add('filter-race', 'filter', 2, 'Race air filter', 90, { accel: 0.02, speed: 0.01 });
-  add('manifold-sports', 'manifold', 1, 'Sports manifold', 110, { accel: 0.02, speed: 0.01 });
-  add('manifold-race', 'manifold', 2, 'Race manifold', 230, { accel: 0.03, speed: 0.02 });
-  add('exhaust-sports', 'exhaust', 1, 'Sports exhaust', 60, { accel: 0.04, speed: 0.04 });
-  add('exhaust-race', 'exhaust', 2, 'Race exhaust', 200, { accel: 0.05, speed: 0.05 });
-  add('ecu-sports', 'ecu', 1, 'Sports ECU', 90, { accel: 0.04, speed: 0.04 });
-  add('ecu-race', 'ecu', 2, 'Race ECU', 250, { accel: 0.06, speed: 0.06 });
-  add('cams-sports', 'cams', 1, 'Sports cams', 200, { accel: 0.04, speed: 0.04 });
-  add('cams-race', 'cams', 2, 'Race cams', 340, { accel: 0.05, speed: 0.07 });
-  add('pistons-sports', 'pistons', 1, 'Forged pistons', 180, { accel: 0.02 });
-  add('pistons-race', 'pistons', 2, 'Race pistons', 320, { accel: 0.04, speed: 0.02 });
-  add('balancing', 'balancing', 1, 'Engine balancing', 150, { accel: 0.02, speed: 0.01 });
-  add('turbo-conversion', 'turbo', 1, 'Turbo conversion', 400, { accel: 0.04, speed: 0.02 });
-  add('turbo-stage-1', 'stage', 1, 'Turbo stage 1', 250, { accel: 0.08, speed: 0.04 },
-    { turbo: 1 });
-  add('turbo-stage-2', 'stage', 2, 'Turbo stage 2', 450, { accel: 0.14, speed: 0.08 },
+  /* price: US dollars for the job, fitted: the hardware, a set where the car
+     takes a set, what must be renewed with it, and labour. Rounded from
+     US shop prices. A part another one needs is priced on its own and is
+     not in that one's price. */
+  add('intake-sports', 'intake', 1, 'Sports intake', 450, { accel: 0.04, speed: 0.04 });
+  add('intake-race', 'intake', 2, 'Race intake', 950, { accel: 0.06, speed: 0.05 });
+  add('filter-sports', 'filter', 1, 'Sports air filter', 90, { accel: 0.01 });
+  add('filter-race', 'filter', 2, 'Race air filter', 180, { accel: 0.02, speed: 0.01 });
+  add('manifold-sports', 'manifold', 1, 'Sports manifold', 1200, { accel: 0.02, speed: 0.01 });
+  add('manifold-race', 'manifold', 2, 'Race manifold', 2400, { accel: 0.03, speed: 0.02 });
+  add('exhaust-sports', 'exhaust', 1, 'Sports exhaust', 1100, { accel: 0.04, speed: 0.04 });
+  add('exhaust-race', 'exhaust', 2, 'Race exhaust', 2200, { accel: 0.05, speed: 0.05 });
+  add('ecu-sports', 'ecu', 1, 'Sports ECU', 600, { accel: 0.04, speed: 0.04 });
+  add('ecu-race', 'ecu', 2, 'Race ECU', 1400, { accel: 0.06, speed: 0.06 });
+  add('cams-sports', 'cams', 1, 'Sports cams', 2200, { accel: 0.04, speed: 0.04 });
+  add('cams-race', 'cams', 2, 'Race cams', 3400, { accel: 0.05, speed: 0.07 });
+  add('pistons-sports', 'pistons', 1, 'Forged pistons', 3800, { accel: 0.02 });
+  add('pistons-race', 'pistons', 2, 'Race pistons', 4800, { accel: 0.04, speed: 0.02 });
+  add('balancing', 'balancing', 1, 'Engine balancing', 700, { accel: 0.02, speed: 0.01 });
+  add('turbo-conversion', 'turbo', 1, 'Turbo conversion', 5500, { accel: 0.04, speed: 0.02 });
+  /* cooling comes before even the first stage: boost heats the intake air
+     (js/tuning-engine.js), and an uncooled stage would cost more than it
+     adds. The higher stages keep their own restrictions. */
+  add('turbo-stage-1', 'stage', 1, 'Turbo stage 1', 800, { accel: 0.08, speed: 0.04 },
     { turbo: 1, intercooler: 1 });
-  add('turbo-stage-3', 'stage', 3, 'Turbo stage 3', 700, { accel: 0.2, speed: 0.12 },
+  add('turbo-stage-2', 'stage', 2, 'Turbo stage 2', 2300, { accel: 0.14, speed: 0.08 },
+    { turbo: 1, intercooler: 1 });
+  add('turbo-stage-3', 'stage', 3, 'Turbo stage 3', 5000, { accel: 0.2, speed: 0.12 },
     { turbo: 1, intercooler: 2, pistons: 1 });
-  add('intercooler-sports', 'intercooler', 1, 'Sports intercooler', 160, { accel: 0.02 },
+  add('intercooler-sports', 'intercooler', 1, 'Sports intercooler', 1150, { accel: 0.02 },
     { turbo: 1 });
-  add('intercooler-race', 'intercooler', 2, 'Race intercooler', 300,
+  add('intercooler-race', 'intercooler', 2, 'Race intercooler', 1900,
     { accel: 0.04, speed: 0.02 }, { turbo: 1 });
   /* what tyres and suspension do is in js/tuning-chassis.js */
-  add('tyres-road', 'tyres', 1, 'Road tyres', 70, {});
-  add('tyres-sports', 'tyres', 2, 'Sports tyres', 120, {});
-  add('tyres-race', 'tyres', 3, 'Race tyres', 320, {});
-  add('suspension-sports', 'suspension', 1, 'Sports suspension', 240, {});
-  add('suspension-race', 'suspension', 2, 'Race suspension', 420, {});
+  add('tyres-road', 'tyres', 1, 'Road tyres', 600, {});
+  add('tyres-sports', 'tyres', 2, 'Sports tyres', 900, {});
+  add('tyres-race', 'tyres', 3, 'Race tyres', 1600, {});
+  add('suspension-sports', 'suspension', 1, 'Sports suspension', 1800, {});
+  add('suspension-race', 'suspension', 2, 'Race suspension', 3800, {});
 
   /* pads and kits: the torque they add reaches car.js's brakeScale through
      the brake effect above (js/garage.js applies it to brakeDecel); what
      repeated stops do to them is in js/tuning-chassis.js. The race kit's
      bigger caliper needs the wheel a sports tyre hangs on. */
-  add('pads-sports', 'pads', 1, 'Sports brake pads', 90, { brake: 0.05 });
-  add('pads-race', 'pads', 2, 'Race brake pads', 210, { brake: 0.09 });
-  add('brakes-sports', 'brakes', 1, 'Sports brake kit', 280, { brake: 0.07 });
-  add('brakes-race', 'brakes', 2, 'Race brake kit', 560, { brake: 0.13 }, { tyres: 2 });
+  add('pads-sports', 'pads', 1, 'Sports brake pads', 180, { brake: 0.05 });
+  add('pads-race', 'pads', 2, 'Race brake pads', 420, { brake: 0.09 });
+  add('brakes-sports', 'brakes', 1, 'Sports brake kit', 1900, { brake: 0.07 });
+  add('brakes-race', 'brakes', 2, 'Race brake kit', 4500, { brake: 0.13 }, { tyres: 2 });
 
   /* what these two do is in js/transmission.js */
-  add('flywheel-sports', 'flywheel', 1, 'Sports flywheel', 180, {});
-  add('flywheel-race', 'flywheel', 2, 'Race flywheel', 360, {});
-  add('clutch-sports', 'clutch', 1, 'Sports clutch', 160, {});
-  add('clutch-race', 'clutch', 2, 'Race clutch', 340, {});
+  add('flywheel-sports', 'flywheel', 1, 'Sports flywheel', 900, {});
+  add('flywheel-race', 'flywheel', 2, 'Race flywheel', 1400, {});
+  add('clutch-sports', 'clutch', 1, 'Sports clutch', 1300, {});
+  add('clutch-race', 'clutch', 2, 'Race clutch', 2500, {});
 
   var gearboxes = RC.data && RC.data.gearboxes || {};
   Object.keys(gearboxes).forEach(function (id) {
@@ -128,26 +135,50 @@ RC.tuningParts = (function () {
   function isObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
   /* Engine and handling tiers of an older save were paid for once and
-     worked in every car: his car and every car he owns keep them. */
+     worked in every car: his car and every car he owns keep them. Part
+     families (js/tuning-turbo.js and the ones after it) register their own
+     old-save repairs through onMigrate; each gets the save, the catalogue
+     and a free fit that bills nothing, and says whether it changed
+     anything. */
+  var migrations = [];
+  function onMigrate(fn) { migrations.push(fn); }
+
+  var family = {
+    record: record,
+    part: function (id) { return byId[id] || null; },
+    at: function (slot, level) {
+      return PARTS.filter(function (x) { return x.slot === slot && x.level === level; })[0] || null;
+    },
+    give: function (r, partId) {
+      var p = byId[partId];
+      if (!p) return;
+      if (r.owned.indexOf(partId) < 0) r.owned.push(partId);
+      r.fitted[p.slot] = partId;
+    }
+  };
+
   function migrate(data) {
-    var g = data.garage;
-    if (!g || !(g.engine > 0 || g.handling > 0)) return;
-    var ids = ['own'].concat((data.ownedCars || []).map(function (c) { return c.id; }));
-    ids.forEach(function (id) {
-      var r = record(data, id, true);
-      Object.keys(KITS).forEach(function (kind) {
-        var tier = Math.min(KITS[kind].length, Math.round(g[kind]) || 0);
-        for (var i = 0; i < tier; i++) {
-          KITS[kind][i].forEach(function (partId) {
-            if (r.owned.indexOf(partId) < 0) r.owned.push(partId);
-            r.fitted[byId[partId].slot] = partId;
-          });
-        }
+    var changed = false, g = data.garage;
+    if (g && (g.engine > 0 || g.handling > 0)) {
+      var ids = ['own'].concat((data.ownedCars || []).map(function (c) { return c.id; }));
+      ids.forEach(function (id) {
+        var r = record(data, id, true);
+        Object.keys(KITS).forEach(function (kind) {
+          var tier = Math.min(KITS[kind].length, Math.round(g[kind]) || 0);
+          for (var i = 0; i < tier; i++) {
+            KITS[kind][i].forEach(function (partId) {
+              if (r.owned.indexOf(partId) < 0) r.owned.push(partId);
+              r.fitted[byId[partId].slot] = partId;
+            });
+          }
+        });
       });
-    });
-    g.engine = 0;
-    g.handling = 0;
-    RC.save.save();
+      g.engine = 0;
+      g.handling = 0;
+      changed = true;
+    }
+    migrations.forEach(function (fn) { if (fn(data, family)) changed = true; });
+    if (changed) RC.save.save();
   }
 
   function record(data, carId, create) {
@@ -390,6 +421,7 @@ RC.tuningParts = (function () {
     CATEGORIES: CATEGORIES,
     catalogue: function () { return PARTS.slice(); },
     part: function (id) { return byId[id] || null; },
+    onMigrate: onMigrate,
     cars: cars,
     current: current,
     owns: owns,

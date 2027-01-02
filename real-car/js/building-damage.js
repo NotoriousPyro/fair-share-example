@@ -153,6 +153,8 @@ RC.buildingDamage = (function () {
       geo.setAttribute(name, new THREE.BufferAttribute(out, size, from.normalized));
     });
     geo.applyMatrix4(matrix);
+    /* cut from a tinted mesh, it lies or turns in the open: the colours as painted */
+    if (o.userData.undersideTint) RC.models.buildings.paintedColours(geo);
     geo.computeBoundingBox();
     return { geometry: geo, material: material,
       bottom: geo.boundingBox.min.y, top: geo.boundingBox.max.y };
@@ -1428,7 +1430,7 @@ RC.buildingDamage = (function () {
           f.wait = 0.35;
           warp(f);
         }
-      } else if (f.cutting) cutSome(f, until);
+      } else if (f.cutting) roomCopies().step(f, until);
       else if (f.todo.length) take(f);
       else return;
     } while (performance.now() < until);
@@ -2923,15 +2925,21 @@ RC.buildingDamage = (function () {
         var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
         var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
         var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
-        if (hinge) delay = hinge.delay;
+        var motion = motionOf(parts), spin = 0;
+        if (hinge) {
+          var hingeAxis = hinge.axis.clone().applyQuaternion(turn);
+          spin = Math.max(0, Math.min(SPIN_MOST, motion.w.dot(hingeAxis)));
+          delay = hinge.pull ? deformation.swing(hinge, spin, g.position.y - ground) : hinge.delay;
+        }
         var s = RC.roofDebris.piece(g, floor, delay);
-        s.motion = motionOf(parts);
+        s.motion = motion;
         if (hinge) {
           s.hinge = body.localToWorld(hinge.point.clone());
-          s.hingeAxis = hinge.axis.clone().applyQuaternion(turn);
+          s.hingeAxis = hingeAxis;
           s.preTip = hinge.preTip;
           s.preSag = hinge.preSag;
-          s.spin0 = Math.max(0, Math.min(SPIN_MOST, s.motion.w.dot(s.hingeAxis)));
+          s.pull = hinge.pull;
+          s.spin0 = spin;
         }
         s.drift = drift;
         slabs.push(s);
@@ -3298,63 +3306,27 @@ RC.buildingDamage = (function () {
     return !!f && !!f.real;
   }
 
-  /* A copy of the ground floor, less the bays that are down, made a mesh at
-     a time and shown when it is whole. */
+  var roomCopy = null;
+  /* the furnished rooms of a ruin: js/models/collapse-interiors.js */
+  function roomCopies() {
+    return roomCopy || (roomCopy = RC.models.collapseInteriors.create({
+      carve: carve, bent: bentCopy, hang: hangCut, drop: drop, publish: straight }));
+  }
+
+  /* what of the rooms is gone with the bays that are down */
   function cutInside(f) {
     f.cut = false;
-    if (f.cutting) scrap(f.cutting.group);
-    var boxes = f.bays.filter(function (b) { return b.top < f.storeys; })
-      .map(function (b) { return reachOf(b, b.top ? b.top * f.storey : SKIRT, 40); });
-    var group = new THREE.Group(), list = [];
-    group.name = 'exposed-inside';
-    group.position.copy(f.body.position);
-    group.rotation.copy(f.body.rotation);
-    f.inside.updateMatrixWorld(true);
-    /* The simple upper rooms remain behind the surviving windows. */
-    f.inside.children[0].traverse(function (o) { if (o.isMesh) list.push(o); });
-    f.cutting = { group: group, list: list, at: 0, boxes: boxes, made: [],
-      back: new THREE.Matrix4().copy(f.inside.matrixWorld).invert() };
+    roomCopies().request(f, f.bays.filter(function (b) { return b.top < f.storeys; })
+      .map(function (b) { return reachOf(b, b.top ? b.top * f.storey : SKIRT, 40); }));
   }
 
-  /* one mesh of the rooms, as built and not as bent, cut and hung */
-  function* roomMesh(f, o, back, boxes) {
-    var rec = f.kept.get(o), geo = rec ? rec.base : o.geometry;
-    var cut = yield* carve(geo, new THREE.Matrix4().multiplyMatrices(back, o.matrixWorld), boxes);
-    if (cut) cut.took.dispose();
-    var mesh = new THREE.Mesh(cut ? cut.keep : geo.clone(), o.material);
-    mesh.userData.source = o;
-    mesh.matrixAutoUpdate = false;
-    mesh.matrix.multiplyMatrices(back, o.matrixWorld);
-    var toBody = new THREE.Matrix4().copy(f.body.matrixWorld).invert().multiply(o.matrixWorld);
-    return { mesh: mesh, bent: yield* bentCopy(f, mesh.geometry, toBody) };
-  }
-
-  function cutSome(f, until) {
-    var c = f.cutting;
-    while (c.at < c.list.length) {
-      if (!c.job) c.job = roomMesh(f, c.list[c.at], c.back, c.boxes);
-      var step = c.job.next();
-      if (!step.done) {
-        if (performance.now() >= until) return;
-        continue;
-      }
-      c.job = null;
-      c.at++;
-      c.made.push(step.value);
-      c.group.add(step.value.mesh);
-      if (performance.now() >= until) return;
-    }
-    f.cutting = null;
-    straight(f.body, function () {
-      if (f.real) {
-        f.real.traverse(function (o) { drop(f, o); });
-        scrap(f.real);
-      }
-      f.real = c.group;
-      c.made.forEach(function (m) { hangCut(f, m.mesh, m.mesh.geometry, m.bent); });
-      f.body.parent.add(f.real);
-      f.real.updateMatrixWorld(true);
-    });
+  /* rooms made anew since the ruin was opened: theirs are the ones to copy */
+  function renewRooms(f) {
+    var inside = f.inside && insideOf(f.body);
+    if (!inside || inside === f.inside) return;
+    f.inside.traverse(function (o) { drop(f, o); });
+    f.inside = inside;
+    f.cut = true;
   }
 
   /* Broken faces and windows that went down with their bay. */
@@ -3556,16 +3528,7 @@ RC.buildingDamage = (function () {
 
   function follow(obj, part) {
     var f = frames.get(obj);
-    if (!f || !f.real || !f.inside) return;
-    var back = new THREE.Matrix4().copy(f.inside.matrixWorld).invert();
-    f.real.children.forEach(function (mesh) {
-      for (var o = mesh.userData.source; o; o = o.parent) {
-        if (o !== part) continue;
-        mesh.matrix.multiplyMatrices(back, mesh.userData.source.matrixWorld);
-        mesh.matrixWorldNeedsUpdate = true;
-        return;
-      }
-    });
+    if (f && f.real) roomCopies().follow(f, part);
   }
 
   /* What is solid now: the bays that stand and the large rubble. Where a
@@ -3798,6 +3761,7 @@ RC.buildingDamage = (function () {
         straight(f.body, function () {});
       }
       flex(f, dt);
+      renewRooms(f);
       if (f.cut && f.inside) cutInside(f);
       if (f.wave || f.cutting || f.todo.length) busy.push(f);
     });
@@ -3864,8 +3828,8 @@ RC.buildingDamage = (function () {
   function unmake(f) {
     dropRooms(f);
     unwarp(f);
+    if (f.cutting || f.real) roomCopies().release(f);
     Array.from(f.kept.keys()).forEach(function (mesh) { drop(f, mesh); });
-    if (f.cutting) scrap(f.cutting.group);
     f.pieces.forEach(scrap);
     (f.edges || []).forEach(function (edge) {
       if (edge.parent) edge.parent.remove(edge);
@@ -3880,7 +3844,6 @@ RC.buildingDamage = (function () {
     if (f.ruin) remove(f.ruin);
     if (f.rafters) remove(f.rafters);
     if (f.rooms) remove(f.rooms);
-    if (f.real) scrap(f.real);
     if (f.wave) f.wave.return();
     if (hangarOf(f.body)) hangarOf(f.body).draw(f.body);
     f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;

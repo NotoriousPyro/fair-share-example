@@ -11,7 +11,11 @@
  * .attachment(f, sag, at, position, quaternion, scale)
  *   the same movement as a position, turn and stretch for a fitted part
  * .connection(f, bay, level, at)
- *   the remaining hinge, release delay and initial tip for a loose section
+ *   the remaining hinge, release delay and initial tip for a loose section;
+ *   pull (rad/s2) is gravity's, on a section held along one side only
+ * .swing(hinge, spin, height)
+ *   how long a section so held swings, from the spin it brings, before the
+ *   joint breaks or its free end, that high up, meets the ground
  * .measurePieces(pieces)     support, load and open joints in a bond graph
  * .advancePiece(piece, dt)   ease a piece towards its present strain
  * .releaseDelay(piece)       a fragment's place in the breaking connection
@@ -23,6 +27,10 @@ RC.models.structuralDeformation = (function () {
 
   var SKIRT = 0.35, SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
   var states = new WeakMap(), spaces = new WeakMap();
+  var GRAVITY = 9.81;
+  var HOLD = 0.5;          /* s at least that a lone joint bears the swing */
+  var BREAK = 0.6;         /* rad of swing that tears any joint */
+  var NEAR = 0.5;          /* m: no section's weight hangs closer to its joint */
 
   function clamp(v, low, high) { return Math.max(low, Math.min(high, v)); }
   function hash(a, b, c) {
@@ -307,11 +315,24 @@ RC.models.structuralDeformation = (function () {
     if (crossY > 0) axis.negate();
     axis.normalize();
     var reach = Math.hypot(rx, rz);
+    /* nothing holds the far side: the weight turns it about the joint, as a
+       plate about its edge */
+    var lone = !!chosen && !st.sides.some(function (s) {
+      return s.held && s.side[1] === -chosen.side[1] && s.side[2] === -chosen.side[2];
+    });
+    var arm = Math.max(NEAR, Math.hypot(at.x - point.x, at.z - point.z));
     var delay = clamp(st.response + reach * 0.035 +
       hash(bay.i + at.x * 0.17, bay.j + at.z * 0.13, level + 9) * 0.12, 0.02, 0.9);
-    return { point: point, axis: axis, delay: delay,
+    return { point: point, axis: axis, delay: delay, arm: arm,
+      pull: lone ? 3 * GRAVITY / (4 * arm) : 0,
       preTip: Math.min(0.22, 0.04 + st.wear * 0.12 + st.missing * 0.015),
       preSag: Math.min(0.09, 0.015 + st.wear * 0.06), state: st };
+  }
+
+  function swing(hinge, spin, height) {
+    var most = Math.min(BREAK, Math.asin(clamp(height / (2 * hinge.arm), 0, 1)));
+    var reached = (Math.sqrt(spin * spin + 2 * hinge.pull * most) - spin) / hinge.pull;
+    return Math.min(Math.max(hinge.delay, HOLD), reached);
   }
 
   /* ---- the bond graph of individual bricks and boards ---- */
@@ -397,6 +418,6 @@ RC.models.structuralDeformation = (function () {
       hash(p.col || 0, p.row || 0, p.face ? p.face.i : 0) * 0.16, 0, 0.55);
   }
 
-  return { sample: sample, delayAt: delayAt, attachment: attachment, connection: connection,
+  return { sample: sample, delayAt: delayAt, attachment: attachment, connection: connection, swing: swing,
     measurePieces: measurePieces, advancePiece: advancePiece, releaseDelay: releaseDelay };
 })();
