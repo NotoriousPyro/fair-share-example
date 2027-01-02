@@ -422,7 +422,7 @@
     model.updateMatrixWorld(true);
     var frontZ = -size.z / 2, rearZ = size.z / 2;
     function lamp(side) {
-      var fractions = [0.22, 0.17, 0.12];
+      var fractions = [0.38, 0.30, 0.22];
       for (var i = 0; i < fractions.length; i++) {
         var x = side * size.x * fractions[i];
         var hit = surfaceProbe(model, x, lampY, frontZ - 0.6, 1);
@@ -1332,8 +1332,11 @@
     if (lc.roundRect) lc.roundRect(2, 2, 124, 60, 16);
     else lc.rect(2, 2, 124, 60);
     lc.fill();
-    lc.fillStyle = '#e8eef2';
-    lc.fillRect(10, 26, 108, 7);
+    /* the bowl's top lip shadows the glass: the lamp reads recessed */
+    lc.fillStyle = 'rgba(16,22,26,0.6)';
+    lc.fillRect(6, 4, 116, 11);
+    lc.fillStyle = '#dfe8ee';
+    lc.fillRect(10, 28, 108, 6);
     lc.fillStyle = '#7d8f9a';
     lc.fillRect(10, 40, 108, 3);
     var lensTexture = new THREE.CanvasTexture(lensCanvas);
@@ -1351,12 +1354,12 @@
       var p = side < 0 ? probe.lampL : probe.lampR;
       var tag = side < 0 ? 'L' : 'R';
       /* dark housing a little larger than the lens reads as the inset bowl */
-      decal('housing' + tag, 0.36, 0.19, 4, 2, dark, 'lamp-housing_' + tag, p, 0.002);
-      decal('reflector' + tag, 0.30, 0.14, 4, 2, silver, 'lamp-reflector_' + tag, p, 0.003);
-      var lens = decal('lens' + tag, 0.30, 0.13, 4, 2, lensMaterial, 'headlight_' + tag, p, 0.005);
+      decal('housing' + tag, 0.36, 0.19, 4, 2, dark, 'lamp-housing_' + tag, p, 0.001);
+      decal('reflector' + tag, 0.30, 0.14, 4, 2, silver, 'lamp-reflector_' + tag, p, 0.0015);
+      var lens = decal('lens' + tag, 0.30, 0.13, 4, 2, lensMaterial, 'headlight_' + tag, p, 0.002);
       /* the amber indicator at the outer edge of the housing */
-      var edge = { x: p.x + side * 0.145, y: p.y, z: p.z, nx: p.nx, nz: p.nz };
-      decal('indicator' + tag, 0.05, 0.10, 1, 2, amber, 'lamp-indicator_' + tag, edge, 0.004);
+      var edge = { x: p.x + side * 0.13, y: p.y, z: p.z, nx: p.nx, nz: p.nz };
+      decal('indicator' + tag, 0.05, 0.10, 1, 2, amber, 'lamp-indicator_' + tag, edge, 0.0015);
       return lens;
     });
 
