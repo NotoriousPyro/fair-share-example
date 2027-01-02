@@ -69,6 +69,7 @@ RC.buildingDamage = (function () {
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
   var panes = [], rails = [];
+  var panesOfBody = new Map();   /* body -> its broken panes, for paneAt */
   var RAIL_SPEED = 5;           /* m/s: below, a porch railing holds */
 
   /* The porch railings of js/models/buildings.js, a section from post to
@@ -351,18 +352,27 @@ RC.buildingDamage = (function () {
 
   /* The broken pane over the window at center, made at its first blow. */
   function paneAt(body, center, normal, w, h, clear) {
-    var pane = panes.filter(function (p) {
-      return p.body === body && Math.hypot(p.at.x - center.x, p.at.z - center.z) < w / 2 &&
-        Math.abs(p.at.y - center.y) < h / 2;
-    })[0];
+    /* only this body's panes are in the running: a blast that breaks a
+       hundred windows must not scan every pane in the town for each */
+    var list = panesOfBody.get(body);
+    if (!list) { list = []; panesOfBody.set(body, list); }
+    var pane = null;
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (Math.hypot(p.at.x - center.x, p.at.z - center.z) < w / 2 &&
+          Math.abs(p.at.y - center.y) < h / 2) { pane = p; break; }
+    }
     if (!pane) {
-      var mesh = RC.models.brokenPane.create({ center: center, normal: normal,
+      /* create() keeps the center vector for its hit closure, so it gets
+         its own copy, not a caller's reusable temp */
+      var mesh = RC.models.brokenPane.create({ center: center.clone(), normal: normal,
         width: w, height: h, clear: clear });
       mesh.visible = !tornOut(body, center);   /* its glass left with the wall */
       RC.core.scene.add(mesh);
-      pane = { body: body, at: center, w: w, mesh: mesh, gone: 0,
+      pane = { body: body, at: center.clone(), w: w, mesh: mesh, gone: 0,
         along: new THREE.Vector3(normal.z, 0, -normal.x) };
       panes.push(pane);
+      list.push(pane);
     }
     return pane;
   }
@@ -401,6 +411,8 @@ RC.buildingDamage = (function () {
         Math.min(win.w, win.h) * (d < radius * 0.6 ? 0.55 : 1 - d / radius));
       openFittings(body, win, pane);
     });
+    /* the fittings' glass is cut once per mesh, not once per pane */
+    if (RC.models.paneFittings && RC.models.paneFittings.flush) RC.models.paneFittings.flush();
   }
 
   /* Crack or break the windows the blow lands on. */
@@ -436,6 +448,7 @@ RC.buildingDamage = (function () {
           z: face.z + struck.normal.z * 0.03, nx: struck.normal.x, nz: struck.normal.z, w: w, h: w / 2 };
       }
     });
+    if (RC.models.paneFittings && RC.models.paneFittings.flush) RC.models.paneFittings.flush();
     return struck;
   }
 
@@ -3302,6 +3315,8 @@ RC.buildingDamage = (function () {
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
       return false;
     });
+    /* the body's own list follows the filter, so paneAt finds what stayed */
+    panesOfBody.set(f.body, panes.filter(function (p) { return p.body === f.body; }));
   }
 
   /* Is the bay at (x, z), or the nearest to it, down? */
@@ -4012,6 +4027,7 @@ RC.buildingDamage = (function () {
     }
     rails = [];
     panes = [];
+    panesOfBody = new Map();
     damaged.clear();
     if (RC.buildingRegistry) RC.buildingRegistry.clear();
     if (RC.buildingRestoration) RC.buildingRestoration.clear();
@@ -4056,6 +4072,7 @@ RC.buildingDamage = (function () {
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
       return false;
     });
+    panesOfBody.delete(body);
     /* newest first, as taken */
     for (var i = rails.length - 1; i >= 0; i--) {
       if (rails[i].home !== body) continue;

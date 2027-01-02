@@ -5,6 +5,8 @@
  *
  * RC.structuralContact = {
  *   vehicles() -> list        who can be hit this frame, where they end it
+ *   carsNear(b, cars, s), piecesNear(b, others, s) -> those of them b can
+ *                             reach within s seconds
  *   vehicle(b, v, lag, solver) -> v's speed over the ground, or null when b
  *                             does not touch it. lag: s before the end of
  *                             the frame that b is at, so that a slow frame
@@ -36,6 +38,7 @@ RC.structuralContact = (function () {
   var MOST_PUSH = 5;            /* m/s one section can change a vehicle's speed */
   var DENT = 2;                 /* m/s of change that shows on the bodywork */
   var MOST_OUT = 0.12;          /* m a section is moved out of another a step */
+  var MARGIN_SPEED = 5;      /* m/s more than now: a blow can speed a body up */
   var MOVING = 0.3;             /* m/s: nothing comes to rest on a car faster */
   var SHIFT = 0.1, TURN = 0.05; /* m, rad: a car gone this far holds no longer */
   var CELL = 4;                 /* m, how finely what lies at rest is looked up */
@@ -48,9 +51,12 @@ RC.structuralContact = (function () {
     return Math.min(HEAVIEST, Math.max(LIGHTEST, 8 * b.half.x * b.half.y * b.half.z * DENSITY));
   }
 
-  /* is the world point p inside b's box? then the way out of it, and how deep */
-  function inside(b, p) {
-    var l = p.clone().sub(b.at).applyQuaternion(b.q.clone().invert()), best = null;
+  /* is the world point p inside b's box (inverse: of its turn)? then the way
+     out of it, and how deep */
+  var local = null;
+  function inside(b, p, inverse) {
+    var l = (local || (local = new THREE.Vector3())).copy(p).sub(b.at)
+      .applyQuaternion(inverse || b.q.clone().invert()), best = null;
     for (var axis of ['x', 'y', 'z']) {
       var deep = b.half[axis] - Math.abs(l[axis]);
       if (deep <= 0) return null;
@@ -113,6 +119,25 @@ RC.structuralContact = (function () {
     return best;
   }
 
+  /* Who b can meet within the next `time` s: looked up once a frame, so that
+     each of its steps tries only these and not every car and section. */
+  function reaches(b, x, z, reach, vx, vz, time) {
+    var travel = (Math.hypot(b.v.x - vx, b.v.z - vz) + MARGIN_SPEED) * time;
+    return Math.hypot(b.at.x - x, b.at.z - z) <= reach + b.half.length() + travel;
+  }
+
+  function carsNear(b, cars, time) {
+    return cars.filter(function (v) {
+      return reaches(b, v.x, v.z, Math.hypot(v.hx, v.hz), v.came.x, v.came.z, time);
+    });
+  }
+
+  function piecesNear(b, others, time) {
+    return others.filter(function (o) {
+      return o !== b && reaches(b, o.at.x, o.at.z, o.half.length() + 1, o.v.x, o.v.z, time);
+    });
+  }
+
   /* the dents and the damage of a section's first hard touch */
   function harm(v, hit, change) {
     if (RC.car.crash) RC.car.crash(v.mesh, change * 2);   /* as between two cars */
@@ -155,9 +180,9 @@ RC.structuralContact = (function () {
       a.apart.add(b);
       return false;
     }
-    var hit = null, at = null;
+    var hit = null, at = null, inverse = b.q.clone().invert();
     corners(a).forEach(function (p) {
-      var found = inside(b, p);
+      var found = inside(b, p, inverse);
       if (found && (!hit || found.depth > hit.depth)) { hit = found; at = p; }
     });
     if (!hit) { a.apart.add(b); return false; }
@@ -258,7 +283,7 @@ RC.structuralContact = (function () {
     held.clear();
   }
 
-  return { vehicles: vehicles, vehicle: vehicle, piece: piece, moving: moving, sleep: sleep,
+  return { vehicles: vehicles, carsNear: carsNear, piecesNear: piecesNear, vehicle: vehicle, piece: piece, moving: moving, sleep: sleep,
     watching: function () { return lying.size > 0; }, stirred: stirred, over: over, within: within,
     forget: forget, clear: clear };
 })();
