@@ -343,11 +343,35 @@ test('loose timbers do not rest on the floor of a storey that has come down', ()
   assert.ok(upstairs() < 0.5, 'and not once its bay is down: only the ground floor is left: ' + upstairs());
 });
 
+test('a house by the eye is worked out before it is struck, and breaks the same', () => {
+  const strike = ready => {
+    const t = town(), { RC, THREE } = t;
+    const house = t.home(0, { roof: true });
+    let worked = 0;
+    const register = RC.models.residentialParts.register;
+    RC.models.residentialParts.register = plan => { worked++; return register(plan); };
+    if (ready) {
+      RC.camera = { camera: { position: new THREE.Vector3(0, 2, 12) } };
+      RC.buildingRegistry.near = () => [{ body: house }];
+      t.settle();
+      assert.equal(worked, 1, 'once, however long the eye stays');
+    }
+    const before = worked;
+    RC.buildingRegistry.near = () => [{ body: house, solids: [house] }];
+    RC.buildingDamage.blast(new THREE.Vector3(0, 1.2, 3.5), 9, 320000);
+    assert.equal(worked - before, ready ? 0 : 1);
+    return [t.frameIds(), t.roofIds()];
+  };
+  assert.deepEqual(strike(true), strike(false));
+});
+
 test('on a slow machine a house falls in the time that passed, not in capped frames', () => {
   const updates = elapsed => {
     const { RC, THREE, home } = town();
     const house = home(0);
     RC.core.elapsed = elapsed;
+    const wall = RC.models.fracturedWall, bricks = wall.update;
+    wall.update = dt => { assert.strictEqual(dt, elapsed, 'loose bricks too'); bricks(dt); };
     RC.buildingDamage.blast(new THREE.Vector3(0, 1, 0), 20, 40000000);
     let count = 0;
     while (RC.buildingDamage.busy(house) && count < 2000) { RC.buildingDamage.update(0.05); count++; }
