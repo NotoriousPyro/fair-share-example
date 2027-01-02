@@ -135,7 +135,13 @@ RC.jobs = (function () {
   }
 
   api.add = function (kind) { kinds.push(kind); };
-  api.start = function (kind, what) { api.active = kind; job = what; apart = 0; };
+  api.start = function (kind, what) {
+    api.active = kind;
+    job = what;
+    apart = 0;
+    /* taking a job tracks it, also after the last one was switched off */
+    if (RC.missionGuide) RC.missionGuide.follow();
+  };
   api.finish = function (kind) {
     if (api.active !== kind) return;
     api.active = job = null;

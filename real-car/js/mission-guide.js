@@ -79,12 +79,26 @@ RC.missionGuide = (function () {
     if (RC.missions && typeof RC.missions.refresh === 'function') RC.missions.refresh();
   }
 
+  /* switched off, and for which mission (null: on again), kept in the save
+     so that it is still off after Continue */
+  function switched(off, id) {
+    deselected = off;
+    offId = (off && id) || null;
+    if (!RC.save) return;
+    var data = RC.save.load(), value = off ? offId || '' : null;
+    if (data.trackingOff === value) return;
+    data.trackingOff = value;
+    RC.save.save();
+  }
+
+  /* a new round: only what the save holds stays */
   function forget() {
     current = aside = null;
     quiet = false;
     trackedId = giverRoute = null;
-    deselected = false;
-    offId = null;
+    var saved = RC.save ? RC.save.load().trackingOff : null;
+    deselected = typeof saved === 'string';
+    offId = saved || null;
     stopped();
   }
 
@@ -104,8 +118,7 @@ RC.missionGuide = (function () {
       /* off through this mission's own step changes; a different mission
          starting lifts it (missions.begin also calls follow()) */
       if (id === offId) { stopped(); current = null; return; }
-      deselected = false;
-      offId = null;
+      switched(false);
     }
     if (giverRoute === id) giverRoute = null;   /* it started: follow its steps */
     if (id !== trackedId || t.key !== current) {
@@ -142,8 +155,7 @@ RC.missionGuide = (function () {
   function resume() {
     var t = objective();
     if (!t) return;
-    deselected = false;
-    offId = null;
+    switched(false);
     giverRoute = null;
     trackedId = t.mission || t.key;
     current = t.key;
@@ -157,8 +169,7 @@ RC.missionGuide = (function () {
     var t = RC.missions && typeof RC.missions.trackTarget === 'function' ?
       RC.missions.trackTarget(id) : null;
     if (!t) return false;
-    deselected = false;
-    offId = null;
+    switched(false);
     trackedId = id;
     giverRoute = t.giver ? id : null;
     current = t.key;
@@ -171,8 +182,7 @@ RC.missionGuide = (function () {
 
   function untrack() {
     var s = RC.satnav.mission.state, t = objective();
-    offId = trackedId || (s.target && s.target.mission) || (t && (t.mission || t.key)) || null;
-    deselected = true;
+    switched(true, trackedId || (s.target && s.target.mission) || (t && (t.mission || t.key)));
     trackedId = giverRoute = null;
     current = null;
     quiet = true;
@@ -183,8 +193,7 @@ RC.missionGuide = (function () {
 
   /* a new mission starts: track it whatever was switched off */
   function follow() {
-    deselected = false;
-    offId = null;
+    switched(false);
     giverRoute = null;
   }
 

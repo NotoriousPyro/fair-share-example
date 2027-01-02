@@ -141,3 +141,27 @@ goal = { key: 'hospital', mission: 'hospitalDrive', x: 10, z: 20, name: 'Hospita
 guide.update();
 assert.strictEqual(to(), 'hospitalDrive', 'a new round is guided again');
 console.log('mission guide ok');
+
+/* switched off stays off after Continue: a new round reads it from the save */
+const stored = { trackingOff: null };
+RC.save = { load: () => stored, save() {} };
+give = null;
+goal = { key: 'hospital', mission: 'hospitalDrive', x: 10, z: 20, name: 'Hospital' };
+guide.follow();
+guide.update();
+guide.untrack();
+guide.reset();
+guide.update();
+assert.strictEqual(to(), null, 'still off in the next round');
+assert(guide.off());
+guide.follow();                              // a mission starts, or a job is taken
+guide.reset();
+guide.update();
+assert.strictEqual(to(), 'hospitalDrive', 'and on again is kept too');
+
+/* taking a job tracks it, also the same kind he switched off before */
+window.RC.interactPrompt = { line: () => () => {}, watch: () => () => false };
+require('../js/jobs.js');
+guide.untrack();
+RC.jobs.start({}, {});
+assert(!guide.off(), 'the next job is tracked');
