@@ -22,7 +22,7 @@ function game() {
   context.window = context;
   vm.createContext(context);
   ['models/workshop-engine-detail.js', 'models/workshop-engine.js', 'models/workshop-cooling.js',
-    'models/workshop-upgrades.js']
+    'models/workshop-oil-cooler.js', 'models/workshop-upgrades.js']
     .forEach(file => loadScript.run(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8'), context));
   return context;
 }
@@ -115,7 +115,7 @@ function roadGame() {
   context.window = context;
   vm.createContext(context);
   ['models/workshop-engine-detail.js', 'models/workshop-engine.js', 'models/workshop-cooling.js',
-    'models/workshop-upgrades.js', 'models/workshop-hood.js', 'models/road-cars.js',
+    'models/workshop-oil-cooler.js', 'models/workshop-upgrades.js', 'models/workshop-hood.js', 'models/road-cars.js',
     'models/street-variants.js', 'models/vehicles.js']
     .forEach(file => loadScript.run(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8')
       .replace(/^/, file.includes('vendor') ? 'var module, exports, define;\n' : ''), context));

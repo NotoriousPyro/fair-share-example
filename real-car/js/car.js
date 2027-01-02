@@ -3762,7 +3762,7 @@ RC.car = (function () {
     state.driveline = { ratio: RC.transmission.ratio(gearbox, box), final: box.final,
       radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
-      braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime) : 1;
+      braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime, Math.abs(state.speed)) : 1;
     /* for the cabin's boost dial: nothing where no turbo is fitted */
     var engine = RC.tuningEngine && RC.tuningEngine.state;
     state.boost = engine && engine.turbo ? engine.bar : null;

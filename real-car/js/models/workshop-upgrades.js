@@ -22,7 +22,7 @@ RC.models.workshopUpgrades = (function () {
   var LARGEST = { filter: 'filter-race', intake: 'intake-race', manifold: 'manifold-race',
     ecu: 'ecu-race', turbo: 'turbo-conversion', stage: 'turbo-stage-3',
     intercooler: 'intercooler-race', cams: 'cams-race', pistons: 'pistons-race',
-    balancing: 'balancing' };
+    balancing: 'balancing', oilcooler: 'oilcooler-race' };
 
   function level(parts, slot) {
     var id = parts && parts[slot];
@@ -195,6 +195,10 @@ RC.models.workshopUpgrades = (function () {
       turboLevel ? [x(0.45), under(0.27, 0.11) + 0.02, z(0.27) + 0.09] : null,
       [throttleX + 0.04, py + 0.03, pz]);
 
+    /* where both coolers cannot be had, the catalogue refuses the second
+       (js/parts/cooling.js): nothing here has to make way */
+    anchors.oilcooler = RC.models.workshopOilCooler.build(k, level(parts, 'oilcooler'), null, null);
+
     /* Hidden parts get a small sectioned assembly only while one of them is
        selected. It is local to the engine, not a second engine in the bay. */
     var internal = slot === 'cams' || slot === 'pistons' || slot === 'balancing';
@@ -256,7 +260,7 @@ RC.models.workshopUpgrades = (function () {
     Object.keys(anchors).forEach(function (name) {
       var target = k.target(name);
       if (target) selection[name] = { box: target.box,
-        face: name === 'intercooler' ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0) };
+        face: name === 'intercooler' || name === 'oilcooler' ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0) };
     });
 
     /* One fine outline along the shapes of the current target. It does not
