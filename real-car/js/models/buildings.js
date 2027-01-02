@@ -883,6 +883,7 @@
     var glass = mat('#78b7ca', 0.2);
     glass.transparent = true;
     glass.side = THREE.DoubleSide;
+    glass.forceSinglePass = true;
     glass.opacity = 0.22;
     glass.depthWrite = false;
     var panes = new THREE.Group();
@@ -1509,8 +1510,9 @@
         g.fill();
       }
     });
+    /* both sides in one draw: a flat pane never lies behind itself */
     clearGlass = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false,
-      roughness: 0.06, metalness: 0.25, side: THREE.DoubleSide });
+      roughness: 0.06, metalness: 0.25, side: THREE.DoubleSide, forceSinglePass: true });
     /* from inside, hardly anything of it shows */
     clearGlass.onBeforeCompile = function (shader) {
       shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
