@@ -5,16 +5,14 @@
  * every frame the workshop is open).
  *
  * RC.workshopService = {
- *   build(hosts)                 hosts from the panel: { pane, plateInput };
- *                                returns the condition card root
+ *   build(hosts)                 hosts from the panel: { pane, plateInput,
+ *                                cleanPlate, wearSteps }; returns the condition card root
  *   refresh(data)                data from js/garage.js refreshPanel:
- *                                { damage, condition, cost, repairable, marks,
- *                                  system, wanted }
+ *                                { damage, condition, cost, repairable, marks }
  *   swatch(button, colour, name) turn a respray swatch button into a painted
  *                                material card (js/garage-paint.js calls this
  *                                when the module is loaded)
  *   markSwatches(from, to)       tag the current and the tried finish
- *   previewText(text)            the plate text as the preview shows it
  * }
  * The plate preview mirrors the input as he types; the car's plate changes
  * only when Set plate applies it (js/garage.js doPlate), and a respray is
@@ -24,10 +22,8 @@ window.RC = window.RC || {};
 RC.workshopService = (function () {
   'use strict';
 
-  var PLATE_MAX = 8;
-  var MARKS = [10, 30, 50, 70, 90];   /* wear steps, as js/garage.js DECAL_STEPS */
-
   var card = null, els = {}, last = '', lastPlate = null, input = null, swatches = [];
+  var cleanPlate = null, wearSteps = 0;   /* js/garage.js's own, given to build */
 
   function el(tag, cls, parent, text) {
     var n = document.createElement(tag);
@@ -51,7 +47,7 @@ RC.workshopService = (function () {
   /* the scratch marks of the first n wear steps, on the body panels */
   function markPaths(n) {
     var out = '';
-    for (var i = 0; i < n && i < MARKS.length; i++) {
+    for (var i = 0; i < n; i++) {
       var y = Math.round((19 + i * 0.9) * 10) / 10;
       out += '<path d="M9 ' + y + 'l7 -2M25 ' + (y + 1) + 'l10 -2M43 ' + (y - 1) + 'l8 -2"/>';
     }
@@ -78,8 +74,7 @@ RC.workshopService = (function () {
     car.innerHTML = '<svg viewBox="0 0 64 34" aria-hidden="true" focusable="false">' +
       '<g transform="translate(0,3)">' + side + '</g></svg>';
     els.marks = el('div', 'ws-svc-marks', art);
-    els.marks.innerHTML = '<svg viewBox="0 0 64 34" aria-hidden="true" focusable="false">' +
-      '<g class="ws-svc-scratches">' + markPaths(0) + '</g></svg>';
+    drawMarks(0);
     els.wear = el('div', 'ws-svc-wear', card, 'No wear marks');
     els.repair = el('div', 'ws-svc-repair', card, 'No damage to repair');
     return card;
@@ -108,14 +103,9 @@ RC.workshopService = (function () {
     drawPlate(input.value);
   }
 
-  function previewText(text) {
-    var t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '');
-    return t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
-  }
-
   function drawPlate(text) {
     if (!els.plate) return;
-    var t = previewText(text);
+    var t = cleanPlate(text);
     if (lastPlate === t) return;
     lastPlate = t;
     els.plate.textContent = t || '\u2014';
@@ -126,6 +116,8 @@ RC.workshopService = (function () {
 
   function build(hosts) {
     if (!hosts || !hosts.pane) return null;
+    cleanPlate = hosts.cleanPlate;
+    wearSteps = hosts.wearSteps;
     buildCard(hosts.pane);
     buildPlate(hosts.plateInput);
     return card;
@@ -142,17 +134,16 @@ RC.workshopService = (function () {
     els.condition.textContent = condition + '%';
     els.bar.style.width = condition + '%';
     if (els.bar.parentNode) els.bar.parentNode.classList.toggle('ws-svc-low', condition < 50);
-    var marks = Math.max(0, Math.min(MARKS.length, data.marks || 0));
+    var marks = data.marks;
     drawMarks(marks);
-    els.wear.textContent = marks ? marks + ' of ' + MARKS.length + ' wear marks' : 'No wear marks';
+    els.wear.textContent = marks ? marks + ' of ' + wearSteps + ' wear marks' : 'No wear marks';
     els.repair.textContent = data.repairable ? 'Repair \u2014 $' + data.cost : 'No damage to repair';
     els.repair.classList.toggle('ws-svc-repair-off', !data.repairable);
     drawPlate(typed);
-    card.classList.toggle('ws-svc-wanted', !!data.wanted);
   }
 
   /* a respray swatch as a painted panel under the bay lights: the colour
-   * lit from above, a strip light gliding across it, its name and state */
+   * lit from above, a strip light across it, its name and state */
   function swatch(button, colour, name) {
     if (!button) return;
     var c = hex(colour);
@@ -196,8 +187,6 @@ RC.workshopService = (function () {
     build: build,
     refresh: refresh,
     swatch: swatch,
-    markSwatches: markSwatches,
-    previewText: previewText,
-    MARKS: MARKS
+    markSwatches: markSwatches
   };
 })();

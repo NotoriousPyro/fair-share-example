@@ -180,10 +180,8 @@ test('the plate preview mirrors the input, sanitized like the applied plate', ()
   assert.strictEqual(t.textOf(pre), 'ABCDEFGH', 'eight characters at most');
   t.type(input, '');
   assert.strictEqual(t.textOf(pre), '\u2014', 'empty reads as a dash');
-  assert.strictEqual(t.RC.workshopService.previewText('gk 42!!'), 'GK 42');
-  assert.strictEqual(t.RC.workshopService.previewText('ab-cd'), 'ABCD',
-    'sanitized like the applied plate');
-  assert.strictEqual(t.RC.workshopService.previewText('  ab   cd  '), 'AB CD');
+  t.type(input, '  ab-  cd  ');
+  assert.strictEqual(t.textOf(pre), 'AB CD', 'cleaned like the applied plate');
 });
 
 test('the respray swatches are painted panels tagged current and trying', () => {

@@ -472,10 +472,13 @@ RC.garage = (function () {
 
   /* ---- license plate ---- */
 
-  function sanitizePlate(text) {
+  function cleanPlate(text) {
     var t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '');
-    t = t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
-    return t || PLATE_DEFAULT;
+    return t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
+  }
+
+  function sanitizePlate(text) {
+    return cleanPlate(text) || PLATE_DEFAULT;
   }
 
   /* Same look as the sedan factory's plate: cream fill, dark border,
@@ -741,7 +744,8 @@ RC.garage = (function () {
 
     /* the illustrated service, plate and paint views (js/workshop-service.js) */
     if (RC.workshopService) {
-      el.serviceCard = RC.workshopService.build({ pane: pane, plateInput: el.plateInput });
+      el.serviceCard = RC.workshopService.build({ pane: pane, plateInput: el.plateInput,
+        cleanPlate: cleanPlate, wearSteps: DECAL_STEPS.length });
     }
 
     document.body.appendChild(panel);
@@ -777,8 +781,7 @@ RC.garage = (function () {
     if (RC.workshopService) {
       RC.workshopService.refresh({
         damage: dmg, condition: condition, cost: cost, repairable: dmg > 0,
-        marks: decalCount(), system: RC.workshop.state().system,
-        wanted: wantedStars() > 0
+        marks: decalCount()
       });
     }
     refreshView(id);

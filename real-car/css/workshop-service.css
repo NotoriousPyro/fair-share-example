@@ -15,19 +15,24 @@
 .ws-svc-art { position: relative; margin: 2px 0; color: #cfd6de; }
 .ws-svc-car svg, .ws-svc-marks svg { display: block; width: 100%; height: auto; }
 .ws-svc-marks { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; }
-.ws-svc-scratches path { stroke: #ff8f6a; stroke-width: 1.6; stroke-linecap: round;
+.ws-svc-scratches path { stroke: #c4552f; stroke-width: 0.5; stroke-linecap: round;
   fill: none; opacity: 0.9; }
 .ws-svc-wear { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
   color: #9aa3ad; }
 .ws-svc-repair { font-size: 15px; font-weight: 700; color: #ffd479; }
 .ws-svc-repair-off { color: #9aa3ad; font-weight: 600; }
-.ws-svc-wanted .ws-svc-repair { color: #ff9c7a; }
 
-/* the plate preview, the same cream and bold text as the car's plate */
+/* the plate preview, the same cream and bold text as the car's plate. It
+ * stands where the row's icon was, and the field and Set plate give way, so
+ * that all three fit in one row beside the condition card. */
+.ws-services .ws-plate { flex: 1 1 100%; }
+.ws-plate .ws-ico { display: none; }
+.ws-services .ws-plate .ws-btn { white-space: normal; flex: 0 0 76px; min-height: 40px; padding: 4px 8px; }
+.ws-plate #garage-plate-input { flex: 1; width: 0; min-width: 0; letter-spacing: 0.04em; font-size: 14px; padding: 8px 6px; }
 .ws-svc-plate { display: flex; align-items: center; background: #f4f1e8; color: #111;
-  border: 3px solid #222; border-radius: 7px; padding: 6px 12px; min-width: 118px;
+  border: 3px solid #222; border-radius: 7px; padding: 6px 8px; min-width: 96px;
   min-height: 34px; justify-content: center; }
-.ws-svc-plate-text { font-size: 19px; font-weight: 700; letter-spacing: 0.14em;
+.ws-svc-plate-text { font-size: 15px; font-weight: 700; letter-spacing: 0.08em;
   text-transform: uppercase; white-space: nowrap; }
 .ws-svc-plate-empty .ws-svc-plate-text { color: #8a8578; }
 /* the typing field stays dark metal; the cream plate look is the preview's */
@@ -53,14 +58,12 @@
   .ws-svc-condition { font-size: 24px; min-width: 72px; }
   .ws-svc-card { gap: 5px; }
   .ws-svc-plate { min-width: 92px; min-height: 28px; padding: 4px 8px; }
-  .ws-svc-plate-text { font-size: 15px; }
   #garage-paint .ws-swatch.ws-svc-swatch { min-height: 74px; }
 }
 /* narrow: the condition card rides in the compare drawer, the plate
    preview wraps under the input */
 @media (max-width: 700px) {
-  .ws-svc-plate { min-width: 96px; padding: 5px 9px; }
-  .ws-svc-plate-text { font-size: 16px; }
+  .ws-svc-plate { padding: 5px 7px; }
   .ws-svc-condition { font-size: 26px; min-width: 80px; }
   #garage-paint .ws-swatch.ws-svc-swatch { min-height: 84px; }
 }
