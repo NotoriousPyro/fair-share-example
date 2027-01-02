@@ -1392,6 +1392,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    if (RC.carLod) RC.carLod.attachOwn(twin, twin);
     if (!stood && RC.parkedGround) RC.parkedGround.pose(twin);
     RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });

@@ -2848,6 +2848,7 @@ RC.car = (function () {
     if (RC.models && RC.models.sedan) {
       var sedan = RC.models.sedan({ headlightPool: true });
       exterior.add(sedan);
+      if (RC.carLod) RC.carLod.attachOwn(sedan, root);
       sedanSize = sedan.userData.size;
       /* The beams ride their own rig under the scene, not under root.
          Cockpit view hides the bodywork, and player.js hides root while
@@ -3979,6 +3980,7 @@ RC.car = (function () {
     solidsNear: solidsNear,
     contactVehicles: contactVehicles,
     contactPush: contactPush,
+    crash: crashDamage,                /* (mesh, m/s of impact) */
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
     sweepMarks: sweepMarks,
@@ -3988,6 +3990,9 @@ RC.car = (function () {
     groundHeight: groundHeight,
     surfaceAt: surfaceAt,
     state: state,
+    /* the brake lamps of the vehicle he drives, as his own screen shows
+       them (lightBrakes above): what a friend's copy should show too */
+    braking: function () { return !!atWheel.braking; },
     mesh: null,
     maxSpeed: DEFAULTS.maxSpeed
   };
