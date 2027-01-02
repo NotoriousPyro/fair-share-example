@@ -229,6 +229,9 @@ RC.tuningParts = (function () {
     var car = ps.car, e = car.entry;
     var id = car.kind === 'own' ? 'own' :
       e && e.edgeId === 'dealership' && e.owned ? String(e.t) : null;
+    /* a bought car can outlive its record: a guest's purchase when the LAN
+       game ends, or a new game started in another tab. It is not his then */
+    if (id && !carOf(id)) id = null;
     if (id) lastMine = id;
     return id;
   }
