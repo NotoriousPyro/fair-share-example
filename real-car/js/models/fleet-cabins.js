@@ -22,7 +22,8 @@ RC.models.fleetCabins = (function () {
     estate: { scale: 0.92, y: 0.02, z: 0.04, wheel: 1 },
     cruiser: { scale: 0.94, y: 0.01, z: -0.02, wheel: 0.95, eyeOffset: [0, 0, 0.12] },
     van: { scale: 1, y: 0.15, z: -0.35, wheel: 1.05,
-      seatOffset: [0, 0, -0.15], wheelOffset: [0, 0, -0.10], eyeOffset: [0, 0, 0] },
+      seatOffset: [0, 0, -0.15], wheelOffset: [0, 0, -0.10], eyeOffset: [0, 0, 0],
+      clusterY: -0.025 },                  /* any higher and its dash hides the dials */
     ambulance: { scale: 0.95, y: 0.43, z: -0.45, wheel: 1,
       seatOffset: [0, 0, -0.35], wheelOffset: [0, 0, -0.15], eyeOffset: [0, -0.11, 0] }
   };
@@ -155,12 +156,12 @@ RC.models.fleetCabins = (function () {
       seat: point(-0.28, 0.5, 0.18, f.seatOffset),
       passengerSeat: point(0.76, 0.5, 0.18, f.seatOffset),
       eye: point(-0.28, 1.2, 0, f.eyeOffset),
-      rim: point(-0.28, 0.905, -0.52, f.wheelOffset), pedals: point(-0.28, 0.12, -0.9),
+      rim: point(-0.28, RC.models.cockpit.rim.y, RC.models.cockpit.rim.z, f.wheelOffset), pedals: point(-0.28, 0.12, -0.9),
       doorLeft: null, doorRight: null
     };
     return { name: 'fleet-cabin-' + kind, scale: scale, at: at, screen: screen, anchors: anchors,
       driver: false, wheelScale: f.wheel, dashOffset: f.dashOffset || [-at.x, 0, 0],
-      clusterOffset: f.clusterOffset || [at.x, 0, 0], wheelOffset: f.wheelOffset,
+      clusterOffset: f.clusterOffset || [at.x, f.clusterY || 0, 0], wheelOffset: f.wheelOffset,
       seatOffset: f.seatOffset, pillarRadius: kind === 'van' || kind === 'ambulance' ? 0.025 : 0.022,
       equipment: equipment(kind) };
   }
@@ -251,7 +252,7 @@ RC.models.fleetCabins = (function () {
     if (!cabin) return null;
     var a = cabin.fitted.anchors, wheelScale = FAMILIES[cabin.family].wheel;
     return { point: new THREE.Vector3(a.seat.x, a.seat.y, a.seat.z), frame: cabin.model,
-      rim: { x: a.rim.x, y: a.rim.y, z: a.rim.z, r: 0.204 * wheelScale, tilt: -0.35 },
+      rim: { x: a.rim.x, y: a.rim.y, z: a.rim.z, r: RC.models.cockpit.rim.r * wheelScale, tilt: RC.models.cockpit.rim.tilt },
       pedals: a.pedals ? new THREE.Vector3(a.pedals.x, a.pedals.y, a.pedals.z) : null };
   }
 

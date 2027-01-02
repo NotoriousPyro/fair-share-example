@@ -381,6 +381,8 @@ RC.models.cockpit = (function () {
     });
   }
 
+  var CLUSTER_UP = 0.025;   /* m the dials sit above the dash face, over the rim */
+
   function dashboard() {
     var g = new THREE.Group();
     g.name = 'cockpit-dashboard';
@@ -416,7 +418,7 @@ RC.models.cockpit = (function () {
     /* instrument binnacle hood over the cluster, in front of the driver */
     var cluster = new THREE.Group();
     cluster.name = 'cockpit-cluster';
-    cluster.position.x = DRIVER_X;
+    cluster.position.set(DRIVER_X, CLUSTER_UP, 0);
     g.add(cluster);
     var hood = new THREE.Shape();
     hood.moveTo(-0.21, 0.975);
@@ -689,7 +691,7 @@ RC.models.cockpit = (function () {
       hands.add(pivot);
 
       /* Local +X points out from the wheel; the rim passes through
-         x = 0.19, z = 0. The back of the hand lies towards the driver. */
+         x = 0.19, z = 0, the fingers closing round the leather. The back of the hand lies towards the driver. */
       var rings = [
         [0.176, -0.135, 0.086, 0.026, 0.022],
         [0.196, -0.07, 0.05, 0.03, 0.018],
@@ -719,7 +721,7 @@ RC.models.cockpit = (function () {
       /* four fingers, each from its knuckle over the rim and behind it */
       for (var f = 0; f < 4; f++) {
         var y = 0.033 - f * 0.0205, thin = f === 3 ? 0.85 : 1;
-        var out = 0.22 - 0.0015 * Math.abs(f - 1);
+        var out = 0.223 - 0.0015 * Math.abs(f - 1);
         grip.add(limb([
           [0.2, y - 0.004, 0.033], [out, y, 0.022], [out + 0.002, y + 0.001, -0.009],
           [0.202, y + 0.001, -0.029], [0.178, y, -0.025]
@@ -773,6 +775,11 @@ RC.models.cockpit = (function () {
      (DRIVER_X, 0.905, -0.52), low enough that the driver looks through the
      upper half of the rim at the whole cluster; spokes at 9, 3 and 6
      o'clock, below the dials. */
+  /* The rim the hands hold, in interior coordinates: its centre, the radius
+     and thickness of the leather, and the rake of the column (rad). High and
+     near enough that a driver sees his hands on it. */
+  var RIM = { y: 0.945, z: -0.5, r: 0.204, tube: 0.023, tilt: -0.35 };
+
   function wheel() {
     var g = new THREE.Group();
     g.name = 'cockpit-wheel';
@@ -782,26 +789,32 @@ RC.models.cockpit = (function () {
     g.add(side);
 
     var column = new THREE.Group();
-    column.position.set(0, 0.905, -0.52);
-    column.rotation.x = -0.35;
+    column.position.set(0, RIM.y, RIM.z);
+    column.rotation.x = RIM.tilt;
     side.add(column);
 
     var spin = new THREE.Group();
     column.add(spin);
 
     var leather = upholstery(0x2b2f36, 8, true);
-    var rim = new THREE.Mesh(new THREE.TorusGeometry(0.204, 0.02, 16, 72), leather);
+    var rim = new THREE.Mesh(new THREE.TorusGeometry(RIM.r, RIM.tube, 18, 72), leather);
     spin.add(rim);
+    /* the seam the leather is laced with, round the inside */
+    var seam = new THREE.Mesh(new THREE.TorusGeometry(RIM.r - RIM.tube, 0.0022, 6, 96),
+      lambert(0x8f949c));
+    seam.position.z = 0.006;
+    spin.add(seam);
     /* thicker where the thumbs rest */
     [0.5, Math.PI - 0.5].forEach(function (a) {
-      var rest = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.0225, 14, 12, 0.34), leather);
+      var rest = new THREE.Mesh(new THREE.TorusGeometry(RIM.r - 0.004, RIM.tube + 0.002, 14, 12, 0.34), leather);
       rest.rotation.z = a - 0.17;
       spin.add(rest);
     });
 
     /* the padded hub over the airbag, with its badge */
     var pad = upholstery(0x2a2d33, 1, false);
-    spin.add(rounded(0.125, 0.084, 0.04, 0.022, pad, 0, -0.004, 0.004));
+    /* low in the wheel, clear of the dials seen over it */
+    spin.add(rounded(0.135, 0.09, 0.046, 0.026, pad, 0, -0.022, 0.004));
 
     var spokeMat = alloy();
     var grips = upholstery(0x23262c, 1, false);
@@ -809,6 +822,8 @@ RC.models.cockpit = (function () {
       var spoke = rounded(0.15, 0.036, 0.018, 0.008, grips, s * 0.125, 0.012, 0);
       spoke.rotation.z = s * 0.12;
       spoke.add(rounded(0.09, 0.009, 0.006, 0.003, spokeMat, -s * 0.01, -0.01, 0.009));
+      /* it swells into the rim */
+      spoke.add(rounded(0.045, 0.062, 0.026, 0.012, grips, s * 0.062, 0, 0));
       /* thumb switches */
       [-0.014, 0.014].forEach(function (x) {
         spoke.add(rounded(0.02, 0.013, 0.008, 0.004, pad, s * -0.028 + x, 0.008, 0.01));
@@ -821,16 +836,16 @@ RC.models.cockpit = (function () {
     spin.add(rounded(0.04, 0.16, 0.01, 0.004, grips, 0, -0.118, -0.004));
 
     var badge = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0025, 8, 28), spokeMat);
-    badge.position.z = 0.026;
+    badge.position.set(0, -0.018, 0.029);
     spin.add(badge);
     spin.add(disc(0.012, new THREE.MeshStandardMaterial({
       color: 0x1d4f8f, roughness: 0.25, metalness: 0.4, envMap: reflections()
-    }), 0, 0, 0.0255));
+    }), 0, -0.018, 0.0285));
 
     /* column stalk from the dash to the wheel */
     var stalkGeo = new THREE.CylinderGeometry(0.024, 0.03, 0.17, 12);
     var stalk = new THREE.Mesh(stalkGeo, lambert(0x1d1f24));
-    stalk.position.set(0, 0.87, -0.6);
+    stalk.position.set(0, RIM.y - 0.035, RIM.z - 0.08);
     stalk.rotation.x = 1.05;
     side.add(stalk);
 
@@ -1137,6 +1152,7 @@ RC.models.cockpit = (function () {
     setMirrorQuality: setMirrorQuality,
     dashboard: dashboard,
     wheel: wheel,
+    rim: RIM,
     seat: seat,
     frame: frame,
     mirrorMaterial: mirrorMaterial,
