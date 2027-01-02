@@ -19,7 +19,7 @@ async function until(check) {
 }
 
 async function host(t) {
-  const city = dedicated.create({ read, name: 'Test town', capacity: 8 });
+  const city = dedicated.create({ read, name: 'Test town', capacity: 8, town: false });
   let port;
   const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -73,8 +73,11 @@ test('a player above four gives a friend a lift, and their car stays when they g
   };
   const last = type => told.filter(m => m[0] === type).map(m => m[1]).pop();
 
-  driver.lan.send('car', car(x, z, 1));
+  const taken = [];
+  h.city.population.taken = net => taken.push(net);
+  driver.lan.send('car', car(x, z, 1, 7));
   await until(() => last('drive'));
+  assert.deepStrictEqual(taken, [7], 'a car of the traffic is the town\u2019s no longer');
   assert.strictEqual(last('drive')[0], 6);
   assert.ok(friend.checks.drive.valid(last('drive')), 'a browser takes it from seat six');
 
@@ -84,8 +87,8 @@ test('a player above four gives a friend a lift, and their car stays when they g
   assert.ok(friend.checks.seats.valid(last('seats')));
 
   /* faster than any car: not believed */
-  driver.lan.send('car', car(x + 40000, z, 1));
-  driver.lan.send('car', car(x + 100, z, 1));
+  driver.lan.send('car', car(x + 40000, z, 1, 7));
+  driver.lan.send('car', car(x + 100, z, 1, 7));
   await until(() => last('drive')[3] === x + 100);
 
   told.length = 0;

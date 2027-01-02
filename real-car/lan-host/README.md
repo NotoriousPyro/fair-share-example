@@ -63,9 +63,12 @@ to let a player (yourself, say) use cheats and spawning until they leave,
 joining first or by their name. The password crosses your network unencrypted,
 so do not reuse one that matters.
 
-So far the city is for walking, driving and flying together, with doors and the
-time of day: a friend can ride along, and a vehicle left behind stays where it
-is. It has no police or combat yet.
+So far the city is for walking, driving and flying together, with doors, the
+time of day, and the same traffic, passers-by and police for everybody. A friend
+can ride along, and a vehicle left behind stays where it is. The program needs
+about 1.5 GB of free memory for the town's life, which appears some seconds
+after the first player joins and waits while nobody is there. Combat is not
+shared yet, and traffic does not see a car a player drives.
 
 ## The game from GitHub Pages
 

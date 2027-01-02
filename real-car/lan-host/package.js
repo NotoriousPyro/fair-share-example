@@ -17,7 +17,8 @@ const { RUNTIME } = require('./server.js');
 const NODE = 'v26.15.1';
 const TARGETS = ['linux-x64', 'linux-arm64', 'win-x64', 'darwin-arm64', 'darwin-x64'];
 const MODULES = ['lobby', 'server', 'mdns', 'dedicated/transport', 'dedicated/rules',
-  'dedicated/permissions', 'dedicated/session', 'dedicated/world', 'dedicated/snapshot', 'dedicated/vehicles', 'dedicated/index',
+  'dedicated/permissions', 'dedicated/population', 'dedicated/session', 'dedicated/world', 'dedicated/snapshot',
+  'dedicated/vehicles', 'dedicated/index',
   'dedicated/console', 'host'];
 const game = path.join(__dirname, '..');
 const dist = path.join(__dirname, 'dist');

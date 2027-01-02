@@ -22,7 +22,7 @@ const STANDBY = -1, DRIVEN = 6, NET = 7, CAR = 0;
 const whole = (d, n) => Array.isArray(d) && d.length === n &&
   d.every(v => Number.isInteger(v) && Math.abs(v) <= 1e9);
 
-function create(read, session, walkers) {
+function create(read, session, walkers, taken = () => {}) {
   const window = { RC: {}, addEventListener() {}, performance, console };
   window.window = window.self = window;
   const context = vm.createContext(window);
@@ -40,6 +40,8 @@ function create(read, session, walkers) {
     if (type === 'drive') {
       const id = d[0], row = d.slice(1);
       if (row[DRIVEN]) burnt.delete(id);
+      const was = rows.get(id);
+      if (row[DRIVEN] && row[NET] > 0 && !(was && was[NET] === row[NET])) taken(row[NET]);
       rows.set(id, row);
       const spot = row[DRIVEN] ? null : [row[2], row[4], row[5] * 1];
       if (row[0] === BIKE) spots.bikeat = spot;
