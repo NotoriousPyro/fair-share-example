@@ -41,9 +41,16 @@ function makeAc() {
         stop(when) { if (s.stops) throw new Error('already stopped'); s.stops++; s.stopWhen = when; } };
       ac.sources.push(s); ac.nodes.push(s); return s;
     },
-    createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; } };
+    createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; },
+    createChannelSplitter() {
+      const n = { connect() {}, disconnect() { n.disconnected = (n.disconnected || 0) + 1; } };
+      ac.nodes.push(n); return n;
+    } };
   return ac;
 }
+
+/* all but the engine's rendered blocks, which play once and go by themselves */
+const voiceNodes = ac => ac.nodes.filter(n => n.loop !== false);
 
 function loadAudio(opts) {
   opts = opts || {};
@@ -66,7 +73,8 @@ function loadAudio(opts) {
       create: () => { throw new Error('create must not run while loading'); } };
   }
   vm.createContext(context);
-  vm.runInContext(read('js/sounds/engine-state.js'), context);
+  ['engine-state', 'engine-cycle', 'engine-buffer', 'engine-acoustics']
+    .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), context));
   vm.runInContext(read('js/audio.js'), context);
   return { RC: context.RC, ac, timers, setAppState: s => { appState = s; } };
 }
@@ -83,16 +91,17 @@ test('engine(0) after driving no longer throws, fades, and releases nodes once',
   const fade = outNode.gain.calls.filter(c => c[0] === 'exp');
   assert.ok(fade.some(c => c[1] === 0.0001), 'the fade-out to 0.0001 is intact');
   const stopped = ac.sources.filter(s => s.stops === 1);
-  assert.ok(stopped.length >= 3, 'the live sources were stopped');
+  assert.ok(stopped.length >= 2, 'the live sources were stopped');
   const anchor = stopped[stopped.length - 1];
+  const held = voiceNodes(ac);
   assert.strictEqual(typeof anchor.onended, 'function', 'a real live source carries the release');
 
-  const before = ac.nodes.map(n => n.disconnected || 0);
+  const before = held.map(n => n.disconnected || 0);
   anchor.onended();                             /* the source ends: release */
-  const after = ac.nodes.map(n => n.disconnected || 0);
+  const after = held.map(n => n.disconnected || 0);
   assert.ok(after.every((d, i) => d === before[i] + 1), 'every node disconnected exactly once');
   anchor.onended();                             /* a second end changes nothing */
-  assert.deepStrictEqual(ac.nodes.map(n => n.disconnected || 0), after, 'release runs once');
+  assert.deepStrictEqual(held.map(n => n.disconnected || 0), after, 'release runs once');
 
   assert.doesNotThrow(() => RC.audio.engine(0), 'a repeated stop is safe');
   assert.doesNotThrow(() => RC.audio.engine(2000), 'the voice rebuilds on resume');
@@ -120,11 +129,12 @@ test('stop is safe when no source is live and when samples are still loading', (
   assert.doesNotThrow(() => RC.audio.engine(0), 'no live source must not throw');
   assert.strictEqual(timers.length, 1, 'a timer releases the nodes when no source is live');
   assert.strictEqual(timers[0].ms, 300, 'the release waits out the fade');
-  const before = ac.nodes.map(n => n.disconnected || 0);
+  const held = voiceNodes(ac);
+  const before = held.map(n => n.disconnected || 0);
   timers[0].fn();
-  assert.ok(ac.nodes.every((n, i) => (n.disconnected || 0) === before[i] + 1), 'timer release disconnects once');
+  assert.ok(held.every((n, i) => (n.disconnected || 0) === before[i] + 1), 'timer release disconnects once');
   timers[0].fn();
-  assert.deepStrictEqual(ac.nodes.map(n => n.disconnected || 0), before.map(d => d + 1), 'still once');
+  assert.deepStrictEqual(held.map(n => n.disconnected || 0), before.map(d => d + 1), 'still once');
 });
 
 test('a gear change with the road layer absent still only envelopes the trim', () => {
