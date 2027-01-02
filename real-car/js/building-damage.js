@@ -1626,7 +1626,7 @@ RC.buildingDamage = (function () {
       var at = body.worldToLocal(p.at.clone());
       if (holes.some(function (b) {
         return at.x > b[0] && at.x < b[1] && at.y > b[2] && at.y < b[3] && at.z > b[4] && at.z < b[5];
-      })) p.mesh.visible = false;
+      })) dropGlass(p);
     });
   }
 
