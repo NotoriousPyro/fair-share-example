@@ -30,7 +30,13 @@ jobs:
         with:
           node-version: 22
       - run: node real-car/lan-host/package.js ${{ matrix.targets }}
+      - run: node real-car/lan-host/package-downloads.js ${{ matrix.targets }}
       - uses: actions/upload-artifact@v4
         with:
           name: real-car-host-${{ matrix.name }}
           path: real-car/lan-host/dist/real-car-host-*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-car-host-zips-${{ matrix.name }}
+          path: real-car/lan-host/dist/zips/*.zip
+          if-no-files-found: error
