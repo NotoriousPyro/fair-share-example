@@ -7,24 +7,27 @@
  * a time for as long as a call stays short.
  *
  * RC.firstDraw.create() -> step(renderer, scene, sun, cam), true once all
- * that the scene shows has been drawn; step.drawn() and step.left() count. Things shown later are drawn by later
+ * that the scene showed, and what joined it meanwhile, has been drawn; step.drawn() and step.left() count. Things shown later are drawn by later
  * calls; none is drawn twice. */
 window.RC = window.RC || {};
 RC.firstDraw = (function () {
   'use strict';
 
-  var LAYER = 5, SHORT_MS = 20, MOST = 32;
+  var LAYER = 5, SHORT_MS = 20, MOST = 32, LOOKS = 2;
 
   function create() {
-    var waiting = [], drawn = new WeakSet(), size = 1, count = 0;
+    var waiting = [], drawn = new WeakSet(), size = 1, count = 0, looks = 0;
 
     function step(renderer, scene, sun, cam) {
       if (!waiting.length) {
+        /* a town that keeps changing must not keep the caller here for ever */
+        if (looks === LOOKS) { looks = 0; return true; }
+        looks++;
         scene.traverseVisible(function (o) {
           if (o.isLight) o.layers.enable(LAYER);
           else if (o.material && !drawn.has(o)) waiting.push(o);
         });
-        if (!waiting.length) return true;
+        if (!waiting.length) { looks = 0; return true; }
       }
       var part = waiting.splice(0, size);
       count += part.length;

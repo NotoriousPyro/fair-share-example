@@ -7,10 +7,11 @@ const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
 function start() {
-  let health = 100;
+  let health = 100, protectedMesh = null;
   const said = [], thrown = [];
   const RC = {
     car: { health: { state: () => health > 0 ? 'ok' : 'burning', of: () => health } },
+    cheats: { protectsVehicle: mesh => mesh === protectedMesh },
     hud: { flash: text => said.push(text) },
     camera: { camera: new THREE.PerspectiveCamera() }, core: { scene: new THREE.Scene() }
   };
@@ -34,7 +35,8 @@ function start() {
     health -= took;
     return took;
   };
-  return { tank, hull, said, thrown, hit, health: () => health };
+  return { tank, hull, said, thrown, hit, health: () => health,
+    protect(mesh) { protectedMesh = mesh; } };
 }
 
 const scars = (hull, name) => hull.children.filter(o => o.name === name);
@@ -79,4 +81,19 @@ test('it remembers the blasts it took, for friends who see it later', () => {
   assert.deepStrictEqual(Array.from(g.tank.hits, h => Array.from(h)), [[1350, 170, 140, 0, 170, 140, 0]]);
   g.tank.repair();
   assert.strictEqual(g.tank.hits.length, 0);
+});
+
+test('a protected driver keeps his existing armour and tracks without new damage', () => {
+  const g = start();
+  g.hit(135, -1.7, 0.5, 0);
+  const health = g.health(), scarCount = scars(g.hull, 'tank-scar').length, hitCount = g.tank.hits.length,
+    thrown = g.thrown.slice();
+  g.protect(g.tank.group);
+  assert.strictEqual(g.hit(135, -1.7, 0.5, 0), 0);
+  assert.strictEqual(g.health(), health);
+  assert.strictEqual(scars(g.hull, 'tank-scar').length, scarCount);
+  assert.strictEqual(g.tank.hits.length, hitCount);
+  assert.deepStrictEqual(g.thrown, thrown, 'no new track is thrown');
+  g.protect(null);
+  assert.ok(g.hit(135, -1.7, 0.5, 0) > 0, 'the same hit hurts when protection ends');
 });

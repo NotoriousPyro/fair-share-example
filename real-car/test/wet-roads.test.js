@@ -164,3 +164,75 @@ test('road-runoff: module loads and has the expected API', () => {
   assert.strictEqual(typeof rr.clear, 'function');
   assert.strictEqual(rr.active(), false, 'inactive when dry');
 });
+function roadMaterial() {
+  const color = () => ({
+    r: 1, g: 1, b: 1,
+    clone() { return color(); },
+    copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; },
+    multiplyScalar(s) { this.r *= s; this.g *= s; this.b *= s; return this; }
+  });
+  return { color: color(), roughness: 0.95, needsUpdate: false };
+}
+
+function fakeUltra(wr, cube) {
+  const dressed = new Map();
+  wr.context.RC.ultraReflections = {
+    texture: () => cube,
+    dress: (m, strength) => dressed.set(m, strength),
+    undress: m => dressed.delete(m)
+  };
+  return dressed;
+}
+
+test('wet-roads: the Ultra cube rides the wetness and leaves when the road dries', () => {
+  const wr = loadWetRoads(1);
+  const dressed = fakeUltra(wr, { isCubeTexture: true });
+  const mat = roadMaterial();
+  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.init();
+  for (let i = 0; i < 30; i++) wr.update(1 / 60);
+  assert.ok(wr.wetness > 0.5, `road is wet (${wr.wetness.toFixed(2)})`);
+  const strength = dressed.get(mat);
+  assert.ok(strength, 'wet asphalt is dressed with the city chunk');
+  assert.ok(strength.value > 0, `strength ${strength.value}`);
+  const first = strength;
+  wr.update(1 / 60);
+  assert.strictEqual(dressed.get(mat), first, 'one dress per material, strength driven per frame');
+  wr.context.RC.weather.state.wetness = 0;
+  wr.update(10);
+  assert.strictEqual(wr.wetness, 0, 'dried');
+  assert.strictEqual(dressed.get(mat), undefined, 'dry asphalt is undressed');
+});
+
+test('wet-roads: dry road is never dressed even when Ultra offers the cube', () => {
+  const wr = loadWetRoads(0);
+  const dressed = fakeUltra(wr, { isCubeTexture: true });
+  const mat = roadMaterial();
+  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.init();
+  wr.update(1 / 60);
+  assert.strictEqual(dressed.get(mat), undefined, 'no bright plastic dry road');
+});
+
+test('wet-roads: without Ultra the road is never dressed', () => {
+  const wr = loadWetRoads(1);
+  const dressed = fakeUltra(wr, null);
+  const mat = roadMaterial();
+  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.init();
+  for (let i = 0; i < 30; i++) wr.update(1 / 60);
+  assert.ok(wr.wetness > 0.5, 'road is wet');
+  assert.strictEqual(dressed.get(mat), undefined, 'lower profiles dress nothing');
+});
+
+test('wet-roads: a road undressed behind its back is dressed again', () => {
+  const wr = loadWetRoads(1);
+  const dressed = fakeUltra(wr, { isCubeTexture: true });
+  const mat = roadMaterial();
+  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.init();
+  for (let i = 0; i < 30; i++) wr.update(1 / 60);
+  dressed.clear();                        /* Ultra left and chosen again in the menu */
+  wr.update(1 / 60);
+  assert.ok(dressed.get(mat), 'dressed again');
+});

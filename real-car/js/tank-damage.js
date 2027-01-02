@@ -168,6 +168,7 @@ RC.tankDamage = (function () {
   function plate(rec, amount, at, blast, from) {
     var tank = rec.tank;
     if (!at || RC.car.health.state(tank.group) !== 'ok') return 0;
+    if (RC.cheats && RC.cheats.protectsVehicle(tank.group)) return 0;
     tank.group.updateMatrixWorld(true);
     var harm = blast ? Math.max(0, amount - SPARED) * SHARE : 0;
     mark(rec, surface(tank, at, from), harm > 4);
