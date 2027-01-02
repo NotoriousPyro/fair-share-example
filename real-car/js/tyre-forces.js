@@ -28,9 +28,14 @@ window.RC = window.RC || {};
 RC.tyreForces = (function () {
   'use strict';
 
-  /* a driven wheel may turn this much faster than the ground for SPIN_FREE
-     seconds and longer; past that the excess dies away over SPIN_EASE */
-  var SPIN_MPS = 1.5, SPIN_SHARE = 0.08, SPIN_FREE = 0.4, SPIN_EASE = 0.25, SPIN_FLARE = 12;
+  /* Traction control holds a driven wheel about this much faster than the
+     ground: TC_SLIP_MPS at rest, more by the share of the speed. Below it
+     the engine may give TC_MARGIN over what the tyres hold, above it that
+     much under. Torque is cut at once and comes back over TC_RISE s. */
+  var TC_SLIP_MPS = 1, TC_SLIP_SHARE = 0.08, TC_MARGIN = 0.2, TC_RISE = 0.15;
+  /* a wheel kept from spinning lets the tread dig into grass: this much
+     more pull than its grip across it */
+  var GRASS_BITE = 0.25;
 
   /* the pull a lifting engine can put through a locking unit, m/s² */
   var OVERRUN = 1.2;
@@ -58,7 +63,7 @@ RC.tyreForces = (function () {
   }
 
   function axle() {
-    return { loadN: 0, fx: 0, fy: 0, omega: 0, angle: 0, slip: 0, slipAngle: 0, spin: 0 };
+    return { loadN: 0, fx: 0, fy: 0, omega: 0, angle: 0, slip: 0, slipAngle: 0, torque: 0 };
   }
 
   function create() {
@@ -115,6 +120,16 @@ RC.tyreForces = (function () {
         return Math.min(left + right, 2 * Math.min(left, right) + across);
       }
 
+      /* The engine's force on a driven wheel as traction control lets it
+         through; excess is how much faster than the ground the wheel turns. */
+      function control(w, motor, hold, excess, along) {
+        var target = TC_SLIP_MPS + TC_SLIP_SHARE * Math.abs(along);
+        var allowed = hold * (1 + TC_MARGIN * clamp(1 - excess / target, -1, 1));
+        w.torque = allowed < w.torque ? allowed :
+          w.torque + (allowed - w.torque) * (1 - Math.exp(-h / TC_RISE));
+        return Math.sign(motor) * Math.min(Math.abs(motor), w.torque);
+      }
+
       function contact(w, arm, normal, friction, cos, sin, motor, brake, lock) {
         var side = lateral - yawRate * arm;
         var along = speed * cos + side * sin, cross = side * cos - speed * sin;
@@ -135,7 +150,16 @@ RC.tyreForces = (function () {
           var locked = -stiffness * along / (1 + h * stiffness / mass);
           x = along >= 0 ? Math.max(locked, x) : Math.min(locked, x);
         }
-        var hold = motor && motor * x > 0 ? Math.min(limit, traction(normal, friction, motor)) : limit;
+        /* a pulling wheel: the road takes what the tyre holds, and the
+           controlled engine gives about that */
+        var bite = motor ? 1 + GRASS_BITE * (+input.grass || 0) : 1;
+        var hold = limit * bite;
+        if (motor && motor * x > 0) hold = Math.min(hold, traction(normal, friction * bite, motor));
+        if (motor) {
+          motor = control(w, motor, hold, (rim - along) * Math.sign(motor), along);
+          delta = rim - along + h * motor / wheelMass;
+          x = stiffness * delta / (1 + h * stiffness * compliance);
+        } else w.torque = 0;
         x = clamp(x, -hold, hold);
         w.slipAngle = Math.atan2(cross, reference);
 
@@ -169,22 +193,13 @@ RC.tyreForces = (function () {
           BAR_GRIP * (setup.barShare - 0.5) * (arm > 0 ? 1 : -1));
         var y = available ? available * Math.tanh(demand / available) : 0;
         if (pulling) {
-          var over = Math.hypot(x, y) / (limit || 1);
+          var over = Math.hypot(x / bite, y) / (limit || 1);
           if (over > 1) { x /= over; y /= over; }
         }
         var next = resist(rim + h * (motor - x) / wheelMass, h * brakeForce / wheelMass);
         /* the limiter: the engine turns a wheel no faster than rimMax */
         var top = input.rimMax;
         if (motor && top) next = clamp(next, Math.min(-top, rim), Math.max(top, rim));
-        /* A spin may flare, but one that goes on is reined in to where the
-           tyre still pulls as hard, and the engine's revs with it. */
-        var excess = motor ? (next - along) * Math.sign(motor) : 0;
-        var grip = SPIN_MPS + SPIN_SHARE * Math.abs(along);
-        w.spin = excess > grip * 0.99 ? w.spin + h : Math.max(0, w.spin - 2 * h);
-        if (w.spin > SPIN_FREE) {
-          var allowed = grip + SPIN_FLARE * Math.exp((SPIN_FREE - w.spin) / SPIN_EASE);
-          if (excess > allowed) next = along + allowed * Math.sign(motor);
-        }
         w.slip = (next - along) / reference;
         w.omega = next / radius;
         w.angle += (rim + next) * 0.5 * h / radius;
