@@ -7,7 +7,7 @@
 'use strict';
 
 /* what a player says that the town judges */
-const JUDGED = ['gun', 'fist', 'bomb', 'wounds', 'died'];
+const JUDGED = ['gun', 'fist', 'bomb', 'wounds', 'died', 'guardhit', 'fall'];
 /* and of those, what the others hear as it was said (js/lan/combat.js) */
 const HEARD = ['died'];
 
@@ -69,6 +69,20 @@ function inTown(RC) {
   RC.lanFoot.init();
   RC.lanCombat.init();
   RC.lanWounds.init();
+  RC.armyBunker.init(RC.core.scene);
+  RC.lanFalls.init();
+
+  /* The bunker's guards stand while a player is near. None walks here: each
+     browser walks its own, and says where one stood when he was struck. */
+  function guards() {
+    const site = RC.models.armyBunker.SITE;
+    const near = RC.lan.peers.some(seat => {
+      const w = RC.lanMotion.player(seat);
+      return w && Math.hypot(w.x - site.x, w.z - site.z) <= RC.lanFalls.AWAY;
+    });
+    if (near) RC.armyBunker.post();
+    else RC.armyBunker.relieve();
+  }
 
   function update(dt, cars) {
     for (const seat of figures.keys()) if (!RC.lanMotion.player(seat)) figures.delete(seat);
@@ -97,8 +111,11 @@ function inTown(RC) {
     }
     for (const driver of driven.keys()) if (!now.has(driver)) driven.delete(driver);
     RC.blast.update(dt);
+    RC.weapons.stepEffects(dt);            /* or nobody shot here tips over */
     RC.lanCombat.update(dt);
     RC.lanFoot.update(dt);
+    guards();
+    RC.lanFalls.update(dt);
     RC.lanWounds.update(dt);
   }
 

@@ -2464,6 +2464,54 @@ RC.weapons = (function () {
     return { origin: origin, dir: dir, impact: impact, hit: hit, ray: new THREE.Ray(origin, dir) };
   }
 
+  /* what a shot left going: sparks and blood fade, the struck tip over */
+  function stepEffects(dt) {
+    for (var i = effects.length - 1; i >= 0; i--) {
+      var e = effects[i];
+      e.t -= dt;
+      if (e.kind === 'spark') {
+        e.mesh.material.opacity = 0.95 * Math.max(0, e.t / e.dur);
+      } else if (e.kind === 'bloodSpray') {
+        var bk = Math.max(0, e.t / e.dur);
+        e.mesh.material.opacity = 0.95 * bk;
+        e.mesh.scale.setScalar(0.3 + 0.5 * (1 - bk));
+      } else if (e.kind === 'bloodSplat') {
+        if (e.root) {
+          e.root.updateMatrixWorld();
+          e.mesh.position.copy(e.local).applyMatrix4(e.root.matrixWorld);
+        }
+        e.mesh.material.opacity = Math.min(1, e.t / 0.6);
+      } else if (e.kind === 'bloodPool') {
+        var age = e.dur - e.t;
+        e.mesh.material.opacity =
+          0.9 * Math.max(0, Math.min(1, age / 0.5)) * Math.min(1, e.t / 4);
+      } else if (e.kind === 'fall' && !e.root.userData.limp) {
+        e.angle = Math.min(FALL_ANGLE, e.angle + FALL_ANGLE * (dt / e.dur));
+        var delta = e.angle - e.applied;
+        if (delta > 0) {
+          e.root.rotateOnWorldAxis(e.axis, delta);
+          e.applied = e.angle;
+        }
+      }
+      if (e.t <= 0) {
+        if (e.kind === 'spark' && scene) {
+          scene.remove(e.mesh);
+          e.mesh.geometry.dispose();
+          e.mesh.material.dispose();
+        } else if ((e.kind === 'bloodSpray' || e.kind === 'bloodSplat') && scene) {
+          /* sprite geometry is shared by every sprite - never dispose it */
+          scene.remove(e.mesh);
+          e.mesh.material.dispose();
+        } else if (e.kind === 'bloodPool' && scene) {
+          scene.remove(e.mesh);
+          e.mesh.geometry.dispose();
+          e.mesh.material.dispose();
+        }
+        effects.splice(i, 1);
+      }
+    }
+  }
+
   function update(dt) {
     if (!(dt > 0)) return;
     /* nothing pressed before or during custody may fire after it */
@@ -2581,50 +2629,7 @@ RC.weapons = (function () {
         flash.light.intensity = 0;
       }
     }
-    for (var i = effects.length - 1; i >= 0; i--) {
-      var e = effects[i];
-      e.t -= dt;
-      if (e.kind === 'spark') {
-        e.mesh.material.opacity = 0.95 * Math.max(0, e.t / e.dur);
-      } else if (e.kind === 'bloodSpray') {
-        var bk = Math.max(0, e.t / e.dur);
-        e.mesh.material.opacity = 0.95 * bk;
-        e.mesh.scale.setScalar(0.3 + 0.5 * (1 - bk));
-      } else if (e.kind === 'bloodSplat') {
-        if (e.root) {
-          e.root.updateMatrixWorld();
-          e.mesh.position.copy(e.local).applyMatrix4(e.root.matrixWorld);
-        }
-        e.mesh.material.opacity = Math.min(1, e.t / 0.6);
-      } else if (e.kind === 'bloodPool') {
-        var age = e.dur - e.t;
-        e.mesh.material.opacity =
-          0.9 * Math.max(0, Math.min(1, age / 0.5)) * Math.min(1, e.t / 4);
-      } else if (e.kind === 'fall' && !e.root.userData.limp) {
-        e.angle = Math.min(FALL_ANGLE, e.angle + FALL_ANGLE * (dt / e.dur));
-        var delta = e.angle - e.applied;
-        if (delta > 0) {
-          e.root.rotateOnWorldAxis(e.axis, delta);
-          e.applied = e.angle;
-        }
-      }
-      if (e.t <= 0) {
-        if (e.kind === 'spark' && scene) {
-          scene.remove(e.mesh);
-          e.mesh.geometry.dispose();
-          e.mesh.material.dispose();
-        } else if ((e.kind === 'bloodSpray' || e.kind === 'bloodSplat') && scene) {
-          /* sprite geometry is shared by every sprite - never dispose it */
-          scene.remove(e.mesh);
-          e.mesh.material.dispose();
-        } else if (e.kind === 'bloodPool' && scene) {
-          scene.remove(e.mesh);
-          e.mesh.geometry.dispose();
-          e.mesh.material.dispose();
-        }
-        effects.splice(i, 1);
-      }
-    }
+    stepEffects(dt);
     if (RC.impactSpark && typeof RC.impactSpark.update === 'function') {
       RC.impactSpark.update(dt);
     }
@@ -2694,6 +2699,7 @@ RC.weapons = (function () {
     policeShot: policeShot,
     crewShot: crewShot,
     fell: function (root, dir, report) { return startFall(root, dir, report); },
+    stepEffects: stepEffects,      /* a city's server, which runs no update() */
     state: state,
     ammoState: ammoState,
     get heldGun() { return gunInHand; },
