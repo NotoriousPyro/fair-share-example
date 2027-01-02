@@ -5,7 +5,9 @@
  * RC.models.residentialParts.register(plan) -> structure
  *   plan  { outline: [[x, z]], floor, storey: m from floor to floor, top: the
  *         eaves, timber: frame and boards, else brick, windows: [[x, z, w, h,
- *         sill]] of one floor, repeated on each, door: { x, z, w, h } or none }
+ *         sill]] of one floor, repeated on each, levels: such a list for each
+ *         floor from the ground up, where they differ, door: { x, z, w, h } or
+ *         none }
  *         Any house, wing or extension with straight walls along x or z.
  * structure { members, byId }; a member is
  *   id       'f<side>/s<floor>/<kind><n>'
@@ -45,12 +47,12 @@ RC.models.residentialParts = (function () {
   }
 
   /* the openings of this side on the floor whose floor is at y */
-  function openings(plan, side, y, ground) {
-    var list = (plan.windows || []).map(function (w) {
+  function openings(plan, side, y, level) {
+    var list = (plan.levels && plan.levels[level] || plan.windows || []).map(function (w) {
       return { x: w[0], z: w[1], w: w[2], y0: y + w[4], y1: y + w[4] + w[3] };
     });
     var door = plan.door;
-    if (ground && door) list.push({ x: door.x, z: door.z, w: door.w, y0: y, y1: y + door.h });
+    if (!level && door) list.push({ x: door.x, z: door.z, w: door.w, y0: y, y1: y + door.h });
     return list.filter(function (o) {
       var u = side.alongX ? o.x : o.z;
       return Math.abs((side.alongX ? o.z : o.x) - side.plane) < ON && u > side.from && u < side.to;
@@ -221,7 +223,7 @@ RC.models.residentialParts = (function () {
           return m;
         };
         var high = Math.min(plan.top, y + plan.storey);
-        under = (plan.timber ? frame : courses)(add, side, openings(plan, side, y, !s), y, high, under);
+        under = (plan.timber ? frame : courses)(add, side, openings(plan, side, y, s), y, high, under);
       }
     });
     return { members: members, byId: byId };
