@@ -390,6 +390,35 @@ RC.models.backdrop = (function () {
   ];
   var FIELD_CELL = 150;          /* m, a field's side before the warp */
   var FIELD_WARP = 24;           /* m, how far the cell grid meanders */
+  var FIELD_SKEW = 100;          /* m, the most a field corner strays */
+
+  /* a field corner, shared by the four fields that meet there */
+  function fieldCorner(i, j) {
+    var h = (Math.imul(i, 668265263) ^ Math.imul(j, 374761393)) >>> 0;
+    var x = i * FIELD_CELL, z = j * FIELD_CELL;
+    return [x + FIELD_WARP * roll(x, z, 520, 1.1) + FIELD_SKEW * ((h % 101) / 100 - 0.5),
+      z + FIELD_WARP * roll(x, z, 520, 4.3) + FIELD_SKEW * (((h >>> 9) % 101) / 100 - 0.5)];
+  }
+
+  /* grain in the ground close by, which the painted square is too coarse
+     to hold; it fades out where it would only shimmer */
+  function grain(shader) {
+    shader.vertexShader = 'varying vec2 vCountry;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nvCountry = position.xz;');
+    shader.fragmentShader = [
+      'varying vec2 vCountry;',
+      'float countryDot(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
+      'float countryNoise(vec2 p) {',
+      '  vec2 i = floor(p), f = fract(p);',
+      '  f = f * f * (3.0 - 2.0 * f);',
+      '  float near = 1.0 - smoothstep(0.3, 1.0, length(fwidth(p)));',
+      '  return near * (mix(mix(countryDot(i), countryDot(i + vec2(1.0, 0.0)), f.x),',
+      '    mix(countryDot(i + vec2(0.0, 1.0)), countryDot(i + vec2(1.0, 1.0)), f.x), f.y) - 0.5);',
+      '}', ''
+    ].join('\n') + shader.fragmentShader.replace('#include <map_fragment>',
+      '#include <map_fragment>\ndiffuseColor.rgb *= 1.0 + 0.45 * countryNoise(vCountry / 1.4)' +
+      ' + 0.3 * countryNoise(vCountry / 11.0);');
+  }
 
   function countryTexture() {
     var S = COUNTRY_TEX, HALF = COUNTRY_HALF;
@@ -412,19 +441,15 @@ RC.models.backdrop = (function () {
     var n = Math.ceil(2 * HALF / FIELD_CELL);
     for (var i = -n; i <= n; i++) {
       for (var j = -n; j <= n; j++) {
-        var x0 = i * FIELD_CELL, z0 = j * FIELD_CELL;
-        var mx = x0 + FIELD_CELL / 2, mz = z0 + FIELD_CELL / 2;
+        var mx = (i + 0.5) * FIELD_CELL, mz = (j + 0.5) * FIELD_CELL;
         if (Math.sqrt(mx * mx + mz * mz) < 1050) continue;
         var h = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0;
         ctx.fillStyle = rgb(FIELD_RGB[h % FIELD_RGB.length], 0.92 + 0.16 * ((h >>> 8) % 100) / 100);
         ctx.beginPath();
-        for (var c = 0; c < 4; c++) {
-          var cx = x0 + (c === 1 || c === 2 ? FIELD_CELL : 0);
-          var cz = z0 + (c >= 2 ? FIELD_CELL : 0);
-          var wx = cx + FIELD_WARP * roll(cx, cz, 520, 1.1);
-          var wz = cz + FIELD_WARP * roll(cx, cz, 520, 4.3);
-          if (c === 0) ctx.moveTo(px(wx), py(wz)); else ctx.lineTo(px(wx), py(wz));
-        }
+        [fieldCorner(i, j), fieldCorner(i + 1, j), fieldCorner(i + 1, j + 1), fieldCorner(i, j + 1)]
+          .forEach(function (at, c) {
+            if (c === 0) ctx.moveTo(px(at[0]), py(at[1])); else ctx.lineTo(px(at[0]), py(at[1]));
+          });
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = 'rgb(58,77,38)';
@@ -519,6 +544,7 @@ RC.models.backdrop = (function () {
     /* the pattern is presentation: headless builds have no canvas */
     if (typeof document !== 'undefined' && document.createElement) {
       material.map = countryTexture();
+      material.onBeforeCompile = grain;
     }
     var mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'outer-country';
