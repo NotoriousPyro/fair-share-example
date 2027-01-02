@@ -133,6 +133,7 @@ RC.models.workshopEngine = (function () {
     return { W: W, L: L, put: put, box: box, can: can, pipe: pipe, hose: hose, bolt: bolt,
       x: x, z: z, under: under, finish: finish, select: select,
       side: bay.side, edge: bay.edge, top: bay.top, bay: bay,
+      sideAt: bay.sideAt || function (y, z) { return bay.side(z); },
       front: bay.front || function () { return bay.nose; },
       target: function (slot) { return targets[slot]; } };
   }
@@ -146,43 +147,65 @@ RC.models.workshopEngine = (function () {
     bay.floorY = floor;
 
     /* the pieces along each side: they overlap their neighbours but never
-       reach past the opening, and the narrower end of each decides */
-    var front = k.front, pieces = [];
+       reach past the opening; each stands in height steps that follow the
+       skin's sideways limit, so the lower steps tuck in with the body */
+    var front = k.front, sideAt = k.sideAt, pieces = [];
+    var SEG = 3;          /* height steps a wall follows the body's tuck-in with */
+    var END = 0.05;       /* one skin-grid cell: a flat box end keeps a cell of
+                             clearance against a skin that curls away over it */
     for (var i = 0; i < WALLS; i++) {
       var z0 = Math.min(z(i / WALLS) + 0.005, bay.cowl),
         z1 = Math.max(z((i + 1) / WALLS) - 0.005, bay.nose);
-      var w = Math.min(bay.side(z0), bay.side(z1)),
-        e = Math.min(bay.edge(z0), bay.edge(z1));
-      /* the front end stops at the real skin over the piece's outer corners,
-         which a rounded nose draws back by height and by side */
-      var cx = Math.min(w * 0.965, w - 0.014), wy = e - 0.05, zf = bay.nose;
-      [-1, 1].forEach(function (s) {
-        zf = Math.max(zf, front(s * (w + 0.0125), wy), front(s * (w + 0.0125), floor),
-          front(s * (w + 0.0125), (floor + wy) / 2),
-          front(s * (cx + 0.025), wy + 0.012), front(s * (cx + 0.017), wy + 0.018));
-      });
-      z1 = Math.max(z1, zf + 0.008);
-      if (z0 - z1 < 0.02) continue;
-      pieces.push([z0, z1, w, e]);
+      var e = Math.min(bay.edge(z0), bay.edge(z1)), wy = e - 0.05, segs = [];
+      for (var g = 0; g < SEG; g++) {
+        var y0 = floor + (wy - floor) * g / SEG, y1 = floor + (wy - floor) * (g + 1) / SEG;
+        if (y1 - y0 < 0.02) continue;
+        /* the width the skin allows at this height over the piece's length:
+           low down the body tucks in below the belt line, so the lower
+           steps stand in where the plan width would poke through */
+        var w = Infinity;
+        [y0, (y0 + y1) / 2, y1].forEach(function (y) {
+          [z0, (z0 + z1) / 2, z1].forEach(function (zz) {
+            w = Math.min(w, sideAt(y, zz));
+          });
+        });
+        if (w < 0.02) continue;
+        var cx = Math.min(w * 0.965, w - 0.014);
+        /* the front end stops at the real skin over the segment's outer
+           corners, which a rounded nose draws back by height and by side */
+        var zf = bay.nose;
+        [-1, 1].forEach(function (s) {
+          zf = Math.max(zf, front(s * (w + 0.0125), y1) + END,
+            front(s * (w + 0.0125), y0) + END,
+            front(s * (w + 0.0125), (y0 + y1) / 2) + END,
+            front(s * (cx + 0.025), y1 + 0.012) + END,
+            front(s * (cx + 0.017), y1 + 0.018) + END);
+        });
+        var z1s = Math.max(z1, zf + 0.008);
+        if (z0 - z1s < 0.02) continue;
+        segs.push([y0, y1, w, cx, z1s]);
+      }
+      if (segs.length) pieces.push([z0, segs]);
     }
-    /* the tub: nothing is seen through it. Its floor follows the walls, so
-       its front corners stay inside the nose instead of squaring off at
-       the bay's widest point */
+    /* the tub: nothing is seen through it. Its floor follows the lowest
+       wall step, so its front corners stay inside the nose instead of
+       squaring off at the bay's widest point */
     pieces.forEach(function (p) {
-      box('paint', 2 * (p[2] + 0.0125), 0.02, p[0] - p[1], 0, floor, (p[0] + p[1]) / 2);
+      var b = p[1][0];
+      box('paint', 2 * (b[2] + 0.0125), 0.02, p[0] - b[4], 0, floor, (p[0] + b[4]) / 2);
     });
     [-1, 1].forEach(function (s) {
-      /* the walls keep inside the bonnet's edge all the way to the nose */
       pieces.forEach(function (p) {
-        var long = p[0] - p[1], zc = (p[0] + p[1]) / 2;
-        var wx = s * p[2];
-        var wy = p[3] - 0.05, h = Math.max(0.02, wy - floor);
-        box('paint', 0.025, h, long, wx, floor + h / 2, zc);
-        /* the channel tucks in where the nose narrows, so its outer edge
-           stays inside the paint */
-        var cx = s * Math.min(p[2] * 0.965, p[2] - 0.014);
-        box('black', 0.05, 0.012, long, cx, floor + h, zc);
-        bolt(cx, floor + h + 0.006, zc);
+        p[1].forEach(function (seg, gi) {
+          var y0 = seg[0], y1 = seg[1], w = seg[2], cx = seg[3], z1s = seg[4];
+          var long = p[0] - z1s, zc = (p[0] + z1s) / 2;
+          box('paint', 0.025, y1 - y0, long, s * w, (y0 + y1) / 2, zc);
+          if (gi === p[1].length - 1) {
+            /* the channel and its bolt cap the top step */
+            box('black', 0.05, 0.012, long, s * cx, y1, zc);
+            bolt(s * cx, y1 + 0.006, zc);
+          }
+        });
       });
       /* strut tower with its three nuts */
       var ty = under(0.22, 0.12);
@@ -193,10 +216,20 @@ RC.models.workshopEngine = (function () {
         bolt(x(s * 0.8) + Math.cos(a) * 0.075, ty, z(0.22) + Math.sin(a) * 0.075);
       });
     });
-    var fire = under(0, 0.03) - floor;
-    box('felt', 2 * W, fire, 0.025, 0, floor + fire / 2, bay.cowl - 0.012);
-    box('black', 2 * W, 0.03, 0.09, 0, under(0.03, 0.05), z(0.04));              /* cowl panel */
-    for (var s = -14; s <= 14; s++) box('paint', 0.012, 0.006, 0.06, s * W / 16, under(0.03, 0.033), z(0.04));
+    var fire = under(0, 0.03) - floor, fw = bay.cowl - 0.012;
+    /* the firewall follows the skin by height too: its lower corner used
+       to cross the body where it tucks in at the cowl */
+    for (var g = 0; g < SEG; g++) {
+      var fy0 = floor + fire * g / SEG, fy1 = floor + fire * (g + 1) / SEG;
+      var hw = Infinity;
+      [fy0, (fy0 + fy1) / 2, fy1].forEach(function (y) { hw = Math.min(hw, sideAt(y, fw)); });
+      box('felt', 2 * (hw - 0.0125), fy1 - fy0, 0.025, 0, (fy0 + fy1) / 2, fw);
+    }
+    var cy = under(0.03, 0.05), cw = Math.min(W, sideAt(cy, z(0.04)));
+    box('black', 2 * cw, 0.03, 0.09, 0, cy, z(0.04));              /* cowl panel */
+    for (var s = -14; s <= 14; s++) {
+      box('paint', 0.012, 0.006, 0.06, s * cw / 16, under(0.03, 0.033), z(0.04));
+    }
 
     /* the hardware, shaped by the detail module from these reference points */
     var D = RC.models.workshopEngineDetail;
@@ -221,11 +254,11 @@ RC.models.workshopEngine = (function () {
         [eTop - 0.2, ez - eD * 0.38, 0.07]] });
 
     D.battery(k, { qx: x(0.72), qy: qy, qz: z(0.58), W: W, L: L, floor: floor,
-      bay: bay, x: x, z: z, under: under });
+      bay: bay, sideAt: k.sideAt, x: x, z: z, under: under });
     anchors.battery = new THREE.Vector3(x(0.72), qy, z(0.58));
 
     D.fluids(k, { ky: ky, wy: under(0.82, 0.15), my: under(0.1, 0.11), mx: x(-0.5),
-      hy: hy, floor: floor, W: W, L: L, bay: bay, rTop: rTop, rz: rz, front: front,
+      hy: hy, floor: floor, W: W, L: L, bay: bay, sideAt: k.sideAt, rTop: rTop, rz: rz, front: front,
       x: x, z: z, under: under });
     anchors.fluids = new THREE.Vector3(x(0.72), ky, z(0.79));
 
