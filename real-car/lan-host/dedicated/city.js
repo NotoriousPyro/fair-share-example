@@ -22,7 +22,6 @@ const near = (at, p, m) => !!at && Math.hypot(at.x - p.x, at.z - p.z) <= m;
 const DOORS = ['front', 'vault', 'back'];
 /* the furniture the warhead throws: radius and joules, as js/blast-effects.js */
 const WAR = [70, 2200000];
-const WAVE = 520;                /* m, as js/warhead-wave.js */
 /* the blows on one building, which name it first */
 const ON_ONE = /^(hit|porch|post|rotor|breach)$/;
 /* the blows a browser may ask for; the rest are the city's to say */
@@ -73,7 +72,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   /* the buildings a front will get to, and when */
   function front([x, y, z]) {
     const queue = [...catalogue].map(([id, b]) => [id, Math.max(0, Math.hypot(b.x - x, b.z - z) - b.half)])
-      .filter(([, d]) => d < WAVE)
+      .filter(([, d]) => d < rules.warheadWave.REACH)
       .map(([id, d]) => ({ id, after: rules.warheadEffects.arrival(d) }))
       .sort((a, b) => a.after - b.after);
     waves.push({ at: [x, y, z], since: now(), queue });
