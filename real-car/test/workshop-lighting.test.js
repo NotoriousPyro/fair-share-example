@@ -89,7 +89,7 @@ test('the fill follows a respray and a different car, and close restores all of 
   assert.strictEqual(c.paint.emissive.getHex(), 0);
 });
 
-/* the starter car's paint shares the tail lamps (sedan.js shareLampPaint):
+/* a traffic sedan's paint shares the tail lamps (sedan.js shareLampPaint):
    one material, red emissive ff2828, the lamp shader on it, and the bay
    fill's uniform handle on userData.paintFill */
 function sharedCar(dark) {

@@ -7,11 +7,10 @@
  * light for the renderer to pay for.
  *
  * Two kinds of paint, two paths. Plain paint takes the fill as its own
- * emissive, restored when the visit ends. Lamp-sharing paint (sedan.js
- * shareLampPaint: the tail lamps wear the body's material, which carries
- * their red emissive and the lamp shader) must never have its emissive
- * written — the lamps and the brake signal own it — so the fill rides the
- * shader's uPaintFill uniform instead, masked off the lenses there. Only
+ * emissive, restored when the visit ends. Paint with its own shader takes it
+ * through the uPaintFill uniform instead: the starter car's, and
+ * lamp-sharing paint (sedan.js shareLampPaint: the tail lamps wear the
+ * body's material), whose emissive the lamps and the brake signal own. Only
  * the paint panels are filled, named as js/garage-paint.js names them;
  * wheels, glass and fittings keep their own shading.
  *
