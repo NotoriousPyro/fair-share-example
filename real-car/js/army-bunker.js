@@ -49,6 +49,7 @@ RC.armyBunker = (function () {
   var CAR_MOST = 60000;          /* J a wheel puts into concrete in one blow, however fast */
   var CAR_MARK = 15000;          /* J below which a touch leaves nothing */
   var MARKS = 10;                /* impact marks kept before the oldest goes */
+  var SLICE = 6;                 /* ms a frame for drawing what a blow broke */
   var LOOKS = [
     { model: 0, coat: 0x4d5638, trousers: 0x454d33, skin: 0xe8b98a },
     { model: 1, coat: 0x525b3c, trousers: 0x4a5237, skin: 0x8d5a3b },
@@ -68,6 +69,7 @@ RC.armyBunker = (function () {
 
   var site = null, parts = null, yard = [], guards = [], spawnAt = 0;
   var structure = null, wreck = [], rubble = [], whole = [], dressing = {}, marks = [];
+  var due = [], redrawDue = false;   /* geometry of a blow, waiting for a frame's spare time */
   var doors = {}, card = false, alarm = false, siren = null, calm = 0, clock = 0;
   var hits = 0, healed = 0, cursor = 0, hintEl = null, here = false;
 
@@ -228,16 +230,39 @@ RC.armyBunker = (function () {
   }
 
   /* What is left of the broken walls and roofs, drawn again where the lining
-     beside one has broken since. */
-  function redraw() {
-    wreck.forEach(function (w) {
+     beside one has broken since. until: stop when the frame's time is up,
+     after at least one; false when some are still waiting. */
+  function redraw(until) {
+    var drew = false;
+    for (var i = 0; i < wreck.length; i++) {
+      var w = wreck[i];
       var beside = w.piece.kind === 'wall' ? structure.beside(w.piece) : [];
-      if (w.mesh && String(beside) === w.beside) return;
+      if (w.mesh && String(beside) === w.beside) continue;
+      if (drew && until && performance.now() >= until) return false;
       if (w.mesh) discard(w.mesh);
       w.beside = String(beside);
       w.mesh = RC.models.bunkerStructure.draw(w.piece, w.piece.out ? dressing.out : dressing.in, beside);
       site.add(w.mesh);
-    });
+      drew = true;
+    }
+    return true;
+  }
+
+  /* The geometry a blow broke, over the frames that can spare the time. The
+     state — doors, rooms, collision — changed at once where it broke; only
+     the torn linings, the sunken mound and the rubble meshes wait here. One
+     step is done however late the frame is, so the queue never starves. */
+  function drain(until) {
+    var stepped = false;
+    while (due.length) {
+      if (stepped && until && performance.now() >= until) return;
+      due.shift()();
+      stepped = true;
+    }
+    if (redrawDue) {
+      if (stepped && until && performance.now() >= until) return;
+      redrawDue = !redraw(until);
+    }
   }
 
   function discard(mesh) {
@@ -290,13 +315,14 @@ RC.armyBunker = (function () {
       return;
     }
     if (piece.kind === 'wall') {
-      strip([[Math.min(piece.a[0], piece.b[0]) - T, Math.max(piece.a[0], piece.b[0]) + T, piece.y0 - 0.02,
-        piece.y1 + (piece.out ? SLOPED : 0.02), Math.min(piece.a[1], piece.b[1]) - T, Math.max(piece.a[1], piece.b[1]) + T]]);
+      var cut = [[Math.min(piece.a[0], piece.b[0]) - T, Math.max(piece.a[0], piece.b[0]) + T, piece.y0 - 0.02,
+        piece.y1 + (piece.out ? SLOPED : 0.02), Math.min(piece.a[1], piece.b[1]) - T, Math.max(piece.a[1], piece.b[1]) + T]];
+      due.push(function () { strip(cut); });
     } else {
       /* lamps and pipes hang up to this far under it */
-      strip([[piece.x0 - 0.02, piece.x1 + 0.02, piece.y - 0.02, piece.y + 0.02, piece.z0 - 0.02, piece.z1 + 0.02],
-        [piece.x0 + 0.02, piece.x1 - 0.02, piece.y - 0.75, piece.y, piece.z0 + 0.02, piece.z1 - 0.02]]);
-      sink(piece);
+      var cuts = [[piece.x0 - 0.02, piece.x1 + 0.02, piece.y - 0.02, piece.y + 0.02, piece.z0 - 0.02, piece.z1 + 0.02],
+        [piece.x0 + 0.02, piece.x1 - 0.02, piece.y - 0.75, piece.y, piece.z0 + 0.02, piece.z1 - 0.02]];
+      due.push(function () { strip(cuts); sink(piece); });
       var box = { x: (piece.x0 + piece.x1) / 2, z: (piece.z0 + piece.z1) / 2,
         hx: (piece.x1 - piece.x0) / 2, hz: (piece.z1 - piece.z0) / 2 };
       var i = parts.structure.indexOf(piece);
@@ -331,8 +357,11 @@ RC.armyBunker = (function () {
       RC.impactDebris.emit('masonry', at, push, 14);
     });
     if (broke.length) {
-      redraw();
+      /* the state changes here; the geometry follows in drain() */
+      redrawDue = true;
       block();
+      /* with no frame budget to share, all of it happens here, as before */
+      if (!RC.frameBudget) drain(Infinity);
     }
   }
 
@@ -435,10 +464,13 @@ RC.armyBunker = (function () {
   }
 
   function mend() {
+    /* what was queued belongs to the damage being undone: it never runs */
+    due.length = 0;
+    redrawDue = false;
     while (whole.length) whole.pop()();
     marks.forEach(function (m) { m.mesh.removeFromParent(); });
     marks = [];
-    wreck.forEach(function (w) { discard(w.mesh); });
+    wreck.forEach(function (w) { if (w.mesh) discard(w.mesh); });
     wreck = [];
     rubble = [];
     Object.keys(doors).forEach(function (name) {
@@ -727,6 +759,10 @@ RC.armyBunker = (function () {
 
   function update(dt) {
     if (!parts) return;
+    if (due.length || redrawDue) {
+      if (RC.frameBudget) RC.frameBudget.run(SLICE, drain);
+      else drain(Infinity);
+    }
     var ps = RC.player.state, pos = ps.pos;
     if (!pos) return;
     var away = Math.hypot(pos.x - X, pos.z - Z);
@@ -828,6 +864,7 @@ RC.armyBunker = (function () {
     get alarm() { return alarm; },
     get hits() { return hits; },
     get guards() { return guards; },
+    get settling() { return due.length > 0 || redrawDue; },
     relieve: dismiss, post: post
   };
   return api;

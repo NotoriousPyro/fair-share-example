@@ -36,6 +36,7 @@ function city() {
     /* state.js wraps these, which nothing here touches */
     g.RC.buildingDamage = {};
     g.RC.furnitureImpact = {};
+    g.run('lan/collapse-state.js');
     g.run('lan/state.js');
     g.RC.lanState.init();
     browsers.push(g);

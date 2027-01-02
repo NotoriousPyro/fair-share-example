@@ -139,7 +139,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done(), det
       for (const end = Math.min(log.length, n + BATCH); n < end; n++) {
         let [kind, d, when, only] = log[n];
         if (kind === 'warhead') d = d.slice(0, 3).concat(Math.round((now() - when) / 1000));
-        session.send(p, 'op', only ? [EPOCH, n, kind, d, only] : [EPOCH, n, kind, d]);
+        session.send(p, 'op', rules.lanCatchUp.dated(only ? [EPOCH, n, kind, d, only] : [EPOCH, n, kind, d], now() - when));
       }
       sent.set(p, n);
     });

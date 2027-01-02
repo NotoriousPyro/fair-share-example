@@ -76,7 +76,7 @@ test('a burst upstairs opens a hole in that floor\'s wall', () => {
   RC.car = { groundHeight: () => 0 };
   RC.rotorStrike = { update() {} };
   RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
-  RC.models.fracturedWall = { pieces: () => null, strike: () => null, update() {}, changed: () => false };
+  RC.models.fracturedWall = { pieces: () => null, strike: () => null, strikeSoon() {}, update() {}, changed: () => false };
   const ray = y => {
     house.updateMatrixWorld(true);
     return new THREE.Raycaster(new THREE.Vector3(0.1, y, 20), new THREE.Vector3(0, 0, -1))
@@ -102,7 +102,7 @@ test('a burst upstairs gives the facing courses that height', () => {
   RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
   const calls = [];
   RC.models.fracturedWall = { pieces: () => null, register() {}, clear() {},
-    strike: (body, contact) => { calls.push(contact); return 1; } };
+    strikeSoon: (body, contact) => calls.push(contact) };
   RC.buildingDamage.blast(new THREE.Vector3(0, 7.5, 5), 4, 500000);
   assert.ok(calls.length > 0, 'the upper facing courses are struck');
   assert.ok(calls.every(contact => contact.y > 6), 'the blast height reaches the fracture caller');

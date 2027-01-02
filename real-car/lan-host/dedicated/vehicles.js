@@ -234,9 +234,17 @@ function create(read, session, walkers, taken = () => {}) {
 
   /* every vehicle under way: [driver, x, y, z, h, riders, type, colour, net] */
   const driven = () => [...rows].filter(([id]) => driving(id))
-    .map(([id, row]) => [id, row[2] / 100, row[3] / 100, row[4] / 100, row[5] / 1000,
-      [...session.players.keys()].filter(seat => seat !== id && RC.lanVehicles.carOf(seat) === id),
-      row[0], row[1], row[7]]);
+    .map(([id, row]) => {
+      /* a borrowed car answers to the seat at its wheel: the town's thread
+         looks the driver up by seat, not by the car's own row number */
+      const wheel = [...session.players.keys()].find(seat => {
+        const s = RC.lanVehicles.sitting(seat);
+        return s && s.seat === 0 && RC.lanVehicles.carOf(seat) === id;
+      });
+      return [wheel === undefined ? id : wheel, row[2] / 100, row[3] / 100, row[4] / 100, row[5] / 1000,
+        [...session.players.keys()].filter(seat => seat !== id && RC.lanVehicles.carOf(seat) === id),
+        row[0], row[1], row[7]];
+    });
 
   return { message, join, leave, tick, driving, driven, handles: type => type === 'stands' || types.has(type) };
 }
