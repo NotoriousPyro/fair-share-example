@@ -1040,23 +1040,26 @@ RC.buildingDamage = (function () {
     return rec;
   }
 
+  /* how far along a point is, k into the spring, that answers after delay */
+  function answered(k, delay) {
+    var u = k < 1 ? Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay))) : 1;
+    return u * u * (3 - 2 * u);
+  }
+
   function shape(rec, k) {
     var a = rec.geo.attributes.position.array;
     for (var i = 0; i < a.length; i += 3) {
-      var u = k;
-      if (rec.delays && k < 1) {
-        var delay = rec.delays[i / 3];
-        u = Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay)));
-      }
-      var ease = u * u * (3 - 2 * u);
+      var ease = answered(k, rec.delays ? rec.delays[i / 3] : 0);
       for (var c = 0; c < 3; c++) a[i + c] = rec.from[i + c] + (rec.to[i + c] - rec.from[i + c]) * ease;
     }
     rec.geo.attributes.position.needsUpdate = true;
   }
 
-  /* For a shape not yet in the scene: where its points are as the building
-     stood (`from`), where its present sag takes them (`to`), and when. What
-     is cut is cut true; shape() then draws it as far bent as the rest. */
+  /* For a shape not yet in the scene: where its points were drawn when the
+     present sag began (`from`), where that sag takes them (`to`), and when.
+     What is cut is cut true; shape() then draws it as far bent as the rest.
+     f.hung is the sags that led there, each with how far its spring had got
+     when the next one came. */
   function* posed(f, geo, matrix) {
     var array = geo.attributes.position.array, back = new THREE.Matrix4().copy(matrix).invert();
     var count = array.length / 3, q = new THREE.Vector3(), p = new THREE.Vector3();
@@ -1067,24 +1070,26 @@ RC.buildingDamage = (function () {
       p.fromArray(t.own, i * 3).applyMatrix4(matrix).toArray(t.rest, i * 3);
     }
     /* one sag at a time: the field remembers the last it was asked about */
-    var sags = [[f.sag, t.to], [f.fromSag, t.from]];
-    for (var s = 0; s < 2; s++) {
-      if (!sags[s][0]) continue;
+    var sags = f.hung.concat({ sag: f.sag, at: 0 });
+    for (var s = 0; s < sags.length; s++) {
+      var last = s === sags.length - 1;
       for (var n = 0; n < count; n++) {
         if (n % 512 === 0) yield;
         var x = t.rest[n * 3], y = t.rest[n * 3 + 1], z = t.rest[n * 3 + 2];
-        moved(f, sags[s][0], x, y, z, q);
-        if (!s) t.delays[n] = q.delay || 0;
-        if (Math.abs(q.x - x) + Math.abs(q.y - y) + Math.abs(q.z - z) > 0.003) {
-          q.applyMatrix4(back).toArray(sags[s][1], n * 3);
+        moved(f, sags[s].sag, x, y, z, q);
+        var delay = q.delay || 0, ease = last ? 0 : answered(sags[s].at, delay);
+        if (last) t.delays[n] = delay;
+        if (Math.abs(q.x - x) + Math.abs(q.y - y) + Math.abs(q.z - z) > 0.003) q.applyMatrix4(back);
+        else q.fromArray(t.own, n * 3);
+        if (last) q.toArray(t.to, n * 3);
+        else for (var c = 0; c < 3; c++) {
+          t.from[n * 3 + c] += (q.getComponent(c) - t.from[n * 3 + c]) * ease;
         }
       }
     }
     return t;
   }
 
-  /* how far the sag has got from the one before it */
-  function sprung(f) { var k = f.spring == null ? 1 : f.spring; return k * k * (3 - 2 * k); }
 
   function take(f, until) {
     while (f.todo.length && performance.now() < until) {
@@ -1129,11 +1134,10 @@ RC.buildingDamage = (function () {
     if (!sag.some(function (v) { return v > 0.05; })) return;
     var gone = f.walls.filter(function (w) { return w.broken; }).length;
     if (!f.sag || gone !== f.gone || sag.some(function (v, n) { return Math.abs(v - f.sag[n]) > 0.01; })) {
-      var k = sprung(f), old = f.fromSag;
-      f.fromSag = !f.sag || k >= 1 ? f.sag : f.sag.map(function (v, n) {
-        var a = old ? old[n] : 0;
-        return a + (v - a) * k;
-      });
+      /* A finished spring leaves nothing of those before it, and one that
+         had not started moved nothing. */
+      if (!f.sag || f.spring >= 1) f.hung = [];
+      if (f.sag && f.spring > 0) f.hung = f.hung.concat({ sag: f.sag, at: f.spring });
       hung.forEach(function (h) { h.item.sagWas = h; });
       f.sag = sag;
       f.gone = gone;

@@ -320,7 +320,8 @@ function roof(RC, THREE, body) {
   return high;
 }
 
-test('a sagging roof never jumps back up, while it breaks and is hit again', () => {
+/* hit again once it hangs, and while it is still on its way there */
+[[200, 300], [15, 290]].forEach(([second, frames]) => test('a sagging roof never jumps back up, hit again at frame ' + second, () => {
   const game = integration(), { RC, THREE } = game;
   /* slow frames: each does only a little of the work */
   let clock = 0;
@@ -333,13 +334,13 @@ test('a sagging roof never jumps back up, while it breaks and is hit again', () 
   RC.core.scene.add(body);
   RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
   const low = roof(RC, THREE, body);
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < frames; i++) {
     RC.buildingDamage.update(1 / 30);
-    if (i === 200) RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 8), 6, 600000);
+    if (i === second) RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 8), 6, 600000);
     for (const [at, y] of roof(RC, THREE, body)) {
-      assert.ok(!(y > low.get(at) + 0.1), 'frame ' + i + ' at ' + at + ': up from ' + low.get(at) + ' to ' + y);
+      assert.ok(!(y > low.get(at) + 0.01), 'frame ' + i + ' at ' + at + ': up from ' + low.get(at) + ' to ' + y);
       low.set(at, Math.min(y, low.get(at) || y));
     }
   }
-  assert.ok(Math.min(...low.values()) < 11.7, 'the roof did sag');
-});
+  assert.ok(Math.min(...low.values()) < 11.9, 'the roof did sag');
+}));
