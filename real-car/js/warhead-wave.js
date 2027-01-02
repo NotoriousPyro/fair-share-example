@@ -1,6 +1,6 @@
 /* Real Car — what the warhead's front does beyond the rings of
  * blast-effects.js: windows burst and walls give along distant streets, cars
- * go over, people are thrown down, rubble and fires stay behind.
+ * go over, rubble and fires stay behind.
  *
  * RC.warheadWave = { start(at, looks, age), update(dt), reset(), state }
  * looks: a LAN guest's share, what only shows; the harm comes from the host.
@@ -15,10 +15,10 @@ RC.warheadWave = (function () {
   var JOULES = 800000;          /* on a wall, fading to REACH */
   var WALLS = 260;              /* m: further off only the glass goes */
   var CORE = 0.5;               /* so much more on a wall at the centre, none at WALLS */
-  var NEAR = 70;                /* m: inside, blast-effects.js throws people down */
+  var NEAR = 70;                /* m: inside, blast-effects.js hurts the cars */
   var CARS = [25, 170], MOST_OVER = 24;        /* where they go over */
   var DENTS = 340, DENT = 85, PUSH = 6;   /* m; health a car loses, fading to DENTS */
-  var PEOPLE = 150, FIRES = 8, RUBBLE = 1600, SCORCH = 68;   /* SCORCH: across, m */
+  var FIRES = 8, RUBBLE = 1600, SCORCH = 68;   /* SCORCH: across, m */
 
   /* s: the scorch stays at least as long as building-restoration.js waits,
      and then takes this long to grow over */
@@ -135,7 +135,7 @@ RC.warheadWave = (function () {
     var at = live.at;
     function reached(p) {
       var d = Math.hypot(p.x - at.x, p.z - at.z);
-      return d >= from && d < to;
+      return d >= from && d < to && !RC.warheadImpact.spares(live.life, p);
     }
     if (!live.looks) {
       if (RC.car.blast) RC.car.blast(at, DENTS, to, DENT, PUSH, null, null, reached);
@@ -174,7 +174,7 @@ RC.warheadWave = (function () {
   function start(at, looks, age) {
     reset();
     build();
-    live = { at: { x: at.x, y: at.y, z: at.z }, looks: !!looks, t: age || 0, late: age >= 1, front: 0, seed: 11, struck: 0, over: 0,
+    live = { at: { x: at.x, y: at.y, z: at.z }, looks: !!looks, t: age || 0, late: age >= 1, life: RC.warheadImpact.life, front: 0, seed: 11, struck: 0, over: 0,
       most: RC.effectsQuality ? Math.max(RUBBLE / 2, RC.effectsQuality.count(RUBBLE)) : RUBBLE,
       queue: streets(at) };
     live.hit = live.queue.filter(function (b) { return b.d < WALLS; }).map(function (b) { return b.body; });
@@ -205,12 +205,6 @@ RC.warheadWave = (function () {
       if (front > NEAR) dent(Math.max(from, NEAR), Math.min(front, DENTS));
       if (live.looks) from = DENTS;       /* the rest is the host's */
       if (from < CARS[1]) cars(Math.max(from, CARS[0]), Math.min(front, CARS[1]));
-      /* blast-effects.js throws down those inside its rings */
-      if (front > NEAR && from < PEOPLE && RC.pedestrians && RC.pedestrians.blast) {
-        RC.pedestrians.blast(live.at.x, live.at.z, Math.min(front, PEOPLE), function (p) {
-          return Math.hypot(p.x - live.at.x, p.z - live.at.z) >= Math.max(from, NEAR);
-        });
-      }
     }
     var next = live.queue[0];
     if (next && effects.arrival(next.d) <= live.t) strike(live.queue.shift());
