@@ -828,11 +828,17 @@ RC.car = (function () {
       return damage && damage.fallen(garage) && damage.fallenAt(garage, o.x, o.z) ? [] : null;
     }
     var stamp = body && body.userData.damageStamp;
-    if (!damage || !stamp || !damage.fallen(body)) return null;
+    if (!damage || !stamp) return null;
     if (level) return [];      /* the drawn levels share the building's own box */
     if (o.ruinStamp !== stamp) {
       o.ruinStamp = stamp;
-      var stands = damage.footprint(o.obj);    /* null: hurt, no bay down yet */
+      /* null while every ground wall stands: the whole box still stops the car */
+      var stands = damage.footprint(o.obj);
+      /* a shell a car can break answers for itself until it falls */
+      if (stands && !damage.fallen(body) && RC.vehicleBreach && RC.vehicleBreach.solids(o)) {
+        o.ruin = null;
+        return null;
+      }
       o.ruin = stands && stands.map(function (b) {
         var at = o.obj.localToWorld(new THREE.Vector3(b.x, 0, b.z));
         return { x: at.x, z: at.z, cos: o.cos, sin: o.sin, hx: b.hx, hz: b.hz,
