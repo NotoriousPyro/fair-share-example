@@ -2,7 +2,7 @@
  * order, quick jobs together, slow ones with the page let in between; and
  * each kind of address is made known the way it always was. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

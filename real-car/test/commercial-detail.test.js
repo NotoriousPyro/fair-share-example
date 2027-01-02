@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — the business buildings' outside parts. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const FACTORIES = { 'shop': ['buildings', 'shop', 10, 12], 'town-garage': ['buildings', 'townGarage', 20, 10],
   'cash-and-carry': ['shops', 'cashAndCarry', 10, 8], 'bank': ['bank', 'create', 14, 11],
@@ -58,8 +59,8 @@ test('the corner shop detail sits in the frame the model is authored in', () => 
   const window = { RC: { models: {} }, document: { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) } };
   const context = { window, RC: window.RC, THREE, document: window.document };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/models/buildings.js', 'utf8'), context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/models/commercial-detail.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/models/buildings.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/models/commercial-detail.js', 'utf8'), context);
   const shop = window.RC.models.buildings.shop();
   const bands = shop.getObjectByName('commercial-detail');
   assert.ok(bands && bands.isLOD, 'detail wrapped on the real shop');

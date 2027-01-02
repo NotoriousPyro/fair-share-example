@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — flame has a torn outline, not a soft circle,
  * and nothing of it reaches the edge of its square. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

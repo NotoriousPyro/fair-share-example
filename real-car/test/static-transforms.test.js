@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — what stands still is not worked out again, and
  * whatever moves, however it is moved, is where the engine would have it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

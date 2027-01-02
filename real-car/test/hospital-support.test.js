@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — part of the hospital comes down: who stands on
  * what is left stays, who loses the floor falls to the next one. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

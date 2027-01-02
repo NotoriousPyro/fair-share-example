@@ -1,10 +1,11 @@
 /* node --test real-car/test/*.test.js — the chase camera stays on his side of
  * a wall that is one large mesh, also after the wall has broken open. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the camera in a scene with one wall behind the car, made of `materials` */
 function behind(materials) {
@@ -13,7 +14,7 @@ function behind(materials) {
     document: { addEventListener() {} } };
   context.window = context.self = context;
   vm.createContext(context);
-  const run = f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
+  const run = f => loadScript.run(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
   run('vendor/three.min.js');
   run('data/tuning.js');
   const { RC, THREE } = context;

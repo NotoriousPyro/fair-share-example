@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function boot(fleet) {
   const scene = new THREE.Scene(), own = new THREE.Group(), truck = new THREE.Group(), van = new THREE.Group();
@@ -62,7 +63,7 @@ function boot(fleet) {
     matchMedia: () => ({ matches: false }), addEventListener() {} };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/player.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/player.js', 'utf8'), context);
   RC.player.init();
   RC.player.state.mode = 'driving';
   return { RC, own, truck, van, camera, heads, seats };

@@ -1,10 +1,11 @@
 /* The police views on the maps. Run: node --test (from real-car/). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* One officer at the origin looking -Z, with a wall across the view at
    z = -10. draw() gives the outline it paints. */
@@ -19,7 +20,7 @@ function radar() {
     policeSight: { cones: [cone], visible: false, outline: () => [{ x: -10, z: -10 }, { x: 10, z: -10 }] }
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/police-radar.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/police-radar.js'), 'utf8'), context);
   return {
     cone,
     later: (ms) => { now += ms; },

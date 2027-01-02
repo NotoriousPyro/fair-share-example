@@ -1,7 +1,8 @@
 /* node --test real-car/test/ — a car wedged between two solids lies still. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const IDLE = { steer: 0, throttle: 0, brake: 0 };
 
@@ -13,7 +14,7 @@ function wedged(walls, dt, hit) {
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'tyre-forces',
     'models/wheel-damage', 'vehicle-handling', 'data/transmissions', 'transmission', 'body-attitude',
-    'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => vm.runInContext(
+    'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => loadScript.run(
     fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const scene = new game.THREE.Scene();
   game.RC.core = { scene, input: { keys: {} } };

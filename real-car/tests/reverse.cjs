@@ -1,7 +1,9 @@
 /* Backing: how quickly the car gets out, how fast it goes, and how holding
    the brake turns into reverse. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 function town() {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
@@ -9,7 +11,7 @@ function town() {
   vm.createContext(game);
   const file = process.env.CAR || path.join(__dirname, '../js/car.js');
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'tyre-forces',
-    'models/wheel-damage', 'vehicle-handling', 'data/transmissions', 'transmission', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => vm.runInContext(
+    'models/wheel-damage', 'vehicle-handling', 'data/transmissions', 'transmission', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => loadScript.run(
     fs.readFileSync(name === 'car' ? file : path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
   game.RC.car.init(game.RC.core.scene);

@@ -1,6 +1,6 @@
 /* A landmark is walked into through the same list of doors as any home. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');

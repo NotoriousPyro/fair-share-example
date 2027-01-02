@@ -1,7 +1,7 @@
 /* node --test — in a dedicated city a browser takes a pickup only when the
  * city gives it: two browsers with the game's own weapons and messages. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const path = require('node:path');
 const web = require('../lan-host/server.js');

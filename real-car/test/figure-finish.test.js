@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — skin and cloth of the packed figures
  * take the light each their own way, and a walker has his own skin tone. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8');
 
@@ -14,7 +15,7 @@ test('crispMap brings matte finishes and the painted skin tone', () => {
   const context = { THREE: { Vector3, ShaderChunk: { map_fragment: 'texture2D( map, vMapUv )' } } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(read('models/characters.js'), context);
+  loadScript.run(read('models/characters.js'), context);
   const shader = {
     uniforms: {}, vertexShader: '#include <begin_vertex>',
     fragmentShader: ['map', 'color', 'roughnessmap', 'metalnessmap']

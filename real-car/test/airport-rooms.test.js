@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — on foot: in at the terminal's west door and
  * out by its gate, up the tower to the cab, and into the hangar. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 let now = 0;              /* the doors swing by the clock */
 const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
@@ -17,7 +18,7 @@ vm.createContext(Object.assign(window, { window, console, performance: { now: ()
 for (const name of ['vendor/three.min', 'models/airport', 'models/terminal-fittings', 'models/tower-cabin',
   'models/buildings', 'models/house-stairs', 'models/shop-interiors', 'models/shop-upper-floors', 'shop-access', 'building-access',
   'models/airport-rooms', 'homes']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
 }
 const RC = window.RC;
 const THREE = window.THREE;

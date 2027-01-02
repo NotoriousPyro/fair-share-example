@@ -1,15 +1,16 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 test('the cockpit is built into the car: lined, plain seats away, no head at the eye', () => {
   const context = vm.createContext({});
   context.window = context;
   for (const file of ['vendor/three.min', 'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin']) {
-    vm.runInContext((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+    loadScript.run((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
   }
   const { RC, THREE } = context;
@@ -70,7 +71,7 @@ test('nothing that stands on the cabin floor reaches down past the footwell', ()
   context.document = { createElement: () => ({ getContext: () => ink }) };
   for (const file of ['vendor/three.min', 'models/cabin-materials', 'models/cockpit', 'models/cabin-trim',
     'models/cockpit-driver']) {
-    vm.runInContext((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+    loadScript.run((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
   }
   const { RC, THREE } = context, cockpit = RC.models.cockpit;

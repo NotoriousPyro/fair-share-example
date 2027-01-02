@@ -1,12 +1,13 @@
 /* node --test real-car/test/*.test.js — the dressed drive-in bay builds
  * batched, and nothing new stands in the way of a car driving in. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function build(...also) {
   /* canvas 2d calls all no-op through this proxy, so the painted maps cost
@@ -25,7 +26,7 @@ function build(...also) {
   context.window = context;
   vm.createContext(context);
   [...also, 'models/town-garage'].forEach(name =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context));
   const root = context.RC.models.buildings.townGarage();
   root.RC = context.RC;
   return root;
@@ -41,7 +42,8 @@ test('the bay builds batched: one merged mesh per material, props included', () 
   const names = meshes.map(m => m.name);
   assert.ok(names.indexOf('garage-inBay') >= 0, 'the painted bay floors are in: ' + names.join(','));
   assert.strictEqual(names.filter(n => n === 'garage-inBay').length, 1, 'both bay floors merge into one mesh');
-  assert.ok(meshes.length <= 22, 'main builds 21; the dressed bay adds one merged floor mesh, nothing per prop: ' + meshes.length);
+  assert.strictEqual(names.filter(n => n === 'garage-inBack').length, 1, 'the wall leaf merges into one mesh');
+  assert.ok(meshes.length <= 23, 'main builds 22; the dressed bay adds one merged floor mesh, nothing per prop: ' + meshes.length);
   assert.ok(!names.some(n => /cart|hose|coil/.test(n)), 'no per-prop meshes: ' + names.join(','));
 });
 

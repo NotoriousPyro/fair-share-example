@@ -1,5 +1,6 @@
 /* The warhead goes off in rings, and the houses nearest to it must come
    down like the ones further out. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const loadScript = require('../test/helpers/load-script.js');

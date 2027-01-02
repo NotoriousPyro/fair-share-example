@@ -1,17 +1,18 @@
 /* node --test — the members of a house wall: what breaks, what falls, and how
  * they are drawn. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = { console: { warn() {} } };
 game.window = game.self = game;
 vm.createContext(game);
 for (const name of ['vendor/three.min', 'models/residential-parts', 'models/house-structure']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
 }
 const parts = game.RC.models.residentialParts;
 

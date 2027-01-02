@@ -1,6 +1,6 @@
 'use strict';
 /* What the operator of a dedicated city types, over real sockets. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,6 +10,7 @@ const web = require('../lan-host/server.js');
 const dedicated = require('../lan-host/dedicated/index.js');
 const permissions = require('../lan-host/dedicated/permissions.js');
 const ui = require('../lan-host/dedicated/console.js');
+const loadScript = require('./helpers/load-script.js');
 
 const root = path.join(__dirname, '..');
 const read = web.fromFolder(root);
@@ -36,7 +37,7 @@ async function host(t, password) {
     }
     const window = { RC: { weapons: { grantAll() {} } } };
     vm.createContext(Object.assign(window, { window, performance, WebSocket: Socket, crypto, setTimeout, clearTimeout }));
-    for (const name of ['js/lan/motion.js', 'js/lan/session.js', 'js/cheats.js']) vm.runInContext(source(name), window);
+    for (const name of ['js/lan/motion.js', 'js/lan/session.js', 'js/cheats.js']) loadScript.run(source(name), window);
     const lan = window.RC.lan, seen = { ends: [], spawn: [], gone: [] };
     for (const name of ['here', 'names', 'spawn', 'spawngone']) lan.define(name, { valid: d => d });
     lan.on('end', why => seen.ends.push(why));
