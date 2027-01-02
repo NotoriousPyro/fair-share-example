@@ -969,6 +969,7 @@ RC.player = (function () {
       if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
       mesh.visible = true;
     }
+    if (taking) path.extract = RC.driverExtraction.plan(vehicle, mesh);
     RC.vehicleEntry.begin(path, vehicle, function (t) {
       if (taking) {
         footY = t.stand.y;
@@ -1376,6 +1377,25 @@ RC.player = (function () {
     }
   }
 
+  /* A theft is told once, whether it begins by pulling the driver out or by
+     getting in. */
+  function stolen(vehicle) {
+    if (vehicle.reported) return;
+    vehicle.reported = true;
+    report('carJacking', { movingCar: true, x: vehicle.x, z: vehicle.z }, vehicle.mesh);
+  }
+
+  /* somebody already on his feet runs off `way`, seen for FLEE_TIME */
+  function flee(figure, rig, way) {
+    var blob = makeContactShadow(1.2);
+    if (blob) {
+      blob.position.set(figure.position.x, figure.position.y + 0.03, figure.position.z);
+      scene.add(blob);
+    }
+    fleers.push({ mesh: figure, walk: RC.gait.make(rig, figure), blob: blob,
+      dx: way.x, dz: way.z, t: FLEE_TIME });
+  }
+
   function spawnFleer(x, z, heading) {
     if (!scene || typeof THREE === 'undefined') return;
     var g = null;
@@ -1407,6 +1427,7 @@ RC.player = (function () {
   }
 
   function updateFleers(dt) {
+    RC.driverExtraction.update(dt);
     for (var i = fleers.length - 1; i >= 0; i--) {
       var f = fleers[i];
       f.t -= dt;
@@ -1587,8 +1608,9 @@ RC.player = (function () {
     preserveOwnCar();
     /* a police car: its officer does not flee, he comes after the player */
     var police = RC.police && RC.police.takeCruiser(v);
-    report('carJacking', { movingCar: true, x: v.x, z: v.z }, v.mesh);
-    if (!police && !v.driverOut) {
+    stolen(v);
+    /* a vehicle with seats had its people pulled out, or nobody in it */
+    if (!police && !v.driverOut && !(v.mesh && v.mesh.crew)) {
       var atDoor = trip && trip.stand;
       spawnFleer(atDoor ? atDoor.x : v.x - Math.cos(vh) * EXIT_SIDE,
         atDoor ? atDoor.z : v.z + Math.sin(vh) * EXIT_SIDE, vh);
@@ -1782,6 +1804,7 @@ RC.player = (function () {
       if (fleers[f].blob) disposeTree(fleers[f].blob);
     }
     fleers = [];
+    RC.driverExtraction.clear();
     if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
     /* parked meshes just moved back to their entries: the driving
        obstacle cache must be collected again on the next update */
@@ -2858,6 +2881,8 @@ RC.player = (function () {
     walk: stopAtWalls,
     floor: groundAt,
     ride: ride,
+    stolen: stolen,
+    flee: flee,
     unride: unride,
     board: board,
     alight: alight,

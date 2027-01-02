@@ -1,5 +1,5 @@
 /* Real Car — tuning audio: what fitted parts do to the sound of the car.
- * A freer exhaust is all engine-layers.js's, in the pulses themselves. A
+ * A freer exhaust is all engine-cycle.js's, in the pulses themselves. A
  * freer intake adds the roar of the air drawn in under load, on top of the
  * plain breathing every engine has there; a
  * turbo whistles as high as its rotor turns, rushes with the air it moves

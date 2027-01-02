@@ -2215,6 +2215,8 @@ RC.weapons = (function () {
     var wall = firstImpact(ray);
     ray.far = Infinity;
     if (!wall) ray.ray.set(drive.from, target.sub(drive.from).normalize());
+    /* a wall at the window stops the shot there: say so, quietly */
+    drive.blocked = !!wall;
     drive.car.userData.ownPlayer = had;
   }
 
@@ -2239,6 +2241,10 @@ RC.weapons = (function () {
     }
     if (rounds && rounds.mag <= 0 && !(RC.cheats && RC.cheats.infiniteAmmo)) {
       clickSound();  /* empty magazine: click, no shot */
+      /* at the wheel the click alone says too little */
+      if (RC.driveBy && RC.driveBy.active && RC.hud && typeof RC.hud.flash === 'function') {
+        RC.hud.flash('Empty');
+      }
       return { fired: false, reason: 'empty' };
     }
     if (!camera || !scene) discover();
@@ -2259,6 +2265,9 @@ RC.weapons = (function () {
     /* no aim assist: the shot flies straight along the aim line */
     if (gun) ray.ray.set(gun.pos, gun.dir);
     if (drive) aimFromWindow(drive);
+    if (drive && drive.blocked && RC.hud && typeof RC.hud.flash === 'function') {
+      RC.hud.flash('Blocked');
+    }
     var origin = ray.ray.origin;
     var dir = ray.ray.direction;
 
@@ -2310,6 +2319,7 @@ RC.weapons = (function () {
     var shot = reportShooting(shotAt, victimRoot);
     var result = {
       fired: true, reason: null, hit: null, effect: 'none',
+      blocked: !!(drive && drive.blocked),
       witnesses: shot.witnesses, star: shot.star
     };
     if (RC.lan && RC.lan.id && RC.lanCombat) RC.lanCombat.fired(kind || 'pistol', shots);

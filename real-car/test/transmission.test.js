@@ -12,13 +12,15 @@ function town(kind) {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/transmissions', 'data/inputMap',
-    'vehicle-handling', 'transmission', 'tyre-forces', 'models/wheel-damage', 'body-attitude',
+    'vehicle-handling', 'transmission', 'firetruck-drive', 'tyre-forces', 'models/wheel-damage', 'body-attitude',
     'vehicle-impact', 'vehicle-roll', 'car']
     .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const own = game.RC.vehicleHandling.PROFILES[kind];
   game.RC.vehicleHandling.of = () => own;
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
   game.RC.car.init(game.RC.core.scene);
+  game.RC.car.THREE = game.THREE;
+  game.RC.car.player = player => { game.RC.player = player; };
   game.RC.car.fit = box => { game.RC.transmission.of = () => box; };
   return game.RC.car;
 }
@@ -64,6 +66,35 @@ test('the revs belong to the gear and the road speed', () => {
     }
   }
   assert.ok(shifted, 'another change came');
+});
+
+test('the loaded fire engine pulls away on its own diesel and six gears', () => {
+  const car = town('firetruck');
+  /* its own weight and wheels: what the engine has to move */
+  const THREE = car.THREE, mesh = new THREE.Group();
+  mesh.name = 'fire-truck';
+  mesh.userData = { size: { x: 2.5, y: 3, z: 7 }, wheels: [-2.36, -2.36, 1.72, 1.72].map((z, i) => {
+    const wheel = new THREE.Group();
+    wheel.position.set(i % 2 ? 0.9 : -0.9, 0.47, z);
+    wheel.userData.radius = 0.47;
+    mesh.add(wheel);
+    return wheel;
+  }) };
+  car.player({ state: { mode: 'driving', car: { mesh } } });
+  let seconds = 0, most = 0;
+  const gears = [1];
+  while (seconds < 90) {
+    car.update(1 / 60, { throttle: 1, steer: 0, brake: 0 });
+    seconds += 1 / 60;
+    most = Math.max(most, car.state.rpm);
+    if (car.state.gear !== gears[gears.length - 1]) gears.push(car.state.gear);
+    if (car.state.speed < 50 / 3.6) assert.ok(seconds < 9.5, '50 km/h within 9.5 s');
+    else if (seconds < 7) assert.fail('no sports car: 50 km/h after ' + seconds);
+  }
+  assert.deepStrictEqual(gears, [1, 2, 3, 4, 5, 6], 'one way up');
+  assert.ok(most < 2300, 'a diesel\'s revs: ' + most);
+  const top = car.state.speed * 3.6;
+  assert.ok(top > 85 && top < 110, 'top speed ' + top);
 });
 
 const bought = (() => {

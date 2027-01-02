@@ -90,6 +90,8 @@ RC.hudNotices = (function () {
       if (n.indexOf('launcher collected') === 0) return 'launcher-equip';
     }
     if (n === 'press esc to free the mouse') return 'mouse-free';
+    if (n.indexOf('hold right mouse to aim from the car') === 0) return 'drive-by-aim';
+    if (n.indexOf('hold aim to lean out') === 0) return 'drive-by-aim-touch';
     if (n === 'press h twice for the siren' || n === 'siren: more, then horn twice') return 'siren';
     if (n.indexOf('front door ·') === 0 || n.indexOf('front door -') === 0) return 'front-door';
     if (n === 'walk closer to a car') return 'walk-closer';

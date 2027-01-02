@@ -1,4 +1,5 @@
-/* node --test real-car/test/*.test.js — aiming from the driver's window. */
+/* node --test real-car/test/*.test.js — aiming from the driver's window,
+ * with the mouse and with the compact phone button. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -6,8 +7,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
-function game() {
-  const on = {}, canvas = {}, car = new THREE.Group();
+function game(options) {
+  options = options || {};
+  const touch = !!options.touch;
+  const on = {}, canvas = {}, car = new THREE.Group(), buttons = {}, timers = [], flashes = [];
   const state = { mode: 'driving', car: { kind: 'own' } };
   let owned = true, app = 'play', free = 1;
   const camera = new THREE.PerspectiveCamera();
@@ -16,6 +19,7 @@ function game() {
     player: { state, body: { rig: {} } }, car: { state: { heading: 0 }, exposedCabin: () => car, mesh: car },
     camera: { camera, freeShare: () => free, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
     weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned, flashTexture: () => null },
+    hud: { flash: t => flashes.push(t) },
     models: { driveByArm: { points: () => ({ window: new THREE.Vector3(-0.8, 1.2, 0),
       shoulder: new THREE.Vector3(-0.45, 1.01, 0) }) },
       pistol: () => gun(), extraWeapons: { make: () => gun() } }
@@ -27,14 +31,47 @@ function game() {
     g.userData = { muzzle, grips: { right: new THREE.Vector3() } };
     return g;
   }
-  const element = () => ({ style: {}, setAttribute() {} });
+  function element() {
+    const classes = new Set();
+    return { style: {}, listeners: {}, textContent: '', id: '',
+      classList: {
+        add(c) { classes.add(c); }, remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); },
+        toggle(c, f) { const on = f === undefined ? !classes.has(c) : !!f; if (on) classes.add(c); else classes.delete(c); return on; }
+      },
+      setAttribute() {}, setPointerCapture() {},
+      addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); } };
+  }
+  const body = { appendChild(el) { if (el.id) buttons[el.id] = el; } };
   const window = { RC, addEventListener: (t, f) => (on[t] = on[t] || []).push(f) };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/drive-by.js', 'utf8'),
-    { window, RC, THREE, document: { createElement: element, body: { appendChild() {} } } });
+  if (touch) {
+    window.innerWidth = 390;
+    window.navigator = { maxTouchPoints: 1 };
+  }
+  const sandbox = { window, RC, THREE, document: { createElement: element, body },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/drive-by.js', 'utf8'), sandbox);
   const fire = (type, e) => (on[type] || []).forEach(f => f(Object.assign(
     { pointerType: 'mouse', target: canvas, preventDefault() {} }, e)));
+  /* a finger on the compact aim button, and its lift anywhere */
+  const press = id => {
+    const b = buttons['btn-drive-aim'];
+    (b.listeners.pointerdown || []).forEach(f => f(
+      { pointerType: 'touch', pointerId: id, target: b, preventDefault() {} }));
+  };
+  const lift = (id, type) => {
+    type = type || 'pointerup';
+    const e = { pointerType: 'touch', pointerId: id, type, target: canvas, preventDefault() {} };
+    (on[type] || []).forEach(f => f(e));
+    const b = buttons['btn-drive-aim'];
+    ((b && b.listeners[type]) || []).forEach(f => f(e));
+  };
   const frames = n => { for (let i = 0; i < n; i++) RC.camera.update(0.05, {}); };
-  return { RC, camera, fire, frames, state, wall: share => { free = share; }, menu: s => { app = s; }, lose: () => { owned = false; } };
+  return { RC, camera, fire, frames, state, canvas, flashes, buttons,
+    menu: s => { app = s; }, lose: () => { owned = false; },
+    button: () => buttons['btn-drive-aim'], press, lift, wall: share => { free = share; },
+    runTimers: () => { timers.splice(0).forEach(t => t.fn()); } };
 }
 
 test('holding the right button goes to the window, and letting go gives the view back', () => {
@@ -77,6 +114,104 @@ test('Q takes only a gun he owns; a menu, getting out or a motorbike end the aim
     g.frames(1);
     assert.ok(!g.RC.driveBy.active);
   }
+});
+
+test('on a phone, holding the compact button leans out and releasing lowers it', () => {
+  const g = game({ touch: true });
+  g.frames(2);
+  const b = g.button();
+  assert.ok(b, 'the compact aim button is built');
+  assert.strictEqual(b.style.display, 'block', 'shown while driving with a gun');
+  g.press(7);
+  g.frames(2);
+  assert.ok(!g.RC.driveBy.active, 'a hold still waits out its tap moment');
+  g.runTimers();
+  g.frames(10);
+  assert.ok(g.RC.driveBy.active, 'the hold leans out');
+  assert.ok(b.classList.contains('held'), 'the button shows the aim is up');
+  g.lift(7);
+  g.frames(10);
+  assert.ok(!g.RC.driveBy.active, 'the release lowers it');
+  assert.ok(!b.classList.contains('held'));
+});
+
+test('a tap on the compact button switches the gun and never leans out', () => {
+  const g = game({ touch: true });
+  g.frames(2);
+  g.press(7);
+  g.lift(7);                                   /* before the hold moment */
+  g.frames(2);
+  assert.ok(!g.RC.driveBy.active, 'a tap never leans out');
+  assert.strictEqual(g.RC.driveBy.weapon(), 'smg');
+  assert.deepStrictEqual(g.flashes.slice(1), ['SMG'], 'the switch is named');
+  g.press(7);
+  g.lift(7);
+  assert.strictEqual(g.RC.driveBy.weapon(), 'pistol', 'and back round');
+});
+
+test('another finger lifting never drops the hold or steals it', () => {
+  const g = game({ touch: true });
+  g.frames(2);
+  g.press(7);
+  g.runTimers();
+  g.frames(2);
+  assert.ok(g.RC.driveBy.active);
+  g.lift(8);                                   /* the steering finger lets go */
+  g.frames(2);
+  assert.ok(g.RC.driveBy.active, 'the aim holds while another finger lifts');
+  g.lift(7);
+  g.frames(2);
+  assert.ok(!g.RC.driveBy.active, 'only its own finger lowers it');
+});
+
+test('a finger the browser takes away does not drop the hold; its own does', () => {
+  const g = game({ touch: true });
+  g.frames(2);
+  g.press(1);
+  g.runTimers();
+  g.frames(10);
+  g.lift(2, 'pointercancel');
+  g.frames(1);
+  assert.ok(g.RC.driveBy.active, 'another finger');
+  g.lift(1, 'pointercancel');
+  g.frames(1);
+  assert.ok(!g.RC.driveBy.active, 'its own');
+});
+
+test('a finger drag on the road view lays the aim while it is up', () => {
+  const g = game({ touch: true });
+  g.frames(2);
+  g.press(7);
+  g.runTimers();
+  g.frames(4);
+  const before = g.RC.driveBy.aim().clone();
+  g.fire('pointerdown', { pointerType: 'touch', pointerId: 9, target: g.canvas, clientX: 100, clientY: 100 });
+  g.fire('pointermove', { pointerType: 'touch', pointerId: 9, target: g.canvas, clientX: 160, clientY: 100 });
+  const after = g.RC.driveBy.aim().clone();
+  assert.ok(before.angleTo(after) > 0.1, 'the drag turns the aim');
+  g.fire('pointerup', { pointerType: 'touch', pointerId: 9, target: g.canvas, clientX: 160, clientY: 100 });
+  g.fire('pointermove', { pointerType: 'touch', pointerId: 9, target: g.canvas, clientX: 400, clientY: 100 });
+  assert.ok(g.RC.driveBy.aim().angleTo(after) < 1e-9, 'a lifted finger stops laying the aim');
+});
+
+test('the hint is said on sitting in a car with a gun, not every frame', () => {
+  const g = game({ touch: true });
+  g.frames(2);
+  assert.deepStrictEqual(g.flashes, ['Hold Aim to lean out, Fire to shoot, tap Aim to switch gun']);
+  g.frames(5);
+  assert.strictEqual(g.flashes.length, 1, 'quiet frames say nothing new');
+  g.menu('pause');
+  g.frames(1);
+  g.menu('play');
+  g.frames(2);
+  assert.strictEqual(g.flashes.length, 2, 'a new sit asks again; the notice coordinator says it once');
+});
+
+test('on a desktop width no touch button is built and the hint names the mouse', () => {
+  const g = game();
+  g.frames(2);
+  assert.strictEqual(g.button(), undefined, 'no touch button on a desktop width');
+  assert.deepStrictEqual(g.flashes, ['Hold right mouse to aim from the car, left click to fire']);
 });
 
 test('a round kicks the gun and the hand up, then they settle; no round, no kick', () => {
