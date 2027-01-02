@@ -3730,8 +3730,15 @@ RC.car = (function () {
        at once; held after braking to a stop, after a short pause. A crash
        during the press keeps the brakes on until it is pressed again. */
     var still = Math.hypot(v, latVel) < 0.05;
+    /* the way it is already rolling, by signed longitudinal speed with a
+       small rest tolerance: -1 backing, 1 going forward, 0 at rest */
+    var rolling = Math.abs(v) < 0.05 ? 0 : v < 0 ? -1 : 1;
     if (!brake || throttle || handbrake) {
       reversing = shunted = false;
+      stopHeld = 0;
+    } else if (rolling < 0 && !shunted) {
+      /* already backing: the press powers reverse at once, fresh or held */
+      reversing = true;
       stopHeld = 0;
     } else if (!brakeHeld) reversing = still;
     else if (!reversing) {
@@ -3741,7 +3748,8 @@ RC.car = (function () {
     }
     brakeHeld = brake;
     var back = REVERSE.find(function (r) { return mass <= r[0]; });
-    var braking = brake && !reversing;
+    /* opposing input brakes explicitly, in either direction, before power */
+    var braking = brake && !reversing || throttle && rolling < 0;
     /* Heavier vehicles have larger brakes and engines, but less force
        per kg. The bike already supplies its own acceleration curve. */
     var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
