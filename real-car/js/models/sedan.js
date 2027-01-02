@@ -1300,6 +1300,7 @@
         conformPlane(key, w, h, segW, segH, p.x, p.y, p.z, p.nx, p.nz, out, model, sig),
         material);
       mesh.name = name;
+      mesh.userData.onBody = true;     /* dents with the paint under it */
       material.polygonOffset = true;
       material.polygonOffsetFactor = -2;
       material.polygonOffsetUnits = -2;
@@ -1805,6 +1806,7 @@
       size.x.toFixed(2) + 'x' + size.z.toFixed(2) + 'x' + size.height.toFixed(2)),
       plateMaterialForCar);
     frontPlate.name = 'license_plate_front';
+    frontPlate.userData.onBody = true;
     plates.add(frontPlate);
     var trim = new THREE.Mesh(rearTrim(model), standard({ color: 0x30282a, roughness: 0.55 }));
     trim.name = 'rear-panel-trim';

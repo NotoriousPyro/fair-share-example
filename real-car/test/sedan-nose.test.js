@@ -14,7 +14,7 @@ window.document = { createElement: () => ({ width: 0, height: 0, getContext: () 
   clearRect() {}, fillRect() {}, beginPath() {}, rect() {}, roundRect() {}, fill() {},
   createLinearGradient: () => ({ addColorStop() {} })
 }) }) };
-for (const name of ['vendor/three.min', 'models/sedan']) {
+for (const name of ['vendor/three.min', 'models/panel-deformation', 'models/sedan']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
 }
 const THREE = window.THREE;
@@ -88,4 +88,22 @@ test('lamp anchors and the nose contour are supplied for the next redesign', () 
   assert.equal(anchors.contour.length, 14);
   assert.ok(anchors.plate && typeof anchors.plate.z === 'number');
   assert.ok(anchors.grille && typeof anchors.grille.y === 'number');
+});
+
+test('a dent takes the lamps and grille with it, and repair puts them back', () => {
+  const { group, probe } = nose();
+  const parts = ['headlight_L', 'lamp-housing_L', 'lamp-reflector_L', 'grille']
+    .map(name => group.getObjectByName(name));
+  const deepest = mesh => {
+    const pos = mesh.geometry.attributes.position;
+    let z = -Infinity;
+    for (let i = 0; i < pos.count; i++) z = Math.max(z, pos.getZ(i));
+    return z;
+  };
+  const before = parts.map(deepest);
+  window.RC.panelDeformation.hit(group, new THREE.Vector3(probe.lampL.x / 2, 0.62, -2.2),
+    new THREE.Vector3(0, 0, 1), 40000);
+  parts.forEach((mesh, i) => assert.ok(deepest(mesh) > before[i] + 0.02, mesh.name + ' stayed put'));
+  window.RC.panelDeformation.repair(group);
+  assert.deepEqual(parts.map(deepest), before);
 });
