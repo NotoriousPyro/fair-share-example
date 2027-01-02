@@ -132,8 +132,9 @@ RC.workshopFocus = (function () {
       return what === 'tyres' ? view(around([at], r * 1.15), 74, 6, 38) :
         view(around([at], r * 1.9), 52, 3, 38, true);
     }
-    /* driving in: the near corner, both lamps, the roofline and a whole wheel */
-    return view(box(-0.42, 0.5, -0.5, 0.5, 0, 1), 38, 9, 42);
+    /* driving in: mostly the nose, from just off it, with the near wheel and a
+       little of the side; the tail may pass behind a panel */
+    return view(box(-0.05, 0.5, -0.5, 0.5, 0, 1), 27, 13, 40);
   }
 
   return { of: of, part: part };
