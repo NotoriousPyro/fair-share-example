@@ -113,7 +113,7 @@ RC.traffic = (function () {
 
   var LANE = 1.75;             /* lane center offset */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11, lane: 7 };
-  var ACCEL = 6, BRAKE = 10;
+  var ACCEL = 6, DRY_BRAKE = 10, BRAKE = DRY_BRAKE;   /* less on a slick road */
   var RED_CREEP = 4, RED_BRAKE = 3;   /* a siren unit at a red: m/s, m/s² */
   var RED_LOOK = 2.5;                 /* s of cross traffic it looks ahead */
   var HOLD_YIELD_MARGIN = 0.5; /* m/s above the braking curve that marks a ram push */
@@ -1681,6 +1681,7 @@ RC.traffic = (function () {
     var poly = polylines[key];
     if (!poly) { v.dead = true; return; }
     var endNode = v.dir > 0 ? v.edge.b : v.edge.a;
+    BRAKE = DRY_BRAKE * (RC.roadGrip ? RC.roadGrip.road() : 1);
     /* ease the avoidance swerve toward this frame's target (re-decided
        below every frame, so it returns to the lane when clear) */
     /* A car skidding after a crash is moved by RC.car: nobody drives it
@@ -1738,7 +1739,7 @@ RC.traffic = (function () {
     if (!s) { v.dead = true; return; }
     var f = { x: v.fx, z: v.fz };
     var cls = v.edge.class;
-    var target = SPEEDS[cls] || 12;
+    var target = (SPEEDS[cls] || 12) * (RC.roadGrip ? RC.roadGrip.pace() : 1);
     if (v.burning) target = 0;       /* brake to a stop before the boom */
     var waitingUnit = oncomingSiren(v, f);
     if (waitingUnit) {
@@ -1984,7 +1985,8 @@ RC.traffic = (function () {
        drifting back into the player's path while the player passes.
        Normal oncoming passing in the other lane projects a wide
        separation and is left alone. */
-    var pp = playerPos();
+    /* not a car long left empty: that one is passed as a thing in the road */
+    var pp = RC.trafficDetours && RC.trafficDetours.abandoned(v) ? null : playerPos();
     /* an emergency vehicle committed to a pass (helper below) holds its
        lane until the blocker is behind; the player avoidance must not
        steer it back into what it is passing. When the blocker is the

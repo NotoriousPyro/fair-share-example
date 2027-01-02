@@ -38,7 +38,7 @@ test('an ambulance gets clear glass, a cab and a crew that shows when it drives'
   assert(!crew[0].visible);
 });
 
-test('in the car he drives he sits alone, and leaves it empty', () => {
+test('the car he drives has no stand-in crew: he is seen himself', () => {
   const ps = { mode: 'driving' };
   const RC = { player: { state: ps } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'vehicle-cabins.js'), 'utf8'),
@@ -47,16 +47,14 @@ test('in the car he drives he sits alone, and leaves it empty', () => {
   const body = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
   body.name = 'body';
   model.add(body);
-  const crew = RC.vehicleCabins.fit(model, 'ambulance'), theirs = crew[0].geometry;
+  const crew = RC.vehicleCabins.fit(model, 'ambulance');
   crew.forEach(c => { c.visible = true; });          /* as it drove up */
   RC.car = { contactVehicles: () => [{ own: true, mesh: { crew } }] };
   RC.vehicleCabins.update();
-  assert.strictEqual(crew.map(c => c.visible).join(), 'true,false');
-  assert.notStrictEqual(crew[0].geometry, theirs, 'in his own jacket');
+  assert.strictEqual(crew.map(c => c.visible).join(), 'false,false');
   ps.mode = 'foot';
   RC.vehicleCabins.update();
-  assert.strictEqual(crew.map(c => c.visible).join(), 'false,false');
-  assert.strictEqual(crew[0].geometry, theirs);
+  assert.strictEqual(crew.map(c => c.visible).join(), 'false,false', 'left empty');
 });
 
 test('a pane that is see-through already is not thinned twice', () => {

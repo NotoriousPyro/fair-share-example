@@ -35,9 +35,11 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 </div>
 <script src="js/loading.js"></script>
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/workshop.css">
 <script type="rc/part" data-src="js/vendor/three.min.js" data-kb="600"></script>
 <script type="rc/part" data-src="js/data/tuning.js"></script>
 <script type="rc/part" data-src="js/data/physicsTuning.js"></script>
+<script type="rc/part" data-src="js/data/transmissions.js"></script>
 <script type="rc/part" data-src="js/data/atmosphere.js"></script>
 <script type="rc/part" data-src="js/data/inputMap.js"></script>
 <script type="rc/part" data-src="js/data/introScenes.js"></script>
@@ -101,6 +103,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/shop-upper-floors.js"></script>
 <script type="rc/part" data-src="js/models/city-frontages.js"></script>
 <script type="rc/part" data-src="js/models/outer-suburb.js"></script>
+<script type="rc/part" data-src="js/models/outbuilding-rooms.js"></script>
 <script type="rc/part" data-src="js/models/house-gardens.js"></script>
 <script type="rc/part" data-src="js/models/garden-pools.js"></script>
 <script type="rc/part" data-src="js/models/residential-detail.js"></script>
@@ -136,6 +139,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/exhaust-tips.js"></script>
 <script type="rc/part" data-src="js/models/road-cars.js"></script>
 <script type="rc/part" data-src="js/models/vehicle-cabins.js"></script>
+<script type="rc/part" data-src="js/models/drive-by-arm.js"></script>
 <script type="rc/part" data-src="js/models/street-variants.js"></script>
 <script type="rc/part" data-src="js/models/vehicles.js"></script>
 <script type="rc/part" data-src="js/models/town-dealer.js"></script>
@@ -159,17 +163,23 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/world/road-mesh.js"></script>
 <script type="rc/part" data-src="js/roads.js"></script>
 <script type="rc/part" data-src="js/graphics-quality.js"></script>
+<script type="rc/part" data-src="js/smoke-budget.js"></script>
 <script type="rc/part" data-src="js/effects-quality.js"></script>
 <script type="rc/part" data-src="js/graphics-effects.js"></script>
 <script type="rc/part" data-src="js/distant-scenery.js"></script>
 <script type="rc/part" data-src="js/world/streaming.js"></script>
 <script type="rc/part" data-src="js/scenery-quality.js"></script>
+<script type="rc/part" data-src="js/world/block-batches.js"></script>
 <script type="rc/part" data-src="js/core.js"></script>
 <script type="rc/part" data-src="js/car-lod.js"></script>
 <script type="rc/part" data-src="js/save.js"></script>
 <script type="rc/part" data-src="js/loot.js"></script>
 <script type="rc/part" data-src="js/upper-loot.js"></script>
 <script type="rc/part" data-src="js/fence.js"></script>
+<script type="rc/part" data-src="js/sounds/engine-bank.js"></script>
+<script type="rc/part" data-src="js/sounds/induction.js"></script>
+<script type="rc/part" data-src="js/sounds/road-audio.js"></script>
+<script type="rc/part" data-src="js/sounds/engine-families.js"></script>
 <script type="rc/part" data-src="js/audio.js"></script>
 <script type="rc/part" data-src="js/world/city-lots.js"></script>
 <script type="rc/part" data-src="js/world/home-driveways.js"></script>
@@ -181,11 +191,14 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/world/shared.js"></script>
 <script type="rc/part" data-src="js/world/signals.js"></script>
 <script type="rc/part" data-src="js/world/hills.js"></script>
+<script type="rc/part" data-src="js/world/placement-work.js"></script>
+<script type="rc/part" data-src="js/world/building-placements.js"></script>
 <script type="rc/part" data-src="js/world/placement.js"></script>
 <script type="rc/part" data-src="js/world/markings.js"></script>
 <script type="rc/part" data-src="js/world/asphalt-wear.js"></script>
 <script type="rc/part" data-src="js/world/street.js"></script>
 <script type="rc/part" data-src="js/world/grass.js"></script>
+<script type="rc/part" data-src="js/startup-work.js"></script>
 <script type="rc/part" data-src="js/world.js"></script>
 <script type="rc/part" data-src="js/body-attitude.js"></script>
 <script type="rc/part" data-src="js/vehicle-roll.js"></script>
@@ -194,7 +207,9 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/panel-deformation.js"></script>
 <script type="rc/part" data-src="js/models/roof-crush.js"></script>
 <script type="rc/part" data-src="js/vehicle-handling.js"></script>
+<script type="rc/part" data-src="js/transmission.js"></script>
 <script type="rc/part" data-src="js/tyre-forces.js"></script>
+<script type="rc/part" data-src="js/road-grip.js"></script>
 <script type="rc/part" data-src="js/models/exposed-room.js"></script>
 <script type="rc/part" data-src="js/models/roof-debris.js"></script>
 <script type="rc/part" data-src="js/models/landmark-damage.js"></script>
@@ -331,8 +346,12 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/shop-dining-offices.js"></script>
 <script type="rc/part" data-src="js/shop-access.js"></script>
 <script type="rc/part" data-src="js/building-access.js"></script>
+<script type="rc/part" data-src="js/models/motor-trade-rooms.js"></script>
 <script type="rc/part" data-src="js/models/blue-house-exterior.js"></script>
 <script type="rc/part" data-src="js/models/blue-house-interior.js"></script>
+<script type="rc/part" data-src="js/models/clinic-rooms.js"></script>
+<script type="rc/part" data-src="js/models/station-rooms.js"></script>
+<script type="rc/part" data-src="js/models/legacy-shop-rooms.js"></script>
 <script type="rc/part" data-src="js/homes.js"></script>
 <script type="rc/part" data-src="js/hospital.js"></script>
 <script type="rc/part" data-src="js/hospital-floors.js"></script>
@@ -355,6 +374,8 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/tuning-chassis.js"></script>
 <script type="rc/part" data-src="js/tuning-audio.js"></script>
 <script type="rc/part" data-src="js/models/exhaust-flames.js"></script>
+<script type="rc/part" data-src="js/workshop-session.js"></script>
+<script type="rc/part" data-src="js/workshop-camera.js"></script>
 <script type="rc/part" data-src="js/tuning-menu.js"></script>
 <script type="rc/part" data-src="js/garage-paint.js"></script>
 <script type="rc/part" data-src="js/garage.js"></script>
@@ -381,6 +402,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/lan/passenger-camera.js"></script>
 <script type="rc/part" data-src="js/lan/vehicles.js"></script>
 <script type="rc/part" data-src="js/lan/respray.js"></script>
+<script type="rc/part" data-src="js/lan/respawn.js"></script>
 <script type="rc/part" data-src="js/lan/bikes.js"></script>
 <script type="rc/part" data-src="js/lan/standby-ambulance.js"></script>
 <script type="rc/part" data-src="js/lan/foot-combat.js"></script>
@@ -390,7 +412,9 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/lan/vehicle-respawn.js"></script>
 <script type="rc/part" data-src="js/lan/aircraft-state.js"></script>
 <script type="rc/part" data-src="js/lan/aircraft.js"></script>
+<script type="rc/part" data-src="js/lan/jet-wreck.js"></script>
 <script type="rc/part" data-src="js/lan/aircraft-contact.js"></script>
+<script type="rc/part" data-src="js/lan/flight-attitude.js"></script>
 <script type="rc/part" data-src="js/first-draw.js"></script>
 <script type="rc/part" data-src="js/vehicle-respawn.js"></script>
 <script type="rc/part" data-src="js/app.js"></script>

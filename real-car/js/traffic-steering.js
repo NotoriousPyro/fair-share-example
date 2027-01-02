@@ -59,8 +59,8 @@ RC.trafficSteering = (function () {
     var right = (b.x - at.x) * -fz + (b.z - at.z) * fx;
     var off = wrap(b.h - at.h);
     var want = Math.atan(base * (bend + right / (REACH * REACH) - 2 * off / REACH));
-    var wet = RC.weather && RC.weather.state && RC.weather.state.wetness || 0;
-    var grip = GRIP * (1 - 0.35 * wet);
+    var slick = RC.roadGrip ? RC.roadGrip.road() : 1;
+    var grip = GRIP * slick;
     var lock = Math.min(LOCK, Math.atan(base * grip / Math.max(1, speed * speed)));
     want = Math.max(-lock, Math.min(lock, want));
     b.wheel += Math.max(-RATE * dt, Math.min(RATE * dt, want - b.wheel));
@@ -81,8 +81,8 @@ RC.trafficSteering = (function () {
       var next = corridor(d);
       var curve = Math.abs(wrap(next.h - last.h)) / 3;
       if (curve > 0.02) {
-        var through = CORNER * (1 - 0.35 * wet) / curve;
-        b.cap = Math.min(b.cap, Math.sqrt(through + 2 * 5 * Math.max(0, d - 3)));
+        var through = CORNER * slick / curve;
+        b.cap = Math.min(b.cap, Math.sqrt(through + 2 * 5 * slick * Math.max(0, d - 3)));
       }
       last = next;
     }

@@ -80,3 +80,24 @@ test('his own car left in the road counts as something in the way, not one he si
   delete window.RC.car;
   delete window.RC.player;
 });
+
+test('the player\'s empty car counts as a thing in the road only after a wait', () => {
+  D.reset();
+  const car = { pos: { x: 1.75, z: -69 }, speed: 0, heading: 0 }, player = { mode: 'foot' };
+  window.RC.car = { state: car };
+  window.RC.player = { state: player };
+  const v = driver();
+  const run = s => { for (let t = 0; t < s; t += 0.1) D.frame(0.1, net); };
+  run(5);
+  assert.ok(!D.abandoned(v), 'at first drivers wait behind it');
+  run(5);
+  assert.ok(D.abandoned(v) && !D.abandoned({ type: 'cruiser' }));
+  const ambulance = Object.assign(driver(), { emergency: true });
+  assert.ok(D.abandoned(ambulance) && D.obstacles(ambulance, [], []).length === 1);
+  assert.strictEqual(D.obstacles(v, [], []).length, 1, 'still there to be passed');
+  player.mode = 'driving';
+  run(0.2);
+  assert.ok(!D.abandoned(v), 'not once he is back in it');
+  delete window.RC.car;
+  delete window.RC.player;
+});

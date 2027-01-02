@@ -317,6 +317,14 @@ RC.lanVehicles = (function () {
     return true;
   }
 
+  /* host: this driver started again elsewhere; where his car was no longer
+     bounds where it may be */
+  function startedAgain(driver) {
+    if (!said[driver]) return;
+    if (said[driver].row[6]) empty(driver);
+    delete said[driver];
+  }
+
   /* a guest on foot again, never far from the car he left */
   function out(id, fx, fz, x, z, h) {
     if (Math.hypot(fx - x, fz - z) > DOOR) { fx = x + Math.cos(h) * 1.6; fz = z - Math.sin(h) * 1.6; }
@@ -570,8 +578,8 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    var tuned = Array.isArray(r) && r.length === 20;
-    return whole(r, tuned ? 20 : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] < CODES &&
+    var tuned = Array.isArray(r) && r.length === 21;
+    return whole(r, tuned ? 21 : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] < CODES &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
 
@@ -728,7 +736,7 @@ RC.lanVehicles = (function () {
     });
   }
 
-  return { init: init, update: update, park: park, reach: reach, leave: leave,
+  return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
     last: function () { return latest; },

@@ -89,3 +89,10 @@ test('a module can furnish its own trade', () => {
   assert.ok(got && got.swing && got.stairs);
   assert.ok(inside.userData.colliders.some(c => c.x0 === -0.5 && c.x1 === 0.5));
 });
+
+test('a shop\'s fittings sit in one ground floor, where a ruin and a breach cut them', () => {
+  const premises = RC.models.buildings.frontage(1, 1, 2).userData.premises;
+  const inside = RC.shopInteriors.build(premises);
+  assert.strictEqual(inside.children.length, 1);
+  assert.ok(inside.children[0].children.length > 5 && inside.children[0].children.every(m => m.isMesh));
+});

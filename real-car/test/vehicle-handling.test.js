@@ -10,7 +10,7 @@ function town(kind) {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
   game.window = game.self = game;
   vm.createContext(game);
-  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'vehicle-handling',
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'vehicle-handling', 'data/transmissions', 'transmission',
     'tyre-forces', 'models/wheel-damage', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car']
     .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const own = game.RC.vehicleHandling.PROFILES[kind];

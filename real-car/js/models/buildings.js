@@ -1028,23 +1028,70 @@
   function shopLevel(band) {
     var g = new THREE.Group();
     g.name = 'shop';
-    var W = 12, D = 10, H = 5;
-    g.add(buildingBox(W, H, D, '#d9b48a', { bay: 3, plainFaces: { '-x': true } }));
+    /* Authored with the entrance on +z; placements.js turns the building
+       (-pi/2) so the door still faces 2nd Ave and the world footprint and
+       every sign stay exactly where they were. W x D here is 10 x 12. */
+    var W = 10, D = 12, H = 5, T = 0.3, GROUND = 3.7, FLOOR = 0.08;
+    var css = '#d9b48a', plain = mat(css, 0.8);
+    var glass = new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08,
+      metalness: 0.4, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide });
+    /* ground floor: hollow walls with a real door and shopfront window */
+    g.add(box(0.3, GROUND, D, plain, -W / 2 + T / 2, 0, 0));            /* left */
+    g.add(box(0.3, GROUND, D, plain, W / 2 - T / 2, 0, 0));             /* right */
+    g.add(box(W - 2 * T, GROUND, T, plain, 0, 0, -D / 2 + T / 2));       /* back */
+    /* front (+z): stall riser under the window, wall between window and
+       door, wall right of the door, lintel over the door */
+    g.add(box(5.0, 1.0, T, plain, -2.2, 0, D / 2 - T / 2));
+    g.add(box(5.0, GROUND - 3.2, T, plain, -2.2, 3.2, D / 2 - T / 2));
+    g.add(box(2.02, GROUND, T, plain, 1.31, 0, D / 2 - T / 2));
+    g.add(box(1.72, GROUND, T, plain, 4.14, 0, D / 2 - T / 2));
+    g.add(box(0.96, GROUND - 2.16, T, plain, 2.8, 2.16, D / 2 - T / 2));
+    /* the shopfront window: glass both ways near the outer face; the pale
+       frame, stall riser and glazing bars are commercial-detail's */
+    g.add(box(5.0, 2.2, 0.03, glass, -2.2, 1.0, D / 2 - 0.02));
+    /* floor and ceiling of the room */
+    g.add(box(W - 2 * T, FLOOR, D - 2 * T, mat('#e8e4da', 0.8), 0, 0, 0));
+    g.add(box(W - 2 * T, 0.08, D - 2 * T, mat('#e8e4da', 0.8), 0, GROUND - 0.08, 0));
+    /* upper band and roof, as before */
+    g.add(box(W, H - GROUND, D, plain, 0, GROUND, 0));
     g.add(box(W + 0.4, 0.6, D + 0.4, mat('#b89a72', 0.8), 0, H, 0));
-    /* shopfront on -X (2nd Ave side, where the Q1 marker sits) */
-    g.add(windowPane(5, 2.2, '-x', W, D, -2.4, 1.0, '#f0ece0'));
-    g.add(door(1.6, 2.6, '#4a3a2a', '-x', W, D, 2.8));
-    var aw = box(2, 0.12, 7.5, mat('#c94f4f', 0.6), -W / 2 - 0.9, 3.1, -1.6);
-    aw.rotation.z = 0.3;
+    /* the awning over the shopfront */
+    var aw = box(7.5, 0.12, 2, mat('#c94f4f', 0.6), -1.6, 3.1, D / 2 + 0.9);
+    aw.rotation.x = 0.3;
     g.add(aw);
-    var s1 = facePlane(9, 1.6, signMat('CORNER SHOP', '#2f5d3a', '#f5f0e0'), -W / 2 - 0.07, 4.1, 0);
-    s1.rotation.y = -Math.PI / 2;
+    var s1 = facePlane(9, 1.6, signMat('CORNER SHOP', '#2f5d3a', '#f5f0e0'), 0, 4.1, D / 2 + 0.07);
     g.add(s1);
-    /* second sign on +Z for the South St frontage */
-    g.add(facePlane(6, 1.4, signMat('SHOP', '#2f5d3a', '#f5f0e0'), 0, 3.6, D / 2 + 0.07));
+    /* second sign on the South St frontage (local +x) */
+    var s2 = facePlane(6, 1.4, signMat('SHOP', '#2f5d3a', '#f5f0e0'), W / 2 + 0.07, 3.6, 0);
+    s2.rotation.y = Math.PI / 2;
+    g.add(s2);
+    /* the way in: a hinged leaf in the front wall, and the room behind it */
+    var plan = { commercial: true, floorY: FLOOR, front: { x: 2.8, z: D / 2 }, stairs: null, doors: [],
+      windows: [[-2.2, D / 2, 5.0, 2.2, 1.0]],
+      outline: [[-W / 2, D / 2], [W / 2, D / 2], [W / 2, -D / 2], [-W / 2, -D / 2]] };
+    var kit = RC.models.buildings && RC.models.buildings.kit;
+    if (kit) {
+      var hinge = kit.door(plan, { trim: '#f0ece0', door: '#4a3a2a', plain: true }, null, band,
+        function (w, h, d, material, x, y, z) { g.add(kit.box(w, h, d, material, x, y, z)); });
+      g.add(hinge);
+    }
     g.userData.size = { x: W, z: D, height: H };
-    g.userData.doorSide = '-x';
+    g.userData.doorSide = '+z';
     g.userData.overhang = { awning: 1.9 };
+    g.userData.premises = {
+      trade: 'CORNER SHOP',
+      plan: plan,
+      jambs: [
+        { x0: -W / 2, x1: -W / 2 + T, z0: -D / 2, z1: D / 2 },
+        { x0: W / 2 - T, x1: W / 2, z0: -D / 2, z1: D / 2 },
+        { x0: -W / 2 + T, x1: W / 2 - T, z0: -D / 2, z1: -D / 2 + T },
+        { x0: -W / 2 + T, x1: 0.3, z0: D / 2 - T, z1: D / 2 },
+        { x0: 0.3, x1: 2.32, z0: D / 2 - T, z1: D / 2 },
+        { x0: 3.28, x1: W / 2, z0: D / 2 - T, z1: D / 2 }
+      ],
+      room: { x0: -W / 2 + T, x1: W / 2 - T, z0: -D / 2 + T, z1: D / 2 - T,
+        height: GROUND - 0.08 - FLOOR, corner: 0 }
+    };
     return g;
   }
 

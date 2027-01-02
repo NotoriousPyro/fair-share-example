@@ -14,6 +14,7 @@ RC.save = (function () {
     showFPS: true,
     fpsOnByDefault: true, /* saves without it are from when FPS was off by default */
     cameraMode: 'chase',
+    cameraDistance: null, /* m behind the car he chose with V or the wheel; null: tuning default */
     ammoCaches: null,     /* { seed } of js/ammo-caches.js */
     aimView: 'first',     /* on foot: 'first' person sights or over the 'shoulder' */
     introSeen: false,
@@ -160,7 +161,7 @@ RC.save = (function () {
 
   /* A guest in another's town: nothing he does there is kept, but how he
      likes the game set is his own wherever he plays. */
-  var SETTINGS = ['muted', 'showFPS', 'fpsOnByDefault', 'cameraMode', 'aimView', 'controlsSeen'];
+  var SETTINGS = ['muted', 'showFPS', 'fpsOnByDefault', 'cameraMode', 'cameraDistance', 'aimView', 'controlsSeen'];
   var held = false;
   function release() {
     if (!held) return;
@@ -192,7 +193,7 @@ RC.save = (function () {
     load();
     /* Sound, FPS and views are the player's settings, not progress. */
     var keep = { muted: data.muted, showFPS: data.showFPS, cameraMode: data.cameraMode,
-      aimView: data.aimView };
+      cameraDistance: data.cameraDistance, aimView: data.aimView };
     absorb(defaults);
     for (var k in keep) data[k] = keep[k];
     save();
@@ -236,6 +237,7 @@ RC.save = (function () {
       current.wallet !== defaults.wallet ||
       current.muted === true ||
       current.cameraMode !== defaults.cameraMode ||
+      current.cameraDistance !== defaults.cameraDistance ||
       !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
 

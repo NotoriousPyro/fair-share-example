@@ -9,7 +9,7 @@ function town() {
   vm.createContext(game);
   const file = process.env.CAR || path.join(__dirname, '../js/car.js');
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'tyre-forces',
-    'models/wheel-damage', 'vehicle-handling', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => vm.runInContext(
+    'models/wheel-damage', 'vehicle-handling', 'data/transmissions', 'transmission', 'body-attitude', 'vehicle-impact', 'vehicle-roll', 'car'].forEach(name => vm.runInContext(
     fs.readFileSync(name === 'car' ? file : path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
   game.RC.car.init(game.RC.core.scene);

@@ -11,7 +11,7 @@ function workshop() {
   const context = {};
   context.window = context;
   vm.createContext(context);
-  ['data/tuning.js', 'data/physicsTuning.js', 'vehicle-handling.js', 'tuning-parts.js',
+  ['data/tuning.js', 'data/physicsTuning.js', 'vehicle-handling.js', 'data/transmissions.js', 'transmission.js', 'tuning-parts.js',
     'tuning-engine.js', 'tuning-chassis.js', 'tuning-menu.js'].forEach(f =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, data = { carParts: {}, ownedCars: [] };

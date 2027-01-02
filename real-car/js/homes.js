@@ -59,7 +59,9 @@ RC.homes = (function () {
       return { x0: j.x0, z0: j.z0, x1: j.x1, z1: j.z1, top: 3 };
     });
     list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls,
-      jambs: jambs, commercial: !!plan.commercial });
+      jambs: jambs, commercial: !!plan.commercial,
+      /* a long front reaches further from its middle than any house */
+      over: Math.max.apply(null, o.map(function (c) { return Math.max(0, Math.hypot(c[0], c[1]) - 12); })) });
     if (RC.models.houseMarker && shell.userData.door) {
       var sign = RC.models.houseMarker();
       shell.userData.door.add(sign);
@@ -78,13 +80,19 @@ RC.homes = (function () {
       /* a ruin with no real rooms left to show is solid: player.js's business */
       if (shut(list[i])) continue;
       var p = list[i].shell.position;
-      if (!(Math.abs(p.x - x) < far && Math.abs(p.z - z) < far)) continue;
+      var reach = far + (list[i].over || 0);
+      if (!(Math.abs(p.x - x) < reach && Math.abs(p.z - z) < reach)) continue;
       /* in a row of buildings, the one whose walls are closest */
       var at = toHome(list[i], x, z);
       for (var j = 0; j < list[i].walls.length; j++) {
         var b = list[i].walls[j];
         var d = Math.hypot(Math.max(b.x0 - at.x, 0, at.x - b.x1), Math.max(b.z0 - at.z, 0, at.z - b.z1));
         if (d < close) { close = d; best = list[i]; }
+      }
+      /* at a shed or garage door it is that door, not the house beside it */
+      if (list[i].shell.userData.plan.outbuilding) {
+        var door = Math.hypot(at.x - list[i].front.x, at.z - list[i].front.z) - 0.6;
+        if (door < close) { close = door; best = list[i]; }
       }
     }
     return best;
@@ -94,7 +102,11 @@ RC.homes = (function () {
 
   function shut(home) {
     var damage = RC.buildingDamage;
-    return !!damage && damage.fallen(home.shell) && !damage.furnished(home.shell);
+    var host = home.shell.userData.host;
+    if (!damage) return false;
+    /* a garage goes with the house it leans on */
+    if (host) return damage.fallen(host);
+    return damage.fallen(home.shell) && !damage.furnished(home.shell);
   }
 
   function ruin(home) {
@@ -121,6 +133,17 @@ RC.homes = (function () {
     return out;
   }
 
+  /* A shop's window display is solid from the glass out to the pavement:
+     where the front wall is through, that goes with it. */
+  function shopfront(home, holes) {
+    var room = home.shell.userData.premises.room;
+    var out = Math.max.apply(null, home.jambs.map(function (j) { return j.z1; }));
+    return holes.map(function (h) {
+      if (h.z0 > out || h.z1 < room.z1 || h.x1 - h.x0 < h.z1 - h.z0) return h;
+      return { x0: h.x0, x1: h.x1, z0: h.z0, z1: Math.max(h.z1, out + 0.05) };
+    });
+  }
+
   /* what stands in the way, or in the way of the camera, on his floor. Once
      a floor is missing the stairs lead nowhere and stand as they are. */
   function obstacles(home) {
@@ -129,7 +152,8 @@ RC.homes = (function () {
     boxes = boxes.concat(home.jambs);
     if (RC.vehicleBreach) RC.vehicleBreach.gaps(home).forEach(function (gap) { boxes = cutOut(boxes, gap); });
     if (!broken) return boxes;
-    broken.holes.concat(broken.gone).forEach(function (gap) { boxes = cutOut(boxes, gap); });
+    var holes = home.commercial ? shopfront(home, broken.holes) : broken.holes;
+    holes.concat(broken.gone).forEach(function (gap) { boxes = cutOut(boxes, gap); });
     return boxes.concat(broken.cores);
   }
 
@@ -152,8 +176,11 @@ RC.homes = (function () {
     preparing = home;
     if (!home.inside && !home.job) release(home);
     if (!home.job) {
-      home.job = home.commercial ? RC.shopInteriors.prepare(home.shell.userData.premises) :
-        RC.models.interiors.prepare(home.kind);
+      var plan = home.shell.userData.plan;
+      var premises = home.commercial && home.shell.userData.premises;
+      home.job = premises && premises.build ? [premises.build(0)].values() :
+        premises ? RC.shopInteriors.prepare(premises) :
+        plan && plan.furnish ? plan.furnish() : RC.models.interiors.prepare(home.kind);
     }
     var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
     do {
@@ -179,6 +206,26 @@ RC.homes = (function () {
         return;   /* open with basic lighting before starting the bake */
       }
     } while (performance.now() < end);
+  }
+
+  /* A shop's rooms are small enough to make at once: when it is broken open. */
+  function furnish(shell) {
+    var home = list.filter(function (h) { return h.shell === shell; })[0];
+    if (!home || !home.commercial) return;
+    do { prepare(home); } while (home.job);
+  }
+
+  /* A building made good stands with its door shut. */
+  function restored(event) {
+    var body = event.detail && event.detail.body;
+    /* in a friend's town it is the host who says so (js/lan/motion.js) */
+    if (RC.lan && RC.lan.id && RC.lan.role === 'guest' && !RC.lan.dedicated) return;
+    list.forEach(function (h) {
+      if (h.shell !== body || h === active || !door(h).angle ||
+          (RC.lanMotion && RC.lanMotion.occupied(h))) return;
+      door(h).angle = 0;
+      if (RC.lanMotion) RC.lanMotion.door(h, null, 0);
+    });
   }
 
   /* A software frame can take hundreds of milliseconds. Yield to input
@@ -207,7 +254,8 @@ RC.homes = (function () {
       h.inside.parent.remove(h.inside);
       h.inside.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
       h.inside = h.beds = h.upper = null;
-      door(h).angle = 0;
+      /* a door friends share stays as they have it */
+      if (!(RC.lan && RC.lan.id)) door(h).angle = 0;
     });
   }
 
@@ -340,6 +388,7 @@ RC.homes = (function () {
     swing = active = waiting = null;
     reset();
     if (RC.interiorDoors) RC.interiorDoors.reset();
+    if (RC.lanMotion) RC.lanMotion.cleared();
   }
 
   function action(pos) {
@@ -495,8 +544,9 @@ RC.homes = (function () {
     if (home.upper && home.upper.length === st.levels.length) return;
     if (!home.upper) home.upper = [null];
     while (home.upper.length < st.levels.length) {
-      var made = home.commercial ?
-        RC.models.shopUpperFloors.build(home.shell.userData.premises, home.upper.length) :
+      var premises = home.commercial && home.shell.userData.premises;
+      var made = premises ?
+        (premises.build || RC.models.shopUpperFloors.build.bind(null, premises))(home.upper.length) :
         RC.models.upperRooms.build(home.shell.userData.plan, home.upper.length);
       made.fittings = fittings(made);
       home.inside.add(made);
@@ -587,7 +637,7 @@ RC.homes = (function () {
 
   function beds(home) {
     if (home.commercial || upstairs(home)) return null;
-    if (!home.beds && home.inside && RC.models.bedSupport) {
+    if (!home.beds && home.inside && home.inside.userData.supports && RC.models.bedSupport) {
       home.beds = RC.models.bedSupport.make(home.inside);
       home.beds.beds.forEach(function (bed) {
         /* the frame stands out more along the bed than across it, and most
@@ -850,7 +900,8 @@ RC.homes = (function () {
     list.forEach(function (h) {
       var d = pos ? h.shell.position.distanceTo(pos) : Infinity;
       h.distance = d;
-      h.priority = d - (h.near ? 4 : 0);
+      /* houses come before the sheds behind them */
+      h.priority = d - (h.near ? 4 : 0) + (h.shell.userData.plan.outbuilding ? 12 : 0);
       h.near = false;
       if (h.priority < 38 && !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell))) nearby.push(h);
     });
@@ -899,7 +950,9 @@ RC.homes = (function () {
       }
     }
     list.forEach(function (h) {
-      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
+      var host = h.shell.userData.host;
+      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(host || h.shell);
+      if (host) h.shell.visible = !down;
       var furnished = !down && !!h.inside &&
         (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
       if (h.inside) h.inside.visible = furnished;
@@ -927,7 +980,10 @@ RC.homes = (function () {
     if (a && hintEl.textContent !== a.hint) hintEl.textContent = a.hint;
   }
 
+  if (window.addEventListener) window.addEventListener('rc:structure-restored', restored);
+
   return {
+    furnish: furnish,
     /* does move() look after this house, or is it just a solid ruin? */
     open: function (shell) { return list.some(function (h) { return h.shell === shell && !shut(h); }); },
     remoteStep: remoteStep, aside: aside,
