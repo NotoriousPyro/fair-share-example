@@ -3465,18 +3465,21 @@ RC.car = (function () {
     var v = state.speed;
 
     var grip = physics.grip;
-    var mu = grip.asphaltDry, grass = false;
+    var mu = grip.asphaltDry, grass = false, surface = 'asphalt';
     if (RC.world && RC.world.nearestRoad) {
       var near = RC.world.nearestRoad(state.pos);
       var widths = RC.roads && RC.roads.widths;
       var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
       if (near && near.dist > half) {
         var pavement = near.class === 'street' || near.class === 'arterial';
-        if (onForecourt(state.pos)) mu = grip.concrete;
-        else if (near.dist <= half + (pavement ? 3 : 0.6)) mu = pavement ? grip.concrete : grip.gravel;
-        else { mu = grip.grass; grass = true; }
+        if (onForecourt(state.pos)) { mu = grip.concrete; surface = 'concrete'; }
+        else if (near.dist <= half + (pavement ? 3 : 0.6)) {
+          mu = pavement ? grip.concrete : grip.gravel;
+          surface = pavement ? 'concrete' : 'gravel';
+        } else { mu = grip.grass; grass = true; surface = 'grass'; }
       }
     }
+    state.surface = surface;   /* the road audio reads this (js/sounds/road-audio.js) */
     groundGrass = grass;
 
     var car = physics.vehicle;
@@ -3490,7 +3493,10 @@ RC.car = (function () {
     var topSpeed = tuning.maxSpeed * kind.top;
     var tune = chassisTune;
     var tyreGrip = tune ? grass ? tune.grass : tune.grip : 1;
-    mu *= handling * kind.grip * tyreGrip;
+    /* water and snow on this surface, unless something is overhead */
+    var slick = RC.roadGrip ? RC.roadGrip.factor(surface,
+      RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z), tune) : 1;
+    mu *= handling * kind.grip * tyreGrip * slick;
     pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
@@ -3533,8 +3539,10 @@ RC.car = (function () {
     /* Led by its unsteered end a car turns ever sharper with speed, so
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
+    /* a driver is gentler with the wheel on a slippery road, at speed */
+    var gentle = 1 - (1 - slick) * 0.5 * clamp(absV / 15, 0, 1);
     var target = steer * Math.min(rack.maxAngleDeg,
-      handling * kind.steer * tyreGrip * interpolate(rack.angleBySpeed, lockV));
+      handling * kind.steer * tyreGrip * gentle * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling * kind.rate;

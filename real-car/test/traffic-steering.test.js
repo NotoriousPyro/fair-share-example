@@ -84,3 +84,16 @@ test('police, sirens and crashing cars are not steered', () => {
     assert.ok(!steering.drives(v));
   }
 });
+
+test('on a slick road it slows further before the same bend', () => {
+  const cap = (grip) => {
+    window.RC.roadGrip = { road: () => grip };
+    const v = { mesh: { userData: {} }, speed: 12, type: 'sedan' };
+    const path = way(6, Math.PI / 2, 1);
+    steering.drive(v, 1 / 30, (a) => path(11 + a));
+    steering.drive(v, 1 / 30, (a) => path(11 + a));
+    delete window.RC.roadGrip;
+    return v.body.cap;
+  };
+  assert.ok(cap(0.28) < cap(1) * 0.8, `${cap(0.28)} on snow, ${cap(1)} dry`);
+});

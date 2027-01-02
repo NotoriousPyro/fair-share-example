@@ -7,21 +7,26 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 function param() { return { value: 0, setTargetAtTime(v) { this.value = v; } }; }
-function node() { return { gain: param(), frequency: param(), Q: param(), connect() {}, start() {} }; }
+function node() { return { gain: param(), frequency: param(), playbackRate: param(), Q: param(), connect() {}, start() {} }; }
 
 function load() {
   const window = { RC: {} };
   const hisses = [];
-  window.RC.synth = { noiseVoice: o => hisses.push(o) };
-  for (const file of ['tuning-engine', 'tuning-audio']) {
+  const sound = name => ({ name, hz: 100, buffer: {} });
+  window.RC.engineBank = { buffers: () => Object.fromEntries(
+    ['spool', 'rush', 'flutter', 'breath', 'intake', 'exhaust'].map(n => [n, sound(n)])) };
+  for (const file of ['tuning-engine', 'sounds/induction', 'tuning-audio']) {
     vm.runInNewContext(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), { window, RC: window.RC });
   }
   const RC = window.RC;
+  /* a breath is one played once: note which, rather than play it */
+  RC.induction.shot = (ac, sound, dest, rate, peak) => hisses.push({ sound: sound.name, rate, peak });
   const ac = { currentTime: 0, createOscillator: node, createGain: node, createBiquadFilter: node,
     createBufferSource: node };
   const voice = { out: node(), lp: node(), eg: node(), sources: [], nodes: [] };
   const run = (seconds, load, more) => {
     for (let t = 0; t < seconds; t += 0.05) {
+      ac.currentTime += 0.05;
       RC.tuningEngine.step(0.05, 4000, load, (more && more.gear) || 2);
       RC.tuningAudio.drive(voice, Object.assign({ ac, noise: {}, rpm: 4000, f0: 140, load,
         fade: 1, gain: 0.1, cutoff: 2000, driving: true }, more));
@@ -50,12 +55,12 @@ test('a turbo spools up under load, hisses on lift-off and on a gear change', ()
   const early = RC.tuningAudio.info();
   run(3, 1);
   const full = RC.tuningAudio.info();
-  assert.ok(full.boost > early.boost * 3 && full.whistle > early.whistle + 1500, 'the whistle climbs');
+  assert.ok(full.boost > early.boost * 3 && full.whistle > early.whistle * 1.5, 'the whistle climbs');
   assert.ok(voice.lp.frequency.value > 2000, 'the race exhaust opens the note');
   assert.strictEqual(voice.sources.length, 4);
   run(0.3, 0);
   assert.strictEqual(hisses.length, 1);
-  assert.ok(RC.tuningAudio.info().boost < full.boost / 5);
+  assert.ok(RC.tuningAudio.info().boost < full.boost / 3, 'the whistle drops back');
   run(3, 1);
   run(0.1, 1, { gear: 3 });
   assert.strictEqual(hisses.length, 2, 'on the upshift');
@@ -80,6 +85,28 @@ test('back in a stock car the added layers fall silent', () => {
   run(0.5, 1);
   const info = RC.tuningAudio.info();
   assert.deepStrictEqual([info.exhaust, info.intake, info.boost], [0, 0, 0]);
+});
+
+test('the whistle is the rotor\'s: it coasts on after the lift and is not the crank\'s', () => {
+  const { RC, run, hisses } = load();
+  RC.tuningEngine.use(FAST);
+  run(3, 1);
+  const pulling = RC.tuningAudio.info();
+  run(0.3, 0);
+  const lifted = RC.tuningAudio.info();
+  assert.ok(lifted.whistle > pulling.whistle * 0.8, 'still spinning');
+  assert.ok(lifted.rush < pulling.rush / 5, 'no air rushes with the throttle shut');
+  assert.deepStrictEqual(hisses.map(h => h.sound), ['flutter'], 'one breath');
+  run(0.3, 0);
+  assert.strictEqual(hisses.length, 1);
+});
+
+test('the recorded sounds are packed and the game loads them', () => {
+  const window = { RC: {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../assets/audio/induction/loops.js', 'utf8'), { window, RC: window.RC });
+  assert.deepStrictEqual(Object.keys(window.RC.engineLoops['../induction']).sort(),
+    ['breath', 'exhaust', 'flutter', 'intake', 'rush', 'spool']);
+  assert.match(fs.readFileSync(__dirname + '/../index.html', 'utf8'), /js\/sounds\/induction\.js/);
 });
 
 test('the game loads it', () => {

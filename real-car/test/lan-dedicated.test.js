@@ -20,8 +20,9 @@ async function until(check) {
   assert.fail('waited in vain for ' + check);
 }
 
-async function host(t, capacity) {
-  const city = dedicated.create({ read, name: 'Test town', capacity });
+/* town: its traffic and police too, which take a while to start */
+async function host(t, capacity, town = false) {
+  const city = dedicated.create({ read, name: 'Test town', capacity, town });
   let port;
   const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -244,4 +245,39 @@ test('the city keeps fences, gates and railings for all, and mends what nobody i
   assert.strictEqual(told.length, 0, 'someone is looking');
   world.mend(session, [{ x: 400, z: 100 }]);
   assert.deepStrictEqual(told, [[2, 7, 0]]);
+});
+
+test('traffic and passers-by live round players far apart, the police know who did what, and all goes on without the first', async t => {
+  const h = await host(t, 4, true);
+  const seen = new Map();
+  async function player() {
+    const b = await join(h), got = { cars: 0, people: 0, stars: 0, parts: [] };
+    b.lan.define('town', { valid: d => d });
+    /* a picture comes in parts, each [tick, i, of, stars, kind, rows] */
+    b.lan.on('town', d => {
+      if (d[1] === 0) got.parts = [];
+      got.parts.push(d);
+      if (got.parts.length !== d[2]) return;
+      const count = kind => got.parts.reduce((n, p) => n + (p[4] === kind ? p[5].length : 0), 0);
+      Object.assign(got, { cars: count(0), people: count(2), stars: d[3] });
+    });
+    seen.set(b, got);
+    return b;
+  }
+  const long = async check => {
+    for (let i = 0; i < 3000; i++) { if (check()) return; await pause(10); }
+    assert.fail('waited in vain for ' + check);
+  };
+  const a = await player(), b = await player();
+  b.lan.send('at', [-30000, -30000]);
+  await long(() => seen.get(a).cars && seen.get(a).people && seen.get(b).cars);
+  b.lan.send('crime', ['personHarm', { victim: 'pedestrian', impactKmh: 40, witnessCount: 3 }]);
+  await long(() => seen.get(b).stars > 0);
+  assert.strictEqual(seen.get(a).stars, 0);
+  a.lan.leave();
+  await until(() => b.lan.peers.length === 0);
+  const got = seen.get(b);
+  got.cars = 0;
+  await long(() => got.cars);
+  assert.ok(got.stars > 0, 'still wanted');
 });
