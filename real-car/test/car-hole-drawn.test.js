@@ -9,7 +9,7 @@ const vm = require('node:vm');
 test('a car breach knocks the boards out of the wall it goes through', () => {
   const punched = [];
   const RC = { models: { fracturedWall: { punch: (body, rect) => punched.push(rect) } } };
-  const context = vm.createContext({ window: { RC }, RC, performance, console });
+  const context = vm.createContext({ window: { RC }, RC, performance: { now: () => 0 }, console });
   vm.runInContext(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
   context.THREE = context.THREE || context.window.THREE;
   vm.runInContext(fs.readFileSync(__dirname + '/../js/building-damage.js', 'utf8'), context);

@@ -947,6 +947,20 @@ RC.garage = (function () {
 
   var SHOWS = { turbo: 'turbo', stage: 'turbo', intercooler: 'intercooler', intake: 'intake',
     cooling: 'cooling' };
+  /* Camera offsets are relative to the real anchor, in the camera's own
+     forward/side/up frame. Each service looks at its own component. */
+  var VIEW = {
+    intake: { forward: 1.55, side: 0.9, up: 1.35 },
+    filter: { forward: 1.3, side: 1.15, up: 1.2 },
+    manifold: { forward: 1.45, side: 0.85, up: 1.25 },
+    ecu: { forward: 1.0, side: 1.25, up: 1.3 },
+    turbo: { forward: 1.35, side: 1.15, up: 1.1 },
+    stage: { forward: 1.2, side: 1.25, up: 1.15 },
+    intercooler: { forward: 0.9, side: 0.9, up: 1.8 },
+    cams: { forward: 1.1, side: 1.0, up: 1.5 },
+    pistons: { forward: 1.15, side: 1.0, up: 1.25 },
+    balancing: { forward: 1.0, side: 1.2, up: 1.0 }
+  };
 
   function underBonnet(state) { return state.system === 'Engine' || state.system === 'Turbo'; }
 
@@ -955,8 +969,7 @@ RC.garage = (function () {
     if (!RC.workshopHood) return;
     var state = RC.workshop.state(), d = drivenCar(), on = underBonnet(state);
     var fitted = state.proposed || {};
-    RC.workshopHood.update(dt, d && d.mesh, on && !!RC.tuningParts.current(),
-      { turbo: !!fitted.turbo, intercooler: !!fitted.intercooler });
+    RC.workshopHood.update(dt, d && d.mesh, on && !!RC.tuningParts.current(), fitted, state.slot);
   }
 
   /* from over the nose, down into the bay at the part in question */
@@ -964,8 +977,9 @@ RC.garage = (function () {
     var hood = RC.workshopHood, d = drivenCar();
     /* the exhaust is an engine part, but its tip is round the back */
     if (!hood || !d || !underBonnet(state) || state.slot === 'exhaust') return null;
-    var at = hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
+    var at = hood.anchor(state.slot) || hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
     if (!at) return null;
+    if (VIEW[state.slot]) return { atWorld: at, offset: VIEW[state.slot] };
     return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
   }
 

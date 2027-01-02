@@ -2,7 +2,12 @@
  *
  * RC.jobs = {
  *   add(kind)      a kind of job joins, once, when its script loads:
- *     { update(dt, free),   every frame of play. free = a new job may be
+ *     { name,                in a dedicated city, which holds the job:
+ *       errand(),            { working, level, comfort }: somebody is getting
+ *                            in or out; how many of the two are done
+ *       restore(job),        build the job the city holds; false: not yet
+ *       paid(sum),           the city has paid for it
+ *       update(dt, free),   every frame of play. free = a new job may be
  *                           offered now: he drives, nobody chases him and no
  *                           story mission, card or other job is on
  *       prompt(),           null, or { text, button, quiet }: what the interact key
@@ -24,18 +29,63 @@
  * }
  *
  * One job at a time, and a story mission always goes first: starting one
- * ends the job. */
+ * ends the job.
+ *
+ * In a dedicated city the job is the city's (js/lan/mission-state.js): it
+ * hears what happens, and only it pays. */
 window.RC = window.RC || {};
 RC.jobs = (function () {
   'use strict';
 
   var SAY = 3.5;             /* s */
+  var UNHEARD = 3;           /* s for a dedicated city to answer */
 
   var kinds = [], job = null, shown = null;
   var line = null, said = '', saidFor = 0;
   var marker = null;
   var held = false, pressed = false;
+  var apart = 0, mine = false;   /* s the city and he have differed; its job */
   var api = { active: null };
+
+  function shared() { return !!(RC.lanMissions && RC.lanMissions.shared()); }
+
+  /* among friends in a browser's game there are no jobs */
+  function frozen() { return !!(RC.lan && RC.lan.role) && !shared(); }
+
+  function cityJob() { return shared() ? RC.lanMissions.state().job : null; }
+
+  function named(name) {
+    return kinds.filter(function (k) { return k.name === name; })[0];
+  }
+
+  /* what the city holds and what he sees are kept the same */
+  function agree(dt) {
+    if (!shared()) {
+      if (mine) api.end('reset');     /* he left: it stayed in the city */
+      return;
+    }
+    var said = cityJob(), kind = api.active;
+    if (kind) {
+      mine = true;
+      if (said && said.kind === kind.name) {
+        apart = 0;
+        var now = kind.errand();
+        if (now.working && !said.working) RC.lanMissions.claim(['work']);
+        else if (now.level > said.phase) {
+          RC.lanMissions.claim(said.working ? ['done', now.comfort] : ['work']);
+        } else if (now.comfort < said.comfort) RC.lanMissions.claim(['comfort', now.comfort]);
+      } else if ((apart += dt) > UNHEARD) api.end('lost');
+    } else if (!said) apart = 0;
+    else if (mine) {                  /* over here, still held there */
+      if ((apart += dt) > UNHEARD) RC.lanMissions.claim(['drop']);
+    } else if (named(said.kind).restore(said)) mine = true;
+  }
+
+  /* the city's countdown, shown while it runs */
+  function countdown(said) {
+    var full = said.kind === 'taxi' ? RC.missionRules.WAITS : RC.missionRules.AWAY;
+    return said.left < full ? said.left + ' s left' : '';
+  }
 
   function playing() { return !!RC.app && RC.app.getState() === 'play'; }
 
@@ -57,7 +107,7 @@ RC.jobs = (function () {
   }
 
   function currentPrompt() {
-    if (RC.lan && RC.lan.role) return null;   /* no solo jobs in a shared game */
+    if (frozen()) return null;
     if (!playing() || RC.arrest.active || RC.missions.busy()) return null;
     var found = null;
     kinds.some(function (k) {
@@ -103,13 +153,25 @@ RC.jobs = (function () {
   }
 
   api.add = function (kind) { kinds.push(kind); };
-  api.start = function (kind, what) { api.active = kind; job = what; };
+  api.start = function (kind, what) { api.active = kind; job = what; apart = 0; };
   api.finish = function (kind) {
     if (api.active !== kind) return;
     api.active = job = null;
   };
   api.prompt = function () { return shown; };
-  api.objective = function () { return (job && job.objective()) || ''; };
+  api.objective = function () {
+    var said = cityJob(), time = said ? countdown(said) : '';
+    var text = (job && job.objective()) || (time && (said.kind === 'taxi' ?
+      'Get back behind the wheel for ' + said.name : 'Get back into an ambulance for your call'));
+    return (text || '') + (text && time ? ' \u00b7 ' + time : '');
+  };
+  api.paid = function (name, sum) {
+    var kind = named(name);
+    if (!kind) return;
+    mine = false;
+    RC.save.addWallet(sum);
+    kind.paid(sum);
+  };
   api.target = function () { return (job && job.target()) || null; };
   /* where a job on offer waits to be picked up, if its kind says so */
   api.pickup = function () {
@@ -124,13 +186,13 @@ RC.jobs = (function () {
   api.end = function (why) {
     kinds.forEach(function (k) { k.end(why); });
     api.active = job = shown = null;
-    if (why === 'reset') saidFor = 0;
+    if (why === 'reset') { saidFor = apart = 0; mine = false; }
     showMarker();
     showLine();
   };
 
   api.update = function (dt) {
-    if (RC.lan && RC.lan.role) {
+    if (frozen()) {
       /* solo jobs freeze in a shared game, with no line, button or marker */
       shown = null;
       if (line) line.style.display = 'none';
@@ -148,7 +210,8 @@ RC.jobs = (function () {
     if (edge && shown && shown.button) shown.kind.press();
     var free = !api.active && driving() && !RC.missions.busy() && !RC.arrest.active &&
       !RC.player.down && !(RC.police.state.wanted > 0);
-    kinds.forEach(function (k) { k.update(dt, free && !api.active); });
+    agree(dt);
+    kinds.forEach(function (k) { k.update(dt, free && !api.active && !cityJob()); });
     shown = currentPrompt();
     showMarker();
     showLine();
