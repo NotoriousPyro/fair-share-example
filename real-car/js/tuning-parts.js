@@ -24,7 +24,9 @@ RC.tuningParts = (function () {
     { id: 'intercooler', name: 'Intercooler', system: 'Turbo' },
     { id: 'tyres', name: 'Tyres', system: 'Chassis' },
     { id: 'suspension', name: 'Suspension', system: 'Chassis' },
-    { id: 'transmission', name: 'Gearbox', system: 'Transmission' }
+    { id: 'transmission', name: 'Gearbox', system: 'Transmission' },
+    { id: 'flywheel', name: 'Flywheel', system: 'Transmission' },
+    { id: 'clutch', name: 'Clutch', system: 'Transmission' }
   ];
 
   var PARTS = [];
@@ -69,6 +71,12 @@ RC.tuningParts = (function () {
   add('tyres-race', 'tyres', 3, 'Race tyres', 320, {});
   add('suspension-sports', 'suspension', 1, 'Sports suspension', 240, {});
   add('suspension-race', 'suspension', 2, 'Race suspension', 420, {});
+
+  /* what these two do is in js/transmission.js */
+  add('flywheel-sports', 'flywheel', 1, 'Sports flywheel', 180, {});
+  add('flywheel-race', 'flywheel', 2, 'Race flywheel', 360, {});
+  add('clutch-sports', 'clutch', 1, 'Sports clutch', 160, {});
+  add('clutch-race', 'clutch', 2, 'Race clutch', 340, {});
 
   var gearboxes = RC.data && RC.data.gearboxes || {};
   Object.keys(gearboxes).forEach(function (id) {
@@ -193,6 +201,8 @@ RC.tuningParts = (function () {
     return record(store(), carId).owned.indexOf(partId) >= 0;
   }
 
+  function noClutch(on) { return !!(gearboxes[on.transmission] || {}).cvt; }
+
   /* Why this part cannot go on this car now, or null. */
   function blocker(carId, partId) {
     var car = carOf(carId), p = byId[partId];
@@ -202,6 +212,7 @@ RC.tuningParts = (function () {
     var box = gearboxes[partId];
     if (box && box.kind !== (TAKES[car.model] || 'sedan')) return 'Made for ' + FITS[box.kind];
     var on = fitted(carId);
+    if (p.slot === 'clutch' && noClutch(on)) return 'A CVT has no clutch';
     for (var slot in p.needs) {
       var have = byId[on[slot]];
       if (have && have.level >= p.needs[slot]) continue;
@@ -268,24 +279,26 @@ RC.tuningParts = (function () {
       r.owned.push(partId);
       RC.save.spendWallet(cost);
     }
-    if (before !== partId) drop(r);
+    if (before !== partId) settle(r.fitted);
     RC.save.save();
     return { ok: true, reason: null, cost: cost };
   }
 
-  /* Take off whatever lost the part it stands on. It stays owned. */
-  function drop(r) {
+  /* Take off whatever lost the part it stands on. It stays owned.
+     fitted: { slot: partId }, changed in place */
+  function settle(fitted) {
+    if (noClutch(fitted)) delete fitted.clutch;
     var again = true;
     while (again) {
       again = false;
-      Object.keys(r.fitted).forEach(function (slot) {
-        var p = byId[r.fitted[slot]];
+      Object.keys(fitted).forEach(function (slot) {
+        var p = byId[fitted[slot]];
         var held = p && Object.keys(p.needs).every(function (n) {
-          var have = byId[r.fitted[n]];
+          var have = byId[fitted[n]];
           return have && have.level >= p.needs[n];
         });
         if (!held) {
-          delete r.fitted[slot];
+          delete fitted[slot];
           again = true;
         }
       });
@@ -297,7 +310,7 @@ RC.tuningParts = (function () {
     var data = store(), r = record(data, carId);
     if (!r.fitted[slot]) return false;
     delete r.fitted[slot];
-    drop(r);
+    settle(r.fitted);
     RC.save.save();
     return true;
   }
@@ -370,6 +383,7 @@ RC.tuningParts = (function () {
     view: view,
     fit: fit,
     remove: remove,
+    settle: settle,
     settings: settings,
     set: set,
     performance: performance,

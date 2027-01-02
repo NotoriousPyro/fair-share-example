@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
+const loadScript = require('./helpers/load-script.js');
 
 function game(store) {
   const window = { localStorage: {
@@ -13,7 +14,7 @@ function game(store) {
   window.window = window;
   const context = vm.createContext(window);
   for (const file of ['save', 'tuning-parts']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
   }
   return window.RC;
 }

@@ -1,10 +1,11 @@
 /* node --test real-car/test/*.test.js — a car that is finished smokes, then
  * burns, and only then explodes: time enough to get out. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function burningTown(mode) {
   const lit = [], deaths = [];
@@ -33,9 +34,9 @@ function burningTown(mode) {
       createElement: () => box } };
   context.self = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
   context.THREE = context.THREE || window.THREE;
-  vm.runInContext(source, context);
+  loadScript.run(source, context);
   const wait = s => { for (let t = 0; t < s - 1e-9; t += 0.1) RC.car.tickFire(0.1); };
   return { RC, car, state, lit, deaths, box, wait, health: RC.car.health };
 }

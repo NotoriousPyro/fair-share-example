@@ -4,11 +4,12 @@
  * and the tower's flights and landings dropping through the shared stairs
  * path when their wall gives way, so walking cannot use a fallen flight. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the factories headless, with the rooms turn and the fittings wrap */
 function town() {
@@ -18,12 +19,12 @@ function town() {
   context.document = { createElement: () => ({ getContext: () => ink }) };
   context.window = context.self = context;
   vm.createContext(context);
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/airport.js',
     'js/models/civic-structure.js', 'js/models/civic-detail.js', 'js/models/airfield-structure.js',
     'js/models/residential-spans.js', 'js/models/residential-stairs.js',
     'js/models/landmark-damage.js', 'js/models/airport-rooms.js',
-    'js/models/airfield-fittings.js'].forEach(load);
+    'js/models/pane-fittings.js', 'js/models/airfield-fittings.js'].forEach(load);
   return context;
 }
 
@@ -36,11 +37,11 @@ function damage() {
     'models/civic-structure', 'models/airfield-structure', 'models/structural-parts',
     'models/rubble-support', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'models/house-structure', 'models/residential-spans',
-    'models/residential-stairs', 'models/airfield-fittings', 'rotor-strike',
+    'models/residential-stairs', 'models/pane-fittings', 'models/airfield-fittings', 'rotor-strike',
     'world/building-registry', 'models/support-motion', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
-    vm.runInContext(source, game);
+    loadScript.run(source, game);
   });
   const { THREE, RC } = game;
   RC.models.brokenPane = { create: () => {
@@ -127,20 +128,20 @@ test('a struck pane comes out of the visible glass, and clear puts it back', () 
   const before = triangles(mesh.geometry);
   const win = { x: cab[0].x, y: cab[0].y, z: cab[0].z, nx: cab[0].nx, nz: cab[0].nz,
     w: cab[0].w, h: cab[0].h };
-  assert.strictEqual(fittings.struck(tower, win), true, 'the blow lands on the section');
+  assert.strictEqual(fittings.struck(tower, win, 1), true, 'the blow lands on the section');
   assert.ok(triangles(mesh.geometry) < before, 'its triangles are cut out: ' +
     triangles(mesh.geometry) + ' of ' + before);
   assert.ok(triangles(mesh.geometry) > 0, 'the rest of the cab still stands');
   assert.strictEqual(mesh.material, material, 'the material is untouched');
   assert.ok(material.transparent, 'the surviving glazing stays transparent');
-  assert.strictEqual(fittings.struck(tower, win), false, 'the same pane does not break twice');
+  assert.strictEqual(fittings.struck(tower, win, 1), false, 'the same pane does not break twice');
   fittings.clear(tower);
   assert.strictEqual(triangles(mesh.geometry), before, 'clear puts the glass back');
   assert.strictEqual(cab[0].gone, false);
 
   /* a new game puts everything back, and the same tower stands on */
   fittings.clear(null);
-  fittings.struck(tower, win);
+  fittings.struck(tower, win, 1);
   fittings.clear(tower);
   assert.strictEqual(triangles(mesh.geometry), before, 'still restored after a reset of all');
 
@@ -151,7 +152,7 @@ test('a struck pane comes out of the visible glass, and clear puts it back', () 
   const verts = g => g.attributes.position.count;
   const v0 = verts(glass.geometry);
   assert.strictEqual(fittings.struck(terminal,
-    { x: west.x, y: west.y, z: west.z, nx: west.nx, nz: west.nz, w: west.w, h: west.h }), true);
+    { x: west.x, y: west.y, z: west.z, nx: west.nx, nz: west.nz, w: west.w, h: west.h }, 1), true);
   assert.strictEqual(verts(glass.geometry), v0 - 6, 'one quad of six corners comes out');
   fittings.clear(terminal);
   assert.strictEqual(verts(glass.geometry), v0);
@@ -188,9 +189,9 @@ test('a light scrape cracks terminal glass in its frame; a hard hit opens it', (
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
     apply: () => ink, set: () => true });
   g.document = { createElement: () => ({ getContext: () => ink }) };
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), g);
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), g);
   ['models/broken-pane.js', 'models/airport.js', 'models/airport-rooms.js',
-    'models/airfield-fittings.js'].forEach(load);
+    'models/pane-fittings.js', 'models/airfield-fittings.js'].forEach(load);
   RC.glassCrack = { texture: () => new THREE.Texture() };
   RC.homes = { list: [] };         /* the hard hit holes the wall as well */
   const scene = new THREE.Scene();

@@ -45,6 +45,9 @@ RC.models.fleetCabins = (function () {
       function group(name, parent, x, y, z) {
         var g = new THREE.Group();
         g.name = name;
+        /* the cockpit stands left of the car's middle, to put the wheel before
+           the driver: what is fitted behind it goes back to the middle */
+        if (parent === parts.group) x = -parent.position.x / parent.scale.x;
         g.position.set(x || 0, y || 0, z || 0);
         parent.add(g);
         return g;
@@ -108,9 +111,12 @@ RC.models.fleetCabins = (function () {
         box(g, 'clipboard-paper', 0.23, 0.15, 0.008, m.headlining, 0, 0, 0.017);
         finish(g);
         g = group('van-cargo-fitments', parts.group, 0, 0, 0);
-        box(g, 'cargo-bulkhead', 1.68, 1.22, 0.08, m.plastic, 0, 0.73, 1.34);
-        box(g, 'cargo-bulkhead-window', 0.64, 0.36, 0.025, m.rubber, 0, 1.10, 1.34);
-        [1.72, 2.10].forEach(function (z) { box(g, 'cargo-shelf', 1.46, 0.08, 0.42, m.satin, 0, 0.40, z); });
+        /* a crew bench, with the load behind its bulkhead */
+        bench(g, 'van-rear-seat', 1.35, 1.36);
+        box(g, 'van-rear-seat-base', 1.28, 0.39, 0.40, m.plastic, 0, 0.195, 1.37);
+        box(g, 'cargo-bulkhead', 1.56, 1.22, 0.08, m.plastic, 0, 0.73, 1.76);
+        box(g, 'cargo-bulkhead-window', 0.64, 0.36, 0.025, m.rubber, 0, 1.10, 1.715);
+        [0.40, 0.80].forEach(function (y) { box(g, 'cargo-shelf', 1.46, 0.08, 0.42, m.satin, 0, y, 2.10); });
         finish(g);
       } else {
         g = group(kind + '-rear-fitments', parts.group, 0, 0, 0);
@@ -209,6 +215,9 @@ RC.models.fleetCabins = (function () {
     if (!model || !screen) return null;
     var fitted = RC.fittedCabin.fit(model, profile(kind, screen));
     if (!fitted) return null;
+    if (kind === 'ambulance' && RC.models.emergencySeats) {
+      fitted.emergency = RC.models.emergencySeats.fit(root, model, kind);
+    }
     fitted.group.userData.family = kind;
     ['doorLeft', 'doorRight'].forEach(function (name) {
       var door = model.getObjectByName(name);
@@ -277,7 +286,7 @@ RC.models.fleetCabins = (function () {
     if (!cabin || !state) return;
     var fitted = cabin.fitted;
     if (fitted.wheel) fitted.wheel.rotation.z = angle;
-    if (fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
     RC.fittedCabin.view(fitted, inside);
     var side = inside ? viewSide() : cabin.mirrorSide;
@@ -289,6 +298,7 @@ RC.models.fleetCabins = (function () {
     if (!cabin) return;
     cabin.crew.forEach(function (state) { state.one.position.copy(state.position); });
     if (cabin.eye.parent) cabin.eye.parent.remove(cabin.eye);
+    if (cabin.fitted.emergency) cabin.fitted.emergency.dispose();
     RC.fittedCabin.dispose(cabin.model);
     if (RC.models.driveByArm && RC.models.driveByArm.forget) RC.models.driveByArm.forget(root);
     cabins.delete(root);

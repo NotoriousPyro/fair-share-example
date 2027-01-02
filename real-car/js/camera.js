@@ -1179,8 +1179,8 @@ RC.camera = (function () {
       outPos.y = Math.max(outPos.y, RC.car.groundHeight(outPos.x, outPos.z) + 0.35);
     }
     camera.up.applyEuler(cabin);
-    var cp = Math.cos(lookPitch);
-    outLook.set(Math.sin(lookYaw) * cp, Math.sin(lookPitch), -Math.cos(lookYaw) * cp)
+    var yaw = lookYaw + (carState.eyeYaw || 0), cp = Math.cos(lookPitch);
+    outLook.set(Math.sin(yaw) * cp, Math.sin(lookPitch), -Math.cos(yaw) * cp)
       .applyEuler(cabin).multiplyScalar(10).add(outPos);
   }
 
@@ -1308,7 +1308,7 @@ RC.camera = (function () {
     if (!o.isMesh) return;
     var g = o.geometry, range = g.drawRange;
     if (g.attributes.position.count < 3000 || range.count !== Infinity ||
-        o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
+        o.isSkinnedMesh || o.isInstancedMesh) {
       raycaster.intersectObject(o, false, hits);
       return;
     }

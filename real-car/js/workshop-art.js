@@ -44,6 +44,26 @@ RC.workshopArt = (function () {
       '" fill="currentColor" stroke="none"/>';
   }
 
+  /* the outline of a gear of n teeth: tips at radius r, roots `depth` inside */
+  function cogPath(cx, cy, r, n, depth) {
+    var d = '';
+    for (var i = 0; i < n * 4; i++) {
+      var a = (i / (n * 4)) * Math.PI * 2, out = i % 4 < 2 ? r : r - depth;
+      d += (i ? 'L' : 'M') + (cx + Math.cos(a) * out).toFixed(2) + ' ' + (cy + Math.sin(a) * out).toFixed(2);
+    }
+    return d + 'z';
+  }
+
+  /* n points evenly round a circle, from the angle `turn` on */
+  function around(cx, cy, r, n, turn) {
+    var points = [];
+    for (var i = 0; i < n; i++) {
+      var a = (i / n) * Math.PI * 2 + (turn || 0);
+      points.push({ x: +(cx + Math.cos(a) * r).toFixed(2), y: +(cy + Math.sin(a) * r).toFixed(2), a: a });
+    }
+    return points;
+  }
+
   /* ---- category and control icons ---- */
 
   var ICONS = {
@@ -146,6 +166,23 @@ RC.workshopArt = (function () {
     stock:
       P('M9 19l15-9 15 9v17l-15 9-15-9zM9 19l15 9 15-9M24 28v17M9 19v17M39 19v17') +
       shade('M9 19l15 9 15-9v17l-15 9-15-9z', 0.1),
+    flywheel:
+      P(cogPath(24, 24, 20, 22, 3)) + '<circle cx="24" cy="24" r="12"/><circle cx="24" cy="24" r="4"/>' +
+      around(24, 24, 8, 6).map(function (p) { return dot(p.x, p.y, 1.4); }).join(''),
+    clutch:
+      '<circle cx="24" cy="24" r="20"/><circle cx="24" cy="24" r="13.5"/><circle cx="24" cy="24" r="4"/>' +
+      around(24, 24, 9, 4, Math.PI / 4).map(function (p) {
+        return '<circle cx="' + p.x + '" cy="' + p.y + '" r="2.8"/>';
+      }).join('') +
+      P('M24 4v6.500M24 37.5V44M4 24h6.500M37.5 24H44'),
+    pads:
+      P('M5 12h16l-2 24H7zM27 12h16l-2 24H29z') + P('M9 17h8l-1 14h-6zM31 17h8l-1 14h-6z') +
+      shade('M9 17h8l-1 14h-6zM31 17h8l-1 14h-6z', 0.35),
+    brakes:
+      '<circle cx="24" cy="24" r="19"/><circle cx="24" cy="24" r="8"/>' +
+      around(24, 24, 13.5, 8).map(function (p) { return dot(p.x, p.y, 1.5); }).join('') +
+      P('M31 6a22 22 0 0 1 12 14l-8 2a14 14 0 0 0-8-9z') +
+      shade('M31 6a22 22 0 0 1 12 14l-8 2a14 14 0 0 0-8-9z', 0.3),
     transmission:
       P('M9 17h30v19H9zM24 17V8') +
       '<circle cx="24" cy="5.5" r="3.2"/><circle cx="17" cy="26" r="4.5"/><circle cx="31" cy="26" r="5.5"/>' +
@@ -486,6 +523,103 @@ RC.workshopArt = (function () {
         c.ell(32, 53, 6, 2.6, M.iron);
       if (L > 0) out += c.ell(32, 15, 10, 2.6, M.gold);
       if (L > 1) out += c.cylH(40, 34, 12, 6, M.titanium, M.chrome) + c.pipe('M40 37h-6', 3, M.steel);
+      return out;
+    },
+    /* lighter with each tier: thinner, then drilled, then cut down to spokes */
+    flywheel: function (L, id, gear, c) {
+      var M = c.M, out = c.glow(32, 30, 25) + c.shadow(32, 17);
+      var face = L === 0 ? M.iron : L === 1 ? M.steel : M.titanium, depth = L === 0 ? 7 : L === 1 ? 4.5 : 2.5;
+      for (var x = 32 - depth; x < 32; x += 0.5) out += c.ell(x, 31, 20.6, 20.6, '#4e5258');
+      out += '<path d="' + cogPath(32, 31, 21, 52, 1.4) + '" fill="' + M.steel + '"/>' +
+        c.ell(32, 31, 18, 18, face);
+      if (L === 0) out += c.ell(32, 31, 11, 11, '#14171c', 0.3);
+      if (L === 1) {
+        around(32, 31, 11.5, 8).forEach(function (p) { out += c.ell(p.x, p.y, 2.6, 2.6, '#14171c'); });
+      }
+      if (L > 1) {
+        around(32, 31, 10.5, 5).forEach(function (p) { out += c.ell(p.x, p.y, 4.4, 4.4, '#14171c'); });
+      }
+      out += c.ell(32, 31, 6, 6, L > 1 ? M.red : M.chrome) + c.ell(32, 31, 2.2, 2.2, '#14171c');
+      around(32, 31, 4.2, 6).forEach(function (p) { out += c.ell(p.x, p.y, 0.8, 0.8, '#14171c'); });
+      return out;
+    },
+    /* the driven plate: organic lining, then copper segments, then ceramic pucks */
+    clutch: function (L, id, gear, c) {
+      var M = c.M, out = c.glow(32, 30, 25) + c.shadow(32, 17);
+      function band(r, w, fill, dash) {
+        return '<circle cx="32" cy="31" r="' + r + '" fill="none" stroke="' + fill + '" stroke-width="' + w + '"' +
+          (dash ? ' stroke-dasharray="' + dash + '"' : '') + '/>';
+      }
+      if (L === 0) {
+        out += band(17.5, 8, M.paper) + band(17.5, 8, '#14171c', '0.8 12.9');
+      } else if (L === 1) {
+        out += band(17.5, 8, M.steel) + band(17.5, 7, M.copper, '11 2.74');
+      } else {
+        around(32, 31, 18, 4, Math.PI / 4).forEach(function (p) {
+          out += '<path d="M32 31L' + p.x + ' ' + p.y + '" stroke="#8d95ad" stroke-width="8"/>' +
+            '<rect x="-5" y="-6" width="10" height="12" rx="2.5" fill="' + M.gold + '" transform="translate(' +
+            p.x + ' ' + p.y + ') rotate(' + (p.a * 180 / Math.PI).toFixed(1) + ')"/>' +
+            c.ell(p.x, p.y, 1.4, 1.4, '#3c4258');
+        });
+      }
+      out += c.ell(32, 31, 13.5, 13.5, L > 1 ? M.titanium : M.steel);
+      /* the damper springs, each lying along the circle in its window */
+      around(32, 31, 8.8, L === 0 ? 4 : 6).forEach(function (p) {
+        out += '<g transform="translate(' + p.x + ' ' + p.y + ') rotate(' + (p.a * 180 / Math.PI + 90).toFixed(1) + ')">' +
+          c.rect(-3.6, -2.4, 7.2, 4.8, '#14171c', null, 1) +
+          '<path d="M-3 1.800l1.200-3.600 1.200 3.600 1.200-3.600 1.200 3.600 1.200-3.600" fill="none" stroke="' +
+          (L === 0 ? '#e6edf3' : L === 1 ? '#f5b01e' : '#f0604a') + '" stroke-width="1.100"/></g>';
+      });
+      out += '<path d="' + cogPath(32, 31, 5.6, 10, 1.2) + '" fill="' + M.chrome + '"/>' +
+        c.ell(32, 31, 2.6, 2.6, '#14171c');
+      return out;
+    },
+    /* a pair of pads: plain, then red compound, then slotted racing blocks */
+    pads: function (L, id, gear, c) {
+      var M = c.M, out = c.glow(32, 30, 25) + c.shadow(32, 18);
+      var plate = L > 1 ? M.titanium : M.steel;
+      var lining = L === 0 ? M.iron : L === 1 ? M.red : M.gold;
+      [[4, 13], [33, 28]].forEach(function (at) {
+        var x = at[0], y = at[1];
+        out += c.rect(x - 2.5, y + 9, 32, 5, plate, null, 1.5) +
+          '<path d="M' + x + ' ' + (y + 4) + 'q13.5-8 27 0v13l-4 3h-19l-4-3z" fill="' + plate + '"/>' +
+          '<path d="M' + (x + 4) + ' ' + (y + 7) + 'q9.500-5 19 0v7l-2 2h-15l-2-2z" fill="' + lining +
+          '" stroke="#14171c" stroke-width="1"/>';
+        if (L > 0) out += c.rect(x + 12.7, y + 5, 1.6, 11, '#14171c', 0.85);
+        if (L > 1) out += c.rect(x + 7.8, y + 6, 1.4, 10, '#14171c', 0.85) + c.rect(x + 17.8, y + 6, 1.4, 10, '#14171c', 0.85);
+      });
+      return out;
+    },
+    /* rotor and caliper: solid disc, then vented and slotted, then drilled as well */
+    brakes: function (L, id, gear, c) {
+      var M = c.M, out = c.glow(32, 30, 25) + c.shadow(32, 17), depth = L === 0 ? 3 : L === 1 ? 7 : 9;
+      out += c.ell(32 - depth, 31, 20, 20, L === 0 ? M.iron : M.steel);
+      if (L > 0) {
+        /* the cooling vents between the two faces, with the vanes across them */
+        out += c.ell(32 - depth * 0.7, 31, 20, 20, '#14171c') + c.ell(32 - depth * 0.3, 31, 20, 20, M.iron);
+        [150, 180, 210].forEach(function (deg) {
+          var cos = Math.cos(deg * Math.PI / 180), y = (31 + Math.sin(deg * Math.PI / 180) * 20).toFixed(2);
+          out += '<path d="M' + (32 - depth * 0.7 + cos * 20).toFixed(2) + ' ' + y + 'h' + (depth * 0.4).toFixed(2) +
+            '" stroke="#b3bdc8" stroke-width="2"/>';
+        });
+      }
+      out += c.ell(32, 31, 20, 20, M.steel) + c.ell(32, 31, 9, 9, M.iron) + c.ell(32, 31, 3, 3, M.chrome);
+      around(32, 31, 6, 5).forEach(function (p) { out += c.ell(p.x, p.y, 1.1, 1.1, M.chrome); });
+      if (L > 0) {
+        around(32, 31, 10.5, 6).forEach(function (p) {
+          out += '<line x1="' + p.x + '" y1="' + p.y + '" x2="' + (32 + Math.cos(p.a + 0.6) * 18.5).toFixed(2) +
+            '" y2="' + (31 + Math.sin(p.a + 0.6) * 18.5).toFixed(2) + '" stroke="#3a4048" stroke-width="1.5"/>';
+        });
+      }
+      if (L > 1) {
+        around(32, 31, 15, 12, 0.1).forEach(function (p) { out += c.ell(p.x, p.y, 1.5, 1.5, '#14171c'); });
+      }
+      /* a solid body straddling the rim, longer on the racing one */
+      out += '<path d="' + (L > 1 ? 'M33 6C46 6 57 17 57 30L45 31C45 24 40 18.5 33 18z' :
+        'M39 8C48 11 54 18 55 27L44 29C43 24 40 21 35.500 19z') + '" fill="' +
+        (L === 0 ? M.iron : L === 1 ? M.red : M.gold) + '" stroke="#14171c" stroke-width="1.200"/>' +
+        c.ell(L > 1 ? 37 : 41, L > 1 ? 12 : 15, 1.7, 1.7, M.chrome) +
+        c.ell(L > 1 ? 51 : 50, L > 1 ? 26 : 24, 1.7, 1.7, M.chrome);
       return out;
     },
     transmission: function (L, id, gear, c) {

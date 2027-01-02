@@ -1,10 +1,11 @@
 /* node --test real-car/test/*.test.js — launcher shots: what one costs, and
  * that none goes off while paused or is left after a new start. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* a new round, the player standing on the launcher lying by the road */
 function start() {
@@ -17,7 +18,7 @@ function start() {
   const document = { createElement: any, getElementById: () => null, querySelector: () => null,
     addEventListener() {}, body: { appendChild() {} } };
   const context = vm.createContext({ window, document, console, performance });
-  const run = file => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
+  const run = file => loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
   run('vendor/three.min.js');
   const THREE = context.THREE || window.THREE;
   context.THREE = THREE;

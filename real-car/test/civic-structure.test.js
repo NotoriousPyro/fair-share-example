@@ -3,11 +3,12 @@
  * footprint, column lines and core, on every built instance, and
  * js/building-damage.js cuts its bays and storeys by that record. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the factories headless, with the detail module for the shared floors */
 function town() {
@@ -17,7 +18,7 @@ function town() {
   context.document = { createElement: () => ({ getContext: () => ink }) };
   context.window = context.self = context;
   vm.createContext(context);
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/airport.js'].forEach(load);
   context.RC.models.armyBunker = { build: () => new context.THREE.Group() };
   ['js/models/civic-detail.js', 'js/models/civic-structure.js', 'js/models/airfield-structure.js'].forEach(load);
@@ -35,7 +36,7 @@ function damage() {
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, held: held, settleFrame: shed, carve: carve,');
-    vm.runInContext(source, game);
+    loadScript.run(source, game);
   });
   return game;
 }

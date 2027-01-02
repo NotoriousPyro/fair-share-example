@@ -7,7 +7,7 @@
  *   init()
  *   bits(mesh)            the host's car, as flags of its row (population.js)
  *   dress(vehicle, bits)  the same flags on a friend's copy of it
- *   pulled(vehicle, side) the host's player has hold of its driver
+ *   pulled(vehicle, side) this player has hold of its driver
  * } */
 window.RC = window.RC || {};
 RC.lanVehicleCrew = (function () {
@@ -34,7 +34,9 @@ RC.lanVehicleCrew = (function () {
   }
 
   function pulled(vehicle, side) {
-    if (RC.lan && RC.lan.role === 'host') RC.lan.send('pull', [RC.lanPopulation.netId(vehicle), side]);
+    if (!RC.lan) return;
+    if (RC.lan.role === 'host') RC.lan.send('pull', [RC.lanPopulation.netId(vehicle), side]);
+    else if (RC.lan.role === 'guest' && vehicle.net) RC.lanTrafficEntry.grabbed(vehicle, side);
   }
 
   function watch(d, from) {

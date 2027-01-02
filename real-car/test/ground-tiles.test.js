@@ -1,7 +1,7 @@
 /* node --test — the ground is drawn in tiles, so what lies behind the camera
  * is not submitted; together they are the same ground. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

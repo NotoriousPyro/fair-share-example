@@ -1,6 +1,6 @@
 /* Which touches of a helicopter fold a car, and how often. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');

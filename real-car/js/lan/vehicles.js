@@ -218,6 +218,11 @@ RC.lanVehicles = (function () {
     if (c && (c.row[0] !== r[0] || c.row[1] !== r[1] || c.burnt && r[6])) { drop(driver); c = null; }
     if (!c) {
       var mesh = make(r[0], r[1], driver);
+      if (r[7] > 0) {
+        /* one of the town's: as knocked about as it was there */
+        mesh.userData.net = r[7];
+        if (RC.lanVehicleCondition) RC.lanVehicleCondition.dress(mesh);
+      }
       mesh.position.set(x, y, z);
       mesh.rotation.y = r[5] / 1000;
       RC.car.addDynamicStatic(mesh);
@@ -409,7 +414,8 @@ RC.lanVehicles = (function () {
     var a = carry.from, b = carry.via, c = carry.to;
     return { x: u * u * a.x + 2 * u * e * b.x + e * e * c.x,
       y: u * u * a.y + 2 * u * e * b.y + e * e * c.y,
-      z: u * u * a.z + 2 * u * e * b.z + e * e * c.z };
+      z: u * u * a.z + 2 * u * e * b.z + e * e * c.z,
+      yaw: (carry.fromYaw || 0) + ((carry.toYaw || 0) - (carry.fromYaw || 0)) * e };
   }
 
   /* start the carry; false when there is no door to carry through */
@@ -418,7 +424,7 @@ RC.lanVehicles = (function () {
     if (!RC.models || !RC.models.vehicleAccess || !RC.lanPassengerCamera) return false;
     var eye = RC.lanPassengerCamera.eye(mesh, seat);
     var side = occ ? occ.side(seat) : (seat === 2 ? -1 : 1);
-    var door = RC.models.vehicleAccess.get(mesh, side);
+    var door = occ && occ.access && occ.access(mesh, seat) || RC.models.vehicleAccess.get(mesh, side);
     if (!eye || !door || door.missing) return false;
     var via = door.sill.clone();
     via.y += 1.05;                       /* mid-opening, in the car's frame */
@@ -432,15 +438,16 @@ RC.lanVehicles = (function () {
       from = mesh.worldToLocal(RC.camera.camera.position.clone());
       to = eye;
     }
-    carry = { t: 0, dur: 0.9, from: from, via: via, to: to, done: done };
+    carry = { t: 0, dur: 0.9, from: from, via: via, to: to, done: done,
+      fromYaw: leaving ? eye.yaw || 0 : 0, toYaw: leaving ? 0 : eye.yaw || 0 };
     return true;
   }
 
   function view() {
-    var c = cars[riding];
+    var c = cars[riding], eye = carry ? carryPoint() : RC.lanPassengerCamera.eye(c.mesh, mySeat);
     return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed,
       bodyPitch: c.mesh.rotation.x, bodyRoll: c.mesh.rotation.z,
-      eye: carry ? carryPoint() : RC.lanPassengerCamera.eye(c.mesh, mySeat) };
+      eye: eye, eyeYaw: eye.yaw || 0 };
   }
 
   /* a passenger's camera key: behind the car, or from his own seat. It is
@@ -478,8 +485,10 @@ RC.lanVehicles = (function () {
     var occ = RC.models && RC.models.cabinOccupants;
     var side = occ ? occ.side(seat) : (seat === 2 ? -1 : 1);
     [false, true].forEach(function (other) {
-      var door = RC.models && RC.models.vehicleAccess &&
-        RC.models.vehicleAccess.get(mesh, other ? -side : side);
+      var door = occ && occ.access && occ.access(mesh, seat);
+      if (!door && RC.models && RC.models.vehicleAccess) {
+        door = RC.models.vehicleAccess.get(mesh, other ? -side : side);
+      }
       var spot = door && !door.missing && door.approach
         ? (function () { var w = mesh.localToWorld(door.approach.clone()); return { x: w.x, z: w.z }; })()
         : doorOf(at.x, at.z, h, seat, other);
@@ -733,6 +742,9 @@ RC.lanVehicles = (function () {
     }
   }
 
+  /* the town's number of what that friend drives or last drove, or 0 */
+  function netOf(seat) { return said[seat] && said[seat].row[7] || 0; }
+
   /* whose car that seat rides in, or null */
   function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }
 
@@ -839,7 +851,7 @@ RC.lanVehicles = (function () {
     });
   }
 
-  return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
+  return { netOf: netOf, startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, engines: engines, sitting: sitting,
     TYPES: TYPES, bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
     sizeOf: sizeOf,

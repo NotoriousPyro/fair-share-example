@@ -1,11 +1,12 @@
 /* node --test real-car/test/ — burning cars and houses share one allowance of
  * detail: each further one costs less, the nearest danger stays clear. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
@@ -15,10 +16,10 @@ function town() {
   const game = vm.createContext({ document: { createElement: () => ({ getContext: () => pen }) },
     console: { log() {}, warn() {} }, requestAnimationFrame() {} });
   game.window = game;
-  vm.runInContext(read('js/vendor/three.min.js'), game);
+  loadScript.run(read('js/vendor/three.min.js'), game);
   const scene = new game.THREE.Scene(), camera = new game.THREE.PerspectiveCamera();
   game.RC = { core: { scene }, camera: { camera } };
-  ['js/smoke-budget.js', 'js/car-firefx.js', 'js/models/fire.js'].forEach(f => vm.runInContext(read(f), game));
+  ['js/smoke-budget.js', 'js/car-firefx.js', 'js/models/fire.js'].forEach(f => loadScript.run(read(f), game));
   const RC = game.RC;
   RC.fire.init({ scene, camera });
   const step = () => { RC.carFirefx.update(0.1); RC.fire.update(0.1); };

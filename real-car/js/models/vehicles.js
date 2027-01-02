@@ -752,6 +752,8 @@
   }
 
   window.RC.models.vehicles = {
+    /* the one-shape saloon that stands for a car far off (js/car-lod.js) */
+    standIn: function (color) { return makeSedan(color); },
     crashPart: crashPart,
     van: van,
     ambulance: ambulance,

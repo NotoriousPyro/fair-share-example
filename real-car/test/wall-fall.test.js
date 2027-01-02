@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — a falling wall comes down in pieces. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 test('the cut wall breaks into pieces from where it was, windows stay holes, a restart clears them', () => {
   const RC = { core: { scene: new THREE.Scene() }, car: { state: { pos: new THREE.Vector3() } } };
@@ -68,7 +69,7 @@ test('loose wall pieces use oriented support, discard cut slivers and wake on a 
     buildingDamage: { wallChanged() {} } };
   const context = { window: { RC }, RC, THREE, performance };
   vm.createContext(context);
-  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => vm.runInContext(
+  ['rubble-support', 'wall-courses', 'fractured-wall'].forEach(name => loadScript.run(
     fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context));
   const wall = RC.models.fracturedWall, body = new THREE.Group();
   body.name = 'home';

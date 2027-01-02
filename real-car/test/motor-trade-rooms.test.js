@@ -1,6 +1,6 @@
 /* The showroom and garage can be walked into: the ways through stay clear. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');

@@ -1,5 +1,6 @@
 /* A real farmhouse loses the front corner beside its chimney: the chimney
    comes down with it. While the house is whole beside it, it stands. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const loadScript = require('../test/helpers/load-script.js');

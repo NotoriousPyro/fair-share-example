@@ -1071,6 +1071,36 @@ RC.models.roadCars = (function () {
     return made;
   };
 
+  /* The inside of the load space. The skin is one surface facing out, so
+   * from the seats the floor and the sides below the glass showed straight
+   * through, and through a neighbouring car's window the van read as a
+   * hollow shell. These few boxes close it: an opaque floor pan, lined
+   * sides below the belt line around the real window and door openings,
+   * wheel houses over the arches, and the panels under the windscreen and
+   * the tailgate glass. sedan-parts.js cuts the front door's slice of the
+   * lining out with the door panel and the tailgate's with the tailgate,
+   * so they swing and dent with them; nothing is rebuilt per frame.
+   * Heights and widths follow what is fitted around them, not guesses:
+   * the pan top (0.16) lies under the soles of the driver planted at the
+   * pedals anchor; the pan stays inboard of the tyres (inner faces at
+   * 0.71), with floor strips out to the lining only where no wheel stands;
+   * the front wheel houses stop ahead of his toes and the rear ones stay
+   * inboard of the bulkhead and clear of the cargo shelves, while both
+   * still roof the tyres. Every box starts 1 cm into the pan below it, so
+   * no two faces are coplanar and no slit is left at a junction. */
+  function vanInterior(t) {
+    t.box([1.40, 0.04, 3.63], [0, 0.14, 0.365], 'under');            /* floor pan, top 0.16 */
+    BOTH.forEach(function (side) {
+      t.box([0.13, 0.04, 2.18], [side * 0.765, 0.14, 0], 'under');   /* floor strip between the wheels */
+      t.box([0.13, 0.04, 0.43], [side * 0.765, 0.14, 1.965], 'under'); /* floor strip behind the rear wheel */
+      t.box([0.05, 0.85, 3.58], [side * 0.825, 0.575, 0.39], 'trim'); /* lined side */
+      t.box([0.34, 0.60, 0.59], [side * 0.67, 0.45, -1.545], 'trim'); /* front wheel house */
+      t.box([0.22, 0.60, 0.78], [side * 0.73, 0.45, 1.45], 'trim');   /* rear wheel house */
+    });
+    t.box([1.72, 0.64, 0.04], [0, 0.47, -1.43], 'trim');            /* under the windscreen */
+    t.box([1.72, 0.85, 0.04], [0, 0.575, 2.15], 'trim');            /* inside the tailgate */
+  }
+
   KINDS.van = function () {
     var car = saloon({
       art: 'navy', gap: 'gapNavy', rail: 0.07,
@@ -1109,6 +1139,7 @@ RC.models.roadCars = (function () {
         t.box([0.03, 0.05, 0.07], [side * 0.61, 1.713, z], 'trim', 0.006);
       });
     });
+    vanInterior(t);
     return finishCar(car, {
       radius: 0.335, tyre: 0.22, rim: 0.22, wheel: 'wheelVan', gap: 'gapNavy', track: 0.82,
       doors: [-0.90, 0.20, 1.02], doorTop: 0.98, trimArt: 'navy', tail: function () {

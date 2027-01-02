@@ -10,8 +10,10 @@
  *           | { kind: 'door', name, x, z, hx, hz, y1, holds }], in the site's
  *          frame; n: towards the open side, out: it stands in daylight
  * sees     (x, z, x2, z2) -> nothing fixed stands between
- * create   -> { strike({ x, y, z }, radius, joules) -> the parts that broke,
- *               broken(part), reset() }
+ * create   -> { strike({ x, y, z }, radius, joules, skip) -> the parts that
+ *               broke, with .wore (any part wore) and .near (a part stood in
+ *               reach and in sight, wore or not) on the list; skip(part)
+ *               leaves a part alone. broken(part), reset(), worn() }
  * draw     a THREE.Group of what is left where a wall or slab was: broken
  *          concrete round the torn earth, and what fell. dressing is the
  *          material it wears */
@@ -82,14 +84,21 @@ RC.models.bunkerStructure = (function () {
       return broke;
     }
 
-    function strike(p, radius, joules) {
+    function strike(p, radius, joules, skip) {
       var broke = [];
       plan.forEach(function (part) {
-        if (gone.has(part)) return;
+        if (gone.has(part) || (skip && skip(part))) return;
         var near = nearest(part, p);
         if (!near) return;
-        var load = joules * (1 - Math.hypot(near.x - p.x, near.y - p.y, near.z - p.z) / radius) - SHRUG;
-        if (load <= 0 || !sees(p.x, p.z, near.x, near.z)) return;
+        var far = Math.hypot(near.x - p.x, near.y - p.y, near.z - p.z);
+        var load = joules * (1 - far / radius) - SHRUG;
+        if (load <= 0) {
+          /* in reach and in sight, though too light to wear it */
+          if (far < radius && !broke.near && sees(p.x, p.z, near.x, near.z)) broke.near = true;
+          return;
+        }
+        if (!sees(p.x, p.z, near.x, near.z)) return;
+        broke.near = true;
         var worn = (taken.get(part) || 0) + load;
         taken.set(part, worn);
         broke.wore = true;

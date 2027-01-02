@@ -1,7 +1,7 @@
 /* node --test real-car/test/*.test.js — every standing building, the big ones
  * too, loses storeys and comes down under enough shelling. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -72,7 +72,7 @@ test('no broken pane hangs in the hole rammed through the station', () => {
   assert.strictEqual(inHole.filter(o => o.visible).length, 0);
 });
 
-test('nothing of a fallen hospital is left hanging over it', () => {
+test('nothing of a fallen hospital is left hanging over it', { timeout: 60000 }, () => {
   const t = town(), body = t.RC.models.buildings.hospital(), D = t.RC.buildingDamage;
   const { THREE } = t;
   t.scene.add(body);
@@ -83,7 +83,9 @@ test('nothing of a fallen hospital is left hanging over it', () => {
     }
   }
   t.RC.rotorStrike = t.RC.structuralParts = t.RC.models.interiorDamage = { update() {} };
-  for (let frame = 0; frame < 4000; frame++) D.update(0.05);
+  /* until the collapse is done and nothing is still falling: the frames
+     after that change nothing, and the falling hospital makes each cost */
+  for (let frame = 0; frame < 4000 && !(D.fallen(body) && !D.busy(body)); frame++) D.update(0.05);
   body.updateMatrixWorld(true);
   let high = 0;
   body.traverse(o => {

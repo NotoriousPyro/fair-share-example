@@ -1,4 +1,5 @@
 // Lying snow: which materials take it, and where it does not lie.
+require('./helpers/script-limit.js');
 const assert = require('assert');
 global.window = global;
 class Material { customProgramCacheKey() { return String(this.onBeforeCompile); } }

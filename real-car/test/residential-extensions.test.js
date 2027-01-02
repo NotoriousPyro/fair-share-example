@@ -1,10 +1,11 @@
 /* node --test real-car/test/ — a bay window comes off its house on its own. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function street() {
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
@@ -14,7 +15,7 @@ function street() {
   vm.createContext(game);
   ['vendor/three.min', 'models/buildings', 'models/neighbourhood-houses', 'models/structural-parts',
     'models/residential-extensions', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry',
-    'building-damage'].forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+    'building-damage'].forEach(name => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const { RC, THREE } = game;
   RC.core = { scene: new THREE.Scene() };
   RC.car = { groundHeight: () => 0 };

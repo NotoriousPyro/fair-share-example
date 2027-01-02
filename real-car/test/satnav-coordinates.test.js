@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — typed coordinates, and the way to a spot that
  * has a fence between it and the road. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');

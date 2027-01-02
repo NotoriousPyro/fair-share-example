@@ -1,17 +1,18 @@
 /* node --test real-car/test/ — he walks into the smallest shed and a narrow
  * garage, turns round and leaves, and their walls hold. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const window = { RC: {} };
   window.window = window;
   const context = vm.createContext(Object.assign(window, { THREE }));
-  const run = f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), context);
+  const run = f => loadScript.run(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), context);
   ['models/outbuilding-rooms', 'homes', 'interior-view'].forEach(run);
   window.RC.models.buildings = { kit: { mat: () => new THREE.MeshBasicMaterial(), merge: g => g,
     box: (w, h, d) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d)) } };
@@ -62,7 +63,7 @@ function town() {
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings', 'models/structural-parts',
     'models/building-parts', 'models/wall-courses', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
     'rotor-strike', 'building-damage', 'models/outbuilding-rooms']
-    .forEach(f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), game));
+    .forEach(f => loadScript.run(fs.readFileSync(__dirname + '/../js/' + f + '.js', 'utf8'), game));
   game.RC.core = { scene: new game.THREE.Scene() };
   game.RC.car = { groundHeight: () => 0, state: { pos: new game.THREE.Vector3(500, 0, 500) } };
   return game;

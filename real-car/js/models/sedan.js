@@ -1436,6 +1436,7 @@
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.04;
     shadow.renderOrder = 1;
+    shadow.userData.lodPersistent = true;   /* the far copy has none */
     group.add(shadow);
 
     var plates = new THREE.Group();

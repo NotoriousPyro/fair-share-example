@@ -89,9 +89,12 @@ RC.hospitalFloors = (function () {
   /* every floor or tread at a point, lowest first */
   function surfaces(x, z) {
     var holes = breaches();
+    var fittings = RC.models && RC.models.civicFittings;
     return allSurfaces(x, z).filter(function (s) {
       return up(x, z, Math.floor(s / HIGH + 1e-6)) &&
-        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z));
+        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z)) &&
+        /* a flight or landing that came down is not walked on */
+        !(fittings && fittings.surfaceGone && fittings.surfaceGone(building, x, z, s));
     });
   }
 
@@ -487,6 +490,8 @@ RC.hospitalFloors = (function () {
       }
     }
     if (ruined) prune(f, level);
+    /* a flight or landing that came down is not drawn either */
+    cutFallen(f, fallenBoxes());
     var holes = breaches();
     if (holes.length) {
       RC.jetBreach.carve(f, level, holes);
@@ -536,9 +541,58 @@ RC.hospitalFloors = (function () {
     });
   }
 
+  /* the flights and landings that have come down, as js/models/civic-fittings.js
+     records them: boxes in the building's frame over what is drawn of each */
+  function fallenBoxes() {
+    var fittings = RC.models && RC.models.civicFittings;
+    return fittings && fittings.fallen && building ? fittings.fallen(building) : [];
+  }
+
+  /* the same as one string, for spotting a change between two looks */
+  function fallenShape() {
+    return fallenBoxes().map(function (b) { return b.join(','); }).join(';');
+  }
+
+  /* takes out of a floor every triangle inside a box that has come down.
+     Called while the floor is built, not yet in the scene, so its matrices
+     are the building's own frame, as the boxes are. */
+  function cutFallen(f, boxes) {
+    if (!boxes.length) return;
+    f.updateMatrixWorld(true);
+    var p = new THREE.Vector3(), meshes = [];
+    f.traverse(function (o) { if (o.isMesh) meshes.push(o); });
+    meshes.forEach(function (mesh) {
+      var g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+      var at = g.attributes.position, keep = [];
+      for (var i = 0; i + 2 < at.count; i += 3) {
+        var x = 0, y = 0, z = 0;
+        for (var j = 0; j < 3; j++) {
+          p.fromBufferAttribute(at, i + j).applyMatrix4(mesh.matrixWorld);
+          x += p.x / 3; y += p.y / 3; z += p.z / 3;
+        }
+        var gone = boxes.some(function (b) {
+          return x > b[0] && x < b[1] && y > b[2] && y < b[3] && z > b[4] && z < b[5];
+        });
+        if (!gone) keep.push(i, i + 1, i + 2);
+      }
+      if (keep.length === at.count) return;
+      var out = new THREE.BufferGeometry();
+      Object.keys(g.attributes).forEach(function (name) {
+        var from = g.attributes[name], n = from.itemSize;
+        var array = new from.array.constructor(keep.length * n);
+        keep.forEach(function (v, k) {
+          for (var c = 0; c < n; c++) array[k * n + c] = from.array[v * n + c];
+        });
+        out.setAttribute(name, new THREE.BufferAttribute(array, n, from.normalized));
+      });
+      mesh.geometry = out;
+      mesh.visible = keep.length > 0;
+    });
+  }
+
   /* ---- when it comes down ---- */
 
-  var seen = null, shape = '', ruined = false, broken = 0;
+  var seen = null, shape = '', down = '', ruined = false, broken = 0;
 
   /* the storeys standing over the plan, as one string; '' while whole */
   function standingShape() {
@@ -643,9 +697,11 @@ RC.hospitalFloors = (function () {
     seen = version;
     var now = standingShape();
     var holes = breaches().length;
-    if (now === shape && holes === broken) return;
+    var fell = fallenShape();
+    if (now === shape && holes === broken && fell === down) return;
     broken = holes;
     shape = now;
+    down = fell;
     ruined = !!now;
     floors.forEach(function (f) {
       group.remove(f);
@@ -704,6 +760,7 @@ RC.hospitalFloors = (function () {
       building.parent.add(group);
       seen = null;
       shape = '';
+      down = '';
       ruined = false;
       broken = 0;
       settle(player);

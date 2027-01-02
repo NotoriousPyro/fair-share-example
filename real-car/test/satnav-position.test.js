@@ -3,11 +3,12 @@
  * planner's own readout) and follows whatever he is on: his own feet, a
  * car, an aircraft. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   let now = 1000, writes = 0;
@@ -26,7 +27,7 @@ function load() {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'satnav-position.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'satnav-position.js'), 'utf8'), context);
   return { api: context.RC.satnavPosition, row, context,
     writes: () => writes,
     setNow: n => { now = n; } };

@@ -2,19 +2,20 @@
  * the drive-in bay: what it brightens, what it leaves alone, how it follows
  * paint and the hour, and that closing the workshop restores everything. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function rig(phase) {
   const context = { console, THREE, window: null,
     RC: { daycycle: { phase: phase || { from: 'day', to: 'day', name: 'day', blend: 0 } } } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-lighting.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-lighting.js'), 'utf8'), context);
   return context.RC.workshopLighting;
 }
 

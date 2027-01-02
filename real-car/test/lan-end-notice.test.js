@@ -1,4 +1,5 @@
 // When a shared game ends under a guest, one notice says why and how to get back.
+require('./helpers/script-limit.js');
 const assert = require('assert');
 global.window = global;
 const on = {}, flashed = [];
