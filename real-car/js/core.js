@@ -133,8 +133,11 @@ RC.core = (function () {
   }
 
   function applyQuality(detail) {
-    var ratio = pixelRatio();
-    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+    /* the expensive parts go through the schedule: one per quiet frame,
+       so a switch never stacks them onto one frame (see quality-schedule.js).
+       Each is sent even when nothing differs yet: the newest choice has to
+       replace one still waiting. */
+    later('ratio', pixelRatio());
     var enabled = detail.shadows !== 'off';
     // Changing the number of shadow lights recompiles every lit material.
     // Once a map exists, skip its pass and project outside the map so the
@@ -144,13 +147,7 @@ RC.core = (function () {
     var parked = !enabled && !!sun.shadow.map;
     var size = detail.fineShadows && renderer.capabilities.maxTextureSize >= FINE_SHADOW_MAP ?
       FINE_SHADOW_MAP : SHADOW_MAP;
-    /* three.js makes a map once: another size needs the old one let go. With
-       shadows off the parked one stays. */
-    if (enabled && size !== sun.shadow.mapSize.x) {
-      sun.shadow.mapSize.set(size, size);
-      if (sun.shadow.map) sun.shadow.map.dispose();
-      sun.shadow.map = null;
-    }
+    later('shadowSize', enabled ? size : sun.shadow.mapSize.x);
     sun.castShadow = renderer.shadowMap.enabled = enabled || parked;
     renderer.shadowMap.autoUpdate = !parked;
     sun.shadow.autoUpdate = detail.shadows === 'high';
@@ -159,7 +156,36 @@ RC.core = (function () {
     api.quality = (RC.graphicsQuality.preset ? RC.graphicsQuality.preset + ' (URL override)' : detail.mode) +
       ', scale ' + detail.scale + ', shadows ' + detail.shadows;
     sharpen();
-    if (RC.ultraLighting) RC.ultraLighting.apply(detail);
+    later('ultraLighting', detail);
+  }
+
+  function later(kind, value) {
+    if (RC.qualitySchedule) RC.qualitySchedule.push(kind, value);
+    else change(kind, value);
+  }
+
+  function change(kind, value) {
+    if (kind === 'ratio') {
+      if (value !== renderer.getPixelRatio()) renderer.setPixelRatio(value);
+    } else if (kind === 'shadowSize') {
+      /* three.js makes a map once: another size needs the old one let go.
+         With shadows off the parked one stays. */
+      if (value !== sun.shadow.mapSize.x) {
+        sun.shadow.mapSize.set(value, value);
+        if (sun.shadow.map) sun.shadow.map.dispose();
+        sun.shadow.map = null;
+        sun.shadow.needsUpdate = true;
+      }
+    } else if (kind === 'ultraLighting') {
+      if (RC.ultraLighting) RC.ultraLighting.apply(value);
+    } else if (kind === 'reflections') {
+      if (RC.ultraReflections) RC.ultraReflections.setQuality(value);
+    }
+  }
+
+  /* apply one scheduled quality change, on a quiet frame only */
+  function stepQuality(spanMs) {
+    if (RC.qualitySchedule) RC.qualitySchedule.step(spanMs, change);
   }
 
   /* Ultra filters every surface's picture as finely as the card can, so roads
@@ -171,6 +197,8 @@ RC.core = (function () {
     if (!api.scene || (!fine && !sharpened)) return;
     sharpened = fine;
     var most = renderer.capabilities.getMaxAnisotropy();
+    var gl = renderer.getContext();
+    var aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     api.scene.traverse(function (o) {
       [].concat(o.material || []).forEach(function (m) {
         var map = m.map;
@@ -180,7 +208,22 @@ RC.core = (function () {
         map.userData.anisotropy = own;
         if (map.anisotropy === wanted) return;
         map.anisotropy = wanted;
-        map.needsUpdate = true;
+        /* Set the sampler on the uploaded texture itself. three applies
+           anisotropy only while uploading, and needsUpdate re-uploads the
+           whole picture — every texture of the town in one frame costs
+           seconds on a marginal machine and can cost the GL context.
+           A texture not uploaded yet reads map.anisotropy at its first
+           upload, so it needs nothing here. The binding is saved and
+           restored, so three's own texture state stays true. */
+        var props = renderer.properties.get(map);
+        var handle = props && props.__webglTexture;
+        if (handle && aniso) {
+          var prev = gl.getParameter(gl.TEXTURE_BINDING_2D);
+          gl.bindTexture(gl.TEXTURE_2D, handle);
+          gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT,
+            Math.min(wanted, most));
+          gl.bindTexture(gl.TEXTURE_2D, prev);
+        }
       });
     });
   }
@@ -244,6 +287,23 @@ RC.core = (function () {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.72;  /* noon, data/atmosphere.js */
     container.appendChild(renderer.domElement);
+    /* The driver can drop the GL context — a frame too long for its
+       watchdog, or memory gone — and the canvas goes white while the HUD
+       lives on. Cap the extras for the session so the restore (three
+       re-initialises itself and re-uploads lazily) comes back at a profile
+       the machine can sustain, and rebuild the game's own GPU resources
+       when it does. The saved choice is never touched. */
+    renderer.domElement.addEventListener('webglcontextlost', function () {
+      if (RC.graphicsQuality && RC.graphicsQuality.degrade) RC.graphicsQuality.degrade();
+      /* a real driver loss may never fire a restore event: say so and
+         offer a reload instead of leaving the player on a white canvas */
+      if (RC.graphicsLost) RC.graphicsLost.show(1500);
+    });
+    renderer.domElement.addEventListener('webglcontextrestored', function () {
+      if (RC.graphicsLost) RC.graphicsLost.hide();
+      if (sun && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+      if (RC.graphicsQuality && RC.graphicsQuality.refresh) RC.graphicsQuality.refresh();
+    });
 
     scene = new THREE.Scene();
     if (RC.staticTransforms) RC.staticTransforms.adopt(scene);
@@ -321,10 +381,12 @@ RC.core = (function () {
   function frame(now) {
     /* re-register first: one exception in update must not stop the whole loop */
     requestAnimationFrame(frame);
-    var dt = (now - last) / 1000;
+    var span = now - last;
+    var dt = span / 1000;
     last = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
+    stepQuality(span);
     var draw = updateFn ? updateFn(dt) : true;
     RC.graphicsQuality.sample(now, draw !== false && !document.hidden &&
       RC.app && RC.app.getState() === 'play');

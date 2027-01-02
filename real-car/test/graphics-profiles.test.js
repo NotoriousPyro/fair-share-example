@@ -53,3 +53,26 @@ test('a change in a profile is kept for it alone, also after a reload', () => {
   q.set({ mode: 'laptop' });
   assert.strictEqual(q.effective.mirrors, 'low');
 });
+
+test('a lost context caps the extras for the session; a new choice retries', () => {
+  const { q, store } = load();
+  q.set({ mode: 'ultra' });
+  assert.ok(q.effective.fineShadows && q.effective.fineTextures &&
+    q.effective.longRange && q.effective.nativeClarity, 'ultra starts with its extras');
+  const saved = store['real-car-graphics-v1'];
+  let notified = 0;
+  q.onChange(() => notified++);
+  q.degrade();
+  const now = q.effective;
+  assert.strictEqual(now.mode, 'ultra', 'the profile stands');
+  assert.strictEqual(now.shadows, 'high', 'the profile choices stand');
+  assert.strictEqual(now.fineShadows, false, 'the extras are capped');
+  assert.strictEqual(now.fineTextures, false);
+  assert.strictEqual(now.longRange, false);
+  assert.strictEqual(now.nativeClarity, false);
+  assert.ok(notified > 0, 'listeners hear the cap, so consumers rebuild');
+  assert.strictEqual(store['real-car-graphics-v1'], saved, 'the saved choice is untouched');
+  q.set({ mode: 'ultra' });
+  assert.ok(q.effective.fineShadows && q.effective.longRange,
+    'an explicit choice retries the full profile');
+});

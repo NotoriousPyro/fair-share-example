@@ -24,6 +24,10 @@ RC.graphicsQuality = (function () {
   var listeners = [], level = 0, startLevel = 0, preset = null;
   var settings = defaults(), effective, fps = null;
   var last = null, elapsed = 0, frames = 0, slow = 0, fast = 0, recovery = 8, probing = false;
+  /* session only: after the driver dropped the GL context, the extras that
+     can overload a marginal machine stay off until the player chooses a
+     profile again. The saved choice is never touched. */
+  var capped = false;
 
   var previous = 0, trial = null, rejected = 0, settle = 0;
 
@@ -77,6 +81,12 @@ RC.graphicsQuality = (function () {
     effective.fineTextures = ultra && effective.scenery === 'high';
     effective.fineShadows = ultra && effective.shadows === 'high';
     effective.nativeClarity = ultra;
+    if (capped) {
+      effective.longRange = false;
+      effective.fineTextures = false;
+      effective.fineShadows = false;
+      effective.nativeClarity = false;
+    }
     listeners.forEach(function (fn) { fn(effective); });
   }
 
@@ -114,6 +124,7 @@ RC.graphicsQuality = (function () {
 
   function set(patch) {
     preset = null;
+    capped = false;   /* an explicit choice retries the full profile */
     if (isMode(patch.mode)) settings.mode = patch.mode;
     var mode = settings.mode;
     choose(profiles[mode] ? settings[mode] || (settings[mode] = {}) : settings, patch);
@@ -202,6 +213,11 @@ RC.graphicsQuality = (function () {
 
   return {
     init: init, sample: sample, set: set, reset: reset, hold: hold,
+    /* the driver dropped the context: cap the extras for this session so the
+       restore comes back at a profile the machine can sustain */
+    degrade: function () { if (!capped) { capped = true; apply(); } },
+    /* re-notify every consumer, so GPU resources are rebuilt (context restore) */
+    refresh: function () { apply(); },
     onChange: function (fn) {
       listeners.push(fn);
       if (effective) fn(effective);
