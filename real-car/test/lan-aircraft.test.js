@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — aircraft in a LAN game: one pilot,
  * seats beside him, and one end of it for everyone aboard. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* one end of a game, with one helicopter at (0, 0) */
 function game(role, id) {
@@ -163,7 +164,7 @@ test('in a city, a seat beyond four rides along, over the real session', () => {
     WebSocket: function () { socket = this; this.readyState = 1; this.bufferedAmount = 0; this.send = () => {}; this.close = () => {}; } };
   context.window = context;
   vm.createContext(context);
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
+  const load = file => loadScript.run(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
   ['lan/session.js', 'lan/vehicles.js', 'lan/aircraft-state.js', 'lan/aircraft.js'].forEach(load);
   const RC = context.RC;
   Object.assign(RC, { camera: {}, hud: { flash() {} }, car: { groundHeight: () => 0 }, app: { getState: () => 'play' },

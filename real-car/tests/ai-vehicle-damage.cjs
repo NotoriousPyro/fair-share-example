@@ -1,3 +1,4 @@
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 global.window = global;
 global.THREE = require('../js/vendor/three.min.js');

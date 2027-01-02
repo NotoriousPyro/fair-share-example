@@ -2,11 +2,12 @@
  * out with, and the controls guide explains aiming from the car on both
  * the computer and the phone. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* a callable any-object: unknown RC modules answer every call and read */
 function deepStub() {
@@ -96,7 +97,7 @@ function game(options) {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'hud.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'hud.js'), 'utf8'), context);
   context.RC.hud.init();
   return { RC: context.RC, body };
 }

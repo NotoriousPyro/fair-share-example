@@ -1,15 +1,16 @@
 /* node --test real-car/test/ — the driver sits on the seat, both hands on the
  * wheel, which they follow. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = {};
 const context = vm.createContext(Object.assign(window, { window, console }));
 for (const name of ['vendor/three.min', 'models/drive-by-arm']) {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context);
 }
 const { THREE, RC } = window;
 RC.models.vehicleAccess = { get: () => ({ seat: new THREE.Vector3(-0.4, 0.55, -0.1) }) };

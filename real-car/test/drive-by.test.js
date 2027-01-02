@@ -1,11 +1,12 @@
 /* node --test real-car/test/*.test.js — aiming from the driver's window,
  * with the mouse and with the compact phone button. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function game(options) {
   options = options || {};
@@ -52,7 +53,7 @@ function game(options) {
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => {} };
   const context = vm.createContext(sandbox);
-  ['projectile-collision', 'drive-by-clearance', 'drive-by'].forEach(name => vm.runInContext(
+  ['projectile-collision', 'drive-by-clearance', 'drive-by'].forEach(name => loadScript.run(
     fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
   const fire = (type, e) => (on[type] || []).forEach(f => f(Object.assign(
     { pointerType: 'mouse', target: canvas, preventDefault() {} }, e)));

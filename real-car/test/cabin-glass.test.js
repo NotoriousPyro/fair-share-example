@@ -1,10 +1,11 @@
 'use strict';
 /* The fitted dashboard lies behind the starter car's own windscreen. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the real shell and cockpit, with canvases that draw nothing */
 function game() {
@@ -15,7 +16,7 @@ function game() {
   const context = vm.createContext(Object.assign(window, { window }));
   for (const name of ['vendor/three.min', 'assets/models', 'models/starter-body', 'models/starter-detail', 'models/sedan', 'models/cockpit',
     'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin']) {
-    vm.runInContext((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
+    loadScript.run((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }
   return context;

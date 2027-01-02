@@ -138,6 +138,11 @@ RC.app = (function () {
     if (RC.world.grassSample) chaseParts.add(RC.world.grassSample());
     var walker = RC.pedestrians && RC.pedestrians.sample && RC.pedestrians.sample();
     if (walker) chaseParts.add(walker);
+    /* the first frame of a drive also brings cabin crew (drawn in batches),
+       the mirror and the weapons' name tags */
+    if (RC.models.vehicleCrew) chaseParts.add(RC.models.vehicleCrew.sample());
+    chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), RC.models.cockpit.mirrorMaterial(null)));
+    RC.launcherGuide.tag(chaseParts);
     [RC.policeGlowRed, RC.policeGlowBlue].forEach(function (asset) {
       if (!asset) return;
       chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({

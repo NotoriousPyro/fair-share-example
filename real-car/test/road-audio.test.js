@@ -2,11 +2,12 @@
  * decodable 22050 Hz mono WAVs, map() blends surface, speed, wetness and
  * slip into layer gains, and the game loads the module. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
@@ -15,7 +16,7 @@ function loadRoadAudio() {
   context.window.RC = {};
   context.RC = context.window.RC;
   vm.createContext(context);
-  vm.runInContext(read('js/sounds/road-audio.js'), context);
+  loadScript.run(read('js/sounds/road-audio.js'), context);
   return context.RC.roadAudio;
 }
 
@@ -24,7 +25,7 @@ test('loops.js packs decodable 22050 Hz mono WAVs for every layer', () => {
   context.window.RC = {};
   context.RC = context.window.RC;
   vm.createContext(context);
-  vm.runInContext(read('assets/audio/road/loops.js'), context);
+  loadScript.run(read('assets/audio/road/loops.js'), context);
   const packs = context.window.RC.roadLoops;
   assert.ok(packs, 'RC.roadLoops registers');
   const loops = { tarmac: [2, 4], tarmacFast: [2, 4], gravel: [2, 4], wind: [2, 4], rain: [2, 4] };

@@ -1,16 +1,17 @@
 /* node --test real-car/test/ — far buildings drawn a block at a time, and cut
  * out of the block when near, damaged or changed. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = { console };
 game.window = game;
 vm.createContext(game);
 for (const name of ['vendor/three.min', 'world/block-batches']) {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
 }
 const { THREE, RC } = game;
 const harmed = new Set();

@@ -1,11 +1,12 @@
 /* node --test real-car/test/whole-building-sag.test.js — a building that has
  * lost nothing hangs straight, whatever a bumper touches it with. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const context = { console: { log() {}, warn() {}, error: console.error }, performance: { now: () => Date.now() } };
@@ -19,7 +20,7 @@ function game() {
     'models/business-parts', 'models/town-garage', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'models/structural-deformation', 'rotor-strike', 'world/building-registry',
     'models/support-motion', 'structural-debris', 'building-damage'].forEach(name => {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), context);
   });
   return context;
 }

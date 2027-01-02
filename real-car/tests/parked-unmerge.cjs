@@ -1,14 +1,16 @@
 /* A parked car's handles and lamps are merged into parts of their own. Its
    far twin may move all of it into another group: giving the car its own
    meshes back must still take the merged copy away, or it stays drawn. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 const game = {};
 game.window = game.self = game;
 vm.createContext(game);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/vendor/three.min.js'), 'utf8'), game);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/world/placement.js'), 'utf8')
+loadScript.run(fs.readFileSync(path.join(__dirname, '../js/vendor/three.min.js'), 'utf8'), game);
+loadScript.run(fs.readFileSync(path.join(__dirname, '../js/world/placement.js'), 'utf8')
   .replace('updateParkedBatchParts: updateParkedBatchParts,', '$& merge: mergeParkedCar,'), game);
 const { THREE, RC } = game;
 

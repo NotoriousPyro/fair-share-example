@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — F boards and leaves aircraft as it does cars:
  * the nearer of the two wins, and one press does one thing. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

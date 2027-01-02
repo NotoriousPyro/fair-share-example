@@ -1,12 +1,13 @@
 /* node --test real-car/test/*.test.js — which places of the bunker and the
  * hospital's reception can leave the town out (world/indoor-visibility.js). */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load(file, RC) {
   const context = { window: { RC }, RC, THREE };
@@ -40,7 +41,7 @@ test('under the mound with its doors shut nothing of the town shows', () => {
   game.RC = { textures: { grass: () => null }, save: { load: () => ({}) } };
   vm.createContext(game);
   ['models/army-bunker', 'models/bunker-structure', 'army-bunker'].forEach(name =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
   const { armyBunker } = game.RC, { SITE } = game.RC.models.armyBunker;
   const scene = new THREE.Scene(), world = new THREE.Group();
   world.name = 'world';

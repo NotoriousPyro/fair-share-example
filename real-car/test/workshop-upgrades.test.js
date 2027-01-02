@@ -2,16 +2,17 @@
  * visit's fitted/proposed hand-off. Geometry is checked by its actual vertices;
  * the look tool is used separately for composition and feel. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const ROOT = path.join(__dirname, '..');
 function load(context, files) {
-  files.forEach(file => vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8'), context));
+  files.forEach(file => loadScript.run(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8'), context));
 }
 function modelGame() {
   const context = { THREE, console };

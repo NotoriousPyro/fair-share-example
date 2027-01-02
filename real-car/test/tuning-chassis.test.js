@@ -1,16 +1,17 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const window = {};
   window.window = window;
   const context = vm.createContext(window);
   for (const file of ['data/physicsTuning', 'tyre-forces', 'body-attitude', 'tuning-chassis']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
   }
   return window.RC;
 }

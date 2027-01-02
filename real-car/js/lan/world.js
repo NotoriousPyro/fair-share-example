@@ -288,7 +288,7 @@ RC.lanWorld = (function () {
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
-    if (state === 'play') { if (RC.lanTrafficEntry) RC.lanTrafficEntry.update(); RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
+    if (state === 'play') { if (RC.lanTrafficEntry) RC.lanTrafficEntry.update(); if (RC.lanVehicleCondition) RC.lanVehicleCondition.update(dt); RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
     if (state !== 'menu' && state !== 'intro' && RC.lanWounds) RC.lanWounds.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
@@ -355,6 +355,7 @@ RC.lanWorld = (function () {
     RC.lanPopulation.init();
     if (RC.lanVehicleCrew) RC.lanVehicleCrew.init();
     if (RC.lanTrafficEntry) RC.lanTrafficEntry.init();
+    if (RC.lanVehicleCondition) RC.lanVehicleCondition.init();
     RC.lanArrest.init();
     RC.lanState.init();
     if (RC.lanMissions) RC.lanMissions.init();

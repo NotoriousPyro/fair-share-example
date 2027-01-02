@@ -2,11 +2,12 @@
  * door and its concrete, each by itself, a roof once its walls are gone,
  * nothing through the earth, and a car's blow wears only what it strikes. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
   apply: () => ink, set: () => true });
@@ -14,7 +15,7 @@ const game = { console, document: { createElement: () => ({ getContext: () => in
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'models/army-bunker', 'models/bunker-structure'].forEach(n =>
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', n + '.js'), 'utf8'), game));
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js', n + '.js'), 'utf8'), game));
 game.RC.textures = { grass: () => null };
 const model = game.RC.models.armyBunker;
 const site = model.build().userData;
@@ -93,7 +94,7 @@ function bunker() {
     wallImpact: { plaster: { texture: () => null } },
     lan: { id: 1, peers: [2] }, lanMotion: { player: () => friends[0] }
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/army-bunker.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/army-bunker.js'), 'utf8'), game);
   const army = game.RC.armyBunker;
   army.init(scene);
   army.onDoor = (name, open) => doors.push(name + ' ' + open);

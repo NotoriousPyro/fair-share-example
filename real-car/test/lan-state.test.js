@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 /* One machine: the real lan/state.js over a town of two houses that only
    writes down what is done to it. */
@@ -76,7 +77,7 @@ function machine(role, id, wire) {
   };
   vm.createContext(game);
   for (const file of ['world/building-registry.js', 'lan/state.js']) {
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), game);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), game);
   }
   game.RC.lanState.init();
   game.emit = (t, a, b) => (on[t] || []).forEach((fn) => fn(a, b));
@@ -337,7 +338,7 @@ test('a parked car that burns out in the host\'s town is burnt for a friend too'
 
 test('a mended house is not broken and mended again for one who comes later', () => {
   const { host, guest, run, join } = pair();
-  for (const g of [host, guest]) vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
+  for (const g of [host, guest]) loadScript.run(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
   const [a, b] = host.houses.map((h) => host.RC.buildingRegistry.idOf(h));
   const log = [['hit', [a, 1, 2, 0, 1, 9, 0]], ['blast', [0, 0, 0, 5, 9], [a, b]], ['blast', [0, 0, 0, 5, 9], [a]],
     ['hit', [b, 1, 2, 0, 1, 9, 0]]];
@@ -350,7 +351,7 @@ test('a mended house is not broken and mended again for one who comes later', ()
 
 test('a mended building of several walls is forgotten whichever wall was hit', () => {
   const { host, guest, run, join } = pair();
-  for (const g of [host, guest]) vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
+  for (const g of [host, guest]) loadScript.run(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
   const body = new THREE.Group();
   body.userData.size = { x: 1, z: 1 };
   host.houses.concat(guest.houses).forEach((h) => { h.body = body; });   /* two walls of it */

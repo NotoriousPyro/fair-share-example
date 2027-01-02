@@ -2,11 +2,12 @@
  * engine itself, and a turbo sings with its shaft and lets its pressure go
  * once. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
@@ -16,7 +17,7 @@ function load() {
   vm.createContext(game);
   ['tuning-engine', 'sounds/engine-geometry', 'sounds/engine-pipes', 'sounds/engine-resonance',
     'sounds/engine-boost', 'sounds/engine-gears', 'sounds/engine-cycle', 'sounds/engine-families', 'sounds/engine-parts', 'tuning-audio']
-    .forEach(f => vm.runInContext(read('js/' + f + '.js'), game));
+    .forEach(f => loadScript.run(read('js/' + f + '.js'), game));
   return game.RC;
 }
 
@@ -59,7 +60,29 @@ test('no turbo on a car without one, nor on one nobody drives', () => {
   assert.deepStrictEqual([left.rotor, left.boost, left.vents], [0, 0, 0]);
 });
 
-test('the compressor is silent at rest, sings with the shaft and vents once', () => {
+test('the shaft is a faint cue on a long pull, and plainer as it spins up', () => {
+  const boost = RC => RC.engineBoost.create(RATE);
+  /* how loud one pitch is in a sound */
+  const tone = (x, hz) => {
+    let re = 0, im = 0;
+    x.forEach((v, i) => { re += v * Math.cos(2 * Math.PI * hz * i / RATE); im += v * Math.sin(2 * Math.PI * hz * i / RATE); });
+    return 2 * Math.hypot(re, im) / x.length;
+  };
+  const RC = load();
+  for (const stage of [0, 3]) {
+    const turbo = boost(RC), at = 2400 * (1 - 0.07 * stage);
+    turbo.tune({ rotor: 1, boost: 1, flow: 0.8, stage, vents: 0, vented: 0 });
+    const play = seconds => Float32Array.from({ length: seconds * RATE }, () => turbo.run(0));
+    /* the pitch itself takes a moment to get there */
+    const spinning = tone(play(0.65).slice(0.4 * RATE), at);
+    play(4);
+    const held = tone(play(1), at);
+    assert.ok(held > 0.004 && held < 0.02, 'stage ' + stage + ' holds ' + held);
+    assert.ok(spinning > 3 * held, 'stage ' + stage + ' spins up at ' + spinning);
+  }
+});
+
+test('the compressor is silent at rest, rushes with the shaft and vents once', () => {
   const RC = load(), boost = RC.engineBoost.create(RATE);
   let seed = 1;
   const noise = () => (seed = seed * 16807 % 2147483647) / 1073741823.5 - 1;
