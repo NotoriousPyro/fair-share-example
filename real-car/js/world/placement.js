@@ -110,17 +110,41 @@ RC.worldParts.placement = function (W) {
 
   var vergeBatches = [];
 
+  /* The ramps' centre lines by the squares of the map they cross: there
+     are thousands of short ones, and every tuft of the verges asks. */
+  var SQUARE = 20, ramps = null;
+  function squares(x0, x1, z0, z1, fn) {
+    for (var i = Math.floor(x0 / SQUARE); i <= Math.floor(x1 / SQUARE); i++) {
+      for (var j = Math.floor(z0 / SQUARE); j <= Math.floor(z1 / SQUARE); j++) fn(i + ',' + j);
+    }
+  }
+  function rampSquares() {
+    var found = new Map();
+    W.roadSegments.forEach(function (s) {
+      if (s.cls !== 'ramp') return;
+      squares(Math.min(s.ax, s.bx), Math.max(s.ax, s.bx), Math.min(s.az, s.bz), Math.max(s.az, s.bz), function (key) {
+        if (!found.has(key)) found.set(key, []);
+        found.get(key).push(s);
+      });
+    });
+    return found;
+  }
+
   /* True where something reaching this far from (x, z) hangs over a
      ramp. The verges follow the country roads, and a ramp curves away
      across them; the road nearest to such a spot is still the country one. */
   function overRamp(x, z, reach) {
     var clear = ((RC.roads && RC.roads.widths && RC.roads.widths.ramp) || 6) / 2 + reach;
-    return W.roadSegments.some(function (s) {
-      if (s.cls !== 'ramp') return false;
-      var dx = s.bx - s.ax, dz = s.bz - s.az;
-      var t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
-      return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < clear;
+    var over = false;
+    ramps = ramps || rampSquares();
+    squares(x - clear, x + clear, z - clear, z + clear, function (key) {
+      over = over || (ramps.get(key) || []).some(function (s) {
+        var dx = s.bx - s.ax, dz = s.bz - s.az;
+        var t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+        return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < clear;
+      });
     });
+    return over;
   }
 
   function vergeJobs() {
