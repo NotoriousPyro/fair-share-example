@@ -148,3 +148,6 @@ test('the class the gauge hides by is the one the stylesheet hides', () => {
     'style.css hides .speedo.in-cockpit');
   assert.ok(!/in-cluster/.test(css), 'the old readability-driven class is gone');
 });
+
+/* The stylesheet check guards the class name: if the hide moves to
+   another class, this test fails until the CSS follows. */
