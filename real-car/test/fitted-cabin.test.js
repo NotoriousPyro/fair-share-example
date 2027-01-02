@@ -16,7 +16,7 @@ test('the cockpit is built into the car: lined, plain seats away, no head at the
   const { RC, THREE } = context;
   const part = name => () => { const g = new THREE.Group(); g.name = name; g.add(new THREE.Mesh(new THREE.BoxGeometry())); return g; };
   RC.models = { cockpit: { dashboard: part('dash'), wheel: part('wheel'), seat: part('seat'),
-    frame: part('frame'), driver: part('driver'), weld: () => {}, footwell: 0.12,
+    frame: part('frame'), driver: part('driver'), weld: () => {}, footwell: 0.12, rim: { y: 0.945, z: -0.5 },
     rounded: (w, h, d, r, material, x, y, z) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
       m.position.set(x || 0, y || 0, z || 0);
@@ -100,4 +100,14 @@ test('the dashboard hands its reading to the turbo dial', () => {
   assert.strictEqual(pod.visible, true);
   dash.userData.updateGauges(10, 2000, 0, null);
   assert.strictEqual(pod.visible, false);
+});
+
+test('the hands aim at the rim the cockpit draws', () => {
+  const context = vm.createContext({});
+  context.window = context;
+  context.RC = { models: { cockpit: { rim: { y: 2, z: -1 } } } };
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'fitted-cabin.js'), 'utf8'), context);
+  const { rim } = context.RC.fittedCabin.anchors;
+  // carried over at the fitted offset, like every other point
+  assert.ok(Math.abs(rim.y - (2 - 0.72)) < 1e-9 && Math.abs(rim.z - (-1 - 0.08)) < 1e-9);
 });

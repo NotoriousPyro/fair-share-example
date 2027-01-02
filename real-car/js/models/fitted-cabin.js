@@ -130,12 +130,10 @@ RC.fittedCabin = (function () {
   function defaultAnchors(scale, at) {
     return {
       seat: place(-0.28, 0.5, 0.18, scale, at), eye: place(-0.28, 1.2, 0, scale, at),
-      rim: place(-0.28, 0.905, -0.52, scale, at), pedals: place(-0.28, 0.12, -0.9, scale, at),
+      rim: place(-0.28, RC.models.cockpit.rim.y, RC.models.cockpit.rim.z, scale, at), pedals: place(-0.28, 0.12, -0.9, scale, at),
       doorLeft: { x: -0.78, y: -0.1, z: -0.2 }, doorRight: { x: 0.78, y: -0.1, z: -0.2 }
     };
   }
-
-  var anchors = defaultAnchors(SCALE, AT);
 
   /* Trim on the inside of every painted panel: the back of the car's own
      skin, so pillars, roof and door frames meet the glass exactly. It goes
@@ -318,6 +316,8 @@ RC.fittedCabin = (function () {
     cabins.delete(model);
   }
 
-  return { fit: fit, view: view, dispose: dispose, anchors: anchors,
+  return { fit: fit, view: view, dispose: dispose,
+    /* read when asked: the rim is the cockpit's, which may load later */
+    get anchors() { return defaultAnchors(SCALE, AT); },
     of: function (model) { return cabins.get(model) || null; } };
 })();
