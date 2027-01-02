@@ -327,10 +327,8 @@ RC.lanVehicles = (function () {
        copy. A parked row (driven 0) leaves the net free for the next hand. */
     if (r[6] && r[7]) {
       for (var id in said) {
-        if (Number(id) !== driver && said[id].row[6] && said[id].row[7] === r[7]) {
-          if (driver !== 1 && old) lan().send('fix', [old.row[2], old.row[4], old.row[5]], driver);
-          return false;
-        }
+        /* no 'fix': the last row is of another car, maybe a street away */
+        if (Number(id) !== driver && said[id].row[6] && said[id].row[7] === r[7]) return false;
       }
     }
     said[driver] = { row: r, at: now, seatAt: old && old.seatAt };

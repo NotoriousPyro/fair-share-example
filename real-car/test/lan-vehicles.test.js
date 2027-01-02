@@ -505,9 +505,12 @@ test('two drivers claiming one town van: only the confirmed driver moves it', ()
   g.on.car(van(10, 1), 2);
   assert.ok(g.last('drive'), 'the first claim is confirmed');
   assert.strictEqual(g.last('drive')[1][0], 2);
+  g.on.car(g.car(200, 0), 3);
   const drives = g.sent.filter(m => m[0] === 'drive').length;
-  /* the second driver claims the same net: rejected, no drive broadcast */
+  /* the second driver walked over from a parked car of their own; claiming
+     the same net is rejected, without throwing them back to that car */
   g.on.car(van(12, 1), 3);
+  assert.strictEqual(g.last('fix'), undefined, 'nobody is moved to another car');
   assert.strictEqual(g.sent.filter(m => m[0] === 'drive').length, drives,
     'the second claim of one net is not confirmed');
   /* the first driver parks: the net is free for a legitimate handoff */
