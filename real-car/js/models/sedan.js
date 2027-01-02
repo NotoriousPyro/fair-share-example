@@ -1184,7 +1184,10 @@
     decal('intake', 0.92, 0.072, 16, 2, black, 'lower-intake', intake, 0.002);
     /* the dark floor of the front plate's recess */
     var mount = { x: 0, y: probe.plateY, z: probe.plateFrontZ, nx: 0, nz: -1 };
-    decal('mount', 0.47, 0.15, 6, 2, dark, 'plate-mount', mount, 0.002);
+    var floor = decal('mount', 0.47, 0.15, 6, 2, dark, 'plate-mount', mount, 0.002);
+    /* no depth offset of its own: with one it covers the plate from any side */
+    floor.material = dark.clone();
+    floor.material.polygonOffset = false;
 
     /* anchors and contour for the full body redesign that follows */
     var contour = [];
