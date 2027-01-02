@@ -309,6 +309,7 @@
       if (hard) colliders.push(solid(x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h));
     }
     put(HW * 2 - 0.4, 0.03, HD * 2 - 0.3, '#8d8f8c', 0, 0, 0);
+    put(HW * 2 - 0.2, 0.05, HD * 2 - 0.2, '#8b9095', 0, HH, 0);   /* the vault has no inner face */
     put(HW * 2 - 0.4, HH, 0.08, '#a9adb0', 0, 0, -HD + 0.14, true);
     [-1, 1].forEach(function (s) {
       put(0.08, HH, HD * 2 - 0.3, '#a9adb0', s * (HW - 0.16), 0, 0, true);
