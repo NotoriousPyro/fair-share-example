@@ -248,8 +248,10 @@
       if (!p) return;
       if (p.width === HW * 2 && p.height === HH && p.depth === HD * 2) {
         var geo = o.geometry.clone(), index = Array.from(geo.index.array);
-        /* BoxGeometry's faces go +x -x +y -y +z -z, six corners each */
+        /* BoxGeometry's faces go +x -x +y -y +z -z, six corners each; the
+           top would be a ceiling under the roof once the walls are cut */
         index.splice(24, 6);
+        index.splice(12, 6);
         geo.setIndex(index);
         geo.clearGroups();
         o.geometry = geo;
@@ -310,15 +312,12 @@
       if (hard) colliders.push(solid(x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h));
     }
     put(HW * 2 - 0.4, 0.03, HD * 2 - 0.3, '#8d8f8c', 0, 0, 0);
-    put(HW * 2 - 0.2, 0.05, HD * 2 - 0.2, '#8b9095', 0, HH, 0);   /* the vault has no inner face */
     put(HW * 2 - 0.4, HH, 0.08, '#a9adb0', 0, 0, -HD + 0.14, true);
     [-1, 1].forEach(function (s) {
       put(0.08, HH, HD * 2 - 0.3, '#a9adb0', s * (HW - 0.16), 0, 0, true);
       put(HW - MOUTH, HH, 0.08, '#a9adb0', s * (HW + MOUTH) / 2, 0, HD - 0.24, true);
-      /* the guide line in from the door, and roof columns */
+      /* the guide line in from the door */
       put(0.15, 0.005, 12, '#d8b531', s * 5, 0.03, 1);
-      put(0.3, HH, 0.3, '#5f666d', s * (HW - 0.35), 0, -2);
-      colliders.push(solid(s * (HW - 0.35) - 0.15, s * (HW - 0.35) + 0.15, -2.15, -1.85));
     });
     /* workbench and tool board along the back */
     put(6, 0.08, 0.9, '#7a5a3a', -6, 0.86, -8.3);
@@ -338,7 +337,8 @@
     put(2.4, 0.12, 1.1, '#d8b531', -9, 1.4, -1, true);
     [[-10.1, -1.45], [-10.1, -0.55], [-7.9, -1.45], [-7.9, -0.55]].forEach(function (p) { put(0.1, 1.4, 0.1, '#d8b531', p[0], 0, p[1]); });
     [-1, 1].forEach(function (s) {
-      for (var k = 0; k < 2; k++) put(2.4, 0.08, 0.35, '#fff3d6', s * 6, HH - 0.5, -4 + k * 7);
+      /* strip lights on the side walls, between the roof posts */
+      for (var k = 0; k < 2; k++) put(0.1, 0.12, 2.4, '#fff3d6', s * (HW - 0.25), HH - 0.6, -2.25 + k * 4.5);
     });
     doors.forEach(function (c) { colliders.push(c); });
     return floorGroup(g, 0.03, HH, colliders);

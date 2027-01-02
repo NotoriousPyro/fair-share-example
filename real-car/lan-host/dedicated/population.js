@@ -7,6 +7,7 @@
  * With nobody in the city nothing runs, and all of it keeps. */
 'use strict';
 const { Worker } = require('node:worker_threads');
+const combat = require('./combat.js');
 
 const STEP = 50;              /* ms between steps */
 const SURVEY = 30;            /* m: a home this near a player is measured */
@@ -15,7 +16,7 @@ const NOT = /^js\/(loading|first-draw|app|intro|credits|lan\/qr)\.js$/;
 
 /* The thread. It is started from this function's own text, as the packaged
  * program has only one script: so it names nothing from outside itself. */
-function town() {
+function town(fighting) {
   const { parentPort, workerData } = require('node:worker_threads');
   const vm = require('node:vm');
   const { performance } = require('node:perf_hooks');
@@ -89,6 +90,8 @@ function town() {
   /* the town itself never moves: place it once */
   scene.updateMatrixWorld(true);
   scene.getObjectByName('world').matrixWorldAutoUpdate = false;
+  const fights = fighting(RC);
+  let cars = [];
 
   /* sheds and garages are in no list: only the built town has them all */
   parentPort.postMessage([['outbuildings',
@@ -112,7 +115,11 @@ function town() {
       const [gone] = peers.splice(i, 1);
       emit('leave', gone);
     }
-    walkers.forEach((w, id) => { if (!peers.includes(id)) peers.push(id); });
+    walkers.forEach((w, id) => {
+      if (peers.includes(id)) return;
+      peers.push(id);
+      emit('join', id);
+    });
   }
 
   /* the one the game takes for the host: kept while he stays */
@@ -150,6 +157,7 @@ function town() {
     RC.emergency.update(dt);
     RC.police.update(dt);
     RC.lanPopulation.update(dt);
+    fights.update(dt, cars);
     measure();
   }
 
@@ -163,7 +171,10 @@ function town() {
   }
 
   parentPort.on('message', ([type, data, from]) => {
-    if (type === 'players') return players(data);
+    if (type === 'players') {
+      cars = data.cars;
+      return players(data.walkers);
+    }
     if (type === 'sight') return sight(data);
     /* a player has got into that car: it is the town's no longer */
     if (type === 'taken') {
@@ -176,8 +187,9 @@ function town() {
       return;
     }
     const kind = kinds.get(type);
-    const clean = kind && walkers.has(from) && kind.valid(data);
-    if (clean) emit(type, clean, from);
+    const clean = kind && walkers.has(from) ? kind.valid(data) : null;
+    /* 0 is a word too: a punch, or one who is back from the dead */
+    if (clean !== null && clean !== undefined) emit(type, clean, from);
   });
   every(() => {
     const now = performance.now();
@@ -205,13 +217,14 @@ function gameFiles(read) {
   return [...scripts].map(m => m[1]).filter(name => !NOT.test(name)).map(name => [name, load(name)]);
 }
 
-/* walkers: id -> where each player is; send(type, data, id) to one of them;
+/* walkers: id -> where each player is; send(type, data, id) to one of them,
+   to all without an id; cars() as vehicles.js's driven();
    surveyed(home) for each home near a player, once (js/homes.js survey).
    built([id, { x, z, half }]) once: the town's sheds and garages.
    sight(at, radius, done): done(ids) of the buildings a blast there gets at,
    or done() with no thread to ask.
    The thread starts with the first player. */
-function create({ read, walkers, send, surveyed = () => {}, built = () => {}, log = () => {} }) {
+function create({ read, walkers, send, cars = () => [], surveyed = () => {}, built = () => {}, log = () => {} }) {
   let thread = null, over = false, empty = true, asked = 0;
   const asking = new Map();      /* number -> done, not yet answered */
 
@@ -226,7 +239,7 @@ function create({ read, walkers, send, surveyed = () => {}, built = () => {}, lo
 
   function start() {
     try {
-      thread = new Worker('(' + town + ')()', { eval: true, stderr: false,
+      thread = new Worker('(' + town + ')(' + combat.inTown + ')', { eval: true, stderr: false,
         workerData: { files: gameFiles(read), step: STEP, survey: SURVEY } });
     } catch (e) { return stopped(e); }
     thread.on('message', batch => {
@@ -249,8 +262,8 @@ function create({ read, walkers, send, surveyed = () => {}, built = () => {}, lo
     if (!thread) start();
     if (!thread) return;
     empty = !walkers.size;
-    thread.postMessage(['players', [...walkers].map(([id, w]) =>
-      [id, w.x, w.y || 0, w.z, w.h, w.pose, w.m])]);
+    thread.postMessage(['players', { cars: cars(), walkers: [...walkers].map(([id, w]) =>
+      [id, w.x, w.y || 0, w.z, w.h, w.pose, w.m]) }]);
   }
 
   /* what a player tells the town, such as a crime */

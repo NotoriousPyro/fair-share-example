@@ -85,10 +85,10 @@
 #tuning-list { display: flex; flex-direction: column; gap: 8px; }
 .ws-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 3px; scrollbar-width: thin;
   scrollbar-color: #8a6d2a #1c2027; }
-.ws-card { width: 134px; min-height: 116px; padding: 8px 6px; display: flex; flex-direction: column;
+.ws-card { width: 134px; min-height: 136px; padding: 8px 6px; display: flex; flex-direction: column;
   align-items: center; justify-content: flex-start; gap: 4px; text-align: center; }
-.ws-card .ws-art { width: 48px; height: 48px; line-height: 0; color: #9fc7e8; margin-top: 2px; }
-.ws-card .ws-art svg { width: 48px; height: 48px; }
+.ws-card .ws-art { width: 64px; height: 64px; line-height: 0; color: #9fc7e8; margin-top: 2px; }
+.ws-card .ws-art svg { width: 64px; height: 64px; }
 .ws-card.ws-on .ws-art { color: #ffc94d; }
 .ws-card .ws-name { font-size: 12px; line-height: 15px; font-weight: 600; }
 .ws-state { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; padding: 1px 7px;
@@ -138,8 +138,8 @@ body.workshop-open :is(#hud, .shop-msg, .combat-choice, #player-enter-exit, #btn
   #workshop-tray { left: 142px; bottom: 4px; right: 4px; padding: 6px 8px; max-height: 54%; }
   .ws-compare #workshop-tray { right: 268px; }
   #workshop-pane { top: 60px; right: 4px; bottom: 4px; width: 256px; padding: 8px 10px; }
-  .ws-card { width: 104px; min-height: 84px; padding: 5px 4px; }
-  .ws-card .ws-art, .ws-card .ws-art svg { width: 34px; height: 34px; }
+  .ws-card { width: 104px; min-height: 104px; padding: 5px 4px; }
+  .ws-card .ws-art, .ws-card .ws-art svg { width: 46px; height: 46px; }
   .ws-actions { margin: 4px 0 3px; }
   .ws-actions .ws-btn { min-height: 32px; padding: 4px 10px; }
   .ws-chip { min-height: 28px; padding: 3px 9px; }

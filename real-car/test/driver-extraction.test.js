@@ -69,7 +69,7 @@ function setup() {
     }
     return busy;
   };
-  return { mesh, trip, extraction, frames, fled, thefts, scene };
+  return { context, mesh, trip, extraction, frames, fled, thefts, scene };
 }
 
 test('both are pulled out, one to each side, before the player climbs in', () => {
@@ -112,4 +112,22 @@ test('an empty, parked or police vehicle has nobody to pull out', () => {
   assert.strictEqual(t.extraction.plan(null, t.mesh), null);
   t.mesh.crew[0].userData.gone = true;
   assert.strictEqual(t.extraction.plan({}, t.mesh), null, 'taken once, it stays empty');
+});
+
+test('a friend who only watches sees both leave, and the door opened for it', () => {
+  const t = setup();
+  let swung = 0;
+  const open = t.context.RC.vehicleEntry.opening;
+  t.context.RC.vehicleEntry.opening = (mesh, side) => {
+    const way = Object.assign(open(mesh, side), { right: t.trip.right, back: t.trip.back });
+    way.door.swing = (k) => { swung = Math.max(swung, k); };
+    return way;
+  };
+  t.extraction.watch(t.mesh, -1);
+  for (let i = 0; i < 80; i++) t.extraction.update(0.05);
+  assert.strictEqual(t.fled.length, 2);
+  assert.strictEqual(swung, 1);
+  t.extraction.watch(t.mesh, -1);
+  for (let i = 0; i < 80; i++) t.extraction.update(0.05);
+  assert.strictEqual(t.fled.length, 2, 'told again, nobody comes back');
 });

@@ -41,6 +41,7 @@ function start(clock) {
     shot: () => ({ obstructed, from: new THREE.Vector3(-1, 1, 0), window: new THREE.Vector3(-0.8, 1, 0),
       car: new THREE.Group() }) };
   run('cheats.js');
+  run('projectile-collision.js');
   run('weapons.js');
   run('extra-weapons.js');
   RC.weapons.equip();

@@ -134,7 +134,7 @@ test('one blast at the hangar front costs only the panels near it', () => {
   const far = f.walls.find(w => w.side === 'z1' && !w.level && Math.max(w.ax, w.bx) < -7);
   assert.ok(far && !far.broken, 'the far end of the front still stands');
   const down = f.bays.filter(b => b.top < f.storeys);
-  assert.ok(down.length <= 2, 'at most the bays behind the holed panels come down: ' + down.length);
+  assert.strictEqual(down.length, 0, 'a front panel is cladding: the span behind it stands');
 });
 
 test('a bay whose supports are all gone is held by nothing', () => {
@@ -149,4 +149,18 @@ test('a bay whose supports are all gone is held by nothing', () => {
   assert.ok(!RC.buildingDamage.held(f, end, 0), 'with its supports gone it falls');
   /* its neighbour, still walled, stands */
   assert.ok(RC.buildingDamage.held(f, f.grid['0,2'], 0));
+});
+
+test('the hangar’s roof comes down only with what carries it, span by span', () => {
+  const g = damage(), RC = g.RC;
+  const record = RC.models.airfieldStructure.frame('airportHangar');
+  const f = RC.buildingDamage.frameOf(shell(g, 'airportHangar', { x: 25, z: 18, height: 7 }, record, 7));
+  const lost = () => f.bays.filter(b => !RC.buildingDamage.held(f, b, 0)).map(b => b.j);
+  f.walls.filter(w => w.side.charAt(0) === 'z').forEach(w => { w.broken = true; });
+  assert.strictEqual(lost().length, 0, 'both gable ends gone: nothing stood on them');
+  f.grid['0,2'].walls.x0.broken = true;
+  assert.strictEqual(lost().length, 0, 'one side panel gone: its neighbours span it');
+  f.grid['0,3'].walls.x0.broken = true;
+  assert.strictEqual([...new Set(lost())].sort().join(), '2,3', 'the two spans that rested there');
+  assert.strictEqual(lost().length, 10, 'the whole width of each, and no more');
 });

@@ -28,7 +28,9 @@
  *           loud: of the tail pipe, draw: how freely it breathes,
  *           rough: how unlike one firing is to the next,
  *           lope: how much more so at idle,
- *           respond: s the load takes to follow the pedal } */
+ *           respond: s the load takes to follow the pedal,
+ *           simple: omit secondary pipe, resonance and stationary-driveline
+ *                   detail for a nearby voice } */
 (function (root) {
   'use strict';
   var RC = root.RC = root.RC || {};
@@ -62,7 +64,7 @@
     var turbo = RC.engineBoost.create(rate);
     var glide = pole(1 / (2 * Math.PI * GLIDE), rate);
     var breath = pole(900, rate), air = 0;
-    var blockDc = blocker(rate), mouth = RC.enginePipes.intake(rate);
+    var blockDc = blocker(rate), mouth;
     var engine = { fired: null, onFire: null, layout: layout, controls: controls,
       receive: receive, render: render };
 
@@ -75,10 +77,11 @@
       spec = next;
       var n = spec.fire.length;
       table = RC.engineGeometry.tables(spec);
-      metal = RC.engineResonance.create(rate, RC.engineGeometry.ring(spec));
+      metal = RC.engineResonance.create(rate, RC.engineGeometry.ring(spec), spec.simple);
       pedal = pole(1 / (2 * Math.PI * spec.respond), rate);
       banks = spec.runner.length;
-      exhaust = RC.enginePipes.exhaust(rate, spec.runner);
+      exhaust = RC.enginePipes.exhaust(rate, spec.runner, spec.simple);
+      mouth = RC.enginePipes.intake(rate, spec.simple);
       flow = new Float32Array(banks);
       last = new Float32Array(n);
       charge = new Float32Array(n);
@@ -140,12 +143,14 @@
         air += breath * (random() - air);
         var pull = drawn * share * manifold * spec.draw;
         var out = exhaust.run(flow) * 1.5 * spec.loud;
-        var suction = mouth.run(pull * (0.35 + 1.4 * air * (0.2 + load) * rpm / 3000)) * 0.35 + turbo.run(random());
+        var boost = spec.simple && !want.rotor && !want.boost ? 0 : turbo.run(random());
+        var suction = mouth.run(pull * (0.35 + 1.4 * air * (0.2 + load) * rpm / 3000)) * 0.35 + boost;
         var body = metal(knock + 0.08 * tick, tick) * share;
         outlet[s] = out / (1 + Math.abs(out));
         intake[s] = suction / (1 + Math.abs(suction));
         /* the limit bends a lopsided knock: its standing part goes after */
-        block[s] = blockDc(body / (1 + Math.abs(body))) + gears.run();
+        var transmission = spec.simple && !want.shaft ? 0 : gears.run();
+        block[s] = blockDc(body / (1 + Math.abs(body))) + transmission;
       }
     }
 

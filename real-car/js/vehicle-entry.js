@@ -214,6 +214,30 @@ RC.vehicleEntry = (function () {
     });
   }
 
+  /* chosen with the view from the driver's seat (t.eye): out of his eyes */
+  function firstPerson(t, k) {
+    var d = t.door;
+    RC.entryCamera.place(RC.camera.camera, t.figure, t.rig, !d.missing && d.handle ? world(t, d.handle) : null,
+      ease(k, 0, 0.11) * (1 - ease(k, 0.3, 0.45)));
+  }
+
+  /* from beside the car, the door and the whole of him in sight */
+  function beside(t) {
+    var cam = RC.camera.camera;
+    var focus = shift(t, t.middle, t.out * t.half, t.door.seat.z);
+    focus.y = t.stand.y + (t.above ? 1.35 : 0.88);
+    cam.position.copy(shift(t, focus, t.out * t.viewDistance, t.viewDistance * 0.78)).y += 0.64;
+    cam.lookAt(focus);
+  }
+
+  /* the view for where he is, k from standing to seated, eased from how the
+     trip began */
+  function watch(t, k) {
+    if (t.eye) firstPerson(t, k);
+    else beside(t);
+    mixView(t.start, ease(t.age, 0, 0.52));
+  }
+
   function view() {
     var cam = RC.camera.camera;
     return { pos: cam.position.clone(), rot: cam.quaternion.clone(), age: 0 };
@@ -262,6 +286,7 @@ RC.vehicleEntry = (function () {
   function cancel() {
     if (trip) {
       stand(trip);
+      if (trip.eye) RC.entryCamera.release(trip.rig);
       trip.door.swing(0);
       if (trip.camera) RC.camera.setMode(trip.camera);
     }
@@ -301,12 +326,6 @@ RC.vehicleEntry = (function () {
       return;
     }
     t.age += dt;
-    var cam = RC.camera.camera;
-    var focus = shift(t, t.middle, t.out * t.half, t.door.seat.z);
-    focus.y = t.stand.y + (t.above ? 1.35 : 0.88);
-    cam.position.copy(shift(t, focus, t.out * t.viewDistance, t.viewDistance * 0.78)).y += 0.64;
-    cam.lookAt(focus);
-    mixView(t.start, ease(t.age, 0, 0.52));
     if (t.age < t.approach) {
       var next = ground(t.path.getPoint(t.age / t.approach));
       state.heading = Math.atan2(state.pos.x - next.x, state.pos.z - next.z);
@@ -314,11 +333,13 @@ RC.vehicleEntry = (function () {
       figure.position.copy(next);
       figure.rotation.set(0, state.heading, 0);
       walk.step(dt, next.x, next.y, next.z, state.heading, RC.car.groundHeight);
+      watch(t, 0);
       return;
     }
     if (t.extract && !t.extracted) {
       t.extracted = !RC.driverExtraction.step(t, dt, { figure: figure, rig: rig, state: state, walk: walk });
       if (t.extracted) t.approach = t.age;
+      watch(t, 0);
       return;
     }
     if (t.path) state.pos.copy(t.stand).setY(0);
@@ -332,10 +353,12 @@ RC.vehicleEntry = (function () {
     if (!t.door.missing && !t.sound && u > 0.05) { RC.audio.arrest('doorOpen'); t.sound = true; }
     pose(t, k, figure, rig);
     if (t.path && u < 0.12) figure.quaternion.slerp(t.turn, 1 - ease(u, 0, 0.12));
+    watch(t, k);
     if (u < 1) return;
     if (t.sound && !t.door.missing) RC.audio.arrest('doorClose');
     var last = view();
     trip = null;
+    if (t.eye) RC.entryCamera.release(rig);
     t.finish(t);
     blend = last;
     mixView(last, 0);

@@ -131,3 +131,47 @@ test('a friend\'s shot reaches the officer who is arresting the host', () => {
   g.RC.lanCombat.judge(2, 'rifle', { x: 0, y: 1.4, z: 10 }, [{ x: -1, y: 0, z: 0 }]);
   assert.strictEqual(g.knocked[0], figure);
 });
+
+/* one pellet as weapons.js hands it over, stopped `far` m along by `object` */
+function pellet(from, dir, far, object) {
+  return { origin: from, dir, impact: object && { object,
+    point: { distanceTo: () => far } } };
+}
+
+/* a guest's machine fires, and the host is given what it sent */
+function guestFires(g, from, shot) {
+  const checks = {}, wire = [];
+  const guest = load();
+  guest.RC.lan.role = 'guest';
+  guest.RC.lan.id = 2;
+  guest.RC.lan.send = (type, d) => wire.push([type, d]);
+  guest.RC.lanCombat.fired('pistol', [shot]);
+  g.RC.lan.define = (type, spec) => { checks[type] = spec.valid; };
+  g.RC.lanCombat.init();
+  assert.ok(checks.gun(wire[0][1]));
+  g.handlers.gun(wire[0][1], 2);
+}
+
+test('a guest\'s shot ends at the cover it struck, but not at what moves', () => {
+  const from = { x: 0, y: 1.4, z: 10 }, back = { x: 0, y: 0, z: -1 };
+  const fence = { userData: {} };
+  const covered = load();
+  guestFires(covered, from, pellet(from, back, 4, fence));
+  assert.strictEqual(covered.hits.length, 0, 'the friend behind the fence is safe');
+  const open = load();
+  guestFires(open, from, pellet(from, back, 12, fence));
+  assert.deepStrictEqual(open.hits, [[1, 1]], 'cover behind them saves nobody');
+  const moving = load();
+  guestFires(moving, from, pellet(from, back, 4, { userData: { lanGhost: 1 } }));
+  assert.deepStrictEqual(moving.hits, [[1, 1]]);
+});
+
+test('a guest fires from a fast car that the host has heard of a little late', () => {
+  const g = load();
+  const mesh = { position: { x: 0, y: 0, z: 10 }, rotation: { y: 0 }, userData: {} };
+  g.at[2].m = 0;
+  g.RC.lanVehicles = { occupied: () => [{ driver: 2, mesh, vx: 0, vz: -50 }], carOf: () => null };
+  assert.ok(g.RC.lanCombat.judge(2, 'pistol', { x: 0, y: 1.4, z: -2 }, ahead));
+  g.RC.lanCombat.update(1);
+  assert.ok(!g.RC.lanCombat.judge(2, 'pistol', { x: 0, y: 1.4, z: -40 }, ahead));
+});
