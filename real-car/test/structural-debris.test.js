@@ -132,3 +132,15 @@ test('the choice is kept, and Auto goes by the frames with some delay both ways'
   assert.strictEqual(RC.save.load().physicsDetail, 'full');
   assert.strictEqual(physics.reduced(), false, 'chosen by hand');
 });
+
+test('reduced, a grouped fragment neither starts far above the ground it lands on nor sinks in it', () => {
+  const { THREE, RC } = detail('reduced'), debris = RC.structuralDebris;
+  const high = slab(THREE, 0.5, 0.2, 0.3, 0, 5, 0), low = slab(THREE, 0.5, 0.2, 0.3, 0.4, 4.8, 0);
+  const far = slab(THREE, 0.5, 0.2, 0.3, 0.4, 6, 0);
+  const bodies = [high, low, far].map(m => debris.body(m));
+  assert.strictEqual(bodies[0].group.length, 1, 'only the one level with it follows');
+  for (let t = 0; t < 4; t += 1 / 60) {
+    debris.step(1 / 60);
+    assert.ok(lowest(THREE, low) > -0.08, 'under the ground: ' + lowest(THREE, low));
+  }
+});

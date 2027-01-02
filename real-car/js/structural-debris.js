@@ -34,6 +34,7 @@ RC.structuralDebris = (function () {
   var SMALL = 0.45;             /* m, half the length of a fragment */
   var BESIDE = 1.5;             /* m: this near, fragments fly as one */
   var GROUP = 6;                /* followers of one fragment */
+  var LEVEL = 0.3;              /* m: more above or below, it falls on its own */
   var SOON = 2;                 /* s, LONGEST of a grouped fragment */
 
   var awake = [];
@@ -91,7 +92,7 @@ RC.structuralDebris = (function () {
   /* b goes where a fragment just broken off beside it goes, if there is one */
   function follow(b) {
     if (!leader || leader.asleep || leader.age > 0 || leader.group.length >= GROUP ||
-        leader.at.distanceTo(b.at) > BESIDE) return false;
+        leader.at.distanceTo(b.at) > BESIDE || Math.abs(leader.at.y - b.at.y) > LEVEL) return false;
     b.from = b.at.clone();
     b.faced = b.q.clone();
     leader.group.push(b);
@@ -152,7 +153,7 @@ RC.structuralDebris = (function () {
     return pile !== undefined && pile > under && pile < b.at.y + 0.1 ? pile : under;
   }
 
-  var r = null, vel = null, arm = null, tmp = null, inverse = null, spin = null;
+  var r = null, vel = null, arm = null, tmp = null, inverse = null, spin = null, turning = null;
   var UP = null;
 
   /* the turning that an impulse j at r gives, in the world */
@@ -246,16 +247,22 @@ RC.structuralDebris = (function () {
     b.object.position.copy(b.middle).applyQuaternion(b.q).negate().add(b.at);
   }
 
+  /* how far below its middle it reaches, turned as it is */
+  function tall(b) {
+    var m = turning.makeRotationFromQuaternion(b.q).elements;
+    return Math.abs(m[1]) * b.half.x + Math.abs(m[5]) * b.half.y + Math.abs(m[9]) * b.half.z;
+  }
+
   /* the others of a group move and turn as their leader has, and come down
      on whatever is under each when it stops */
   function lead(b) {
     b.group.forEach(function (f) {
       f.at.copy(b.at).sub(b.from).add(f.from);
       f.q.copy(b.q).multiply(inverse.copy(b.faced).invert()).multiply(f.faced);
-      if (b.asleep) {
-        f.at.y = support(f, f.at) + Math.min(f.half.x, f.half.y, f.half.z);
-        f.asleep = true;
-      }
+      /* never under what is below it, and down on that once the leader is */
+      var lies = support(f, f.at) + tall(f);
+      if (b.asleep || f.at.y < lies) f.at.y = lies;
+      f.asleep = b.asleep;
       place(f);
     });
   }
@@ -265,7 +272,7 @@ RC.structuralDebris = (function () {
     if (!awake.length) return;
     if (!r) {
       r = new THREE.Vector3(); vel = new THREE.Vector3(); arm = new THREE.Vector3(); tmp = new THREE.Vector3();
-      inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); UP = new THREE.Vector3(0, 1, 0);
+      inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); turning = new THREE.Matrix4(); UP = new THREE.Vector3(0, 1, 0);
     }
     for (var n = awake.length - 1; n >= 0; n--) {
       var b = awake[n];
