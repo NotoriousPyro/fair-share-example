@@ -134,12 +134,25 @@ RC.warheadEffects = (function () {
       var far = live ? Math.hypot(u.eye.value.x - live.at.x, u.eye.value.z - live.at.z) : 0;
       u.near.value = Math.min(1, FAR / (far || 1));
     };
-    var list = [], eye = material.uniforms.eye.value;
+    var list = [], spare = [], allowed = null, bigger = 1, eye = material.uniforms.eye.value;
     return {
       mesh: mesh, material: material,
-      begin: function () { list.length = 0; },
+      /* view: this frame's allowance (js/smoke-budget.js), for the smoke */
+      begin: function (view, swell) {
+        list.length = 0;
+        allowed = view || null;
+        bigger = swell || 1;
+      },
       add: function (x, y, z, size, r, g, b, alpha, heat, seed) {
-        if (alpha > 0.004 && list.length < most) list.push([x, y, z, size, r, g, b, alpha, heat, seed]);
+        if (alpha <= 0.004 || list.length >= most) return;
+        size *= bigger;
+        if (allowed) {
+          alpha *= allowed.take(x, y, z, size);
+          if (alpha <= 0.004) return;
+        }
+        var p = spare[list.length] || (spare[list.length] = []);
+        p[0] = x; p[1] = y; p[2] = z; p[3] = size; p[4] = r; p[5] = g; p[6] = b; p[7] = alpha; p[8] = heat; p[9] = seed;
+        list.push(p);
       },
       /* far ones first, so the near ones lie over them */
       end: function () {
@@ -191,22 +204,25 @@ RC.warheadEffects = (function () {
     return built;
   }
 
-  /* Of each part of the cloud, every how-manyeth puff is drawn with particles
-     off, low and high; 0 leaves the part out. Asked every frame, so a cloud in
-     the air gets lighter when Auto does. What makes its shape stays. */
-  var SHARE = { ring: [3, 2, 1], core: [3, 2, 1], stem: [3, 2, 1], billows: [2, 1, 1],
-    skirt: [0, 2, 1], front: [4, 2, 1], haze: [0, 3, 1], ash: [0, 3, 1] };
-  function each(part, add) {
-    var q = RC.effectsQuality, every = SHARE[part][q ? q.particles : 2];
-    /* the fewer there are, the larger each, to cover the same shape */
-    var grow = every ? Math.pow(every, 0.3) : 1;
-    if (every) live[part].forEach(function (p, i) { if (i % every === 0) add(p, grow); });
-  }
-
-  /* flying rubble: fewer with particles low */
+  /* flying lumps are not smoke: never so few that the burst is lost */
   function some(n) {
     var q = RC.effectsQuality;
     return Math.max(Math.ceil(n * 0.45), q ? q.count(n) : n);
+  }
+
+  /* Off is the player's Off: where Auto alone has switched particles off, the
+     mushroom still stands, drawn the Low way */
+  function level() {
+    var q = RC.effectsQuality, g = RC.graphicsQuality, s = g && g.settings;
+    if (!q) return 2;
+    return q.particles || (s && s.mode === 'auto' && s.particles !== 'off' ? 1 : 0);
+  }
+
+  /* share of the puffs, evenly from all round */
+  function each(list, share, fn) {
+    for (var i = 0; i < list.length; i++) {
+      if (Math.floor((i + 1) * share) > Math.floor(i * share)) fn(list[i]);
+    }
   }
 
   function start(at, rings) {
@@ -240,73 +256,76 @@ RC.warheadEffects = (function () {
     var hot = Math.exp(-t / 8), pale = ease(8, 48, t), inner = Math.exp(-t / 24);
     var r = 0.34 + 0.38 * pale, g = 0.27 + 0.41 * pale, bl = 0.23 + 0.43 * pale;
     var s = b.smoke, turn = t * 0.04;
-    s.begin();
+    /* Low: the same shape out of fewer, larger puffs, and no fine detail */
+    var q = level(), low = q === 1, share = !q ? 0 : low ? 0.4 : 1, fine = low ? 0 : share;
+    var camera = RC.camera && RC.camera.camera;
+    s.begin(q && RC.effectsQuality ? RC.effectsQuality.smoke(0.85, camera, q) : null, low ? 1.4 : 1);
     /* the cap: a ring that rolls, up through the middle and out over the top */
-    each('ring', function (p, grow) {
+    each(live.ring, share, function (p) {
       var a = p[0] * 6.283 * 7 + turn, roll = p[1] * 6.283 - t * (0.16 + 0.34 * Math.exp(-t / 26));
       var tube = wide * (0.3 + 0.14 * p[2]), out = wide * 0.86 + Math.cos(roll) * tube;
       /* dark underneath and inside, where the fire still shows through */
       var lit = 0.78 + 0.3 * Math.sin(roll);
       var under = Math.max(0, -Math.sin(roll) - 0.3) * (0.7 + 0.3 * Math.sin(t * 2.3 + p[3] * 40));
       s.add(o.x + Math.cos(a) * out, o.y + top + Math.sin(roll) * tube * 0.7, o.z + Math.sin(a) * out,
-        (wide * (0.2 + 0.13 * p[3])) * grow, r * lit, g * lit, bl * lit, 0.9 * fade,
+        wide * (0.2 + 0.13 * p[3]), r * lit, g * lit, bl * lit, 0.9 * fade,
         hot * (0.5 + 0.8 * p[2]) + inner * under, p[3] * 40);
     });
     /* billows swelling out of the top of the cap, each its own round head */
-    each('billows', function (p, grow) {
+    each(live.billows, share, function (p) {
       var a = p[0] * 6.283 * 5 + turn * 0.6, over = 0.25 + 1.2 * p[1];
       var swell = 1 + 0.16 * Math.sin(t * (0.25 + 0.3 * p[3]) + p[2] * 6.283);
       var out = wide * (0.3 + 0.95 * Math.cos(over)) * swell;
       s.add(o.x + Math.cos(a) * out, o.y + top + wide * 0.42 * Math.sin(over) * swell, o.z + Math.sin(a) * out,
-        (wide * (0.17 + 0.09 * p[2]) * swell) * grow, r * 1.22, g * 1.2, bl * 1.18, 0.95 * fade * ease(0.4, 2, t),
+        wide * (0.17 + 0.09 * p[2]) * swell, r * 1.22, g * 1.2, bl * 1.18, 0.95 * fade * ease(0.4, 2, t),
         hot * p[3] * 0.7, p[2] * 40);
-    });
-    each('core', function (p, grow) {
-      var a = p[1] * 6.283 + turn, out = wide * 0.9 * Math.sqrt(p[2]);
-      s.add(o.x + Math.cos(a) * out, o.y + top + wide * (0.5 - 0.45 * p[2]) * (0.4 + p[0]),
-        o.z + Math.sin(a) * out, (wide * (0.3 + 0.12 * p[3])) * grow, r * 1.08, g * 1.08, bl * 1.08,
-        0.9 * fade, hot * p[3], p[3] * 40);
     });
     /* the stem, drawn up into it, spreading at the foot and under the cap */
     var thick = 8 + 9 * (1 - Math.exp(-t / 8));
-    each('stem', function (p, grow) {
+    each(live.stem, share, function (p) {
       var u = (p[0] + t * 0.045) % 1, a = p[1] * 6.283 - turn * 2;
       var bulge = 1 + 1.7 * Math.pow(1 - u, 4) + Math.pow(u, 6);
       var out = thick * bulge * 0.7 * Math.sqrt(p[2]);
       s.add(o.x + Math.cos(a) * out, o.y + u * top * 0.95, o.z + Math.sin(a) * out,
-        (thick * (0.6 + 0.35 * p[3]) * (0.8 + 0.3 * bulge)) * grow, r * 0.82, g * 0.8, bl * 0.78,
+        thick * (0.6 + 0.35 * p[3]) * (0.8 + 0.3 * bulge), r * 0.82, g * 0.8, bl * 0.78,
         0.82 * fade * ease(0, 0.06, u) * ease(0.2, 1.5, t),
         Math.exp(-t / 6) * p[3] * (0.3 + u), p[3] * 40);
     });
+    each(live.core, share, function (p) {
+      var a = p[1] * 6.283 + turn, out = wide * 0.9 * Math.sqrt(p[2]);
+      s.add(o.x + Math.cos(a) * out, o.y + top + wide * (0.5 - 0.45 * p[2]) * (0.4 + p[0]),
+        o.z + Math.sin(a) * out, wide * (0.3 + 0.12 * p[3]), r * 1.08, g * 1.08, bl * 1.08,
+        0.9 * fade, hot * p[3], p[3] * 40);
+    });
     /* a collar of white cloud the rising air leaves round the stem */
     var collar = 0.4 * ease(7, 16, t) * (1 - ease(44, 72, t));
-    each('skirt', function (p, grow) {
+    each(live.skirt, fine, function (p) {
       var a = p[0] * 6.283 + turn, out = wide * (0.72 + 0.25 * p[1]);
       s.add(o.x + Math.cos(a) * out, o.y + top * 0.6 + (p[2] - 0.5) * 6 - out * 0.08,
-        o.z + Math.sin(a) * out, wide * 0.19 * grow, 0.82, 0.83, 0.86, collar * fade, 0, p[3] * 40);
+        o.z + Math.sin(a) * out, wide * 0.19, 0.82, 0.83, 0.86, collar * fade, 0, p[3] * 40);
     });
     var reach = frontAt(t), dust = (1 - ease(9, 22, t)) * ease(0, 0.15, t);
-    each('front', function (p, grow) {
+    each(live.front, dust > 0 ? share : 0, function (p) {
       var a = p[0] * 6.283, out = reach * (1 - 0.1 * p[1]), size = 7 + reach * 0.055 + 4 * p[2];
       var x = o.x + Math.cos(a) * out, z = o.z + Math.sin(a) * out;
-      s.add(x, RC.car.groundHeight(x, z) + size * (0.3 + 0.4 * p[1]), z, size * grow,
+      s.add(x, RC.car.groundHeight(x, z) + size * (0.3 + 0.4 * p[1]), z, size,
         0.66, 0.57, 0.45, 0.66 * dust, 0, p[3] * 40);
     });
     /* the dust it raised hangs over all the streets it reached */
     var haze = 0.2 * ease(3, 14, t) * fade, covered = Math.min(reach, REACHED);
-    each('haze', function (p, grow) {
+    each(live.haze, haze > 0 ? share : 0, function (p) {
       var a = p[0] * 6.283 + t * 0.004 * (p[3] - 0.5), out = 15 + (covered - 15) * Math.sqrt(p[1]);
       var x = o.x + Math.cos(a) * out, z = o.z + Math.sin(a) * out, size = 24 + 20 * p[3];
-      s.add(x, RC.car.groundHeight(x, z) + size * (0.04 + 0.08 * p[2]), z, size * grow, 0.74, 0.64, 0.5, haze, 0, p[3] * 40);
+      s.add(x, RC.car.groundHeight(x, z) + size * (0.04 + 0.08 * p[2]), z, size, 0.74, 0.64, 0.5, haze, 0, p[3] * 40);
     });
     /* ash coming down out of the cap, drifting off on the wind */
     var ash = ease(10, 22, t) * fade;
-    each('ash', function (p, grow) {
+    each(live.ash, fine, function (p) {
       var a = p[0] * 6.283, out = 110 * Math.sqrt(p[1]);
       var high = 45 - (p[2] * 45 + t * (0.9 + p[3])) % 45;
       var x = o.x + Math.cos(a) * out + t * 0.35 + Math.sin(t * 0.7 + p[3] * 30) * 1.5;
       var z = o.z + Math.sin(a) * out + Math.cos(t * 0.5 + p[2] * 30) * 1.5;
-      s.add(x, o.y + high, z, (0.22 + 0.25 * p[3]) * grow, 0.2, 0.18, 0.17, 0.85 * ash, 0, p[3] * 40);
+      s.add(x, o.y + high, z, 0.22 + 0.25 * p[3], 0.2, 0.18, 0.17, 0.85 * ash, 0, p[3] * 40);
     });
     s.end();
     b.glow.begin();
@@ -389,6 +408,9 @@ RC.warheadEffects = (function () {
     built.debris.count = 0;
     built.debris.visible = false;
   }
+
+  /* a lower setting thins a cloud that is already there, paused or not */
+  if (RC.effectsQuality) RC.effectsQuality.onChange(function () { if (live) draw(); });
 
   return { start: start, update: update, reset: reset, frontAt: frontAt, arrival: arrival, rise: rise,
     get state() { return live && { t: live.t, at: live.at }; } };
