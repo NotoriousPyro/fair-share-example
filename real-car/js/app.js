@@ -492,7 +492,7 @@ RC.app = (function () {
       lateWait = LOOK_EVERY;
       RC.graphicsQuality.hold(START_HOLD);
     }
-    if (s !== 'play') RC.emergencyLighting.clear();
+    if (s !== 'play') RC.emergencyLighting.rest();
     if (s !== 'play' && RC.car.hideFireWarning) RC.car.hideFireWarning();
     if (introActive && s !== 'intro' && s !== 'pause' &&
         RC.intro && typeof RC.intro.stop === 'function') {

@@ -26,7 +26,12 @@ test('lamps leave or join the scene only outside play', () => {
   RC.emergencyLighting.update();
   assert.deepStrictEqual(lamps.map(lamp => lamp.intensity), [0, 0], 'but they are out');
 
+  RC.emergencyLighting.rest();
+  assert.strictEqual(lit(), 0, 'at the next pause they cost nothing');
+
+  change({ spill: 2 });
+  assert.strictEqual(lit(), 0, 'nor do they come back while he drives');
   state = 'pause';
-  change({ spill: 0 });
-  assert.strictEqual(lit(), 0, 'chosen in the pause menu, they cost nothing');
+  change({ spill: 2 });
+  assert.strictEqual(lit(), 2, 'chosen in the pause menu, they are back at once');
 });

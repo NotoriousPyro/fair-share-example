@@ -56,6 +56,13 @@ RC.emergencyLighting = (function () {
     for (var i = 0; i < beams.length; i++) beams[i].intensity = 0;
   }
 
+  /* Play stops: the lamps go out, and what the budget took or gave back
+     while he drove is done now. */
+  function rest() {
+    clear();
+    show(budget);
+  }
+
   /* The packed vehicle and its distant twin share the same lamp materials. */
   function emitter(mesh) {
     var pair = mounts.get(mesh);
@@ -142,6 +149,6 @@ RC.emergencyLighting = (function () {
     }
   }
 
-  return { init: init, clear: clear, update: update, eachCount: eachCount, withCount: withCount,
+  return { init: init, rest: rest, update: update, eachCount: eachCount, withCount: withCount,
     get count() { return beams.length; } };
 })();
