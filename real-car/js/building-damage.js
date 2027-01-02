@@ -2028,6 +2028,13 @@ RC.buildingDamage = (function () {
     if (!(f.wait > 0)) f.wait = 0.1;
   }
 
+  /* what a LAN game says a falling section did to it (lan/collapse-contacts.js) */
+  function told(body, change) {
+    var f = frameOf(body);
+    change(f);
+    weigh(f);
+  }
+
   /* one member, or the parts of one span, breaks free and falls */
   function cutLoose(f, s, parts, push, i) {
     var body = f.body, geo = RC.models.houseStructure.draw(s, parts);
@@ -4223,5 +4230,5 @@ RC.buildingDamage = (function () {
   return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, exposed: exposed, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, sightHoles: sightHoles, follow: follow, floorGone: floorGone, flightGone: flightGone, holed: holed, timber: isTimber, breach: breach,
-    refresh: refresh, snapshot: snapshot, surface: surface, columns: columns, column: column, shrug: SHRUG, version: function () { return changes; } };
+    refresh: refresh, told: told, snapshot: snapshot, surface: surface, columns: columns, column: column, shrug: SHRUG, version: function () { return changes; } };
 })();
