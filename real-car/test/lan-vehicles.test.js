@@ -10,11 +10,13 @@ function game() {
   const on = {}, types = {}, sent = [], placed = {}, rode = {}, feet = {}, listen = {};
   const vec = (x = 0, y = 0, z = 0) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; },
     clone() { return vec(this.x, this.y, this.z); }, copy(o) { return this.set(o.x, o.y, o.z); } });
-  const mesh = () => ({ name: 'traffic-sedan', userData: {}, position: vec(), rotation: { y: 0 } });
+  const mesh = () => ({ name: 'traffic-sedan', userData: {}, position: vec(), rotation: { y: 0 },
+    traverse() {} });
   let time = 0, mode = 'foot', dead = null;
   const charred = [];
   const player = { state: { get mode() { return mode; }, pos: vec(), heading: 0, car: null },
     ride() { mode = 'passenger'; }, unride(at) { mode = 'foot'; this.state.pos.x = at.x; this.state.pos.z = at.z; },
+    enter(c) { mode = 'driving'; this.state.car = { kind: c.kind, mesh: c.mesh }; return true; },
     stopAtWalls() {}, touch: () => false };
   const RC = {
     lan: { role: 'host', id: 1, on: (t, f) => { on[t] = f; }, define: (t, s) => { types[t] = s; },
@@ -24,6 +26,7 @@ function game() {
     car: { mesh: mesh(), state: { pos: vec(), heading: 0 }, addDynamicStatic() {}, removeDynamicStatic() {}, reset() {} },
     core: { scene: { add() {}, remove() {} } },
     traffic: { vehicles: [], build: mesh, removeVehicle() {} },
+    models: { sedan: () => mesh(), sedanParts: { attach() {} }, motorbike: { vehicle: () => mesh() } },
     camera: { setMode() {}, getMode: () => 'chase', snap() {}, update() {} },
     lanPassengerCamera: { eye: () => ({ x: 0, y: 1.2, z: 0 }), cabin() {} },
     carFirefx: { explode: () => ({ group: {} }), burnt: m => { charred.push(m); return { group: {} }; }, remove() {} },
@@ -118,6 +121,111 @@ test('a braking row reaches the friends with its lamps packed', () => {
   row[10] = 0;                                       /* pedal released */
   g.on.car(row, 2);
   assert.strictEqual(g.last('drive')[1][11], 0, 'and clears when he lets go');
+});
+
+test('an empty car changes hands: the first to ask drives it and can get out', () => {
+  const g = game();
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);                 /* guest 2 drives, then parks the car */
+  g.drive(2, 10, 0);
+  g.feet[3] = { x: 11, z: 0 };
+  const offer = g.RC.lanVehicles.reach({ x: 11, z: 0 });
+  assert.ok(offer && offer.text === 'Drive', 'an empty car is offered to a walker: ' + (offer && offer.text));
+  g.on.ride([2, 1100, 0], 3);     /* guest 3 asks for it */
+  const key = g.last('drive')[1][0];
+  assert.ok(key >= 1000000, 'the car row gets a number of its own: ' + key);
+  assert.deepStrictEqual(g.last('seats')[1], [[3, key, 0]], 'guest 3 takes the driver seat');
+  assert.deepStrictEqual(g.last('gone')[1].slice(0, 2), [0, 2], 'the old copy is called gone');
+  g.drive(3, 12, 1);              /* guest 3 drives it: his reports answer to the car's number */
+  const driven = g.sent.filter(m => m[0] === 'drive' && m[1][0] === key).pop();
+  assert.ok(driven && driven[1][7] === 1 && driven[1][3] === 1200, 'one row, under the car number, says driven');
+  assert.ok(!g.sent.some(m => m[0] === 'drive' && m[1][0] === 3 && m[1][1] === 0),
+    'no second copy is keyed to his seat');
+  g.on.ride([0, 1200, 0], 3);     /* and gets out again, freeing the seat */
+  assert.deepStrictEqual(g.last('seats')[1], [], 'the seat is free when he steps out');
+  /* he drives his own car again: the engine's row is untouched */
+  g.on.car([5, 0, 1300, 0, 0, 0, 1, 0, 1460, 0, 0, 0, 0], 3);
+  assert.strictEqual(g.last('drive')[1][0], 3, 'his own car answers to his seat');
+  const engine = g.sent.filter(m => m[0] === 'drive' && m[1][0] === key).pop();
+  assert.ok(engine && engine[1][3] === 1200, 'the engine is still there where he left it');
+  /* a friend's own car stays personal: neither offered nor taken */
+  g.on.car([5, 0, 4000, 0, 0, 0, 0, 0, 4160, 0, 0, 0, 0], 2);
+  assert.strictEqual(g.RC.lanVehicles.reach({ x: 40, z: 0 }), null, 'an own car is not offered');
+  const before = g.last('seats');
+  g.on.ride([2, 4100, 0], 3);
+  assert.strictEqual(g.last('seats'), before, 'and not taken');
+  /* the host player takes an empty car the same way and drives it */
+  g.on.car([0, 0, 3000, 0, 0, 0, 0, 0, 3160, 0, 0, 0, 0], 2);
+  g.player.state.pos.x = 31;
+  g.on.ride([2, 3100, 0], 1);
+  assert.strictEqual(g.player.state.mode, 'driving', 'the claimer drives');
+  assert.strictEqual(g.player.state.car.kind, 'lan');
+});
+
+test('an empty car is claimed where its row stands, not where its copy was first drawn', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  g.drive(2, 0);                                        /* the copy is drawn here */
+  for (let x = 15; x <= 300; x += 15) g.drive(2, x);    /* the row drives on without it */
+  g.drive(2, 300, 0);                                   /* parked, far from the copy */
+  g.feet[3] = { x: 301, z: 0 };
+  g.on.ride([2, 30100, 0], 3);                          /* guest 3 asks beside the row */
+  const key = g.last('drive')[1][0];
+  assert.ok(key >= 1000000, 'the car row gets a number of its own: ' + key);
+  const seats = g.last('seats');
+  assert.ok(seats, 'the host answers the ask');
+  assert.deepStrictEqual(seats[1], [[3, key, 0]], 'the driver seat is his where the car is');
+});
+
+test('a borrowed car on the move takes a passenger where it is now', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  g.drive(2, 0);
+  g.drive(2, 0, 0);                                    /* parked where the copy was drawn */
+  g.feet[3] = { x: 1, z: 0 };
+  g.on.ride([2, 100, 0], 3);                           /* guest 3 takes the driver seat */
+  const key = g.last('drive')[1][0];
+  assert.deepStrictEqual(g.last('seats')[1], [[3, key, 0]]);
+  for (let x = 15; x <= 150; x += 15) g.drive(3, x);   /* he drives it away under its number */
+  g.feet[4] = { x: 151, z: 0 };
+  g.on.ride([key, 15100, 0], 4);                       /* a friend asks beside the car now */
+  assert.deepStrictEqual(g.last('seats')[1], [[3, key, 0], [4, key, 1]],
+    'the passenger seat is taken where the car now is');
+});
+
+test('stepping out sends the parked row before the seat is freed', () => {
+  const g = game();
+  g.RC.lan.role = 'guest';
+  g.RC.lan.id = 3;
+  g.on.drive([1000001].concat(g.car(0, 0)), 1);        /* a borrowed car stands under its number */
+  g.on.seats([[3, 1000001, 0]], 1);                    /* the host gives her the wheel */
+  assert.strictEqual(g.player.state.mode, 'driving');
+  g.RC.lanVehicles.update(0.2);                        /* a driving tick: she reports the row */
+  g.sent.length = 0;
+  g.player.unride({ x: 0, z: 0 });                     /* she steps out */
+  g.RC.lanVehicles.update(0.05);                       /* before the next reporting tick */
+  assert.strictEqual(g.sent.filter(m => m[0] === 'ride').length, 0,
+    'the seat is not freed before the parked row goes out');
+  g.RC.lanVehicles.update(0.05);                       /* the reporting tick */
+  const said = g.sent.map(m => m[0]).filter(t => t === 'car' || t === 'ride');
+  assert.deepStrictEqual(said, ['car', 'ride'], 'the parked row goes out first: ' + said.join(','));
+});
+
+test('the town number of a borrowed car answers for its driver', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  const row = g.car(0, 0);
+  row[7] = 9;                                          /* a town engine, net 9 */
+  g.on.car(row, 2);                                    /* guest 2 parks it */
+  g.feet[3] = { x: 1, z: 0 };
+  g.on.ride([2, 100, 0], 3);                           /* guest 3 takes the wheel */
+  const key = g.last('drive')[1][0];
+  assert.ok(key >= 1000000, 'the car row gets a number of its own: ' + key);
+  const driven = g.car(3, 1);
+  driven[7] = 9;
+  g.on.car(driven, 3);                                 /* he drives it: reports answer to the car */
+  assert.strictEqual(g.RC.lanVehicles.netOf(3), 9,
+    'what he drives is the engine, not his own seat');
 });
 
 test('a car reported parked leaves its owner where he stands; stepping out puts him there', () => {
@@ -406,4 +514,19 @@ test('two drivers claiming one town van: only the confirmed driver moves it', ()
   g.on.car(van(10, 0), 2);
   g.on.car(van(12, 1), 3);
   assert.strictEqual(g.last('drive')[1][0], 3, 'the parked van passes to the next driver');
+});
+
+test('the host at the wheel of an empty car moves that car, not a second one', () => {
+  const g = game();
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);
+  g.drive(2, 10, 0);                                  /* left standing */
+  g.player.state.pos.x = 11;
+  g.RC.lanVehicles.reach(g.player.state.pos).run();
+  const key = g.sent.filter(m => m[0] === 'drive').pop()[1][0];
+  assert.strictEqual(g.player.state.mode, 'driving');
+  g.sent.length = 0;
+  g.RC.car.state.pos.x = 10;
+  g.RC.lanVehicles.update(1);
+  assert.deepStrictEqual(g.last('drive')[1].slice(0, 1), [key], 'under the car\u2019s number');
 });
