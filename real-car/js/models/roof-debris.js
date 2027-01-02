@@ -209,9 +209,30 @@ RC.roofDebris = (function () {
 
   /* g stands where the piece was, turned as the building is; floor is the
      height it comes to rest on. */
+  /* A slope off a pitched roof, its box squared to the building, is half air
+     and would rest on that: g turns to lie along the sheet, and what it holds
+     turns back, so that nothing moves. */
+  function square(g, normal) {
+    var across = normal.toArray().map(Math.abs), thin = across.indexOf(Math.max.apply(null, across));
+    var axis = new THREE.Vector3().setComponent(thin, Math.sign(normal.getComponent(thin)));
+    var turn = new THREE.Quaternion().setFromUnitVectors(axis, normal);
+    var back = new THREE.Matrix4().makeRotationFromQuaternion(turn.clone().invert());
+    g.children.forEach(function (m) {
+      m.updateMatrix();
+      m.geometry.applyMatrix4(m.matrix).applyMatrix4(back);
+      m.position.set(0, 0, 0);
+      m.quaternion.identity();
+      m.scale.set(1, 1, 1);
+      m.updateMatrix();
+    });
+    g.quaternion.multiply(turn);
+    normal.copy(axis);
+  }
+
   function piece(g, floor, delay) {
     up = up || new THREE.Vector3(0, 1, 0);
     var normal = facing(g), box = new THREE.Box3();
+    if (normal) square(g, normal);
     g.children.forEach(function (m) {
       m.geometry.computeBoundingBox();
       box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrix));

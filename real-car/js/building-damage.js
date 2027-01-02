@@ -2000,7 +2000,8 @@ RC.buildingDamage = (function () {
     if (hangarOf(body) || Math.abs(at.x) > size.x / 2 || Math.abs(at.z) > size.z / 2) return ground;
     var floor = f.structure && body.userData.floorY || 0;
     var level = Math.max(0, Math.floor((at.y - floor - 0.5) / f.storey));
-    while (level > 0 && floorGone(body, level, at.x, at.z)) level--;
+    var bay = f.bays.find(function (b) { return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1; });
+    while (level > 0 && (floorGone(body, level, at.x, at.z) || bay && level >= bay.top)) level--;
     return Math.max(ground, body.position.y + floor + level * f.storey);
   }
 

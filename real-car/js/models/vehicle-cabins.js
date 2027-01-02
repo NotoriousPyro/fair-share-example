@@ -4,7 +4,7 @@
  *
  * RC.vehicleCabins = {
  *   fit(model, kind)   model is a roadCars.build(kind): clears its glass,
- *                      puts a cabin behind it and returns its seats
+ *                      puts a cab behind a lorry's and returns its seats
  *                      (models/vehicle-crew.js)
  *   update()           once a frame: who sits in what
  *   board(mesh)        seats the crew of a vehicle outside the traffic
@@ -17,10 +17,10 @@ RC.vehicleCabins = (function () {
   var SEATING = 2;           /* ms of a frame of play for seating crews */
   var SEEN = '0.4';          /* how much of a pane is left over the cabin */
   var KINDS = {
-    sedan: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
-    hatch: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
-    coupe: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
-    estate: { seat: [0.485, 0.05], role: 'civilian', crew: 1, bare: true },
+    sedan: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    hatch: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    coupe: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    estate: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
     van: { seat: [0.485, 0.05], role: 'courier', crew: 1 },
     cruiser: { seat: [0.485, 0.05], role: 'officer', crew: 2 },
     /* the cabs: height and place of the seat, of the dash */
@@ -123,7 +123,6 @@ RC.vehicleCabins = (function () {
     see(body.material);
     var x = k.wide || 0.4;
     if (k.dash !== undefined) model.add(mesh('cab-' + kind, function () { return cab(k); }, 'cab-interior'));
-    else if (!k.bare && RC.models.sedanParts && RC.models.sedanParts.cabin) model.add(RC.models.sedanParts.cabin(model));
     var crew = [], first = made++;
     for (var i = 0; RC.models.vehicleCrew && i < k.crew; i++) {
       var one = RC.models.vehicleCrew.seat(k.role, first % 2 ^ i, !i);

@@ -658,6 +658,12 @@ RC.car = (function () {
     var outer = RC.models && RC.models.backdrop && RC.models.backdrop.rangeHeight ?
       RC.models.backdrop.rangeHeight(x, z) : 0;
     if (outer > height) { height = outer; groundRidge = true; }
+    /* the outer country beyond the range stands on the same rows and roll
+       as its mesh (js/models/backdrop.js countryHeight), so a foot out
+       there meets the ground that is drawn */
+    var country = RC.models && RC.models.backdrop && RC.models.backdrop.countryHeight ?
+      RC.models.backdrop.countryHeight(x, z) : 0;
+    if (country > height) { height = country; groundRidge = true; }
     /* fallen roofs and floors are ground too */
     var debris = RC.buildingDamage && RC.buildingDamage.surface(x, z);
     if (debris !== null && debris !== undefined && debris > height) {

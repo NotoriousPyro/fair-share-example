@@ -24,8 +24,10 @@ const renderer = {
 };
 const RC = { core: { weak: false, renderer }, camera: { camera },
   traffic: { vehicles: [], wrecks: [] }, player: { state: { mode: 'foot' } } };
-vm.runInNewContext(fs.readFileSync(__dirname + '/../js/car-lod.js', 'utf8'),
-  { window: { RC }, RC, THREE });
+for (const name of ['models/vehicle-glass', 'car-lod']) {
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'),
+    { window: { RC }, RC, THREE });
+}
 
 const shape = new THREE.BoxGeometry(1, 1, 1), skin = new THREE.MeshStandardMaterial();
 const person = shape.clone();
@@ -38,7 +40,8 @@ function car(x) {
     mesh.name = name;
     return mesh;
   };
-  group.add(part('body', shape, new THREE.MeshStandardMaterial({ transparent: true })),
+  /* see-through things are sorted by their own distance: no batch has one */
+  group.add(part('body', shape, RC.models.vehicleGlass.apply(new THREE.MeshStandardMaterial(), 'atlas')),
     part('body-paint', shape, new THREE.MeshStandardMaterial({ color: 0x8c3a3a })),
     part('taillight', shape, new THREE.MeshStandardMaterial({ color: 0xff0000 })),
     part('wheel-front-left', shape, new THREE.MeshStandardMaterial()));
