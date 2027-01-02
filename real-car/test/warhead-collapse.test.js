@@ -1,35 +1,44 @@
 // A razed building starts down before its cut pieces are ready.
 const assert = require('assert');
 const test = require('./helpers/test.js');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
+
+/* THREE and RC as globals for the mock-based tests and lay() */
 global.window = global;
-require('vm').runInThisContext(
-  require('fs').readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'));
+global.THREE = THREE;
+global.RC = { models: {} };
 require('../js/models/warhead-collapse.js');
 const collapse = RC.models.warheadCollapse;
 
-/* a bare mock: no real children, so the shell falls back to one scale */
+/* a bare mock: no real geometry needed — the shell scales as one piece */
 function building() {
-  return { body: { scale: { y: 1 }, updateMatrix() {}, updateMatrixWorld() {}, traverse() {} } };
+  return { body: { scale: { x: 1, y: 1, z: 1 }, rotation: { x: 0, z: 0 },
+    updateMatrix() {}, updateMatrixWorld() {}, traverse() {} } };
 }
 
-/* a real THREE body: a storey of walls, an upper storey and a roof, each a
-   direct child of the body at its own height */
-function storeyed() {
-  const body = new THREE.Group();
-  body.position.y = 0;
-  const storey = 3;
-  const ground = new THREE.Group();
-  ground.position.y = 0;
-  ground.add(new THREE.Mesh(new THREE.BoxGeometry(4, storey, 4)));
-  const upper = new THREE.Group();
-  upper.position.y = storey;
-  upper.add(new THREE.Mesh(new THREE.BoxGeometry(4, storey, 4)));
-  const roof = new THREE.Group();
-  roof.position.y = storey * 2;
-  roof.add(new THREE.Mesh(new THREE.BoxGeometry(4, 0.3, 4)));
-  body.add(ground, upper, roof);
+/* a real house from the game's own models, the way building-damage.js sees
+   one: an LOD whose levels each merge walls, floors and roof into one mesh */
+let realWindow = null;
+function boot() {
+  if (realWindow) return realWindow;
+  const window = {};
+  const context = vm.createContext({ window, THREE, get RC() { return window.RC; }, console });
+  for (const file of ['buildings.js', 'residential-parts.js', 'residential-rafters.js',
+    'residential-roof.js', 'warhead-collapse.js']) {
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
+  }
+  return realWindow = window;
+}
+
+function realHouse(kind) {
+  const window = boot();
+  const body = window.RC.models.buildings.home(kind || 'cottage');
   body.updateMatrixWorld(true);
-  return { body, storey, storeys: 2 };
+  return { body, storey: 3, storeys: 2, collapse: window.RC.models.warheadCollapse };
 }
 
 test('the shell sinks by the clock, and stands true whenever it is worked on', () => {
@@ -39,6 +48,7 @@ test('the shell sinks by the clock, and stands true whenever it is worked on', (
   const first = f.body.scale.y;
   collapse.stand(f);
   assert.strictEqual(f.body.scale.y, 1);
+  assert.strictEqual(f.body.scale.x, 1);
   collapse.sink(f, 10);                          /* one very slow frame */
   assert(f.body.scale.y < first && f.body.scale.y > 0, 'heaped, not gone');
   const low = f.body.scale.y;
@@ -46,6 +56,8 @@ test('the shell sinks by the clock, and stands true whenever it is worked on', (
   assert.strictEqual(f.body.scale.y, low);
   assert.strictEqual(collapse.end(f), true, 'too late for a fall');
   assert.strictEqual(f.body.scale.y, 1);
+  assert.strictEqual(f.body.scale.x, 1);
+  assert.strictEqual(f.body.rotation.x, 0);
 });
 
 test('cut pieces ready early still fall from the top', () => {
@@ -65,60 +77,76 @@ test('a late piece lies flat on the heap', () => {
   assert(Math.abs((box.min.x + box.max.x) / 2 - 10) < 1e-6 && Math.abs((box.min.z + box.max.z) / 2 - 20) < 1e-6);
 });
 
-test('a storeyed shell falls in sections, the ground storey first', () => {
-  const f = storeyed();
-  const [ground, upper, roof] = f.body.children;
-  collapse.sink(f, 0.5);
-  /* the ground storey has started down; the roof has not moved yet */
-  assert(ground.position.y < 0, 'the ground storey drops first');
-  assert.strictEqual(roof.position.y, f.storey * 2, 'the roof waits its stagger');
-  /* later, every section is down and leaning */
-  collapse.sink(f, 3.5);
-  assert(ground.position.y < -1, 'the ground storey is well down');
-  assert(upper.position.y < f.storey, 'the upper storey follows');
-  assert(roof.position.y < f.storey * 2, 'the roof comes last');
-  assert(ground.rotation.x !== 0 || ground.rotation.z !== 0, 'sections lean as they drop');
-  /* the poses are exposed for the collision follow-up */
+test('the shell spreads and leans as it drops, not just shrinks', () => {
+  const f = building();
+  collapse.sink(f, 2);
+  assert(f.body.scale.y < 1, 'lower than it was');
+  assert(f.body.scale.x > 1, 'footprint spreads as it drops: ' + f.body.scale.x);
+  assert(f.body.scale.z > 1, 'spreads both ways');
+  assert(f.body.rotation.x !== 0, 'leans as it comes down');
+  /* the pose is exposed for the collision follow-up */
   const poses = collapse.poses(f);
-  assert.strictEqual(poses.length, 3, 'one pose per section');
-  assert(poses[0].drop > 0 && poses[2].drop > 0, 'each section reports its drop');
-  assert(poses.every(p => p.parts === 1), 'each section carries its own parts');
-  /* standing back restores every part exactly */
+  assert(poses && poses.length === 1, 'one pose for the whole shell');
+  assert(poses[0].scaleY < 1, 'reports the vertical scale');
+  assert(poses[0].spread > 1, 'reports the spread');
+  assert(poses[0].drop > 0, 'reports the drop in metres');
+  /* standing restores every axis exactly */
   collapse.stand(f);
-  assert.strictEqual(ground.position.y, 0);
-  assert.strictEqual(upper.position.y, f.storey);
-  assert.strictEqual(roof.position.y, f.storey * 2);
-  assert.strictEqual(ground.rotation.x, 0);
-  assert.strictEqual(ground.rotation.z, 0);
-  /* stand() only lifts the shell for work; end() forgets it */
-  assert.strictEqual(collapse.end(f), true, 'too late after a long sink');
-  assert.strictEqual(collapse.poses(f), null, 'no poses once ended');
+  assert.strictEqual(f.body.scale.y, 1);
+  assert.strictEqual(f.body.scale.x, 1);
+  assert.strictEqual(f.body.scale.z, 1);
+  assert.strictEqual(f.body.rotation.x, 0);
+  assert.strictEqual(f.body.rotation.z, 0);
 });
 
-test('sections keep their interiors attached through the fall', () => {
-  const f = storeyed();
-  /* a room inside the upper storey: a child of the upper group */
-  const room = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-  room.position.y = 1;
-  f.body.children[1].add(room);
-  f.body.updateMatrixWorld(true);
-  const roomWorldBefore = room.getWorldPosition(new THREE.Vector3());
-  collapse.sink(f, 2);
-  const roomWorldAfter = room.getWorldPosition(new THREE.Vector3());
-  /* the room moved down with its storey, not left hanging */
-  assert(roomWorldAfter.y < roomWorldBefore.y, 'the interior falls with its section');
-  const upperWorldAfter = f.body.children[1].getWorldPosition(new THREE.Vector3());
-  assert(Math.abs(roomWorldAfter.y - upperWorldAfter.y - 1) < 0.01,
-    'still at its own place within the section');
+test('a real house buckles into its footprint', () => {
+  const f = realHouse('cottage');
+  const c = f.collapse;
+  const boxBefore = new THREE.Box3().setFromObject(f.body);
+  const heightBefore = boxBefore.max.y - boxBefore.min.y;
+  const widthBefore = boxBefore.max.x - boxBefore.min.x;
+
+  c.sink(f, 3);
+  const boxAfter = new THREE.Box3().setFromObject(f.body);
+  const heightAfter = boxAfter.max.y - boxAfter.min.y;
+  const widthAfter = boxAfter.max.x - boxAfter.min.x;
+
+  assert(heightAfter < heightBefore, 'lower: ' + heightBefore.toFixed(2) + ' -> ' + heightAfter.toFixed(2));
+  assert(widthAfter > widthBefore, 'wider: ' + widthBefore.toFixed(2) + ' -> ' + widthAfter.toFixed(2));
+
+  const poses = c.poses(f);
+  assert(poses && poses.length === 1, 'pose exposed');
+  assert(poses[0].scaleY < 1 && poses[0].spread > 1, 'scale and spread reported');
+
+  /* stand and end restore the true shape */
+  c.stand(f);
+  const boxStood = new THREE.Box3().setFromObject(f.body);
+  assert(Math.abs((boxStood.max.y - boxStood.min.y) - heightBefore) < 0.01, 'height restored');
+  c.end(f);
+  assert.strictEqual(c.poses(f), null, 'no poses once ended');
 });
 
 test('end reports late and restores the shell', () => {
-  const f = storeyed();
+  const f = building();
   collapse.sink(f, 0.5);
   assert.strictEqual(collapse.end(f), false, 'early enough to fall');
-  assert.strictEqual(f.body.children[0].position.y, 0, 'stood back up');
-  collapse.sink(f, 3.5);
-  assert.strictEqual(collapse.end(f), true, 'too late for a fall');
-  assert.strictEqual(f.body.children[0].position.y, 0, 'stood back up');
-  assert.strictEqual(f.body.children[2].position.y, f.storey * 2, 'roof restored');
+  assert.strictEqual(f.body.scale.y, 1, 'stood back up');
+  assert.strictEqual(f.body.scale.x, 1, 'spread restored');
+
+  const f2 = building();
+  collapse.sink(f2, 3.5);
+  assert.strictEqual(collapse.end(f2), true, 'too late for a fall');
+  assert.strictEqual(f2.body.scale.y, 1);
+  assert.strictEqual(collapse.poses(f2), null, 'poses cleared');
+});
+
+test('stand then sink again continues the same fall', () => {
+  const f = building();
+  collapse.sink(f, 1);
+  const y1 = f.body.scale.y;
+  collapse.stand(f);
+  assert.strictEqual(f.body.scale.y, 1, 'stood for work');
+  collapse.sink(f, 0.5);
+  assert(f.body.scale.y < y1, 'continued falling, not restarted: ' + y1 + ' -> ' + f.body.scale.y);
+  collapse.end(f);
 });
