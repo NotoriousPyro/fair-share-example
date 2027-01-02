@@ -9,6 +9,11 @@
  *   parts   the fitted or proposed slot map
  *   slot    the selected catalogue slot
  * RC.workshopHood.anchor(name) -> world Vector3 of that component, or null
+ * RC.workshopHood.selection(slot) -> { points, face } or null: the world
+ *   corners round the largest version of the slot's part, so the view holds
+ *   still while versions are compared, and the way its visible side looks.
+ *   A part that looks forward sits behind the nose, where a window is cut
+ *   (js/models/cutaway.js) while that part is selected.
  * RC.workshopHood.measure(pivot) -> the opening's envelope, with front(x, y)
  *   the real skin's forward limit at that height and side
  * RC.workshopHood.close()  shut at once and take everything away */
@@ -18,6 +23,8 @@ RC.workshopHood = (function () {
 
   var OPEN = 0.92;        /* rad */
   var TIME = 1.1;         /* s to lift or lower it */
+  var SPARE = 0.02, SPARE_ABOVE = 0.1;   /* m of window round a part: more above, looked down into */
+  var copies = [];         /* of the skin's materials, for the window */
   var now = null;
 
   function ease(t) { return t * t * (3 - 2 * t); }
@@ -263,6 +270,48 @@ RC.workshopHood = (function () {
     now.bay = RC.models.workshopEngine.build(now.space, parts, slot);
     now.key = key(parts, slot);
     now.model.add(now.bay);
+    uncover(slot);
+  }
+
+  /* the slot's largest part, built once a visit only to be measured */
+  function largest(slot) {
+    if (now.largest[slot] === undefined) {
+      var bay = RC.models.workshopEngine.build(now.space, RC.models.workshopUpgrades.largest, slot);
+      now.largest[slot] = bay.userData.selection[slot] || null;
+      bay.traverse(function (o) { if (o.geometry) o.geometry.dispose(); });
+    }
+    return now.largest[slot];
+  }
+
+  /* a window in the nose ahead of a part behind it */
+  function uncover(slot) {
+    var part = slot && largest(slot);
+    var behind = part && part.face.z < 0 ? slot : null;
+    if (behind === (now.window && now.window.slot || null)) return;
+    cover();
+    if (!behind) return;
+    var box = part.box, model = now.model;
+    model.updateWorldMatrix(true, false);
+    var planes = [[1, 0, 0, -box.max.x - SPARE], [-1, 0, 0, box.min.x - SPARE],
+      [0, 1, 0, -box.max.y - SPARE_ABOVE], [0, -1, 0, box.min.y - SPARE],
+      [0, 0, 1, -box.min.z]].map(function (p) {
+      return new THREE.Plane(new THREE.Vector3(p[0], p[1], p[2]), p[3]).applyMatrix4(model.matrixWorld);
+    });
+    var renderer = RC.core && RC.core.renderer, bay = now.bay;
+    now.window = { slot: behind, clipping: renderer && renderer.localClippingEnabled,
+      restore: RC.models.cutaway.open(now.car, function (o) {
+        for (var p = o; p; p = p.parent) if (p === bay) return false;
+        return true;
+      }, planes, copies) };
+    if (renderer) renderer.localClippingEnabled = true;
+  }
+
+  function cover() {
+    if (!now.window) return;
+    now.window.restore();
+    var renderer = RC.core && RC.core.renderer;
+    if (renderer) renderer.localClippingEnabled = now.window.clipping;
+    now.window = null;
   }
 
   function remove(object) {
@@ -275,7 +324,7 @@ RC.workshopHood = (function () {
     if (!set || !set.hood) return;
     var pivot = set.hood.pivot;
     now = { car: car, pivot: pivot, model: pivot.parent, t: 0, was: pivot.rotation.x,
-      space: measure(pivot), struts: [], hidden: [], lining: null };
+      space: measure(pivot), struts: [], hidden: [], lining: null, largest: {}, window: null };
     /* the plain block that shows behind a lost bonnet makes way */
     now.model.traverse(function (o) {
       if (o.name === 'engine-block' && o.visible) { o.visible = false; now.hidden.push(o); }
@@ -301,6 +350,7 @@ RC.workshopHood = (function () {
       });
     }
     now.struts.forEach(function (s) { remove(s.body); remove(s.rod); });
+    cover();
     now.hidden.forEach(function (o) { o.visible = true; });
     remove(now.bay);
     now = null;
@@ -326,5 +376,19 @@ RC.workshopHood = (function () {
     return now.model.localToWorld(at.clone());
   }
 
-  return { update: update, close: close, anchor: anchor, measure: measure };
+  function selection(slot) {
+    var part = now && slot && largest(slot);
+    if (!part) return null;
+    var model = now.model, box = part.box;
+    model.updateWorldMatrix(true, false);
+    var points = [];
+    for (var i = 0; i < 8; i++) {
+      points.push(model.localToWorld(new THREE.Vector3(i & 1 ? box.max.x : box.min.x,
+        i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)));
+    }
+    return { points: points,
+      face: part.face.clone().applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion())) };
+  }
+
+  return { update: update, close: close, anchor: anchor, selection: selection, measure: measure };
 })();

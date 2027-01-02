@@ -233,3 +233,32 @@ test('buying a conversion and stage, cancelling another choice and reopening kee
   assert.strictEqual(t.RC.workshop.state().proposed.turbo, 'turbo-conversion');
   assert.strictEqual(t.RC.workshop.state().proposed.stage, 'turbo-stage-1');
 });
+
+test('a part keeps one view while its versions are compared, through a window in the nose', () => {
+  const context = modelGame(), { RC } = context;
+  for (const file of ['js/models/cutaway.js', 'js/workshop-focus.js']) {
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  }
+  const { model, pivot } = car(THREE);
+  const skin = model.children.length;
+  const renderer = { localClippingEnabled: false };
+  RC.core = { renderer };
+  RC.car = { panels: () => ({ hood: { pivot } }) };
+  const lid = pivot.children[0], paint = lid.material;
+  const conversion = { turbo: 'turbo-conversion' };
+  RC.workshopHood.update(2, model, true, conversion, 'intercooler');
+  const empty = RC.workshopHood.selection('intercooler');
+  assert.ok(renderer.localClippingEnabled && lid.material !== paint, 'the skin is cut');
+  assert.ok(model.getObjectByName('engine-bay').getObjectByProperty('isMesh', true).material.clippingPlanes === null,
+    'the parts themselves are whole');
+  RC.workshopHood.update(2, model, true, { ...conversion, intercooler: 'intercooler-race' }, 'intercooler');
+  assert.deepStrictEqual(RC.workshopHood.selection('intercooler'), empty);
+  assert.strictEqual(RC.workshopFocus.part([[0, 0, 0], [1, 1, 1]], [1, 0, 0]).inside, true, 'seen from ahead');
+  assert.strictEqual(RC.workshopFocus.part([[0, 0, 0], [1, 1, 1]], [0, 0, 1]).inside, false, 'seen from above');
+  RC.workshopHood.update(2, model, true, conversion, 'ecu');
+  assert.ok(!renderer.localClippingEnabled && lid.material === paint, 'and mended on switching');
+  RC.workshopHood.update(2, model, true, conversion, 'intercooler');
+  RC.workshopHood.close();
+  assert.ok(!renderer.localClippingEnabled && lid.material === paint, 'and on leaving');
+  assert.strictEqual(model.children.length, skin);
+});

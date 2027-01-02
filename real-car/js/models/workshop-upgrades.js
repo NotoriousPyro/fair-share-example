@@ -9,7 +9,9 @@
  *   userData.anchors  component positions for the workshop camera
  *   userData.selection  slot -> { box, face }: the bounds of what was built
  *          for it and the direction its visible face looks
- *   userData.cutaway  whether this build contains the internal assembly */
+ *   userData.cutaway  whether this build contains the internal assembly
+ * RC.models.workshopUpgrades.largest  the biggest version of every slot, so
+ *   one view can be sized for all of a part's versions */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
@@ -17,6 +19,10 @@ RC.models.workshopUpgrades = (function () {
   'use strict';
 
   var lineMaterial = null;
+  var LARGEST = { filter: 'filter-race', intake: 'intake-race', manifold: 'manifold-race',
+    ecu: 'ecu-race', turbo: 'turbo-conversion', stage: 'turbo-stage-3',
+    intercooler: 'intercooler-race', cams: 'cams-race', pistons: 'pistons-race',
+    balancing: 'balancing' };
 
   function level(parts, slot) {
     var id = parts && parts[slot];
@@ -271,5 +277,5 @@ RC.models.workshopUpgrades = (function () {
     return group;
   }
 
-  return { build: build, level: level };
+  return { build: build, level: level, largest: LARGEST };
 })();

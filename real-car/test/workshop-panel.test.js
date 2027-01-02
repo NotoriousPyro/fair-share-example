@@ -191,7 +191,7 @@ test('engine work looks under the bonnet, but the exhaust is left to the camera'
   const t = town();
   let view, slot = 'intake';
   t.RC.workshopCamera = { update: (mesh, building, v) => { view = v; }, release() {} };
-  t.RC.workshopHood = { update() {}, close() {}, anchor: () => new THREE.Vector3() };
+  t.RC.workshopHood = { update() {}, close() {}, anchor: () => new THREE.Vector3(), selection: () => null };
   t.driveIn();
   t.RC.workshop.state = () => ({ system: 'Engine', slot });
   t.RC.tuningMenu = { isOpen: false, refresh() {}, step() {}, close() {} };

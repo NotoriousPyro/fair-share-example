@@ -232,7 +232,7 @@ RC.workshopCamera = (function () {
 
     /* where to be: a point looked at, and az, el and distance from it */
     var want;
-    if (view) {
+    if (view && !view.points) {
       var at = view.at || { forward: 0, side: 0, up: 0.6 };
       if (view.atWorld) {
         var rx = view.atWorld.x - mesh.position.x, rz = view.atWorld.z - mesh.position.z;
@@ -253,10 +253,13 @@ RC.workshopCamera = (function () {
           2 * Math.atan(Math.max(0.56 / (open * camera.aspect), 0.31 / tall)) / RAD)) };
     } else {
       mesh.updateWorldMatrix(true, true);
-      var focus = RC.workshopFocus.of(mesh, state, function (node, world) {
-        var p = (world || node.getWorldPosition(new THREE.Vector3())).sub(mesh.position);
-        return [p.x * fx + p.z * fz, p.x * sx + p.z * sz, p.y];
-      });
+      var across = function (p) { return [p.x * fx + p.z * fz, p.x * sx + p.z * sz, p.y]; };
+      var inCar = function (node, world) {
+        return across((world || node.getWorldPosition(new THREE.Vector3())).sub(mesh.position));
+      };
+      var focus = view ? RC.workshopFocus.part(view.points.map(function (p) {
+        return inCar(null, p.clone());
+      }), across(view.face)) : RC.workshopFocus.of(mesh, state, inCar);
       var mid = [0, 1, 2].map(function (k) { return (focus.min[k] + focus.max[k]) / 2; });
       var tan = Math.tan(focus.fov * RAD / 2);
       want = { f: mid[0], s: mid[1], u: mid[2], az: focus.az, el: focus.el, fov: focus.fov,
