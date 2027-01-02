@@ -56,7 +56,7 @@ test('map() blends surface, speed, wetness and slip into layer gains', () => {
   assert.ok(R && typeof R.map === 'function', 'module registers');
 
   const still = R.map({ kmh: 0, surface: 'asphalt' });
-  for (const k of ['tarmac', 'tarmacFast', 'gravel', 'wind', 'rain']) {
+  for (const k of ['tarmac', 'tarmacFast', 'gravel', 'grass', 'wind', 'rain']) {
     assert.strictEqual(still[k], 0, 'silent at standstill: ' + k);
   }
 
@@ -77,7 +77,13 @@ test('map() blends surface, speed, wetness and slip into layer gains', () => {
   assert.strictEqual(gravel.tarmacFast, 0, 'no fast tarmac on gravel');
 
   const grass = R.map({ kmh: 60, surface: 'grass' });
-  assert.ok(grass.gravel > 0 && grass.gravel < gravel.gravel, 'grass is a softer rustle than gravel');
+  assert.ok(grass.grass > 0 && grass.grass < gravel.gravel, 'grass is a softer rustle than gravel');
+  assert.strictEqual(grass.gravel + grass.tarmac + grass.tarmacFast, 0, 'no stones or tarmac on grass');
+  assert.ok(R.map({ kmh: 3, surface: 'grass', slip: 1 }).grass > 0.02, 'spinning on turf rustles');
+
+  const verge = R.map({ kmh: 60, surface: 'grass', grassFraction: 0.5 });
+  assert.ok(Math.abs(verge.grass - grass.grass / 2) < 1e-9, 'half on turf, half the rustle');
+  assert.ok(Math.abs(verge.tarmac - city.tarmac / 2) < 1e-9, 'and half the tarmac');
 
   const concrete = R.map({ kmh: 60, surface: 'concrete' });
   assert.ok(Math.abs(concrete.tarmac - city.tarmac * 0.8) < 1e-9, 'concrete is the tarmac layer at 0.8');
@@ -112,4 +118,25 @@ test('the game loads the road module between the engine bank and audio', () => {
   }
   const car = read('js/car.js');
   assert.ok(car.includes('state.surface = surface'), 'car.js exposes the surface');
+});
+
+test('the grass rustle is made once, as loud as the other loops, with nothing standing out', () => {
+  const R = loadRoadAudio();
+  const made = [];
+  const node = () => ({ gain: {}, frequency: {}, Q: {}, connect() {}, start() {} });
+  const ac = { sampleRate: 8000, currentTime: 0, createGain: node, createBiquadFilter: node,
+    createBufferSource: node,
+    createBuffer: (c, n) => { const data = new Float32Array(n); made.push(data); return { getChannelData: () => data }; } };
+  R.create(ac, {}, node());
+  R.create(ac, {}, node());
+  assert.strictEqual(made.length, 1);
+  const x = made[0], slice = 400;
+  const levels = [];
+  for (let i = 0; i + slice <= x.length; i += slice) {
+    levels.push(Math.sqrt(x.subarray(i, i + slice).reduce((s, v) => s + v * v, 0) / slice));
+  }
+  const mean = levels.reduce((a, b) => a + b) / levels.length;
+  assert.ok(Math.abs(mean - 0.12) < 0.01, 'level ' + mean);
+  assert.ok(Math.max(...levels) < 1.6 * mean && Math.min(...levels) > 0.5 * mean, 'even');
+  assert.ok(x.length / ac.sampleRate >= 6, 'a long way round');
 });
