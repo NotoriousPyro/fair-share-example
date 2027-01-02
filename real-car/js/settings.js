@@ -216,6 +216,28 @@ window.addEventListener('DOMContentLoaded', function () {
   balance.style.whiteSpace = 'pre-line';
   balance.setAttribute('role', 'status');
   cheatPanel.appendChild(balance);
+  /* the sky, applied as it is picked */
+  var weatherRow = document.createElement('label');
+  weatherRow.className = 'graphics-row';
+  var weatherName = document.createElement('span');
+  weatherName.textContent = 'Weather';
+  var weatherPick = document.createElement('select');
+  weatherPick.id = 'cheat-weather';
+  [['auto', 'Auto'], ['clear', 'Clear'], ['rain', 'Rain'], ['storm', 'Thunderstorm'], ['fog', 'Fog'],
+    ['snow', 'Snow']].forEach(function (mode) {
+    var option = document.createElement('option');
+    option.value = mode[0];
+    option.textContent = mode[1];
+    weatherPick.appendChild(option);
+  });
+  weatherPick.addEventListener('change', function () { RC.weatherChoice.set(weatherPick.value); });
+  /* arrows change the list, not the car */
+  weatherPick.addEventListener('keydown', function (event) {
+    if (event.code !== 'Escape') event.stopPropagation();
+  });
+  weatherRow.appendChild(weatherName);
+  weatherRow.appendChild(weatherPick);
+  cheatPanel.appendChild(weatherRow);
   /* the picker takes the switches' place inside the same card */
   var spawnOpen = button('cheat-spawn', 'Spawn…', function () { showSpawn(true); });
   cheatPanel.appendChild(spawnOpen);
@@ -244,6 +266,8 @@ window.addEventListener('DOMContentLoaded', function () {
       choice.control.textContent = choice.label + ' · ' + (on ? 'On' : 'Off');
     });
     grantWeapons.disabled = !editable;
+    weatherPick.disabled = !editable;
+    weatherPick.value = RC.weatherChoice.mode();
     spawnOpen.disabled = !editable;
     grantCash.disabled = !editable;
     balance.textContent = 'Your money: $' + RC.save.wallet().toLocaleString('en-US') +
@@ -257,6 +281,7 @@ window.addEventListener('DOMContentLoaded', function () {
     cheatTitle.textContent = on ? 'Spawn' : 'Cheats';
     choices.forEach(function (choice) { choice.control.hidden = on; });
     grantWeapons.hidden = spawnOpen.hidden = grantCash.hidden = balance.hidden = on;
+    weatherRow.style.display = on ? 'none' : '';
     if (!on) {
       syncCheats();
       return;
