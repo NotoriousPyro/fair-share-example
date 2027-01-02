@@ -1,0 +1,79 @@
+/* node --test real-car/test/*.test.js — aiming from the driver's window. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const THREE = require('../js/vendor/three.min.js');
+
+function game() {
+  const on = {}, canvas = {}, car = new THREE.Group();
+  const state = { mode: 'driving', car: { kind: 'own' } };
+  let owned = true, app = 'play';
+  const camera = new THREE.PerspectiveCamera();
+  const RC = {
+    app: { getState: () => app }, core: { scene: new THREE.Scene(), renderer: { domElement: canvas } },
+    player: { state, body: { rig: {} } }, car: { state: { heading: 0 }, exposedCabin: () => car, mesh: car },
+    camera: { camera, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
+    weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned },
+    models: { driveByArm: { points: () => ({ window: new THREE.Vector3(-0.8, 1.2, 0) }) },
+      pistol: () => gun(), extraWeapons: { make: () => gun() } }
+  };
+  function gun() {
+    const g = new THREE.Group(), muzzle = new THREE.Object3D();
+    muzzle.position.z = -0.2;
+    g.add(muzzle);
+    g.userData = { muzzle, grips: { right: new THREE.Vector3() } };
+    return g;
+  }
+  const element = () => ({ style: {}, setAttribute() {} });
+  const window = { RC, addEventListener: (t, f) => (on[t] = on[t] || []).push(f) };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/drive-by.js', 'utf8'),
+    { window, RC, THREE, document: { createElement: element, body: { appendChild() {} } } });
+  const fire = (type, e) => (on[type] || []).forEach(f => f(Object.assign(
+    { pointerType: 'mouse', target: canvas, preventDefault() {} }, e)));
+  const frames = n => { for (let i = 0; i < n; i++) RC.camera.update(0.05, {}); };
+  return { RC, camera, fire, frames, state, menu: s => { app = s; }, lose: () => { owned = false; } };
+}
+
+test('holding the right button goes to the window, and letting go gives the view back', () => {
+  const g = game();
+  g.frames(2);
+  const usual = g.camera.position.clone();
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  assert.ok(g.RC.driveBy.active && g.camera.position.distanceTo(usual) > 3);
+  const shot = g.RC.driveBy.shot();
+  assert.strictEqual(shot.weapon, 'pistol');
+  assert.ok(shot.from.distanceTo(shot.window) < 0.6, 'from the barrel at the window');
+  /* the aim keeps its direction in the world while the car turns */
+  g.RC.car.state.heading = 1.2;
+  g.frames(1);
+  assert.ok(g.RC.driveBy.aim().distanceTo(shot.aim) < 1e-9);
+  g.fire('pointermove', { button: -1, buttons: 2, movementX: 600 });
+  assert.ok(g.RC.driveBy.aim().angleTo(shot.aim) > 1);
+  g.fire('pointerup', { button: 2, buttons: 0 });
+  g.frames(10);
+  assert.ok(!g.RC.driveBy.active && g.camera.position.distanceTo(usual) < 1e-6);
+  assert.strictEqual(g.RC.driveBy.shot(), null);
+});
+
+test('Q takes only a gun he owns; a menu, getting out or a motorbike end the aim', () => {
+  const g = game();
+  g.fire('keydown', { code: 'KeyQ' });
+  assert.strictEqual(g.RC.driveBy.weapon(), 'smg');
+  g.lose();
+  assert.strictEqual(g.RC.driveBy.weapon(), 'pistol');
+  for (const end of [() => g.menu('pause'), () => { g.state.mode = 'foot'; },
+    () => { g.state.car = { kind: 'motorbike' }; }]) {
+    g.menu('play');
+    g.state.mode = 'driving';
+    g.state.car = { kind: 'own' };
+    g.fire('pointerdown', { button: 2, buttons: 2 });
+    g.frames(2);
+    assert.ok(g.RC.driveBy.active);
+    end();
+    g.frames(1);
+    assert.ok(!g.RC.driveBy.active);
+  }
+});
