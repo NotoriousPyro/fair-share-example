@@ -10,6 +10,7 @@ const snapshots = require('./snapshot.js');
 const garage = require('./vehicles.js');
 const populations = require('./population.js');
 const errands = require('./missions.js');
+const weapons = require('./arms.js');
 
 function create({ read, name, capacity, password, log = () => {}, town = true }) {
   const game = rules.load(read);
@@ -43,10 +44,13 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
       else if (type === 'errand') missions.message(session, player, data);
       else if (Object.prototype.hasOwnProperty.call(world.actions, type)) {
         world.actions[type](session, player, data, snapshot.walkers.get(player.id));
-      } else if (vehicles.handles(type)) vehicles.message(player, type, data);
+      } else if (arms.handles(type)) arms.message(session, player, type, data);
+      else if (vehicles.handles(type)) vehicles.message(player, type, data);
     }
   }, log, capacity, permissions.create(password));
   const vehicles = garage.create(read, session, snapshot.walkers, net => population.taken(net));
+
+  const arms = weapons.create(read, { walkers: snapshot.walkers, driving: vehicles.driving });
 
   const missions = errands.create(game, { walkers: snapshot.walkers, driving: vehicles.driving });
 
