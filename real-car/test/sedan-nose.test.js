@@ -1,7 +1,10 @@
 'use strict';
-/* The starter car's nose: shaped lenses flush on the fascia, dark inset
- * housings, grille, intake and plate mount, with the names the damage rig
- * breaks and the anchors the next redesign starts from. */
+/* The starter car's nose: layered headlamps with real depth in the pockets
+ * the body sinks (housing bowl, reflector, emissive lens and projector dome
+ * behind a clear cover, seal, distinct indicator), a recessed grille cavity
+ * behind merged bars with a rim, a lower intake and the plate mount — with
+ * the names the damage rig breaks and the anchors the next redesign starts
+ * from. */
 const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -52,21 +55,33 @@ test('the lenses are meshes the damage rig can break, and nothing else matches',
     assert.ok(o, name + ' exists');
     assert.ok(!lampName.test(o.name), name + ' is not taken for a lamp');
   }
-  assert.equal(group.children.filter(o => o.name === 'grille-slat').length, 3);
+  assert.equal(group.children.filter(o => o.name === 'grille-slat').length, 1,
+    'the bars are one merged mesh, not a draw per slat');
 });
 
-test('the lamps hug the fascia surface, not out like blocks', () => {
+test('the lamps take real depth inside their pockets, and nothing stands proud', () => {
   const { group, probe } = nose();
+  const depth = window.RC.models.starterBody.front.lamp.depth;
   for (const [tag, p] of [['L', probe.lampL], ['R', probe.lampR]]) {
-    const lens = group.getObjectByName('headlight_' + tag);
-    const pos = lens.geometry.attributes.position;
-    let near = 0;
-    for (let i = 0; i < pos.count; i++) {
-      /* the fake body front face lies at z = -2.2: every vertex stays on it */
-      if (Math.abs(pos.getZ(i) + 2.2) <= 0.008 &&
-          Math.abs(pos.getX(i) - p.x) < 0.2 && Math.abs(pos.getY(i) - p.y) < 0.1) near++;
+    const n = new THREE.Vector3(p.nx, 0, p.nz).normalize();
+    const mouth = new THREE.Vector3(p.x, p.y, p.z).addScaledVector(n, depth);
+    for (const name of ['headlight_' + tag, 'lamp-housing_' + tag, 'lamp-cover_' + tag,
+      'lamp-reflector_' + tag, 'lamp-indicator_' + tag, 'lamp-bezel_' + tag]) {
+      const mesh = group.getObjectByName(name);
+      assert.ok(mesh, name + ' exists');
+      const pos = mesh.geometry.attributes.position;
+      let out = -Infinity, back = Infinity;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        const d = v.fromBufferAttribute(pos, i).sub(mouth).dot(n);
+        out = Math.max(out, d); back = Math.min(back, d);
+      }
+      assert.ok(out <= 0.012, name + ' stands proud of the fascia: ' + out.toFixed(3));
+      assert.ok(back >= -depth - 0.006, name + ' sinks through the pocket floor: ' + back.toFixed(3));
+      if (name === 'lamp-housing_' + tag) {
+        assert.ok(out - back > 0.025, 'the housing is flat as a decal: ' + (out - back).toFixed(3));
+      }
     }
-    assert.equal(near, pos.count, tag + ' lens leaves the surface');
   }
 });
 
