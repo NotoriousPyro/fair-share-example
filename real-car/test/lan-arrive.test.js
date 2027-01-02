@@ -23,7 +23,7 @@ function world() {
   let state = 'menu', arrive = null, rounds = 0;
   const placed = [], parked = [];
   RC.app = { getState: () => state,
-    startRound: () => { rounds++; RC.player.state.mode = 'driving'; } };
+    startRound: () => { rounds++; RC.player.state.mode = 'driving'; RC.lanWorld.roundStarted(); } };
   RC.lan = { id: 2, role: 'guest', peers: [], define: noop, on: noop };
   RC.player = { state: { mode: 'driving' }, exit: noop,
     place: (d, h) => placed.push({ d, h }) };
@@ -89,4 +89,18 @@ test('a round start and an arrival never park the car twice', () => {
   w.arrive({ x: -495.2, z: -148.6, h: 0 });   /* one heard a frame later */
   assert.strictEqual(w.parked.length, 1, 'not parked a second time');
   assert.strictEqual(w.placed.length, 1, 'but he still stands where he was sent');
+});
+
+test('every later round parks the car again: its start put it on the shared pose', () => {
+  const w = world();
+  w.state('play');
+  w.RC.app.startRound();
+  w.RC.app.startRound();
+  assert.strictEqual(w.parked.length, 2);
+});
+
+test('the round start of the app itself tells the session', () => {
+  /* the menu's New game and Continue call it from inside app.js */
+  const body = source('js/app.js').split('function startRound()')[1].split('\n  function ')[0];
+  assert.match(body, /RC\.player\.init\(\);\s*if \([^)]*\) RC\.lanWorld\.roundStarted\(\);/);
 });

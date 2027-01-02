@@ -1,6 +1,7 @@
 /* Real Car — what a LAN game (session.js) shows: the friends walking about.
  *
- * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
+ * RC.lanWorld = { init(), update(dt), roundStarted(),
+ *                avatar(id) -> { root, mode } or null,
  *                friends() -> [{ id, letter, colour, pos }],
  *                colour(id) -> the seat's jacket colour,
  *                figure() -> { root, rig } the figure every player is drawn as }
@@ -360,25 +361,14 @@ RC.lanWorld = (function () {
    * for him, behind the start line; an arrival on the way parks the car
    * itself, and then the round start leaves it alone. */
   var slotTaken = false;       /* the round start already parked the car */
-  var roundWatched = false;
-  function watchRoundStart() {
-    if (roundWatched || !RC.app || typeof RC.app.startRound !== 'function') return;
-    roundWatched = true;
-    var base = RC.app.startRound;
-    RC.app.startRound = function () {
-      var result = base.apply(this, arguments), lan = RC.lan;
-      if (!pending && !slotTaken && lan && lan.id >= 2 &&
-          RC.player && RC.player.state.mode === 'driving') {
-        RC.lanVehicles.park();
-        slotTaken = true;
-      }
-      return result;
-    };
+  function roundStarted() {
+    var lan = RC.lan;
+    slotTaken = !pending && !!lan && lan.id >= 2 && RC.player.state.mode === 'driving';
+    if (slotTaken) RC.lanVehicles.park();
   }
 
   function init() {
     var lan = RC.lan;
-    watchRoundStart();
     RC.lanLobby.init();
     RC.lanNames.init();
     if (RC.lanPlayers) RC.lanPlayers.init();
@@ -435,6 +425,7 @@ RC.lanWorld = (function () {
     } });
   }
 
-return { init: init, update: update, friends: friends, colour: colourOf, figure: figure,
+return { init: init, update: update, roundStarted: roundStarted, friends: friends,
+    colour: colourOf, figure: figure,
     avatar: function (id) { return avatars[id] || null; } };
 })();
