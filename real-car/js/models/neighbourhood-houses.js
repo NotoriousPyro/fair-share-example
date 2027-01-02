@@ -184,6 +184,8 @@ RC.models.neighbourhoodHouses = (function () {
     at(wide + 0.14, 0.09, 0.04, o.roof, 0, o.y1 + 0.14, 0.02);
     g.userData.bay = o.x < 0 ? -1 : 1;           /* which side of the door */
     g.userData.overhang = { bay: BAY_OUT };
+    /* what residential-extensions.js knocks off */
+    g.userData.bayAt = { x: o.x, z: o.z, w: o.w, y0: o.y0, y1: o.y1, out: BAY_OUT };
   }
 
   /* a striped awning over a front window, clear of the door */

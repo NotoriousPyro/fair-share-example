@@ -344,6 +344,7 @@ RC.models.bank = (function () {
     root.userData.doorSide = '+z';
     root.userData.entrance = new THREE.Vector3(0, 0, front + 1.3);
     root.userData.solids = shell;
+    if (RC.businessParts) RC.businessParts.attach(root, 'bank');
     var parts = { solids: shell.slice(), root: root, roof: roof, leaves: leaves, vault: vault, loot: loot,
       walls: shell.concat(inside), shut: shut, open: 0, swing: 0, stamp: 0, ruined: false };
     root.userData.blocks = parts.walls.concat([shut]);

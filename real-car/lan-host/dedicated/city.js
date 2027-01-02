@@ -3,7 +3,8 @@
  * list), its repair, the bunker's doors and the one warhead (js/warhead.js).
  * The clocks run whether or not anybody is there. The server has no town, but
  * knows every building (js/world/building-registry.js) and keeps for each
- * the time it was last harmed. */
+ * the time it was last harmed. It times the warhead's front itself; what a
+ * building shields from an ordinary blast only the town knows (sight). */
 'use strict';
 
 const EPOCH = 1, BATCH = 4;      /* blows a tick to each, as a browser host */
@@ -19,14 +20,16 @@ const INSIDE = 30;               /* m from its middle: at one of its doors */
 const LOOK = 1000;               /* ms between repairs and warhead pictures */
 const near = (at, p, m) => !!at && Math.hypot(at.x - p.x, at.z - p.z) <= m;
 const DOORS = ['front', 'vault', 'back'];
-/* the warhead's outer ring and joules, as js/blast-effects.js */
+/* the furniture the warhead throws: radius and joules, as js/blast-effects.js */
 const WAR = [70, 2200000];
 /* the blows on one building, which name it first */
 const ON_ONE = /^(hit|porch|post|rotor|breach)$/;
 /* the blows a browser may ask for; the rest are the city's to say */
 const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'breach'];
 
-function create(rules, now = Date.now) {
+/* sight(point, radius, done): done(ids) the buildings a blast there gets at,
+   or done() where there is no saying */
+function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   const log = [], sent = new WeakMap(), open = new Set();
   const catalogue = rules.buildingRegistry.catalogue();
   const harmed = new Map();      /* building -> when last */
@@ -36,28 +39,52 @@ function create(rules, now = Date.now) {
   const pressed = new Map();     /* seat -> when he first pressed to arm */
   let bombs = [], cases = [];    /* { id, at: [x, y, z, h], seat, from, left } */
   let looked = now();
+  const waves = [];              /* fronts under way: { at, since, queue } */
 
   /* the buildings a blow may have harmed */
-  function reached(kind, d) {
+  function reached(kind, d, only) {
+    if (only) return only;
     if (ON_ONE.test(kind)) return [d[0]];
+    if (kind === 'wave') return [d[3]];
     if (kind !== 'blast' && kind !== 'furniture') return [];
     const [x, , z, radius] = d;
     return [...catalogue].filter(([, b]) => Math.hypot(b.x - x, b.z - z) <= radius + b.half)
       .map(([id]) => id);
   }
 
-  function note(kind, data) {
+  function note(kind, data, only) {
     if (log.length >= MOST) return;
-    const left = reached(kind, data);
+    const left = reached(kind, data, only);
     left.forEach(id => harmed.set(id, now()));
     if (left.length) blows.push({ n: log.length, left: new Set(left) });
-    log.push([kind, data, now()]);
+    log.push([kind, data, now(), only]);
   }
 
   function blow(player, m) {
     if (!Array.isArray(m) || !ASKED.includes(m[0]) || !rules.lanState.blow(m[0], m[1]) ||
         ON_ONE.test(m[0]) && !catalogue.has(m[1][0])) return;
-    note(m[0], m[1]);
+    const [kind, d, spared] = m;
+    if (kind !== 'blast') return note(kind, d);
+    sight({ x: d[0], y: d[1], z: d[2] }, d[3], ids =>
+      note(kind, d, ids && ids.filter(id => id !== spared).slice(0, 100)));
+  }
+
+  /* the buildings a front will get to, and when */
+  function front([x, y, z]) {
+    const queue = [...catalogue].map(([id, b]) => [id, Math.max(0, Math.hypot(b.x - x, b.z - z) - b.half)])
+      .filter(([, d]) => d < rules.warheadWave.REACH)
+      .map(([id, d]) => ({ id, after: rules.warheadEffects.arrival(d) }))
+      .sort((a, b) => a.after - b.after);
+    waves.push({ at: [x, y, z], since: now(), queue });
+  }
+
+  function advance() {
+    waves.forEach(w => {
+      while (w.queue.length && w.queue[0].after <= (now() - w.since) / 1000) {
+        note('wave', [...w.at, w.queue.shift().id]);
+      }
+    });
+    while (waves.length && !waves[0].queue.length) waves.shift();
   }
 
   /* one a look, the longest quiet first, with nobody near. A blow whose
@@ -83,9 +110,9 @@ function create(rules, now = Date.now) {
     session.players.forEach(p => {
       let n = sent.get(p) || 0;
       for (const end = Math.min(log.length, n + BATCH); n < end; n++) {
-        let [kind, d, when] = log[n];
+        let [kind, d, when, only] = log[n];
         if (kind === 'warhead') d = d.slice(0, 3).concat(Math.round((now() - when) / 1000));
-        session.send(p, 'op', [EPOCH, n, kind, d]);
+        session.send(p, 'op', only ? [EPOCH, n, kind, d, only] : [EPOCH, n, kind, d]);
       }
       sent.set(p, n);
     });
@@ -178,8 +205,8 @@ function create(rules, now = Date.now) {
       bombs = bombs.filter(o => o !== b);
       const [x, y, z] = b.at;
       note('warhead', [x, y, z, 0]);
-      note('blast', [x, y, z, ...WAR]);
       note('furniture', [x, y, z, ...WAR]);
+      front(b.at);
       tell(session);
     });
     if (now() - looked >= LOOK) {
@@ -187,6 +214,7 @@ function create(rules, now = Date.now) {
       mend(walkers);
       if (bombs.length) tell(session);     /* the one fuse everybody reads */
     }
+    advance();
     stream(session);
   }
 

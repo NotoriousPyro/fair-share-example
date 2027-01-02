@@ -69,3 +69,17 @@ test('passers-by die with it, the lying hurt too, and only once', () => {
   assert.equal(lying.root.userData.downed, false, 'no ambulance case');
   assert.equal(game.RC.warheadImpact.strike(at).struck.length, 0, 'not a second time');
 });
+
+test('the rings leave the walls to the wave, so none is hit twice', () => {
+  const game = load({ invincible: true }), walls = [];
+  game.RC.core = { scene: new game.THREE.Scene() };
+  game.RC.flameTexture = { flame: () => null, smoke: () => null };
+  game.RC.camera = { shake: () => {}, camera: null };
+  game.RC.buildingDamage = { blast: (p, radius, joules) => walls.push(joules), covers: () => false, version: () => 0 };
+  game.RC.blast.detonate(at, { kind: 'warhead' });
+  for (let t = 0; t < 2; t += 0.1) game.RC.blast.update(0.1);
+  assert.equal(walls.length, 0);
+  game.RC.blast.detonate(at, { kind: 'tnt' });
+  game.RC.blast.update(0.1);
+  assert.equal(walls.length, 1, 'other charges still break walls here');
+});

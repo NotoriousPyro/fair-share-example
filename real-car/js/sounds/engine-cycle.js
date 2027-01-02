@@ -3,7 +3,8 @@
  * compresses, burns, expands and blows down at its own crank angle. Nothing
  * is recorded or looped, so the note is the firing itself.
  *
- * The pipes are engine-pipes.js's and the ringing metal engine-resonance.js's.
+ * The pipes are engine-pipes.js's, the ringing metal engine-resonance.js's
+ * and a turbo's sounds engine-boost.js's.
  *
  * It runs both inside the audio worklet (engine-worklet.js) and on the page
  * (engine-buffer.js), so it touches neither, and allocates nothing while
@@ -12,8 +13,8 @@
  * RC.engineCycle = { create(rate) }
  * create  an engine, silent until it has its motor:
  *         layout(spec)    changes the motor; the crank keeps its angle
- *         controls(c)     { rpm, load: 0..1, cut: 0..1 fuel off, boost: 0..1,
- *                           exhaust, intake, cams: fitted or not }
+ *         controls(c)     { rpm, load: 0..1, cut: 0..1 fuel off, and what
+ *                           engine-boost.js takes of a turbo }
  *         receive(msg)    { spec } and/or { controls }, as a host gets them
  *         render(outlet, intake, block, n)  writes n samples of each
  *         fired           firings so far, by cylinder
@@ -22,7 +23,10 @@
  *         { fire: crank angle (0..720) at which each cylinder fires,
  *           bank: the exhaust bank of each, runner: m, each bank's pipe,
  *           diesel, muffle: Hz the silencer lets through,
+ *           leak: share that gets past it,
+ *           loud: of the tail pipe, draw: how freely it breathes,
  *           rough: how unlike one firing is to the next,
+ *           lope: how much more so at idle,
  *           respond: s the load takes to follow the pedal } */
 (function (root) {
   'use strict';
@@ -51,7 +55,8 @@
     var spec, table, banks, exhaust, metal, last, charge, flow;
     var manifold = 0.3, filling = pole(1 / (2 * Math.PI * FILL), rate);
     var theta = 0, rpm = 800, load = 0, seed = 22222, pedal;
-    var want = { rpm: 800, load: 0, cut: 0, boost: 0, exhaust: false, intake: false, cams: false };
+    var want = { rpm: 800, load: 0, cut: 0, boost: 0, rotor: 0, flow: 0, stage: 0, vents: 0, vented: 0 };
+    var turbo = RC.engineBoost.create(rate);
     var glide = pole(1 / (2 * Math.PI * GLIDE), rate);
     var breath = pole(900, rate), air = 0;
     var blockDc = blocker(rate), mouth = RC.enginePipes.intake(rate);
@@ -91,10 +96,9 @@
       /* many cylinders share the work of one: no louder, only smoother */
       var share = 2 / Math.sqrt(count);
       var idle = clamp((1600 - want.rpm) / 800, 0, 1);
-      var rough = spec.rough * (1 + (want.cams ? 3 : 1) * idle);
-      var muffle = spec.muffle * (0.6 + 0.9 * want.load) * (want.exhaust ? 1.5 : 1);
-      var open = want.intake ? 1.6 : 1;
-      exhaust.tune(want.load, muffle, want.exhaust);
+      var rough = spec.rough * (1 + spec.lope * idle);
+      exhaust.tune(want.load, spec.muffle * (0.6 + 0.9 * want.load), spec.leak);
+      turbo.tune(want);
       /* with no fuel burning a diesel's full pumping would ring the pipes */
       var pumping = spec.diesel ? 1 - 0.5 * want.cut : 1;
       for (var s = 0; s < n; s++) {
@@ -130,9 +134,9 @@
         }
         /* air through the open valves: the faster it goes, the more it hisses */
         air += breath * (random() - air);
-        var pull = drawn * share * manifold * open;
-        var out = exhaust.run(flow) * 1.5;
-        var suction = mouth.run(pull * (0.35 + 1.4 * air * (0.2 + load) * rpm / 3000)) * 0.35;
+        var pull = drawn * share * manifold * spec.draw;
+        var out = exhaust.run(flow) * 1.5 * spec.loud;
+        var suction = mouth.run(pull * (0.35 + 1.4 * air * (0.2 + load) * rpm / 3000)) * 0.35 + turbo.run(random());
         var body = metal(knock + 0.08 * tick, tick) * share;
         outlet[s] = out / (1 + Math.abs(out));
         intake[s] = suction / (1 + Math.abs(suction));

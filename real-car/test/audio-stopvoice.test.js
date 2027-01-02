@@ -65,7 +65,6 @@ function loadAudio(opts) {
     synth: { outputNode: () => master, contextState: () => 'running' },
     app: { getState: () => appState },
     car: { state: { speed: 0.5, rpm: 2000, gear: 2, throttle: 1, surface: 'asphalt', slip: 0 } },
-    engineBank: { buffers: () => null, firing: rpm => rpm / 30 }
   };
   if (opts.roadLoading) {
     context.RC.roadAudio = { buffers: () => null,
@@ -73,7 +72,8 @@ function loadAudio(opts) {
       create: () => { throw new Error('create must not run while loading'); } };
   }
   vm.createContext(context);
-  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-buffer', 'engine-acoustics']
+  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-cycle', 'engine-parts', 'engine-buffer', 'engine-acoustics',
+    'engine-perspective']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), context));
   vm.runInContext(read('js/audio.js'), context);
   return { RC: context.RC, ac, timers, setAppState: s => { appState = s; } };
@@ -135,6 +135,46 @@ test('stop is safe when no source is live and when samples are still loading', (
   assert.ok(held.every((n, i) => (n.disconnected || 0) === before[i] + 1), 'timer release disconnects once');
   timers[0].fn();
   assert.deepStrictEqual(held.map(n => n.disconnected || 0), before.map(d => d + 1), 'still once');
+});
+
+test('the engine is weighed by where the camera is, and on foot the whole car fades', () => {
+  const { RC, ac } = loadAudio();
+  const at = { x: 0, y: 2, z: 6, clone() { return this; } };
+  RC.camera = { camera: { position: at } };
+  RC.car.mesh = { userData: {}, updateWorldMatrix() {}, worldToLocal: p => p, getObjectByName: () => null };
+  RC.car.state.pos = { x: 0, z: 0 };
+  RC.audio.engine(2000);
+  const filters = ac.nodes.filter(n => n.type === 'lowpass' && n.Q.value === -3);
+  assert.strictEqual(filters.length, 3, 'one for each source');
+  const corner = n => n.frequency.calls.filter(c => c[0] === 'target').pop()[1];
+  assert.ok(corner(filters[0]) > 15000, 'open behind the car');
+  Object.assign(at, { x: -0.3, y: 1.2, z: 0 });
+  RC.audio.engine(2000);
+  assert.ok(corner(filters[0]) < 1000, 'filtered from the seat');
+  RC.player = { state: { mode: 'foot', pos: { x: 60, z: 0 } } };
+  RC.audio.engine(2000);
+  assert.ok(ac.nodes.some(n => n.gain && n.gain.calls.some(c => c[0] === 'target' && c[1] === 0)),
+    'far off on foot the car is silent');
+});
+
+test('a passenger hears the friend\'s car, and nothing once nobody drives it', () => {
+  const { RC } = loadAudio();
+  let ridden = null, heard = null, revs;
+  const read = RC.engineState.read;
+  RC.engineState.read = now => { revs = now.rpm; return read(now); };
+  RC.lanVehicles = { ridden: () => ridden };
+  RC.lanTuning = { heard: () => heard };
+  RC.audio.engine(2000);
+  ridden = {};
+  heard = { rpm: 4000, speed: 20, gear: 4, throttle: 1 };
+  RC.audio.engine(2000);                       /* his own car's revs do not count */
+  assert.strictEqual(revs, 4000);
+  heard = null;                                /* the driver gets out */
+  RC.audio.engine(2000);
+  assert.strictEqual(RC.audio.engineInfo(), null);
+  ridden = null;
+  RC.audio.engine(2000);
+  assert.strictEqual(revs, 2000, 'out again: his own');
 });
 
 test('a gear change with the road layer absent still only envelopes the trim', () => {
