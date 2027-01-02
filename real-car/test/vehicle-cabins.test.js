@@ -211,4 +211,12 @@ test('a close car is seated before the round reaches it, and no car starves', ()
   nearCar.driverOut = true;
   RC.vehicleCabins.update();
   assert(!near[0].visible, 'a close driver who got out is hidden at once');
+  /* a build that takes the frame's time must not keep a later car's driver */
+  nearCar.driverOut = false;
+  RC.vehicleCabins.update();
+  const fresh = fitted(RC, 'sedan').crew;
+  RC.traffic.vehicles.unshift(car(fresh, 5, 5));
+  nearCar.driverOut = true;
+  RC.vehicleCabins.update();
+  assert(fresh[0].visible && !near[0].visible, 'hidden in the frame of a build');
 });

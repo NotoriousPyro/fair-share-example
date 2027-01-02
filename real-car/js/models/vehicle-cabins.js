@@ -203,8 +203,10 @@ RC.vehicleCabins = (function () {
           if (!v.mesh || v.mesh === mine || !v.mesh.crew) continue;
           var dx = v.mesh.position.x - cx, dz = v.mesh.position.z - cz;
           if (dx * dx + dz * dz > NEAR * NEAR) continue;
-          built = seats(v.mesh.crew, on(v)) || built;
-          if (built && until && performance.now() >= until) break;
+          /* out of time: no more builds, but who got out still goes */
+          var seat = on(v);
+          if (seat && built && until && performance.now() >= until) continue;
+          built = seats(v.mesh.crew, seat) || built;
         }
         return built;
       };
