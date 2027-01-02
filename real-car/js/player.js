@@ -1406,6 +1406,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    if (RC.alignment) RC.alignment.show(twin, 'own');
     if (RC.carLod) RC.carLod.attachOwn(twin, twin);
     if (!stood && RC.parkedGround) RC.parkedGround.pose(twin);
     RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
@@ -2898,6 +2899,8 @@ RC.player = (function () {
       });
     }
 
+    /* his parked car follows what he refits from on foot */
+    if (RC.alignment) props.forEach(function (p) { if (p.kind === 'own') RC.alignment.show(p.mesh, 'own'); });
     RC.vehicleEntry.update(dt);
     updateFleers(dt);
     syncTouchButton(action());

@@ -19,7 +19,7 @@ require('../js/lan/chassis-parts.js');
 const chassis = RC.lanChassis;
 
 test('a friend draws the cage, lightening and camber the owner fitted', () => {
-  const wheel = (x, z) => ({ position: { x, z }, rotation: { z: 0 } });
+  const wheel = (x, z) => ({ position: { x, z }, rotation: { z: 0 }, userData: {} });
   const mesh = { userData: { wheels: [wheel(-1, -1), wheel(1, 1)] }, children: [{ name: 'stance' }] };
 
   assert.strictEqual(chassis.code('bare'), 0, 'stock');
@@ -66,4 +66,43 @@ test('a cambered wheel with no spin part of its own rolls without wobbling', () 
   const first = roll();
   assert(Math.abs(first.y) > 0.05, 'the axle leans');
   for (let i = 0; i < 4; i++) assert(roll().distanceTo(first) < 1e-6, 'the lean holds while rolling');
+});
+
+test('his own car stands on the fitted camber, and a bent wheel leans on from it', () => {
+  require('../js/models/wheel-damage.js');
+  const THREE = window.THREE;
+  const car = new THREE.Group();
+  const pivot = new THREE.Group();
+  pivot.position.set(-1, 0.3, -1);
+  pivot.userData.spin = new THREE.Group();
+  pivot.add(pivot.userData.spin);
+  car.add(pivot);
+  car.userData.wheels = [pivot];
+  const degrees = () => Math.round(pivot.rotation.z * 1800 / Math.PI) / 10;
+
+  camber = [-4, -1.5];
+  RC.alignment.show(car, 'own');
+  assert.strictEqual(degrees(), -4);
+
+  RC.models.wheelDamage.restore(
+    { car, body: null, wheels: [{ x: -1, z: -1, restY: 0.3, node: pivot }] }, [[0, 0.5, 0]]);
+  for (let i = 0; i < 3; i++) {
+    RC.alignment.show(car, 'own');
+    RC.models.wheelDamage.visual(car);
+  }
+  const bent = degrees();
+  assert.strictEqual(bent, Math.round((-4 * Math.PI / 180 - 0.1) * 1800 / Math.PI) / 10, 'bend on top, once');
+  RC.alignment.show(car, 'own');
+  assert.strictEqual(degrees(), bent, 'a parked car, whose damage is drawn only once, stays bent');
+  RC.models.wheelDamage.repair(car);
+  RC.alignment.show(car, 'own');
+  assert.strictEqual(degrees(), -4, 'a repaired wheel keeps its camber');
+
+  RC.workshop = { state: () => ({ open: true, slot: 'alignment', mesh: car }) };
+  camber = [0, 0];
+  RC.alignment.show(car, 'own');
+  assert.strictEqual(degrees(), -4, 'the workshop preview is left alone');
+  delete RC.workshop;
+  RC.alignment.show(car, 'own');
+  assert.strictEqual(degrees(), 0, 'stock after a refit');
 });
