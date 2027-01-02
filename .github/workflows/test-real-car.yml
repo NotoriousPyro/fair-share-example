@@ -16,15 +16,27 @@ concurrency:
 
 jobs:
   test:
+    name: test (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        # the drive in a real browser is as long as a third of the rest or more:
+        # on a runner of its own it costs the run no time
+        include:
+          - part: rules
+            files: real-car/test/!(game).test.js real-car/tests/*.cjs
+          - part: browser
+            files: real-car/test/game.test.js
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: >-
-          node --test
-          --test-reporter=spec --test-reporter-destination=stdout
-          --test-reporter=./real-car/tools/ci-reporter.mjs --test-reporter-destination=stdout
-          real-car/test/*.test.js real-car/tests/*.cjs
+      - run: |
+          shopt -s extglob
+          node --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./real-car/tools/ci-reporter.mjs --test-reporter-destination=stdout \
+            ${{ matrix.files }}
