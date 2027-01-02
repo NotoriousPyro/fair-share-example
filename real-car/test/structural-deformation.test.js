@@ -165,36 +165,6 @@ test('a hinged slab moves before release while its supported edge stays fixed', 
   assert.ok(g.position.y < 0.5);
 });
 
-test('a lost wall crumples at different vertex times without a rigid group transform', () => {
-  const f = frame(1), body = f.body, walls = new THREE.Group();
-  f.sag[0] = 0.8;
-  f.bays[0].walls.x0.broken = true;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 3, 4, 3).translate(2, 1.5, 0),
-    new THREE.MeshBasicMaterial());
-  walls.add(mesh);
-  body.add(walls);
-  new THREE.Scene().add(body);
-  body.updateMatrixWorld(true);
-  const falling = { f, walls, level: 0, time: 2, crumple: 1 };
-  const job = deformation.prepareCrumple(falling);
-  for (let i = 0; i < 10000 && !job.next().done; i++) {}
-  assert.strictEqual(falling.crumpleMeshes.length, 1);
-  const rec = falling.crumpleMeshes[0], base = rec.base.slice();
-  deformation.crumple(falling, 0.2);
-  const early = rec.mesh.geometry.attributes.position.array.slice();
-  deformation.crumple(falling, 1.4);
-  const late = rec.mesh.geometry.attributes.position.array;
-  assert.ok(late.some((v, i) => Math.abs(v - early[i]) > 0.0001), 'the geometry keeps moving');
-  let low = Infinity, high = -Infinity;
-  for (let i = 0; i < base.length; i += 3) {
-    const d = Math.hypot(late[i] - base[i], late[i + 1] - base[i + 1], late[i + 2] - base[i + 2]);
-    low = Math.min(low, d); high = Math.max(high, d);
-  }
-  assert.ok(high - low > 0.05, 'vertices do not lower as one rigid sheet: ' + low + '..' + high);
-  assert.strictEqual(walls.scale.y, 1);
-  assert.strictEqual(walls.quaternion.w, 1);
-});
-
 function exposed(top, broken) {
   const game = context(['vendor/three.min', 'models/exposed-room']);
   const neighbour = { top: 4, fallen: false };
@@ -251,7 +221,7 @@ test('the game loads the field before its users and a jet strike deforms only it
   assert.ok(f.bays.every(b => b.top === f.storeys), 'the local jet strike still leaves every floor standing');
 });
 
-test('a real collapse uses connection hinges and per-vertex crumple and stops at intact bays', () => {
+test('a real collapse uses connection hinges, drops rigid sections and stops at intact bays', () => {
   const game = integration(), { RC, THREE } = game;
   const body = new THREE.Group();
   body.name = 'airportHangar';
@@ -260,20 +230,31 @@ test('a real collapse uses connection hinges and per-vertex crumple and stops at
     new THREE.MeshBasicMaterial()));
   RC.core.scene.add(body);
   const deformation = RC.models.structuralDeformation;
-  let hinges = 0, prepared = 0, crumples = 0;
-  const connection = deformation.connection, prepare = deformation.prepareCrumple, crumple = deformation.crumple;
+  let hinges = 0;
+  const connection = deformation.connection;
   deformation.connection = function () { hinges++; return connection.apply(this, arguments); };
-  deformation.prepareCrumple = function () { prepared++; return prepare.apply(this, arguments); };
-  deformation.crumple = function () { crumples++; return crumple.apply(this, arguments); };
   const f = RC.buildingDamage.frameOf(body);
   RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
-  for (let i = 0; i < 240; i++) RC.buildingDamage.update(1 / 30);
-  assert.ok(hinges > 0 && prepared > 0 && crumples > 0,
-    'hinges ' + hinges + ', prepared ' + prepared + ', crumples ' + crumples);
+  const shapes = new Map();
+  for (let i = 0; i < 240; i++) {
+    RC.buildingDamage.update(1 / 30);
+    RC.core.scene.children.filter(o => o !== body).forEach(o => o.traverse(m => {
+      if (!m.isMesh) return;
+      const now = Array.from(m.geometry.attributes.position.array).join();
+      if (!shapes.has(m.geometry)) shapes.set(m.geometry, now);
+      else assert.strictEqual(now === shapes.get(m.geometry), true, 'a falling section keeps its shape');
+    }));
+  }
+  assert.ok(shapes.size > 0, 'sections fell');
+  assert.ok(hinges > 0, 'hinges ' + hinges);
+  RC.core.scene.updateMatrixWorld(true);
+  const squeezed = [];
+  RC.core.scene.traverse(o => { if (o !== body && o.scale.y < 0.99) squeezed.push(o); });
+  assert.strictEqual(squeezed.length, 0, 'what falls keeps its shape: nothing is flattened by scaling');
   assert.ok(f.bays.filter(b => b.i > 0).every(b => b.top === f.storeys), 'the rest of the hangar stands');
 });
 
-test('restoring while crumple is being prepared leaves no falling scene or busy state', () => {
+test('restoring while a collapse is being prepared leaves no falling scene or busy state', () => {
   const game = integration(), { RC, THREE } = game;
   const body = new THREE.Group();
   body.name = 'airportHangar';
@@ -284,22 +265,11 @@ test('restoring while crumple is being prepared leaves no falling scene or busy 
   RC.buildingRestoration = { touch() {}, update() {}, clear() {} };
   let clock = 0, prepared = 0;
   game.performance = { now: () => clock };
-  const deformation = RC.models.structuralDeformation, prepare = deformation.prepareCrumple;
-  deformation.prepareCrumple = function (falling) {
-    prepared++;
-    const job = prepare(falling);
-    return (function* () {
-      while (true) {
-        const step = job.next();
-        if (step.done) return step.value;
-        clock += 5;
-        yield;
-      }
-    })();
-  };
+  const sheets = RC.roofDebris.sheets;
+  RC.roofDebris.sheets = function () { prepared++; clock += 5; return sheets.apply(this, arguments); };
   RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
   for (let i = 0; i < 30 && !prepared; i++) RC.buildingDamage.update(1 / 30);
-  assert.ok(prepared > 0, 'the collapse reached crumple preparation');
+  assert.ok(prepared > 0, 'the collapse reached its preparation');
   assert.ok(RC.buildingDamage.restore(body), 'the damaged building can be restored');
   assert.ok(!RC.buildingDamage.busy(body), 'nothing is still falling');
   assert.strictEqual(RC.core.scene.children.length, 1, 'scene children: ' + RC.core.scene.children.map(o => o.name || o.type).join());
@@ -323,7 +293,7 @@ function roof(RC, THREE, body) {
 }
 
 /* hit again once it hangs, and while it is still on its way there */
-[[200, 300], [15, 290]].forEach(([second, frames]) => test('a sagging roof never jumps back up, hit again at frame ' + second, () => {
+[[200, 300], [15, 330]].forEach(([second, frames]) => test('a sagging roof never jumps back up, hit again at frame ' + second, () => {
   const game = integration(), { RC, THREE } = game;
   /* slow frames: each does only a little of the work */
   let clock = 0;

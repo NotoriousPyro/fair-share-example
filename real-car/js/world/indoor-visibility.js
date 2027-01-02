@@ -15,7 +15,8 @@ window.RC = window.RC || {};
 RC.indoorVisibility = (function () {
   'use strict';
 
-  var FLAT = 0.3;                /* m above a building's foot */
+  var FLAT = 0.3;   /* m above a building's foot */
+  var BENT = 0.5;   /* m, how far a dented wall may have carried a hole's edge */
   var lit = new WeakMap();       /* object -> has a light in it */
   var boxes = new WeakMap();     /* object -> where it is */
 
@@ -28,9 +29,17 @@ RC.indoorVisibility = (function () {
       RC.homes && RC.homes.shelter(eye);
     if (!spot) return null;
     var building = spot.building;
-    if (RC.buildingDamage && RC.buildingDamage.harmed(building) ||
-        RC.vehicleBreach && RC.vehicleBreach.breached(building)) return null;
-    return spot;
+    if (!(RC.buildingDamage && RC.buildingDamage.harmed(building) ||
+        RC.vehicleBreach && RC.vehicleBreach.breached(building))) return spot;
+    /* damaged: every hole is one more opening, asked anew each frame */
+    var holes = RC.buildingDamage && RC.buildingDamage.sightHoles(building);
+    if (!holes) return null;
+    building.updateWorldMatrix(true, false);
+    return { building: building, keep: spot.keep, shade: spot.shade,
+      openings: spot.openings.concat(holes.map(function (h) {
+        return new THREE.Box3(new THREE.Vector3(h[0], h[2], h[4]), new THREE.Vector3(h[1], h[3], h[5]))
+          .applyMatrix4(building.matrixWorld).expandByScalar(BENT);
+      })) };
   }
 
   function seen(openings, camera) {

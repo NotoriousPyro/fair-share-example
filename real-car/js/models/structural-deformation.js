@@ -3,7 +3,7 @@
  * building-damage.js; this reads those walls and bays and turns them into a
  * continuous deformation of spans, columns, roofs and everything fixed to
  * them. It also measures the bond graph of fractured-wall.js and prepares
- * the per-vertex crumple of a section that has lost its support.
+ * how it hangs on what is left.
  *
  * RC.models.structuralDeformation.sample(f, sag, x, y, z, out)
  *   where a point in the building's frame goes now
@@ -15,8 +15,6 @@
  * .measurePieces(pieces)     support, load and open joints in a bond graph
  * .advancePiece(piece, dt)   ease a piece towards its present strain
  * .releaseDelay(piece)       a fragment's place in the breaking connection
- * .prepareCrumple(falling)   generator: per-vertex targets for a lost section
- * .crumple(falling, t)       draw those targets at their own connection times
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -399,61 +397,6 @@ RC.models.structuralDeformation = (function () {
       hash(p.col || 0, p.row || 0, p.face ? p.face.i : 0) * 0.16, 0, 0.55);
   }
 
-  /* ---- a lost section crumples vertex by vertex, not as one rigid group ---- */
-
-  function* prepareCrumple(p) {
-    var body = p.f.body;
-    body.updateWorldMatrix(true, true);
-    p.walls.updateWorldMatrix(true, true);
-    var inverse = body.matrixWorld.clone().invert(), meshes = [];
-    p.walls.traverse(function (o) { if (o.isMesh && o.geometry.attributes.position) meshes.push(o); });
-    p.crumpleMeshes = [];
-    for (var m of meshes) {
-      var pos = m.geometry.attributes.position;
-      var toBody = new THREE.Matrix4().multiplyMatrices(inverse, m.matrixWorld);
-      var back = toBody.clone().invert();
-      var base = new Float32Array(pos.array), target = new Float32Array(base.length);
-      var delays = new Float32Array(pos.count), v = new THREE.Vector3(), q = new THREE.Vector3();
-      for (var i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(toBody);
-        var x = v.x, y = v.y, z = v.z;
-        sample(p.f, p.f.sag, x, y, z, q);
-        var bay = bayAt(p.f, x, z);
-        var level = bay ? clamp(Math.floor((y - SKIRT) / p.f.storey), 0, p.f.storeys - 1) : 0;
-        var st = bay ? state(p.f, bay, level, p.f.sag) : null;
-        var h = clamp((y - level * p.f.storey) / p.f.storey, 0, 1);
-        var varied = hash(Math.floor(x * 3), Math.floor(y * 3), Math.floor(z * 3));
-        q.y = SKIRT + Math.max(0, q.y - SKIRT) * (0.06 + varied * 0.08) + varied * 0.12;
-        if (st) {
-          q.x += st.nx * st.wear * (0.18 + h * 0.3);
-          q.z += st.nz * st.wear * (0.18 + h * 0.3);
-        }
-        q.applyMatrix4(back);
-        target[i * 3] = q.x; target[i * 3 + 1] = q.y; target[i * 3 + 2] = q.z;
-        delays[i] = q.delay;
-        if (i % 1024 === 0) yield;
-      }
-      m.frustumCulled = false;
-      p.crumpleMeshes.push({ mesh: m, base: base, target: target, delays: delays });
-      yield;
-    }
-  }
-
-  function crumple(p, t) {
-    if (!p.crumpleMeshes) return;
-    p.crumpleMeshes.forEach(function (rec) {
-      var at = rec.mesh.geometry.attributes.position, array = at.array;
-      for (var i = 0; i < rec.delays.length; i++) {
-        var span = Math.max(0.12, p.time - rec.delays[i]);
-        var u = clamp((t - rec.delays[i]) / span, 0, 1), k = u * u * (3 - 2 * u);
-        var o = i * 3;
-        for (var c = 0; c < 3; c++) array[o + c] = rec.base[o + c] + (rec.target[o + c] - rec.base[o + c]) * k;
-      }
-      at.needsUpdate = true;
-    });
-  }
-
   return { sample: sample, delayAt: delayAt, attachment: attachment, connection: connection,
-    measurePieces: measurePieces, advancePiece: advancePiece, releaseDelay: releaseDelay,
-    prepareCrumple: prepareCrumple, crumple: crumple };
+    measurePieces: measurePieces, advancePiece: advancePiece, releaseDelay: releaseDelay };
 })();
