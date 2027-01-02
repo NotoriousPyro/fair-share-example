@@ -90,4 +90,8 @@ test('clear puts the glass back, whole and coloured', () => {
   fit.struck(shell, win, 1);
   fit.clear(null);
   assert.strictEqual(mesh.geometry.attributes.position.count, 12, 'still restored after a reset of all');
+  /* and again: the shell still stands, so it is still on the list */
+  fit.struck(shell, win, 1);
+  fit.clear(null);
+  assert.strictEqual(mesh.geometry.attributes.position.count, 12, 'restored after a second reset of all');
 });

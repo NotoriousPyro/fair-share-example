@@ -214,7 +214,6 @@ RC.models.paneFittings = (function () {
       var rec = live.get(shell);
       if (rec) restore(rec);
     });
-    shells.length = 0;
   }
 
   /* whether the wall near x=wall still carries the stretch z0..z1 at
