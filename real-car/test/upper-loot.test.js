@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 const THREE = require('../js/vendor/three.min.js');
 
 const root = path.join(__dirname, '..');
@@ -13,7 +14,7 @@ const root = path.join(__dirname, '..');
 function load(files, ctx) {
   ctx.RC = ctx.window.RC;
   vm.createContext(ctx);
-  for (const f of files) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
+  for (const f of files) loadScript(ctx, path.join(root, f));
   return ctx.window.RC;
 }
 
