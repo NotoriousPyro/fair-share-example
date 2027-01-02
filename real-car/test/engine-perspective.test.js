@@ -5,7 +5,7 @@ const loadScript = require('./helpers/load-script.js');
 
 const window = {};
 const context = vm.createContext({ window, RC: (window.RC = {}), Math });
-loadScript(context, 'js/sounds/engine-perspective.js');
+loadScript(context, __dirname + '/../js/sounds/engine-perspective.js');
 const { hear } = window.RC.enginePerspective;
 
 const car = { size: { x: 1.8, z: 4.5, height: 1.45 }, enclosed: true, open: 0 };
