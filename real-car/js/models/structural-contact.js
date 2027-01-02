@@ -12,8 +12,6 @@
  *                             the frame that b is at, so that a slow frame
  *                             does not carry a car past what falls on it
  *   piece(a, b, solver) -> true when a lies in b; the two push each other
- *   standing(a, s, solver)    a against a standing wall or column
- *   energy(b, speed)          J that b brings to what stops it
  *   moving(speed)             too fast to come to rest on
  *   sleep(b)                  b has come to rest; on b.on, where that names a
  *                             vehicle's mesh (b.car: that vehicle then)
@@ -201,41 +199,6 @@ RC.structuralContact = (function () {
     return true;
   }
 
-  /* ---- a section and what still stands ---- */
-
-  /* s: { part, at, q, half, points } of a wall or column, which does not
-     yield: points of either in the other, as with a vehicle. The speed
-     a closed on it with, or null when a does not touch it. */
-  function standing(a, s, solver) {
-    var out = s.q.clone().invert(), reach = a.half.length();
-    var away = a.at.clone().sub(s.at).applyQuaternion(out);
-    if (Math.abs(away.x) > s.half.x + reach || Math.abs(away.y) > s.half.y + reach ||
-        Math.abs(away.z) > s.half.z + reach) { a.apart.add(s.part); return null; }
-    var hit = null, at = null;
-    function keep(found, p) {
-      if (found && (!hit || found.depth > hit.depth)) { hit = found; at = p; }
-    }
-    corners(a).forEach(function (p) { keep(inside(s, p, out), p); });
-    var inverse = a.q.clone().invert();
-    s.points.forEach(function (p) {
-      var found = inside(a, p, inverse);
-      /* from the wall into the section is back along the way out of it */
-      if (found) found.normal.negate();
-      keep(found, p);
-    });
-    if (!hit) { a.apart.add(s.part); return null; }
-    /* what broke off it starts inside it */
-    if (!a.apart.has(s.part)) return null;
-    var n = hit.normal, r = at.clone().sub(a.at), closing = -speedAt(a, r).dot(n);
-    a.at.addScaledVector(n, Math.min(hit.depth, MOST_OUT));
-    if (closing <= 0) return 0;
-    solver.push(a, r, n.clone().multiplyScalar(closing * (1 + BOUNCE) / (1 + solver.give(a, r, n))));
-    return closing;
-  }
-
-  /* J that b brings to what stops it at `speed` */
-  function energy(b, speed) { return massOf(b) * speed * speed / 2; }
-
   /* ---- what has come to rest ---- */
 
   function cells(x, z, reach, use) {
@@ -320,8 +283,7 @@ RC.structuralContact = (function () {
     held.clear();
   }
 
-  return { vehicles: vehicles, carsNear: carsNear, piecesNear: piecesNear, vehicle: vehicle, piece: piece,
-    standing: standing, energy: energy, moving: moving, sleep: sleep,
+  return { vehicles: vehicles, carsNear: carsNear, piecesNear: piecesNear, vehicle: vehicle, piece: piece, moving: moving, sleep: sleep,
     watching: function () { return lying.size > 0; }, stirred: stirred, over: over, within: within,
     forget: forget, clear: clear };
 })();
