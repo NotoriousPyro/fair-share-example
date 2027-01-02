@@ -8,6 +8,7 @@
  * override the family sedan. frontMu/rearMu allow a split surface, and
  * frontBias, drag (a factor) and recovery (of a rear slide) the car's kind.
  * stiffness (a factor) is how soon the fitted tyres build cornering force.
+ * rimMax (m/s) is the fastest the engine can turn a driven wheel.
  *
  * Returned speed, lateral and yawRate are ready for the next step. Move
  * heading by yaw radians. ax, ay are body accelerations from forces, not
@@ -89,6 +90,9 @@ RC.tyreForces = (function () {
         }
         x = clamp(x, -limit, limit);
         var next = resist(rim + h * (motor - x) / wheelMass, h * brakeForce / wheelMass);
+        /* the limiter: the engine turns a wheel no faster than rimMax */
+        var top = input.rimMax;
+        if (motor && top) next = clamp(next, Math.min(-top, rim), Math.max(top, rim));
         w.slip = (next - along) / reference;
         w.slipAngle = Math.atan2(cross, reference);
         w.omega = next / radius;

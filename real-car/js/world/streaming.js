@@ -9,7 +9,8 @@
  * RC.streaming = { add(item), update(camera, ms), reach(near, far, keep, ms),
  *                  refresh(), stats() }
  * item = { x, z,
- *   build() -> detail,    make it (the costly part)
+ *   build() -> detail,    make it (the costly part); or a generator of it,
+ *                         which is then made a step at a time
  *   attach(detail), detach(detail),
  *   dispose(detail),      free what no other thing uses
  *   far(shown) }          its stand-in, shown while the detail is not */
@@ -30,11 +31,15 @@ RC.streaming = (function () {
 
   function clock() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
 
-  function add(item) {
+  function file(item) {
     var key = Math.floor(item.x / CELL) + ',' + Math.floor(item.z / CELL);
     var list = cells.get(key);
     if (!list) cells.set(key, list = []);
     list.push(item);
+  }
+
+  /* filed into its cell on the next look, when it is where it will stay */
+  function add(item) {
     item.detail = null;
     item.on = false;
     fresh.push(item);
@@ -56,10 +61,25 @@ RC.streaming = (function () {
     cache.push(item);
   }
 
-  function enter(item) {
+  /* false while a detail made in steps is not finished by `until` */
+  function make(item, until) {
+    var made = item.job || item.build();
+    if (made && typeof made.next === 'function') {
+      var step;
+      do step = made.next(); while (!step.done && clock() < until);
+      if (!step.done) { item.job = made; return false; }
+      item.job = null;
+      made = step.value;
+    }
+    item.detail = made;
+    built++;
+    return true;
+  }
+
+  function enter(item, until) {
     var at = cache.indexOf(item);
     if (at >= 0) cache.splice(at, 1);
-    if (!item.detail) { item.detail = item.build(); built++; }
+    if (!item.detail && !make(item, until)) return;
     item.attach(item.detail);
     item.on = true;
     item.far(false);
@@ -70,7 +90,7 @@ RC.streaming = (function () {
     var p = camera.position, zoom = Math.max(1, camera.zoom || 1);
     var at = ms === undefined ? clock() : ms;
     /* the stand-ins first: the things are where they will stay by now */
-    fresh.forEach(function (item) { if (!item.on) item.far(true); });
+    fresh.forEach(function (item) { file(item); if (!item.on) item.far(true); });
     fresh.length = 0;
 
     var dt = last ? Math.max(0.001, (at - last.at) / 1000) : 0;
@@ -109,7 +129,7 @@ RC.streaming = (function () {
     wanted.sort(function (a, b) { return distance(a, p.x, p.z) - distance(b, p.x, p.z); });
     var until = clock() + (jumped ? PRIME : budget);
     for (var j = 0; j < wanted.length; j++) {
-      enter(wanted[j]);
+      enter(wanted[j], until);
       if (clock() >= until) break;
     }
     trim();
