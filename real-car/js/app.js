@@ -271,9 +271,11 @@ RC.app = (function () {
     if (!shaderQueue.length) return;
     /* compile() takes lights and fog from the scene it is given, but builds
        every mesh in it at once: hand it the scene with a shorter list. */
-    var until = performance.now() + LOADING_MS;
     var part = Object.create(scene);
+    /* the time counts from the first mesh: what compile() does before it can
+       take all of a slow machine's slice, and the queue would never move */
     part.traverse = function (visit) {
+      var until = performance.now() + LOADING_MS;
       while (shaderQueue.length && performance.now() < until) visit(shaderQueue.pop());
     };
     RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
