@@ -63,5 +63,24 @@ test('a wall of several materials is searched a few triangles at a time', () => 
     cast.call(this, ray, hits);
   };
   assert.ok(look() < 3, 'in front of the wall');
-  assert.ok(most > 0 && most <= 384, most + ' corners at once');
+  assert.ok(most > 0 && most <= 96, most + ' corners at once');
+});
+
+test('triangles past the end of the sight ray are not searched', () => {
+  const { wall, look } = behind(1);
+  wall.geometry.translate(0, 0, 12);        /* origin by the car, corners beyond the camera */
+  let searched = 0;
+  wall.raycast = () => { searched++; };
+  look();
+  assert.strictEqual(searched, 0);
+});
+
+test('a scaled wall still stops the camera', () => {
+  for (const scale of [0.1, 10]) {
+    const { wall, look } = behind(1);
+    wall.geometry.scale(1 / scale, 1 / scale, 1 / scale);
+    wall.scale.setScalar(scale);
+    wall.updateMatrixWorld(true);
+    assert.ok(look() < 3, 'in front of a wall scaled ' + scale);
+  }
 });
