@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const FILES = ['js/data/pois.js', 'js/lan/motion.js', 'js/lan/state.js', 'js/ammo-caches.js',
   'js/mission-rules.js', 'js/data/missions.js', 'js/data/ambulance-calls.js',
   /* where things stand, in the game's loading order */
+  'js/warhead-effects.js',
   'js/data/map-graph.js', 'js/data/tuning.js', 'js/data/placements.js', 'js/models/buildings.js',
   'js/world/city-lots.js', 'js/world/garden-boundaries.js', 'js/world/outer-suburb.js',
   'js/world/residential-infill.js', 'js/world/building-registry.js'];
