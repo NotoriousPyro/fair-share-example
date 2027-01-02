@@ -39,6 +39,25 @@ test('a gear change unloads for a moment and reconnects', () => {
   assert.ok(at(1.4).load > 0.99);
 });
 
+test('a clutch taken in one step is not a jump in the sound', () => {
+  state.reset();
+  run(0, { rpm: 800, gear: 1, speed: 0, pedal: 0 });
+  const at = (t, rpm) => state.read({ t, rpm, gear: 1, speed: 1, pedal: 1 }).rpm;
+  const up = at(1.05, 2100);
+  assert.ok(up > 900 && up < 1200, 'on the way up: ' + up);
+  run(1.05, { rpm: 2100, gear: 1, pedal: 1 });
+  const down = at(2.1, 800);
+  assert.ok(down > 1800 && down < 2000, 'on the way down: ' + down);
+});
+
+test('a gear change drops the pitch at once', () => {
+  state.reset();
+  run(0, { rpm: 5000, gear: 3, pedal: 1 });
+  const at = (t, rpm) => state.read({ t, rpm, gear: 4, speed: 20, pedal: 1 }).rpm;
+  assert.strictEqual(at(1.05, 2500), 2500);
+  assert.strictEqual(at(1.1, 2520), 2520);
+});
+
 test('standing still the revs are the real ones', () => {
   state.reset();
   assert.strictEqual(run(0, { rpm: 2400, speed: 0, pedal: 1 }).rpm, 2400);

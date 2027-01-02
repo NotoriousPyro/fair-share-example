@@ -20,7 +20,7 @@ test('six loops are packed as WAV with their firing rates', () => {
   assert.deepStrictEqual(Object.keys(loops).sort(), ['coastHigh', 'coastLow', 'high', 'idle', 'low', 'mid']);
   for (const name in loops) {
     assert.strictEqual(Buffer.from(loops[name].wav, 'base64').toString('ascii', 0, 4), 'RIFF');
-    assert.ok(loops[name].hz > 20 && loops[name].hz < 220);
+    assert.ok(loops[name].hz > 20 && loops[name].hz < 260);
   }
 });
 

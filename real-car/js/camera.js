@@ -1105,7 +1105,7 @@ RC.camera = (function () {
   }
 
   function cockpitTarget(carState, outPos, outLook) {
-    var eye = carState.eye || tuning.cockpitEye;      /* a passenger has his own */
+    var eye = carState.eye || carState.seatEye || tuning.cockpitEye;   /* a passenger has his own */
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
     /* a vehicle that tips turns about its outer tyres, the cabin with it */

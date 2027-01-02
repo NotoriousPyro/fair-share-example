@@ -739,7 +739,7 @@ RC.missions = (function () {
       start.z += dz / length * advance;
     }
     mesh.name = 'quest-ambulance';
-    if (mesh.crew) mesh.crew.forEach(function (one) { one.visible = true; });
+    if (RC.vehicleCabins) RC.vehicleCabins.board(mesh);
     mesh.position.set(pts[0].x, 0, pts[0].z);
     scene.add(mesh);
     /* Solid to the player's car while it exists: registered as a movable

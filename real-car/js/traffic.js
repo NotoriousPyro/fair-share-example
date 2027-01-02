@@ -2712,6 +2712,11 @@ RC.traffic = (function () {
     v.prevSpeed = v.speed;
     if (v.braking === braking) return;
     v.braking = braking;
+    lightBrakes(v, braking);
+  }
+
+  /* v is a car by its mesh: { mesh } */
+  function lightBrakes(v, braking) {
     var lamps = brakeLampMeshes(v);
     for (var i = 0; i < lamps.length; i++) {
       var m = lamps[i].material;
@@ -3606,6 +3611,7 @@ RC.traffic = (function () {
     redirectTurn: redirectTurn,
     recover: recover,
     dentRear: dentRear,
+    lightBrakes: lightBrakes,
     removeVehicle: removeVehicle
   };
 })();

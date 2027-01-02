@@ -29,7 +29,7 @@ function load() {
       ac.currentTime += 0.05;
       RC.tuningEngine.step(0.05, 4000, load, (more && more.gear) || 2);
       RC.tuningAudio.drive(voice, Object.assign({ ac, noise: {}, rpm: 4000, f0: 140, load,
-        fade: 1, gain: 0.1, cutoff: 2000, driving: true }, more));
+        fade: 1, driving: true }, more));
     }
   };
   return { RC, voice, run, hisses };
@@ -56,14 +56,22 @@ test('a turbo spools up under load, hisses on lift-off and on a gear change', ()
   run(3, 1);
   const full = RC.tuningAudio.info();
   assert.ok(full.boost > early.boost * 3 && full.whistle > early.whistle * 1.5, 'the whistle climbs');
-  assert.ok(voice.lp.frequency.value > 2000, 'the race exhaust opens the note');
-  assert.strictEqual(voice.sources.length, 4);
+  assert.strictEqual(voice.lp.frequency.value, 0, 'the parts leave the engine note itself alone');
+  assert.strictEqual(voice.sources.length, 3);
   run(0.3, 0);
   assert.strictEqual(hisses.length, 1);
   assert.ok(RC.tuningAudio.info().boost < full.boost / 3, 'the whistle drops back');
   run(3, 1);
   run(0.1, 1, { gear: 3 });
   assert.strictEqual(hisses.length, 2, 'on the upshift');
+});
+
+test('a free exhaust has one path, the engine\'s own pulses', () => {
+  const { RC, voice, run } = load();
+  RC.tuningEngine.use({ exhaust: 'exhaust-race' });
+  run(2, 1);
+  run(1, 0);
+  assert.strictEqual(voice.sources.length, 0, 'no second exhaust beside it');
 });
 
 test('no whistle from a car nobody is driving, and none far off', () => {
