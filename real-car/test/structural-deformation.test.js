@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const root = path.join(__dirname, '..');
 function context(names) {
@@ -12,9 +13,10 @@ function context(names) {
   game.window = game.self = game;
   vm.createContext(game);
   names.forEach(name => {
-    const source = fs.readFileSync(path.join(root, 'js', name + '.js'), 'utf8')
+    const file = path.join(root, 'js', name + '.js');
+    const source = fs.readFileSync(file, 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, held: held, carve: carve,');
-    vm.runInContext(source, game);
+    loadScript(game, file, source);
   });
   return game;
 }
@@ -215,7 +217,7 @@ test('exposed rooms stop at the storeys and upper walls that still stand', () =>
 function integration() {
   const game = context(['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces',
     'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/rubble-support', 'models/fractured-wall',
-    'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage']);
+    'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']);
   const { RC, THREE } = game;
   RC.models.brokenPane = { create: () => {
     const pane = new THREE.Group();

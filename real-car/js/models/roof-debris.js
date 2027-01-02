@@ -10,6 +10,8 @@
  * RC.roofDebris.gather(parts, to)      which of them fall as one
  * RC.roofDebris.piece(g, floor, delay) the fall of group g, origin at its middle
  * RC.roofDebris.step(piece, t)         sets g for t s after the break; true: at rest
+ *                                      piece.spin0: rad/s it already turned
+ *                                      about its hinge
  * RC.roofDebris.batch(groups)          fewer groups holding the same things */
 window.RC = window.RC || {};
 RC.roofDebris = (function () {
@@ -249,7 +251,10 @@ RC.roofDebris = (function () {
          supported edge stays put. The same hinge then carries into the fall. */
       var waiting = s.delay > 0 ? Math.max(0, Math.min(1, t / s.delay)) : 1;
       var before = t < s.delay;
-      var angle = ((s.preTip || 0) + (s.preSag || 0) * 0.5) * (before ? waiting * waiting : 1 - k);
+      /* it goes on at the speed it brought, and sags further from there */
+      var brought = (s.spin0 || 0) * s.delay;
+      var most = Math.max((s.preTip || 0) + (s.preSag || 0) * 0.5, brought);
+      var angle = before ? brought * waiting + (most - brought) * waiting * waiting : most * (1 - k);
       hingeOffset = hingeOffset || new THREE.Vector3();
       hingeTurn = hingeTurn || new THREE.Quaternion();
       hingeOffset.subVectors(s.g.position, s.hinge).applyAxisAngle(s.hingeAxis, angle);

@@ -2,15 +2,16 @@
    down like the ones further out. */
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 const game = { console: { log: console.log, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
   'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
-  'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage', 'flame-texture', 'warhead-impact', 'blast-effects']
+  'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage', 'flame-texture', 'warhead-impact', 'blast-effects']
   .filter(name => fs.existsSync(path.join(__dirname, '../js', name + '.js')))
-  .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+  .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
 const { THREE, RC } = game;
 /* panes need a canvas to draw their cracks on */
 RC.models.brokenPane = { create: () => { const g = new THREE.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };

@@ -8,6 +8,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 const THREE = require('../js/vendor/three.min.js');
 
 const root = path.join(__dirname, '..');
@@ -20,7 +21,7 @@ function load() {
   const ctx = { window: { RC }, RC, THREE, performance, console, document };
   vm.createContext(ctx);
   for (const f of ['js/models/interiors.js', 'js/models/upper-furnishings.js', 'js/models/upper-rooms.js']) {
-    vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
+    loadScript(ctx, path.join(root, f));
   }
   return RC;
 }
@@ -132,7 +133,7 @@ test('the real small homes still fit a bed and a tub upstairs', () => {
   vm.createContext(ctx);
   for (const f of ['js/models/buildings.js', 'js/models/house-stairs.js',
       'js/models/interiors.js', 'js/models/upper-furnishings.js', 'js/models/upper-rooms.js']) {
-    vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
+    loadScript(ctx, path.join(root, f));
   }
   const kinds = [[5, 10, 8, 5], [4, 10, 8, 5], [1, 10, 8, 5], [0, 10, 10, 5.6], [3, 10, 8, 5]];
   for (const [v, w, d, h] of kinds) {
