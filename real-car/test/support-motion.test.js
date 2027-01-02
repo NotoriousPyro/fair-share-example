@@ -66,3 +66,13 @@ test('a slab leaves its hinge as fast as it was turning on it', () => {
     assert.ok(out.v.y < -0.7, 'falling away from the hinge: ' + out.v.y);
   }
 });
+
+test('a slab with no hinge is still shoved away from the blow and turns over', () => {
+  const g = new THREE.Group();
+  g.position.set(0, 6, 0);
+  const slab = RC.roofDebris.piece(g, 0, 0.5);
+  slab.drift = new THREE.Vector3(1, 0, 0);
+  const out = motion.release(RC.roofDebris.step, slab);
+  assert.ok(out.v.x > 0.8, 'pushed: ' + out.v.x);
+  assert.ok(out.w.length() > 0.2, 'tumbles: ' + out.w.length());
+});

@@ -22,6 +22,8 @@ RC.models.supportMotion = (function () {
 
   var STEP = 1 / 60;      /* s, to see how a posed slab is moving */
   var SPRING = 1;         /* s of time that the spring takes, as flex() runs it */
+  var SHOVE = 0.9;        /* m/s per unit of drift */
+  var TUMBLE = 0.6;       /* rad/s per radian of the posed tumble */
 
   function along(k, delay) {
     return k < 1 ? Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay))) : 1;
@@ -104,10 +106,19 @@ RC.models.supportMotion = (function () {
     var spin = sine > 1e-9 ? 2 * Math.atan2(sine, d.w) / sine / STEP : 0;
     var v = s.g.position.clone().sub(from).divideScalar(STEP);
     var w = new THREE.Vector3(d.x, d.y, d.z).multiplyScalar(spin);
-    /* a slab with no hinge holds still until it goes: it has what it brought */
-    if (!s.hinge && s.motion) {
-      v.add(s.motion.v);
-      w.add(s.motion.w);
+    /* the blow shoves it away as it goes, which no pose before shows */
+    if (s.drift) {
+      v.x += s.drift.x * SHOVE;
+      v.z += s.drift.z * SHOVE;
+    }
+    /* a slab with no hinge holds still until it goes: it has what it brought,
+       and turns over as it breaks off */
+    if (!s.hinge) {
+      if (s.tumble) w.addScaledVector(s.axis, s.tumble * TUMBLE);
+      if (s.motion) {
+        v.add(s.motion.v);
+        w.add(s.motion.w);
+      }
     }
     return { v: v, w: w };
   }
