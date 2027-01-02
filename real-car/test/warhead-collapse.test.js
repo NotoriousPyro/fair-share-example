@@ -1,91 +1,116 @@
 // A razed building starts down before its cut pieces are ready.
 const assert = require('assert');
 const test = require('./helpers/test.js');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
-const loadScript = require('./helpers/load-script.js');
 
-/* THREE and RC as globals for the mock-based tests and lay() */
 global.window = global;
 global.THREE = THREE;
-global.RC = { models: {} };
+global.RC = { models: { wallCourses: { depth: 0.1 } } };
+require('../js/models/fractured-wall.js');
 require('../js/models/warhead-collapse.js');
 const collapse = RC.models.warheadCollapse;
 
-/* a bare mock: no real geometry, so the shell falls back to one scale */
-function building() {
-  return { body: { scale: { y: 1 }, updateMatrix() {}, updateMatrixWorld() {}, traverse() {} } };
+/* a three-storey house whose walls each reach the whole height, with a level
+   of detail not drawn and a blind that is rolled up */
+function house() {
+  const body = new THREE.LOD(), near = new THREE.Group(), far = new THREE.Group();
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(10, 9, 8).translate(0, 4.5, 0),
+    new THREE.MeshBasicMaterial());
+  const blind = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), walls.material);
+  blind.visible = false;
+  near.add(walls, blind);
+  far.add(walls.clone());
+  body.addLevel(near, 0);
+  body.addLevel(far, 100);
+  far.visible = false;
+  return { body, storey: 3, walls, blind, near, far };
 }
 
-/* a real house from the game's own models with building-damage.js loaded
-   for carve(), the way the game loads them. The LOD state is set by a
-   camera update, as the renderer does every frame. */
-let realWindow = null;
-function boot() {
-  if (realWindow) return realWindow;
-  const context = { console, performance, THREE };
-  context.window = context.self = context;
-  vm.createContext(context);
-  const files = [
-    'js/world/building-registry.js',
-    'js/models/support-motion.js',
-    'js/models/wall-courses.js',
-    'js/models/buildings.js',
-    'js/models/residential-parts.js',
-    'js/models/residential-rafters.js',
-    'js/models/residential-roof.js',
-    'js/building-damage.js',
-    'js/models/warhead-collapse.js'
-  ];
-  for (const file of files) {
-    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context, { filename: file });
-  }
-  /* building-damage.js expects these to exist */
-  context.RC.core = { scene: new THREE.Scene() };
-  context.RC.models.fracturedWall = context.RC.models.fracturedWall || {
-    pieces: () => null, strike: () => null, clear() {}, register() {}, update() {}
-  };
-  return realWindow = context;
-}
+const camera = new THREE.PerspectiveCamera();
+const drawn = o => o.layers.test(camera.layers);
 
-function realHouse(kind) {
-  const context = boot();
-  const RC = context.RC;
-  const body = RC.models.buildings.home(kind || 'cottage');
-  /* set the LOD state as the renderer does every frame */
-  const camera = new THREE.PerspectiveCamera();
-  camera.position.set(20, 6, 20);
-  camera.lookAt(0, 3, 0);
-  camera.updateMatrixWorld();
-  body.update(camera);
+/* how high the highest thing drawn of it reaches */
+function highest(body) {
+  let top = -Infinity;
+  const v = new THREE.Vector3();
   body.updateMatrixWorld(true);
-  return { body, storey: 3, storeys: 2, collapse: RC.models.warheadCollapse, RC };
+  body.traverseVisible(o => {
+    const at = o.isMesh && drawn(o) && o.geometry.attributes.position;
+    for (let i = 0; at && i < at.count; i++) {
+      top = Math.max(top, v.fromBufferAttribute(at, i).applyMatrix4(o.matrixWorld).y);
+    }
+  });
+  return top;
 }
 
-test('the shell sinks by the clock, and stands true whenever it is worked on', () => {
-  const f = building();
-  collapse.sink(f, 0.1);
-  assert(f.body.scale.y < 1, 'moving from the first frame');
-  const first = f.body.scale.y;
-  collapse.stand(f);
-  assert.strictEqual(f.body.scale.y, 1);
-  collapse.sink(f, 10);                          /* one very slow frame */
-  assert(f.body.scale.y < first && f.body.scale.y > 0, 'heaped, not gone');
-  const low = f.body.scale.y;
+test('walls taller than a storey come down in sections, the ground storey first', () => {
+  const f = house();
+  collapse.sink(f, 0.5);
+  const early = collapse.poses(f);
+  assert.strictEqual(early.length, 3);
+  assert.ok(early[0].height < 3 && early[2].height === 3, 'the roof storey waits');
+  assert.ok(Math.abs(early[1].base - early[0].height) < 1e-9, 'resting on the one below');
   collapse.sink(f, 10);
-  assert.strictEqual(f.body.scale.y, low);
-  assert.strictEqual(collapse.end(f), true, 'too late for a fall');
-  assert.strictEqual(f.body.scale.y, 1);
+  assert.ok(highest(f.body) < 4, 'nothing left standing: ' + highest(f.body));
+  f.near.visible = false;
+  f.far.visible = true;
+  assert.ok(highest(f.body) < 4, 'nor does another level of detail stand it up');
 });
 
-test('cut pieces ready early still fall from the top', () => {
-  const f = building();
-  assert.strictEqual(collapse.end(f), false, 'never sank');
-  collapse.sink(f, 0.2);
-  assert.strictEqual(collapse.end(f), false);
-  assert.strictEqual(f.body.scale.y, 1);
+test('it is as it was whenever it is worked on, and falls on from where it was', () => {
+  const f = house();
+  const before = f.body.children.slice();
+  collapse.sink(f, 1);
+  const base = collapse.poses(f)[2].base;
+  collapse.stand(f);
+  assert.deepStrictEqual(f.body.children, before);
+  assert.deepStrictEqual([f.near.visible, f.far.visible, f.walls.visible, f.blind.visible],
+    [true, false, true, false]);
+  assert.ok(drawn(f.walls));
+  assert.strictEqual(highest(f.body), 9);
+  collapse.sink(f, 0.5);
+  assert.ok(collapse.poses(f)[2].base < base);
+  assert.strictEqual(collapse.end(f), false, 'early enough to fall');
+  assert.deepStrictEqual(f.body.children, before);
+  assert.strictEqual(collapse.poses(f), null);
+});
+
+test('furnished rooms standing in it come down with it', () => {
+  const f = house();
+  const room = new THREE.Mesh(new THREE.BoxGeometry(2, 2.5, 2).translate(0, 7, 0), f.walls.material);
+  collapse.sink(f, 10, [room]);
+  assert.ok(!drawn(room));
+  assert.ok(highest(f.body) < 4);
+  collapse.stand(f);
+  assert.ok(drawn(room));
+  collapse.end(f);
+});
+
+test('rooms added behind the windows after it started fall too', () => {
+  const f = house();
+  collapse.sink(f, 2);
+  const rooms = new THREE.Mesh(new THREE.BoxGeometry(2, 2.5, 2).translate(0, 7, 0), f.walls.material);
+  f.body.add(rooms);
+  collapse.sink(f, 10);
+  assert.ok(highest(f.body) < 4, 'nothing left standing: ' + highest(f.body));
+  collapse.end(f);
+  assert.ok(drawn(rooms));
+});
+
+test('one not yet to be cut up waits, and is then as far down as the clock says', () => {
+  const f = house();
+  assert.strictEqual(collapse.sink(f, 10, [], false), false);
+  assert.strictEqual(highest(f.body), 9);
+  assert.strictEqual(collapse.sink(f, 0, [], true), true);
+  assert.ok(highest(f.body) < 4);
+  collapse.end(f);
+});
+
+test('cut pieces too late to fall are reported so', () => {
+  const f = house();
+  collapse.sink(f, 3.5);
+  assert.strictEqual(collapse.end(f), true);
+  assert.strictEqual(collapse.end(f), false, 'nothing was left sinking');
 });
 
 test('a late piece lies flat on the heap', () => {
@@ -95,98 +120,4 @@ test('a late piece lies flat on the heap', () => {
   const box = new THREE.Box3().setFromObject(wall);
   assert(Math.abs(box.min.y - 1) < 1e-6 && Math.abs(box.max.y - 1.3) < 1e-6, 'flat, on the floor');
   assert(Math.abs((box.min.x + box.max.x) / 2 - 10) < 1e-6 && Math.abs((box.min.z + box.max.z) / 2 - 20) < 1e-6);
-});
-
-test('a real house is carved into slabs that fall in sequence', () => {
-  const f = realHouse('cottage');
-  const c = f.collapse;
-
-  c.sink(f, 0.5);
-  const poses = c.poses(f);
-  assert(poses && poses.length >= 2, 'carved into slabs: ' + (poses && poses.length));
-  /* the ground slab has started dropping; higher slabs wait their stagger */
-  assert(poses[0].drop > 0, 'ground slab drops first: ' + poses[0].drop);
-  if (poses.length > 2) {
-    assert(poses[poses.length - 1].drop < poses[0].drop, 'the roof slab lags the ground');
-  }
-  /* the true shell is hidden while slabs show */
-  assert(f.sinking.hidden && f.sinking.hidden.length > 0, 'originals tracked');
-  f.sinking.hidden.forEach(m => assert(!m.visible, 'original mesh hidden'));
-  /* slab meshes are visible direct children of the body, carrying real geometry */
-  const slabMeshes = f.body.children.filter(o => o.isMesh && o.visible);
-  assert(slabMeshes.length >= 2, 'slab meshes visible: ' + slabMeshes.length);
-  const totalVerts = slabMeshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0);
-  assert(totalVerts > 100, 'slabs carry real vertices: ' + totalVerts);
-
-  /* later, every slab is down and leaning */
-  c.sink(f, 3.5);
-  const late = c.poses(f);
-  assert(late.every(p => p.drop > 0), 'all slabs have dropped');
-  assert(late.some(p => p.tiltX !== 0 || p.tiltZ !== 0), 'slabs lean');
-
-  /* stand() brings the true shell back for work */
-  c.stand(f);
-  f.sinking.hidden.forEach(m => assert(m.visible, 'original visible after stand'));
-  const parked = f.body.children.filter(o => o.isMesh && !o.visible);
-  assert(parked.length >= 2, 'slabs parked after stand');
-
-  /* end() disposes the slabs and restores the shell for good */
-  assert.strictEqual(c.end(f), true, 'too late after a long sink');
-  assert.strictEqual(c.poses(f), null, 'no poses once ended');
-  assert.strictEqual(f.sinking, null, 'sinking state cleared');
-  const leftover = f.body.children.filter(o => o.isMesh);
-  assert.strictEqual(leftover.length, 0, 'slab meshes removed');
-});
-
-test('slabs keep falling and the fall continues after stand', () => {
-  const f = realHouse('cottage');
-  const c = f.collapse;
-  c.sink(f, 1);
-  const poses1 = c.poses(f);
-  const drops1 = poses1.map(p => p.drop);
-  c.stand(f);
-  c.sink(f, 0.5);
-  const poses2 = c.poses(f);
-  const drops2 = poses2.map(p => p.drop);
-  for (let i = 0; i < drops1.length; i++) {
-    assert(drops2[i] > drops1[i], 'slab ' + i + ' continued: ' + drops1[i] + ' -> ' + drops2[i]);
-  }
-  assert.strictEqual(f.sinking.slabs.length, poses1.length, 'same slab count');
-  c.end(f);
-});
-
-test('end reports late and restores the shell', () => {
-  const f = realHouse('cottage');
-  const c = f.collapse;
-  c.sink(f, 0.5);
-  assert.strictEqual(c.end(f), false, 'early enough to fall');
-  assert.strictEqual(f.sinking, null, 'state cleared');
-  const leftover = f.body.children.filter(o => o.isMesh);
-  assert.strictEqual(leftover.length, 0, 'no slabs left');
-
-  const f2 = realHouse('bungalow');
-  const c2 = f2.collapse;
-  c2.sink(f2, 3.5);
-  assert.strictEqual(c2.end(f2), true, 'too late for a fall');
-  assert.strictEqual(c2.poses(f2), null, 'poses cleared');
-});
-
-test('without section spans the shell still breaks into height-band slabs', () => {
-  const f = realHouse('cottage');
-  const c = f.collapse;
-  /* strip section spans to simulate models built before section-awareness */
-  f.body.traverse(o => {
-    if (o.isMesh && o.geometry && o.geometry.userData.sections) {
-      delete o.geometry.userData.sections;
-    }
-  });
-  c.sink(f, 1);
-  const poses = c.poses(f);
-  assert(poses && poses.length >= 1, 'height-band slabs created: ' + (poses && poses.length));
-  /* every visible mesh is hidden and replaced by slab meshes */
-  assert(f.sinking.hidden.length > 0, 'originals hidden');
-  f.sinking.hidden.forEach(m => assert(!m.visible, 'original hidden'));
-  const slabMeshes = f.body.children.filter(o => o.isMesh && o.visible);
-  assert(slabMeshes.length > 0, 'slab meshes visible');
-  c.end(f);
 });

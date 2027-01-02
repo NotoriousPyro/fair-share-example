@@ -1599,10 +1599,25 @@ RC.buildingDamage = (function () {
     });
   }
 
+  var CUT_SLICE = 6;            /* ms a frame for cutting razed shells up */
+
   /* a razed building's standing shell, on its way down */
-  function shell(step, f, dt) {
+  function shell(step, f, dt, mayCut) {
     var collapse = RC.models.warheadCollapse;
-    return !!collapse && collapse[step](f, dt);
+    return !!collapse && collapse[step](f, dt, step === 'sink' ? furnishedRooms(f.body) : null, mayCut);
+  }
+
+  /* Every razed shell goes on down. Cutting one up takes time, so a frame
+     cuts one, and more only while its share lasts. */
+  function sinkShells(dt) {
+    function work(until) {
+      var cut = false;
+      frames.forEach(function (f) {
+        if (f.razed && f.wave && shell('sink', f, dt, !cut || performance.now() < until)) cut = true;
+      });
+    }
+    if (RC.frameBudget) RC.frameBudget.run(CUT_SLICE, work);
+    else work(performance.now() + CUT_SLICE);
   }
 
   /* Work on a building in its true shape, then bend it again. */
@@ -3917,7 +3932,7 @@ RC.buildingDamage = (function () {
     });
     if (busy.length) share(busy);
     /* last, so that all the work above sees the buildings as they are */
-    frames.forEach(function (f) { if (f.razed && f.wave) shell('sink', f, dt); });
+    sinkShells(dt);
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
     /* a wall's skin gone: the rooms behind the hole are wanted now */
