@@ -285,6 +285,8 @@ RC.camera = (function () {
       if (locked && ((!aiming && !onFoot() && !inCar() && !inTank()) ||
           Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
       if (dx || dy) lookedAt = performance.now();
+      /* shooting from the wheel, the mouse lays the gun (js/drive-by.js) */
+      if (RC.driveBy && RC.driveBy.active) return;
       if (aiming) {
         /* aiming: the drag turns the aim itself (look right = yaw
            decreases, the cockpit convention) and it holds there — no

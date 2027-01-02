@@ -213,6 +213,8 @@ RC.garage = (function () {
   function repairCurrentCar() {
     var d = drivenCar();
     if (!d || !g) return;
+    /* shut first, or closing later would put the damaged bonnet back */
+    if (RC.workshopHood) RC.workshopHood.close();
     if (RC.car && RC.car.health && typeof RC.car.health.reset === 'function') {
       RC.car.health.reset(d.mesh);
     }
@@ -930,7 +932,32 @@ RC.garage = (function () {
   function frame() {
     if (!RC.workshopCamera) return;
     var state = RC.workshop.state(), d = drivenCar(), extra = RC.workshop.category(state.system);
-    RC.workshopCamera.update(d && d.mesh, poi.building, extra && extra.camera && extra.camera(state), state);
+    RC.workshopCamera.update(d && d.mesh, poi.building,
+      extra && extra.camera ? extra.camera(state) : engineView(state), state);
+  }
+
+  var SHOWS = { turbo: 'turbo', stage: 'turbo', intercooler: 'intercooler', intake: 'intake',
+    cooling: 'cooling' };
+
+  function underBonnet(state) { return state.system === 'Engine' || state.system === 'Turbo'; }
+
+  /* the bonnet up over the engine, or on its way down */
+  function bonnet(dt) {
+    if (!RC.workshopHood) return;
+    var state = RC.workshop.state(), d = drivenCar(), on = underBonnet(state);
+    var fitted = state.proposed || {};
+    RC.workshopHood.update(dt, d && d.mesh, on && !!RC.tuningParts.current(),
+      { turbo: !!fitted.turbo, intercooler: !!fitted.intercooler });
+  }
+
+  /* from over the nose, down into the bay at the part in question */
+  function engineView(state) {
+    var hood = RC.workshopHood, d = drivenCar();
+    /* the exhaust is an engine part, but its tip is round the back */
+    if (!hood || !d || !underBonnet(state) || state.slot === 'exhaust') return null;
+    var at = hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
+    if (!at) return null;
+    return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
   }
 
   /* his car, all of it, in the open bay with him at the wheel */
@@ -1002,6 +1029,7 @@ RC.garage = (function () {
     open = false;
     if (RC.garagePaint) RC.garagePaint.cancel();
     dropPreview();
+    if (RC.workshopHood) RC.workshopHood.close();
     if (panel) {
       panel.style.display = 'none';
       document.body.classList.remove('workshop-open');
@@ -1238,6 +1266,7 @@ RC.garage = (function () {
     if (open) {
       if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
       refreshPanel();
+      bonnet(dt);
       frame();
     }
   }

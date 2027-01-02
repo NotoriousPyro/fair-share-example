@@ -224,10 +224,17 @@ RC.workshopCamera = (function () {
     var want;
     if (view) {
       var at = view.at || { forward: 0, side: 0, up: 0.6 };
+      if (view.atWorld) {
+        var rx = view.atWorld.x - mesh.position.x, rz = view.atWorld.z - mesh.position.z;
+        at = { forward: rx * fx + rz * fz, side: rx * sx + rz * sz, up: view.atWorld.y - mesh.position.y };
+      }
       var d = [view.forward - at.forward, view.side - at.side, view.up - at.up];
       var len = Math.hypot(d[0], d[1], d[2]);
       want = { f: at.forward, s: at.side, u: at.up, az: Math.atan2(d[1], d[0]) / RAD,
-        el: Math.asin(d[2] / len) / RAD, far: len, fov: view.fov || 50 };
+        el: Math.asin(d[2] / len) / RAD, far: len,
+        /* wide enough for the car across the open width, and for its height */
+        fov: view.fov || Math.max(46, Math.min(92,
+          2 * Math.atan(Math.max(0.56 / (open * camera.aspect), 0.31 / tall)) / RAD)) };
     } else {
       mesh.updateWorldMatrix(true, true);
       var focus = RC.workshopFocus.of(mesh, state, function (node) {
