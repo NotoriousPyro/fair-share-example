@@ -1,6 +1,7 @@
 /* Real Car — js/sounds/road-audio.js: the recorded tyre, wind, rain and
  * gear-shift layer under the engine (assets/audio/road, CC0 — see its
- * README.md), and the rustle of grass, made here. Follows the engine bank's pattern: loops.js is fetched once
+ * README.md), and the rustle of grass, made here.
+ * loops.js is fetched once
  * by script-tag injection and decoded one entry at a time, so startup stays
  * responsive and a double-clicked index.html still works.
  *

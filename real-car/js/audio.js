@@ -115,7 +115,7 @@
  * unlock rule; before the unlock everything stays silent.
  *
  * Diagnostic: skidInfo() returns the last skid pass values for probes.
- * engineInfo() returns a snapshot of the voice (f0, engine host,
+ * engineInfo() returns a snapshot of the voice (engine host,
  * gains, trim, gear, app state) for probes, or null when silent.
  *
  * Classic script, self-registers on window.RC, touches WebAudio only
@@ -228,7 +228,7 @@ RC.audio = (function () {
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
     return { out: out, trim: trim, eg: eg, hp: hp,
-             engine: engine, road: null, f0: 0,
+             engine: engine, road: null,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
              sources: [tire, wind],
              nodes: [out, trim, eg, hp, tire, tlp, tg, wind, whp, wg] };
@@ -340,7 +340,6 @@ RC.audio = (function () {
       rpm: rpmArg === undefined ? st.rpm : rpmArg });
     var rpm = engine.rpm, load = engine.load;
     var r = clamp((rpm - 800) / 5200, 0, 1);
-    var f0 = v.f0 = RC.engineBank.firing(rpm);   /* the turbo and intake's cadence */
     var gain = 0.035 + 0.085 * r + 0.025 * load;
     gain *= 1 - 0.2 * engine.overrun;                     /* closed-throttle overrun */
     if (brake) gain *= 0.85;                              /* braking load cue */
@@ -348,9 +347,11 @@ RC.audio = (function () {
     var parts = (rode ? rode.engine && rode.engine.parts : drivetrain && drivetrain.parts) || {};
     var ps = RC.player && RC.player.state;
     var driving = !!rode || !ps || ps.mode === 'driving';
-    var boost = driving && (rode ? rode.engine && rode.engine.boost : drivetrain && drivetrain.boost) || 0;
-    v.engine.update(family.motor, { rpm: rpm, load: load, cut: engine.overrun, boost: boost,
-      exhaust: !!parts.exhaust, intake: !!(parts.intake || parts.filter), cams: !!parts.cams });
+    /* the turbo as it turns (js/tuning-audio.js) */
+    var turbo = RC.tuningAudio && RC.tuningAudio.turbo(rode ? rode.engine : drivetrain,
+      { t: t, rpm: rpm, load: load, driving: driving });
+    v.engine.update(RC.engineParts.of(family.motor, parts),
+      Object.assign({ rpm: rpm, load: load, cut: engine.overrun }, turbo));
     var fade = rode ? 1 : engineFade();
     v.eg.gain.setTargetAtTime(Math.max(gain * family.level * fade, 0.0001), t, 0.05);
     var vv = clamp(speedKmh / 140, 0, 1);
@@ -378,12 +379,6 @@ RC.audio = (function () {
     } else {
       v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
       v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
-    }
-    /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
-    if (RC.tuningAudio) {
-      RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: load,
-        fade: fade,
-        engine: rode && rode.engine, driving: driving });
     }
     var gear = st.gear || 1;
     if (gear !== lastGear) {
@@ -1012,12 +1007,11 @@ RC.audio = (function () {
   function isMuted() { return muted; }
 
   /* Diagnostic snapshot of the engine voice for probes (null when
-     silent): f0, engine host, gains, trim, gear and the app state. */
+     silent): engine host, gains, trim, gear and the app state. */
   function engineInfo() {
     if (!voice || !voiceCtx) return null;
     var st = (RC.car && RC.car.state) || {};
     return {
-      f0: Math.round(voice.f0 * 10) / 10,
       family: voice.family,
       kind: voice.engine.kind(),
       engineGain: Math.round(voice.eg.gain.value * 10000) / 10000,
