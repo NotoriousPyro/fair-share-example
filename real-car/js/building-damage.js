@@ -560,6 +560,7 @@ RC.buildingDamage = (function () {
   var POST_SHARE = 0.21;        /* of an impulse, what reaches a sound pier */
   var TIMBER_HOLDS = 170000, BRICK_HOLDS = 250000, LARGE_HOLDS = 330000;
   var WALL = 0.2;               /* m, half the thickness of a standing wall */
+  var NEARBY = 2;               /* m, walls this close to a blast indoors all give */
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
   var SOUND = 1.5;              /* the same for any other building, at least */
   var SPARE = 3;                /* times what it carries whole, a wall can */
@@ -775,8 +776,7 @@ RC.buildingDamage = (function () {
 
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
-    /* a floor that gave way under what landed on it */
-    if (f.razed || bay.smashed <= level) return false;
+    if (f.razed) return false;
     if (f.span) return !!bearers(f, bay, level);
     var walls = wallsAt(bay, level), own = Object.keys(walls);
     /* A floor rests on two columns, whatever the cladding does. Without them
@@ -1784,7 +1784,7 @@ RC.buildingDamage = (function () {
 
   /* A blow of `joules` on the wall within `box`, sending what it breaks at
      `push` (world, m/s). */
-  function wreck(f, box, joules, push) {
+  function wreck(f, box, joules, push, struck) {
     var s = structureOf(f);
     if (!s) {
       /* a fitted building with no members of its own (the control tower,
@@ -1799,7 +1799,7 @@ RC.buildingDamage = (function () {
       return;
     }
     var hangar = hangarOf(f.body);
-    var result = (hangar || RC.models.residentialParts).strike(s, box, joules);
+    var result = (hangar || RC.models.residentialParts).strike(s, box, joules, struck);
     (f.exposed || (f.exposed = [])).push(box);
     var loose = result.broke.map(function (m) { return { m: m, v: push }; })
       .concat(result.fell.map(function (m) { return { m: m, v: null }; }))
@@ -1963,7 +1963,7 @@ RC.buildingDamage = (function () {
           section.wall.axis === 'z' ? section.wall.out * 2 : 0)
           .applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
         RC.structuralDebris.body(piece, { v: v, w: new THREE.Vector3(1.5, 2.5, 1.5),
-          floor: function (x, z, y) { return memberFloor(f, x, z, y); }, site: siteOf(f) });
+          floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
       }
     });
     changes++;
@@ -1983,9 +1983,6 @@ RC.buildingDamage = (function () {
     return !!(f && f.flights && f.flights[level] && f.flights[level].gone);
   }
 
-  /* the floors of a bay below this level can still be landed on */
-  function floorsUp(bay) { return Math.min(bay.top, bay.smashed || bay.top); }
-
   /* the floor or ground under (x, z) for what falls from height y */
   function memberFloor(f, x, z, y) {
     var body = f.body, at = body.worldToLocal(new THREE.Vector3(x, y, z)), size = body.userData.size;
@@ -1995,29 +1992,8 @@ RC.buildingDamage = (function () {
     var floor = f.structure && body.userData.floorY || 0;
     var level = Math.max(0, Math.floor((at.y - floor - 0.5) / f.storey));
     var bay = f.bays.find(function (b) { return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1; });
-    while (level > 0 && (floorGone(body, level, at.x, at.z) || bay && level >= floorsUp(bay))) level--;
+    while (level > 0 && (floorGone(body, level, at.x, at.z) || bay && level >= bay.top)) level--;
     return Math.max(ground, body.position.y + floor + level * f.storey);
-  }
-
-  /* what stands about a falling section of frame f, for js/structural-debris.js */
-  function siteOf(f) {
-    if (!RC.models.fallLoad) return null;
-    return f.site || (f.site = RC.models.fallLoad.site(f, {
-      near: function (at, reach) {
-        return RC.buildingRegistry ? RC.buildingRegistry.near(at, reach).map(function (e) { return e.body; })
-          .filter(function (body) { return COVERED[body.name] && body.userData.size; }).map(frameOf) : [];
-      },
-      stands: function (part) { return part.bays ? upright(part) : live(part); },
-      framed: function () { return framed(f.body); },
-      weigh: weigh
-    }));
-  }
-
-  /* what the blows did is worked out once for all that land close together:
-     update() settles the frame, which bends it anew */
-  function weigh(f) {
-    hurt(f.body);
-    if (!(f.wait > 0)) f.wait = 0.1;
   }
 
   /* one member, or the parts of one span, breaks free and falls */
@@ -2043,7 +2019,7 @@ RC.buildingDamage = (function () {
     v.x += odd(78.233); v.y += push ? 1 + odd(3.17) : 0; v.z += odd(39.42);
     var flight = RC.structuralDebris.body(piece, { v: v,
       w: new THREE.Vector3(odd(5.1) * 6, odd(9.7) * 4, odd(2.3) * 6),
-      floor: function (x, z, y) { return memberFloor(f, x, z, y); }, site: siteOf(f) });
+      floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
     (f.loose || (f.loose = [])).push(flight);
   }
 
@@ -2235,7 +2211,7 @@ RC.buildingDamage = (function () {
     v.x += odd(78.233); v.z += odd(39.42);
     var flight = RC.structuralDebris.body(piece, { v: v,
       w: new THREE.Vector3(odd(5.1) * 6, odd(9.7) * 4, odd(2.3) * 6),
-      floor: function (x, z, y) { return memberFloor(f, x, z, y); }, site: siteOf(f) });
+      floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
     (f.loose || (f.loose = [])).push(flight);
   }
 
@@ -2368,8 +2344,10 @@ RC.buildingDamage = (function () {
         }
       } else if (!hangarOf(f.body) && RC.models.blastMembers) {
         /* a wide blast breaks the same supports, but sends grouped debris */
-        var s = structureOf(f), hit = s && blastBox(f.body, at, radius, joules);
-        if (hit) RC.models.blastMembers.blast(f, s, hit, blastPush(hit), memberHooks);
+        var s = structureOf(f);
+        if (s) blastHits(f.body, at, radius, joules).forEach(function (hit) {
+          RC.models.blastMembers.blast(f, s, hit, blastPush(hit), memberHooks);
+        });
       }
     }
     /* a wide blast's roof sections have already gone, grouped, with its
@@ -2412,16 +2390,30 @@ RC.buildingDamage = (function () {
     return [at.x - half, at.x + half, at.y - half, at.y + half, at.z - half, at.z + half];
   }
 
-  /* The wall a blast reaches, as blastWreck reads it: one box on the side
-   * that faces it, about the nearest point, through the wall's thickness, at
-   * the height the blast reached, with the joules faded by distance. A wall
-   * behind an intact one takes nothing, and what is out of reach takes
-   * nothing. A blast from inside takes the nearest wall. Null when the
-   * blast reaches no wall. */
-  function blastBox(body, at, radius, joules) {
+  /* is no wall of the outline, other than side i, between the two points? */
+  function clearTo(outline, i, x0, z0, x1, z1) {
+    function turn(ax, az, bx, bz, cx, cz) {
+      return Math.sign((bx - ax) * (cz - az) - (bz - az) * (cx - ax));
+    }
+    return outline.every(function (a, j) {
+      var b = outline[(j + 1) % outline.length];
+      return j === i ||
+        turn(x0, z0, x1, z1, a[0], a[1]) * turn(x0, z0, x1, z1, b[0], b[1]) >= 0 ||
+        turn(a[0], a[1], b[0], b[1], x0, z0) * turn(a[0], a[1], b[0], b[1], x1, z1) >= 0;
+    });
+  }
+
+  /* The walls a blast reaches, as blastWreck reads them: a box on each, about
+   * the nearest point, through the wall's thickness, at the height the blast
+   * reached, with the joules faded by distance. From outside it is the one
+   * side that faces it: a wall behind an intact one takes nothing. From
+   * inside it is the nearest wall and any other in sight within NEARBY, so
+   * both sides of a corner give. The nearest comes first, and the hits share `struck`, so that a member in two
+   * boxes takes the blast once. */
+  function blastHits(body, at, radius, joules) {
     var plan = body.userData.plan, outline = plan && plan.outline;
-    if (!outline) return null;
-    var within = inside(outline, at.x, at.z), best = null;
+    if (!outline) return [];
+    var within = inside(outline, at.x, at.z), walls = [];
     for (var i = 0; i < outline.length; i++) {
       var a = outline[i], b = outline[(i + 1) % outline.length];
       var alongX = a[1] === b[1];
@@ -2431,24 +2423,23 @@ RC.buildingDamage = (function () {
       var x = a[0] + dx * t, z = a[1] + dz * t;
       var d = Math.hypot(at.x - x, at.z - z);
       if (d >= radius) continue;
-      if (!within && (at.x - x) * nx + (at.z - z) * nz <= 0) continue;
-      if (!best || d < best.d) {
-        best = { d: d, x: x, z: z, nx: nx, nz: nz,
-          ax: alongX ? Math.sign(dx) : 0, az: alongX ? 0 : Math.sign(dz) };
-      }
+      if (within ? !clearTo(outline, i, at.x, at.z, x, z) : (at.x - x) * nx + (at.z - z) * nz <= 0) continue;
+      walls.push({ d: d, x: x, z: z, nx: nx, nz: nz,
+        ax: alongX ? Math.sign(dx) : 0, az: alongX ? 0 : Math.sign(dz) });
     }
-    if (!best) return null;
-    var load = joules * (1 - best.d / radius) - SHRUG;
-    if (load <= 0) return null;
+    walls.sort(function (a, b) { return a.d - b.d; });
+    walls = walls.filter(function (w, i) { return !i || within && w.d < NEARBY; });
     var half = Math.min(1.8, Math.max(0.6, radius * 0.45));
-    var y = Math.max(0.2, at.y);
-    var box = [best.x - Math.abs(best.ax) * half - Math.abs(best.nx) * WALL,
-      best.x + Math.abs(best.ax) * half + Math.abs(best.nx) * WALL,
-      y - 0.9, y + 0.9,
-      best.z - Math.abs(best.az) * half - Math.abs(best.nz) * WALL,
-      best.z + Math.abs(best.az) * half + Math.abs(best.nz) * WALL];
-    box.struck = true;
-    return { box: box, load: load, nx: best.nx, nz: best.nz };
+    var y = Math.max(0.2, at.y), struck = new Set();
+    return walls.map(function (w) {
+      var box = [w.x - Math.abs(w.ax) * half - Math.abs(w.nx) * WALL,
+        w.x + Math.abs(w.ax) * half + Math.abs(w.nx) * WALL,
+        y - 0.9, y + 0.9,
+        w.z - Math.abs(w.az) * half - Math.abs(w.nz) * WALL,
+        w.z + Math.abs(w.az) * half + Math.abs(w.nz) * WALL];
+      box.struck = true;
+      return { box: box, load: joules * (1 - w.d / radius) - SHRUG, nx: w.nx, nz: w.nz, struck: struck };
+    }).filter(function (hit) { return hit.load > 0; });
   }
 
   /* the way the debris of the wall a blast reached leaves, world m/s */
@@ -2458,9 +2449,9 @@ RC.buildingDamage = (function () {
 
   /* The studs and boards of a house take a close blast where it lands. */
   function blastWreck(f, at, radius, joules) {
-    var hit = blastBox(f.body, at, radius, joules);
-    if (!hit) return;
-    wreck(f, hit.box, hit.load, blastPush(hit));
+    blastHits(f.body, at, radius, joules).forEach(function (hit) {
+      wreck(f, hit.box, hit.load, blastPush(hit), hit.struck);
+    });
   }
 
   /* ---- cutting the fallen part out of the drawn building ---- */
@@ -3676,7 +3667,22 @@ RC.buildingDamage = (function () {
 
   function land(p) {
     hurt(p.f.body);
-    if (!p.level) p.bays.forEach(function (b) { b.settled = true; });
+    p.bays.forEach(function (b) {
+      if (!p.level) b.settled = true;
+      var area = (b.x1 - b.x0) * (b.z1 - b.z0);
+      var energy = area * (b.drop / p.f.storey) * 210 * 9.81 * b.drop;
+      /* the concrete floors of a large building catch what lands on them */
+      function strike(bay, level, fraction) {
+        if (framed(p.f.body)) return;
+        var supports = Object.values(wallsAt(bay, level)).filter(live);
+        supports.forEach(function (w) { w.taken += energy * fraction / supports.length; });
+      }
+      if (p.level) strike(b, p.level - 1, 0.4);
+      SIDES.forEach(function (side) {
+        var neighbour = next(p.f, b, side);
+        if (neighbour && !p.bays.includes(neighbour)) strike(neighbour, p.level, 0.06);
+      });
+    });
     shed(p.f);
     changes++;
   }
@@ -3719,6 +3725,29 @@ RC.buildingDamage = (function () {
     });
   }
 
+  /* A floor that lands upstairs or below passes its impact to the joints
+     that actually carry that floor. Framed landmarks share most of the blow
+     with the surviving frame; the old whole-building shortcut stays gone. */
+  function secondary(p, s) {
+    var f = p.f, bay = s.supportBay;
+    if (!framed(f.body) || !bay) return;
+    var level = Math.max(0, p.level - 1);
+    var supports = Object.values(wallsAt(bay, level)).filter(live).concat(columnsAt(bay, level).filter(upright));
+    if (!supports.length) {
+      SIDES.forEach(function (side) {
+        var other = next(f, bay, side);
+        if (other) supports.push.apply(supports, Object.values(wallsAt(other, level)).filter(live));
+      });
+    }
+    if (!supports.length) return;
+    var area = (bay.x1 - bay.x0) * (bay.z1 - bay.z0);
+    var energy = Math.min(55000, area * 135 * 9.81 * s.drop * s.drop * 0.035);
+    supports.forEach(function (w) {
+      w.taken += Math.min(w.holds * 0.2, energy / supports.length);
+    });
+    shed(f);
+  }
+
   /* What a piece of a broken building comes down on at (x, z), y about its
      own height: the ground, a car, or the highest floor still up below it. */
   function floorUnder(f) {
@@ -3731,7 +3760,7 @@ RC.buildingDamage = (function () {
       var root = y - at.y;
       if (bay) {
         height = root + base;
-        for (var n = 1; n < floorsUp(bay) && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
+        for (var n = 1; n < bay.top && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
       }
       if (height === null) height = RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : root;
       return height;
@@ -3775,7 +3804,7 @@ RC.buildingDamage = (function () {
     if (t < s.delay) return;
     var going = RC.models.supportMotion.release(RC.roofDebris.step, s);
     p.floor = p.floor || floorUnder(p.f);
-    s.body = debris.body(s.g, { v: going.v, w: going.w, floor: p.floor, up: s.normal, site: siteOf(p.f) });
+    s.body = debris.body(s.g, { v: going.v, w: going.w, floor: p.floor, up: s.normal });
   }
 
   function struck(s, before, t) {
@@ -3839,7 +3868,10 @@ RC.buildingDamage = (function () {
       p.slabs.forEach(function (s) {
         letGo(p, s, p.t);
         /* the big ones are heard and seen striking, one after another */
-        if (struck(s, before, p.t)) thud = s;
+        if (struck(s, before, p.t)) {
+          if (!s.secondary) { s.secondary = true; secondary(p, s); }
+          thud = s;
+        }
       });
       if (thud && RC.impactDebris && !(p.thudded > p.t - 0.25)) {
         p.thudded = p.t;

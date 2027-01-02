@@ -19,6 +19,7 @@ RC.workshopFocus = (function () {
   var PLACE = { intake: 'engine', filter: 'engine', manifold: 'engine', ecu: 'engine',
     cams: 'engine', pistons: 'engine', balancing: 'engine', Engine: 'engine',
     exhaust: 'exhaust', turbo: 'turbo', stage: 'turbo', intercooler: 'turbo', Turbo: 'turbo',
+    radiator: 'cooling', oilcooler: 'cooling',
     tyres: 'tyres', wheels: 'tyres', Chassis: 'tyres', suspension: 'suspension',
     pads: 'brakes', brakes: 'brakes',
     transmission: 'transmission', flywheel: 'bellhousing',
@@ -66,11 +67,23 @@ RC.workshopFocus = (function () {
      it stays under the slope of the raised bonnet */
   var ABOVE = { az: 30, el: 40 }, AHEAD = { az: 25, el: 8 };
   var BESIDE = 0.04;       /* m round the part, for what it is mounted among */
+  /* from in front a part smaller than this keeps as much in view each way, m: closer,
+     and the camera is in the bumper with nothing to place it by */
+  var SEEN = 0.55;
 
   function part(points, face) {
     var from = face[2] > Math.abs(face[0]) ? ABOVE : AHEAD;
     /* from in front it is looked at past where the nose skin was */
-    return view(around(points, BESIDE), from.az, from.el, 40, from === AHEAD);
+    var box = around(points, BESIDE);
+    var small = box.max.every(function (high, k) { return high - box.min[k] < SEEN; });
+    if (from === AHEAD && small) {
+      box.min.forEach(function (low, k) {
+        var short = Math.max(0, SEEN - (box.max[k] - low)) / 2;
+        box.min[k] -= short;
+        box.max[k] += short;
+      });
+    }
+    return view(box, from.az, from.el, 40, from === AHEAD);
   }
 
   function of(mesh, state, frame) {
@@ -88,6 +101,8 @@ RC.workshopFocus = (function () {
     if (f) return view(box.apply(null, f.box), f.az, f.el, f.fov, true);
     if (what === 'engine') return view(box(0.18, 0.5, -0.5, 0.5, 0.4, 0.72), 28, 34, 40);
     if (what === 'turbo') return view(box(0.22, 0.48, -0.15, 0.5, 0.38, 0.68), 55, 38, 38);
+    /* the coolers in the nose pocket, faced from low in front of the nose */
+    if (what === 'cooling') return view(box(0.34, 0.5, -0.28, 0.28, 0.12, 0.42), 25, 8, 40, true);
     if (what === 'transmission') {
       var housings = find(mesh, function (n) { return n.name === 'workshop-gearbox'; });
       var gearBox = measure(housings, frame, 0.16);

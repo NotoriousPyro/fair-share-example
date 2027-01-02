@@ -66,6 +66,17 @@ for (const timber of [true, false]) {
   });
 }
 
+test('two boxes of one blow harm a member in both only once', () => {
+  const s = parts.register(plan(true)), struck = new Set();
+  const front = [2.5, 5, 0, 2.8, 2.5, 3.5], side = [3.5, 4.5, 0, 2.8, 1, 5];
+  parts.strike(s, front, 1000, struck);
+  parts.strike(s, side, 1000, struck);
+  const both = s.members.filter(m => inside(m, front) && inside(m, side));
+  assert.ok(both.length, 'the boxes meet in the corner');
+  assert.ok(both.every(m => m.harm === 1000));
+  assert.ok(s.members.filter(m => inside(m, side) && !inside(m, front)).every(m => m.harm === 1000));
+});
+
 test('members are drawn where they are, bricks one by one', () => {
   const { THREE: T, RC } = game;
   for (const timber of [true, false]) {

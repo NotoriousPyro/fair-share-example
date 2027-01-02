@@ -112,6 +112,17 @@ test('a rocket into the upstairs wall breaks that floor, not the ground floor', 
   assert.ok(pieces.every(p => /^f0\//.test(p.userData.id)), 'the wall facing the blast');
 });
 
+test('a blast indoors in a corner breaks both of its walls, and none behind it', () => {
+  for (const [radius, joules] of [[4, 600000], [12, 600000]]) {
+    const { RC, THREE, home, frameIds, settle } = town();
+    home(0);
+    RC.buildingDamage.blast(new THREE.Vector3(2.6, 1.0, 1.6), radius > 4 ? radius : 2.5, joules);
+    settle();
+    const sides = new Set(frameIds().map(id => id.split('/')[0]));
+    assert.deepStrictEqual([...sides].sort(), ['f0', 'f1'], 'radius ' + radius);
+  }
+});
+
 test('a distant miss breaks nothing', () => {
   const { RC, THREE, home, members, settle } = town();
   const house = home(0);

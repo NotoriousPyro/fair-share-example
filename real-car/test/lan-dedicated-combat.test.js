@@ -19,6 +19,35 @@ async function until(check, ms = 60000) {
   assert.fail('waited in vain for ' + check);
 }
 
+/* the town driven forward n of its own steps (50 ms of its time each).
+   Every step's rows go out as droppable texts, each followed by a ping the
+   client answers, and the transport closes a client answering more than 200
+   frames a second — so the steps go one at a time with a moment to drain
+   between: a wait costs the town's work, not its real time — the step ask
+   population.js answers */
+async function forward(city, n) {
+  while (n-- > 0) {
+    await city.population.hurry(1);
+    await pause(50);
+  }
+  await pause(20);
+}
+
+/* until(), with the town driven forward between polls and something sent
+   every half town-second or so, as the real-time waits did: the same
+   budget and the same failure */
+async function untilTown(city, check, send, ms = 60000) {
+  const end = Date.now() + ms;
+  let steps = 10;                    /* send on the first poll, then every 10 steps */
+  while (Date.now() < end) {
+    if (check()) return;
+    if (send && steps >= 10) { send(); steps = 0; }
+    await forward(city, 1);
+    steps++;
+  }
+  assert.fail('waited in vain for ' + check);
+}
+
 /* What a browser host judges with, measured headlessly from the same files
  * the game loads — index.html order, under the same shell the town thread
  * gives them (lan-host/dedicated/population.js) — so the numbers are the
@@ -119,10 +148,8 @@ test('the city judges shots, fists and blasts, and players above seat four see t
   const gun = [0, cm(x), cm(at.y) + 130, cm(z), 1000, 0, 0, 0];
   const got = (player, type) => player.heard.find(m => m[0] === type);
   /* the town takes a while to stand up: pull until somebody is hit */
-  const firing = setInterval(() => shooter.send('gun', gun), 500);
-  t.after(() => clearInterval(firing));
-  await until(() => got(victim, 'struck'));
-  clearInterval(firing);
+  city.population.tick();          /* the walkers as moved, at once */
+  await untilTown(city, () => got(victim, 'struck'), () => shooter.send('gun', gun));
   await until(() => got(watcher, 'bang'));
   assert.strictEqual(got(watcher, 'bang')[2][0], shooter.id);
   assert.ok(!got(watcher, 'struck'), 'only the one hit is wounded');
@@ -134,7 +161,7 @@ test('the city judges shots, fists and blasts, and players above seat four see t
 
   /* a grenade at the victim's feet */
   shooter.send('bomb', [0, Math.round((x + 2) * 10), Math.round(at.y * 10) + 5, Math.round(z * 10), shooter.id]);
-  await until(() => got(victim, 'wound') && got(watcher, 'seen'));
+  await untilTown(city, () => got(victim, 'wound') && got(watcher, 'seen'));
   assert.strictEqual(got(watcher, 'seen')[2][4], shooter.id, 'under the thrower\u2019s own seat');
 
   /* a car somebody sits in is the driver's to break */
@@ -142,10 +169,8 @@ test('the city judges shots, fists and blasts, and players above seat four see t
   driver.send('car', [1, 0, cm(x), 0, cm(z + 20), 0, 1, 7, cm(x), cm(z + 20), 0, 0, 0]);
   await until(() => city.vehicles.driving(driver.id));
   const south = [0, cm(x), cm(at.y) + 100, cm(z), 0, 0, 1000, 0];
-  const at2 = setInterval(() => shooter.send('gun', south), 500);
-  t.after(() => clearInterval(at2));
-  await until(() => got(driver, 'dent'));
-  clearInterval(at2);
+  city.population.tick();          /* the car, as driven, at once */
+  await untilTown(city, () => got(driver, 'dent'), () => shooter.send('gun', south));
 
   /* killed at the wheel, they start again across town, as the watchers see */
   const context = vm.createContext({ window: {} });
@@ -178,11 +203,12 @@ test('the warhead takes the town\u2019s own people and cars at once', { timeout:
 
   const socket = new WebSocket('ws://127.0.0.1:' + port + '/city', { headers: { origin: 'http://127.0.0.1:' + port } });
   const people = new Map(), cars = new Map();   /* id -> its last row */
-  let id, sent = false;
+  let id, sent = false, armed = false;
   socket.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.t === 'welcome') id = m.id;
     if (m.t === 'op' && m.d[2] === 'warhead') sent = true;
+    if (m.t === 'bunker' && m.d[0] === 'state' && m.d[1][2].length) armed = true;
     if (m.t !== 'town') return;
     const list = [cars, null, people][m.d[4]];     /* the kinds of row, as population.js */
     if (list) m.d[5].forEach(row => list.set(row[0], row));
@@ -197,7 +223,7 @@ test('the warhead takes the town\u2019s own people and cars at once', { timeout:
   const walker = city.snapshot.walkers.get(id), { x, z } = walker;
   const near = (px, pz) => Math.hypot(px / 10 - x, pz / 10 - z) < 140;
   const close = () => [...cars.values()].filter(c => near(c[3], c[4]));
-  await until(() => close().length);
+  await untilTown(city, () => close().length);
   Object.assign(walker, { x: -440, z: 419 });
   say('bunker', ['take', 0]);
   say('bunker', ['press']);
@@ -205,12 +231,16 @@ test('the warhead takes the town\u2019s own people and cars at once', { timeout:
   Object.assign(walker, { x, z });
   ahead += 1000;
   say('bunker', ['arm']);
-  await pause(1000);
+  await until(() => armed);        /* the arm said, before the clock jumps */
+  await forward(city, 20);         /* a second back among his people: while he
+                                     was away the town thinned round this spot,
+                                     and it fills again before it goes off */
   ahead += 31000;
   await until(() => sent);
   cars.clear();
   people.clear();
-  await pause(1500);
+  await forward(city, 30);         /* the cloud expands in town time */
+  await pause(100);                /* all the rows it said, arrived */
   const standing = [...people.values()].filter(p => near(p[2], p[3]) && !(p[5] & 1));
   const whole = close().filter(c => !(c[6] & 2));
   assert.ok(close().length, 'the wrecks are shown');
@@ -240,6 +270,7 @@ test('the city fells a bunker guard once, and a late arrival sees him lie', { ti
     await until(() => id);
     /* at the bunker */
     Object.assign(city.snapshot.walkers.get(id), { x: -440, z: 445, m: 1 });
+    city.population.tick();        /* at the bunker, at once */
     return { id, falls, wounds, send: (t, d) => socket.send(JSON.stringify({ t, d })) };
   }
 
@@ -251,16 +282,14 @@ test('the city fells a bunker guard once, and a late arrival sees him lie', { ti
   };
   /* guard 1, where the shooter sees him: a rifle bullet in the head */
   const shot = [1, 0, 0, 1000, 2000, 0, 0, 1000, -44000, 43000, 500];
-  const firing = setInterval(() => shooter.send('guardhit', shot), 500);
-  t.after(() => clearInterval(firing));
-  await until(() => blows(friend).length && blows(shooter).length);
-  clearInterval(firing);
+  await untilTown(city, () => blows(friend).length && blows(shooter).length,
+    () => shooter.send('guardhit', shot));
   assert.deepStrictEqual(blows(friend)[0].slice(2, 5), [-44000, 43000, 500], 'where he was struck');
-  await until(() => friend.wounds.length && posed(friend), 30000);
+  await untilTown(city, () => friend.wounds.length && posed(friend), null, 30000);
   assert.strictEqual(blows(friend).length, 1, 'he falls once');
 
   const late = await join();
-  await until(() => blows(late).length && posed(late) && late.wounds.length);
+  await untilTown(city, () => blows(late).length && posed(late) && late.wounds.length);
 });
 
 test('shots and fists are judged by the cars and figures the browsers draw', { timeout: TOWN }, async t => {
@@ -327,48 +356,48 @@ test('shots and fists are judged by the cars and figures the browsers draw', { t
 
   /* the town takes a while to stand up: fire into the bike until it dents */
   const control = { x: x0, y: 0.8, z: z0 + 16 };
-  const firing = setInterval(() => shooterA.send('gun', gun(control, 0, -1, 5.5)), 500);
-  t.after(() => clearInterval(firing));
-  await until(() => dents(driverA) > 0);
-  clearInterval(firing);
-  await pause(1500);                   /* let in-flight shots land and the magazine refill */
+  await until(() => city.vehicles.driving(driverA.id) && city.vehicles.driving(driverB.id));
+  city.population.tick();              /* the cars and walkers, at once */
+  await untilTown(city, () => dents(driverA) > 0,
+    () => shooterA.send('gun', gun(control, 0, -1, 5.5)));
+  await forward(city, 30);             /* in-flight shots land, the magazine refills */
   const before = dents(driverA);
 
   /* a shot past the bike's flank: through a sedan's box, past the real bike's */
   const side = { x: x0 + sideOffset, y: 0.8, z: z0 + 16 };
   shooterA.send('gun', gun(side, 0, -1, 5.5));
-  await until(() => bangAt(watcher, side));
-  await pause(150);
+  await untilTown(city, () => bangAt(watcher, side));
+  await forward(city, 3);              /* the window a dent would show in */
   assert.strictEqual(dents(driverA), before, 'a shot past the motorbike must not dent it');
 
   /* a shot into the firetruck's flank, beyond where a sedan's box ends */
-  await pause(1500);
+  await forward(city, 30);             /* the magazine refills */
   const back = { x: x0 + truckOffset, y: 0.8, z: z0 + 12 };
   shooterB.send('gun', gun(back, 0, 1, 3.5));
-  await until(() => bangAt(watcher, back));
-  await pause(150);
+  await untilTown(city, () => bangAt(watcher, back));
+  await forward(city, 3);
   assert.ok(dents(driverB) > 0, 'a shot into the firetruck must dent it');
 
   /* fists: into the measured reach the blow lands, just past it, it does not,
      and both players see the same single hit */
   Object.assign(walkers.get(shooterA.id), { x: x0, y: 0, z: z0, h: -Math.PI / 2, m: 1 });
   Object.assign(walkers.get(watcher.id), { x: x0 + dIn, y: 0, z: z0, h: Math.PI / 2, m: 1 });
-  await pause(300);
+  city.population.tick();              /* where they stand, at once */
   shooterA.send('fist', 0);
-  await until(() => punched(watcher) > 0);
+  await untilTown(city, () => punched(watcher) > 0);
   assert.deepStrictEqual(watcher.heard.find(m => m[0] === 'punched')[2].slice(0, 2),
     [watcher.id, shooterA.id]);
-  await pause(500);
+  await forward(city, 10);             /* the punch's cooldown */
   Object.assign(walkers.get(watcher.id), { x: x0 + dOut, z: z0 });
-  await pause(300);
+  city.population.tick();
   shooterA.send('fist', 0);
-  await pause(1200);
+  await forward(city, 24);             /* the window a late blow would show in */
   assert.strictEqual(punched(watcher), 1, 'a punch just past the reach must not land');
-  await pause(400);
+  await forward(city, 8);              /* cooldown again */
   Object.assign(walkers.get(watcher.id), { x: x0 + dKick, z: z0 });
-  await pause(300);
+  city.population.tick();
   shooterA.send('fist', 1);
-  await pause(1500);
+  await forward(city, 30);
   assert.strictEqual(punched(watcher), 1, 'a kick just past its reach must not land');
   assert.strictEqual(punched(shooterA), 1, 'both players see the same single hit');
 });
