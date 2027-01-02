@@ -29,6 +29,8 @@ RC.app = (function () {
   var beside = null;         /* the card's way of building them beside the page */
   var asked = 0, allBuilt = false;
   var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
+  var LOOK_EVERY = 90;       /* frames between looks for newcomers */
+  var START_HOLD = 10000;    /* ms of a new round that Auto does not judge */
   var PAINT_WAIT = 8000, paintAsked = 0;   /* ms for the car's paint to decode */
   var shaderSeen = {};       /* materials and ways of drawing them already queued */
   var lateQueue = [], lateWait = 0;   /* added to the town since */
@@ -170,8 +172,8 @@ RC.app = (function () {
   }
 
   /* one mesh for each material and way of drawing it */
-  function queueUnseen(root, queue, shownOnly) {
-    root[shownOnly ? 'traverseVisible' : 'traverse'](function (o) {
+  function queueUnseen(root, queue) {
+    root.traverse(function (o) {
       [].concat(o.material || []).forEach(function (m) {
         var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
           !!o.isSkinnedMesh].join();
@@ -187,26 +189,27 @@ RC.app = (function () {
      only, and when a lamp then goes out or comes on they are all built in
      one frame. So look for newcomers every second and a half, and build
      theirs for each number of lamps: what 3 ms allow each frame, and after
-     a mesh that needed a new shader no more until the next. */
+     one that needed a new shader no more until the next. */
+  var late = null, lateCount = 0;   /* the newcomer being built, and for how many lamps */
   function warmNewcomers() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
-    if (!lateQueue.length) {
-      if (++lateWait >= 90) {
+    if (!late && !lateQueue.length) {
+      if (++lateWait >= LOOK_EVERY) {
         lateWait = 0;
         queueUnseen(scene, lateQueue);
       }
       return;
     }
-    var next, built = renderer.info.programs.length;
+    var built = renderer.info.programs.length;
     var until = performance.now() + 3;
     var part = Object.create(scene);
-    part.traverse = function (visit) { visit(next); };
+    part.traverse = function (visit) { visit(late); };
     var compile = function () { renderer.compile(part, cam); };
     do {
-      next = lateQueue.pop();
-      compile();
-      RC.emergencyLighting.eachCount(compile);
-    } while (lateQueue.length && renderer.info.programs.length === built &&
+      if (!late) { late = lateQueue.pop(); lateCount = 0; }
+      RC.emergencyLighting.withCount(lateCount, compile);
+      if (++lateCount > RC.emergencyLighting.count) late = null;
+    } while ((late || lateQueue.length) && renderer.info.programs.length === built &&
              performance.now() < until);
   }
 
@@ -216,8 +219,6 @@ RC.app = (function () {
      the game has, and only then draws the town. A graphics card that can
      build beside the page is handed them as fast as the frames allow;
      without that they go one a frame. */
-  /* Only what the menu and the first drive show: the rest of the town is
-     warmNewcomers' to build in play, a little each frame. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
     if (shaderQueue && !shaderQueue.length && lampCounts.length) {
@@ -229,8 +230,7 @@ RC.app = (function () {
       /* one mesh for each material and way of drawing it */
       shaderQueue = [];
       makeChaseParts();
-      queueUnseen(scene, shaderQueue, true);
-      warmUpPlayView(function () { queueUnseen(scene, shaderQueue, true); });
+      queueUnseen(scene, shaderQueue);
       queueUnseen(chaseParts, shaderQueue);
       shaderList = shaderQueue.slice();
       var gl = renderer.getContext && renderer.getContext();
@@ -486,6 +486,12 @@ RC.app = (function () {
   }
 
   function setState(s) {
+    /* a round begins: what it brought is looked for at once, and Auto does
+       not trade lamps or detail on the strength of the first frames */
+    if (s === 'play' && (state === 'menu' || state === 'intro')) {
+      lateWait = LOOK_EVERY;
+      RC.graphicsQuality.hold(START_HOLD);
+    }
     if (s !== 'play') RC.emergencyLighting.clear();
     if (s !== 'play' && RC.car.hideFireWarning) RC.car.hideFireWarning();
     if (introActive && s !== 'intro' && s !== 'pause' &&
