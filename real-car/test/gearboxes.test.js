@@ -15,7 +15,7 @@ function game() {
     loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), context));
   const RC = context.RC, data = { carParts: {}, ownedCars: [
     { id: 'v', model: 'vehicles.van' }, { id: 'c', model: 'vehicles.coupe' }, { id: 'c2', model: 'vehicles.coupe' }] };
-  let wallet = 1000;
+  let wallet = 20000;
   RC.save = { load: () => data, save() {}, wallet: () => wallet, spendWallet: n => { wallet -= n; } };
   return { RC, parts: RC.tuningParts, wallet: () => wallet };
 }
@@ -30,7 +30,7 @@ test('a coupe takes the eight-speed, paid once, and goes back to stock free', ()
   g.parts.remove('c', 'transmission');
   assert.strictEqual(box().ratios.length, 7);
   g.parts.fit('c', 'gearbox-road-8');
-  assert.strictEqual(g.wallet(), 660);
+  assert.strictEqual(g.wallet(), 14800);
 
   /* driven flat out it uses all eight */
   const T = g.RC.transmission, run = T.create();
@@ -49,7 +49,7 @@ test('a gearbox made for another kind of car is refused and costs nothing', () =
   assert.deepStrictEqual({ ...g.parts.fit('own', 'gearbox-road-8') }, { ok: false, reason: 'Made for coupes', cost: 0 });
   assert.ok(g.parts.fit('v', 'gearbox-road-5').ok);
   assert.ok(!g.parts.fit('c', 'gearbox-road-5').ok);
-  assert.strictEqual(g.wallet(), 740);
+  assert.strictEqual(g.wallet(), 16800);
 });
 
 test('the sedan keeps five gears until the CVT is bought, which never shifts', () => {

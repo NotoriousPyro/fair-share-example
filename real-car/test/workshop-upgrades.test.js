@@ -210,7 +210,7 @@ test('a failed buy cancels the proposed hardware instead of leaving it on trial'
 });
 
 test('buying a conversion, cooler and stage in order, cancelling a choice and reopening keep fitted parts', () => {
-  const t = menuGame(2000);
+  const t = menuGame(20000);
   t.open('Turbo');
   t.ids['tuning-part-turbo-conversion'].click();
   t.ids['tuning-act'].click();

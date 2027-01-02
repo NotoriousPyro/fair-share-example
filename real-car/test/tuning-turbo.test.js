@@ -32,7 +32,7 @@ test('the catalogue orders conversion, intercooler, then stage', () => {
 
 test('a fresh car cannot buy out of order, and each reason names the hardware', () => {
   const RC = game({});
-  RC.save.addWallet(5000);
+  RC.save.addWallet(40000);
   const start = RC.save.wallet();
   const parts = RC.tuningParts;
 
@@ -40,36 +40,36 @@ test('a fresh car cannot buy out of order, and each reason names the hardware', 
   assert.match(parts.fit('own', 'turbo-stage-1').reason, /turbo conversion/i);
   /* cooler before the conversion: the conversion is named again */
   assert.match(parts.fit('own', 'intercooler-sports').reason, /turbo conversion/i);
-  assert.strictEqual(parts.fit('own', 'turbo-conversion').cost, 400);
+  assert.strictEqual(parts.fit('own', 'turbo-conversion').cost, 5500);
   /* stage before the cooler: the cooler is named, not a generic message */
   const reason = parts.fit('own', 'turbo-stage-1').reason;
   assert.match(reason, /intercooler/i);
   assert.match(reason, /sports intercooler/i);
-  assert.strictEqual(parts.fit('own', 'intercooler-sports').cost, 160);
-  assert.strictEqual(parts.fit('own', 'turbo-stage-1').cost, 250);
+  assert.strictEqual(parts.fit('own', 'intercooler-sports').cost, 1150);
+  assert.strictEqual(parts.fit('own', 'turbo-stage-1').cost, 800);
   /* paid once per car: the wallet took exactly the three prices */
-  assert.strictEqual(RC.save.wallet(), start - 400 - 160 - 250);
+  assert.strictEqual(RC.save.wallet(), start - 5500 - 1150 - 800);
   /* and refitting what he owns is free */
   parts.remove('own', 'stage');
   assert.strictEqual(parts.fit('own', 'turbo-stage-1').cost, 0);
-  assert.strictEqual(RC.save.wallet(), start - 400 - 160 - 250);
+  assert.strictEqual(RC.save.wallet(), start - 5500 - 1150 - 800);
 });
 
 test('the higher stages keep their restrictions, with specific reasons', () => {
   const RC = game({});
-  RC.save.addWallet(5000);
+  RC.save.addWallet(40000);
   const parts = RC.tuningParts;
   parts.fit('own', 'turbo-conversion');
   parts.fit('own', 'intercooler-sports');
 
   /* stage 2 is content with the sports cooler */
-  assert.strictEqual(parts.fit('own', 'turbo-stage-2').cost, 450);
+  assert.strictEqual(parts.fit('own', 'turbo-stage-2').cost, 2300);
   /* stage 3 wants the race cooler and forged pistons, each named */
   assert.match(parts.fit('own', 'turbo-stage-3').reason, /race intercooler/i);
   parts.fit('own', 'intercooler-race');
   assert.match(parts.fit('own', 'turbo-stage-3').reason, /forged pistons/i);
   parts.fit('own', 'pistons-sports');
-  assert.strictEqual(parts.fit('own', 'turbo-stage-3').cost, 700);
+  assert.strictEqual(parts.fit('own', 'turbo-stage-3').cost, 5000);
 });
 
 test('an old paid stage build gets its cooler free and keeps its boost', () => {
@@ -125,7 +125,7 @@ test('an old stage 3 build gets the cooler its stage needs', () => {
 
 test('removing required hardware keeps the parts he owns', () => {
   const RC = game({});
-  RC.save.addWallet(5000);
+  RC.save.addWallet(40000);
   const parts = RC.tuningParts;
   parts.fit('own', 'turbo-conversion');
   parts.fit('own', 'intercooler-sports');

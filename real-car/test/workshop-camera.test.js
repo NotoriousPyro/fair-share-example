@@ -186,6 +186,15 @@ test('the camera goes round to each part, stays out of the car and inside the wa
   t.close();
 });
 
+test('the opening view looks more at the nose than the paint view does', () => {
+  const t = shop();
+  const of = system => t.RC.workshopFocus.of(t.root, { system }, hardwareFrame);
+  const opening = of('service');
+  assert.ok(opening.az >= 25 && opening.az <= 28, 'just off the nose: ' + opening.az);
+  assert.ok(of('paint').az > 45, 'paint still shows the side');
+  t.close();
+});
+
 test('a view aimed at a part in the world looks at that part', () => {
   const t = shop();
   const mesh = t.root, part = new THREE.Vector3(1.2, 0.8, -2.6);
