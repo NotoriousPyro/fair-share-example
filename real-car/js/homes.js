@@ -1111,6 +1111,17 @@ RC.homes = (function () {
       Math.min(h.distance, h.shell.position.distanceTo(eye)) < 60;
   }
 
+  /* whether the loaded rooms still hold anything visible to show */
+  function standing(inside) {
+    var found = false;
+    inside.traverse(function (o) {
+      if (found || !o.isMesh) return;
+      for (var p = o; p && p !== inside; p = p.parent) if (!p.visible) return;
+      found = true;
+    });
+    return found;
+  }
+
   function update() {
     var ps = RC.player && RC.player.state;
     var playing = !RC.app || RC.app.getState() === 'play';
@@ -1158,16 +1169,22 @@ RC.homes = (function () {
     }
     list.forEach(function (h) {
       var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
-      var furnished = !down && !!h.inside &&
-        (h === active || h.near || openedNear(h, eye) || (door(h).angle > 0.001 && h.distance < 60));
+      /* the ruin's own copy of the rooms is up and shows instead */
+      var ready = down && !!RC.buildingDamage &&
+        (RC.buildingDamage.furnished(h.shell) || RC.buildingDamage.indoors(h.shell));
+      /* From the first bay that falls until that copy is published the rooms
+         still standing stay in view just as they were; a house with nothing
+         left in its rooms, or none loaded, shows what it showed before. */
+      var furnished = !!h.inside && (down
+        ? !ready && h.inside.visible && standing(h.inside)
+        : (h === active || h.near || openedNear(h, eye) || (door(h).angle > 0.001 && h.distance < 60)));
       if (h.inside) h.inside.visible = furnished;
       if (furnished) sightlines(h);
       if (down && h === active) data(h).doors.forEach(function (d) {
         RC.buildingDamage.follow(h.shell, d.object);
       });
-      if (h.shell.userData.rooms) h.shell.userData.rooms(
-        down ? !RC.buildingDamage.furnished(h.shell) : !furnished,
-        !(furnished && h.upper && h.upper[1] && h.upper[1].visible));
+      if (h.shell.userData.rooms) h.shell.userData.rooms(!furnished && !ready,
+        !(furnished && h.upper && h.upper[1] && h.upper[1].visible) && !ready);
       /* the plaque marks a shut door from the street */
       if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 && !down;
     });

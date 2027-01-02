@@ -82,6 +82,9 @@ RC.models.collapseInteriors = (function () {
         c.made.forEach(function (m) { damage.hang(f, m.mesh, m.mesh.geometry, m.bent); });
         f.body.parent.add(f.real);
         f.real.updateMatrixWorld(true);
+        /* the live rooms step aside in this same frame, whichever of the two
+           updates ran first, so no frame draws both or neither */
+        if (f.inside) f.inside.visible = false;
       });
     }
 
