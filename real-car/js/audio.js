@@ -1010,11 +1010,11 @@ RC.audio = (function () {
     var specs = shape(intensity, rpm, { distance: d, cabin: listenerCabin(),
       bore: pipe ? pipe.bore : 0 }, 0.92 + Math.random() * 0.16);
     if (!specs.length) return;
-    var t = ac.currentTime, dest = null;
+    var t = ac.currentTime, pan = null;
     if (pipe && pf && typeof ac.createStereoPanner === 'function') {
-      dest = ac.createStereoPanner();
-      dest.pan.value = clamp(relX / 30, -1, 1) * 0.8;
-      dest.connect(s.outputNode());
+      pan = ac.createStereoPanner();
+      pan.pan.value = clamp(relX / 30, -1, 1) * 0.8;
+      pan.connect(s.punchNode());
     }
     popVoices = popVoices.filter(function (v) { return !v.stopped; });
     while (popVoices.length > POP_CAP - specs.length) popVoices.shift().stop(0.02);
@@ -1023,13 +1023,13 @@ RC.audio = (function () {
       var o = { when: t, dur: sp.dur, peak: sp.peak, attack: sp.attack,
         release: sp.release, filter: sp.filter };
       if (sp.kind === 'osc') { o.type = sp.type; o.freq = sp.freq; o.freqEnd = sp.freqEnd; }
-      if (dest) o.dest = dest;
+      o.dest = pan || s.punchNode();
       popVoices.push(sp.kind === 'osc' ? s.oscVoice(o) : s.noiseVoice(o));
       longest = Math.max(longest, sp.dur);
     });
-    if (dest && typeof setTimeout === 'function') {
+    if (pan && typeof setTimeout === 'function') {
       /* the panner outlives its voices: release it when the pop has ended */
-      setTimeout(function () { try { dest.disconnect(); } catch (e) {} },
+      setTimeout(function () { try { pan.disconnect(); } catch (e) {} },
         (longest + 0.1) * 1000);
     }
   }
