@@ -283,7 +283,7 @@ RC.models.fleetCabins = (function () {
     if (!cabin || !state) return;
     var fitted = cabin.fitted;
     if (fitted.wheel) fitted.wheel.rotation.z = angle;
-    if (fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
     RC.fittedCabin.view(fitted, inside);
     var side = inside ? viewSide() : cabin.mirrorSide;

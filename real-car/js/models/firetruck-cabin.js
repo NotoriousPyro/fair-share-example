@@ -143,7 +143,7 @@ RC.models.firetruckCabin = (function () {
     var cabin = of(root);
     if (!cabin || !state) return;
     if (cabin.wheel) cabin.wheel.rotation.z = angle;
-    if (cabin.gauges) cabin.gauges(state.speed, state.rpm, state.odometer);
+    if (cabin.gauges) cabin.gauges(state.speed, state.rpm, state.odometer, state.boost);
   }
 
   function dispose(root) {

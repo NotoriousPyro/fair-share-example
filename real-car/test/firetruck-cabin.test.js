@@ -122,11 +122,11 @@ test('the eye and look target use the sprung truck transform exactly once', () =
 
 test('the wheel and gauges use the driven truck state, and seat points convert frames', () => {
   const RC = boot(), { root, chassis } = truck();
-  const cabin = RC.models.firetruckCabin.fit(root), state = { speed: 12, rpm: 1800, odometer: 345 };
+  const cabin = RC.models.firetruckCabin.fit(root), state = { speed: 12, rpm: 1800, odometer: 345, boost: 0.6 };
   RC.models.firetruckCabin.update(root, -0.4, state);
   assert.strictEqual(cabin.wheel.rotation.z, -0.4);
   const dash = root.getObjectByName('cockpit-dashboard');
-  assert.deepStrictEqual(dash.userData.reading, [12, 1800, 345]);
+  assert.deepStrictEqual(dash.userData.reading, [12, 1800, 345, 0.6]);
   const other = new THREE.Group();
   other.position.set(1, 2, 3);
   chassis.add(other);

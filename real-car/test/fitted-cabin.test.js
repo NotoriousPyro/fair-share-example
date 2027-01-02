@@ -69,7 +69,7 @@ test('nothing that stands on the cabin floor reaches down past the footwell', ()
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
     apply: () => ink, set: () => true });
   context.document = { createElement: () => ({ getContext: () => ink }) };
-  for (const file of ['vendor/three.min', 'models/cabin-materials', 'models/cockpit', 'models/cabin-trim',
+  for (const file of ['vendor/three.min', 'models/cabin-materials', 'models/boost-dial', 'models/cockpit', 'models/cabin-trim',
     'models/cockpit-driver']) {
     loadScript.run((file.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);

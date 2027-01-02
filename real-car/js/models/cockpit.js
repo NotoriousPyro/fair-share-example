@@ -310,6 +310,7 @@ RC.models.cockpit = (function () {
     g.add(ring);
     g.userData.ring = ring.material;
     g.userData.face = face;
+    g.userData.radius = radius;
     var pivot = new THREE.Group();
     pivot.add(
       box(radius * 0.065, radius * 0.9, 0.004, new THREE.MeshBasicMaterial({ color: 0xff682f }), 0, radius * 0.42, 0.004)
@@ -451,6 +452,15 @@ RC.models.cockpit = (function () {
       dialFace(DIAL_R, 7, 1, 2, 'x1000', 6));
     tach.position.set(0.116, 0.946, -0.674);
     cluster.add(tach);
+    /* a turbo's gauge, right of the hood where the rim does not hide it */
+    var boost = null, boostGauge = null;
+    if (RC.models.boostDial) {
+      boostGauge = gauge(DIAL_R * 0.7, 2.3, 0x3fa9ff,
+        dialFace(DIAL_R * 0.7, RC.models.boostDial.MAX, 0.5, 5, 'bar'));
+      boost = RC.models.boostDial.create(boostGauge, lambert(0x14171c, 0x0a0d12));
+      boost.position.set(0.275, 1.045, -0.70);
+      cluster.add(boost);
+    }
 
     /* Instrument light that falls on the panel and the dash around the
        dials. It fades out below the top of the hood. */
@@ -520,7 +530,7 @@ RC.models.cockpit = (function () {
       if (dark === lit) return;
       lit = dark;
       if (display) display.color.setScalar(1 - 0.24 * dark);
-      [speedo, tach].forEach(function (dial) {
+      [speedo, tach, boostGauge].filter(Boolean).forEach(function (dial) {
         dial.userData.face.color.setScalar(1 - 0.2 * dark);
         dial.userData.ring.emissiveIntensity = 0.65 - 0.17 * dark;
       });
@@ -599,7 +609,8 @@ RC.models.cockpit = (function () {
        RPM bounds mirror car.js IDLE_RPM/REDLINE_RPM (not exported). */
     var speedoNeedle = speedo.userData.needle;
     var tachNeedle = tach.userData.needle;
-    g.userData.updateGauges = function (speedMps, rpm, odometerM) {
+    g.userData.updateGauges = function (speedMps, rpm, odometerM, boostBar) {
+      if (boost) boost.userData.show(boostBar);
       if (brakeLamp) {
         var engaged = RC.car && RC.car.state && RC.car.state.handbrake;
         brakeLamp.color.setHex(engaged ? 0xff392e : 0x34383c);
