@@ -117,3 +117,17 @@ test('a sheet lies along a slope and a steep one lets it slide', () => {
   assert.ok(gentle.position.x < 0.8, 'and holds there: ' + gentle.position.x);
   assert.ok(steep.position.x > 1.5, 'slid downhill: ' + steep.position.x);
 });
+
+test('a fragment that rode on a parked car is part of the heap once the car has left', () => {
+  const w = world(0);
+  w.car.x = 0;
+  const m = slab(w.THREE, 0.5, 0.2, 0.5, 0, 2.2), body = w.debris.body(m);
+  run(w, 1 / 60, 8);
+  let lain = 0;
+  w.debris.settle(body, 'home', { after: () => lain++ });
+  assert.ok(m.userData.held && !lain, 'waiting on the car');
+  w.car.speed = 5;
+  run(w, 1 / 60, 20);
+  assert.ok(body.asleep && m.position.y < 0.4, 'down on the road: ' + m.position.y);
+  assert.ok(!m.userData.held && lain === 1, 'and lies there: ' + lain);
+});

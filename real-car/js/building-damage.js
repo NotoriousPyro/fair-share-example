@@ -3695,7 +3695,10 @@ RC.buildingDamage = (function () {
         }
         if (RC.audio && RC.audio.crash) RC.audio.crash(0.8);
       }
-      if (p.t < p.time || p.slabs.some(function (s) { return s.body && !s.settled; })) continue;
+      /* one a car has woken again is waited for, not merged where it is */
+      if (p.t < p.time || p.slabs.some(function (s) {
+        return s.body && !(s.settled && s.body.asleep);
+      })) continue;
       /* the sections lie on the heap */
       if (RC.structuralDebris) {
         RC.structuralDebris.block(p.f.body, p.slabs.map(function (s) { return s.g; })

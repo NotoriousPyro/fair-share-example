@@ -435,8 +435,10 @@ RC.structuralDebris = (function () {
 
   /* a body has stopped */
   function slept(b) {
-    if (!RC.structuralContact || b.light && !b.on) return;
-    RC.structuralContact.sleep(b);
+    if (!RC.structuralContact) return;
+    /* a fragment is only watched while a car holds it; off the car it lies
+       like any other */
+    if (!b.light || b.on) RC.structuralContact.sleep(b);
     if (b.key === undefined) return;
     if (b.on) b.object.userData.held = true;
     else if (!b.cells) lie(b);
