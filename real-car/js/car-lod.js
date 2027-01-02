@@ -777,6 +777,11 @@ RC.carLod = (function () {
     }
     addSirenLamps(entry.group, full, mesh);
     if (RC.emergency && RC.emergency.addTwinLights) RC.emergency.addTwinLights(entry.group, mesh);
+    /* three.js meets hidden meshes too: a copy that is not on show must not
+       stop a shot in front of the car's own panels and tyres */
+    mesh.raycast = function (ray, hits) {
+      if (this.visible) THREE.Mesh.prototype.raycast.call(this, ray, hits);
+    };
     entry.full = full;
     entry.twin = mesh;
     entry.far = false;

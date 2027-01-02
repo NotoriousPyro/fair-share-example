@@ -37,6 +37,9 @@ test('only a far parked car is swapped for its one-mesh copy', () => {
   assert.deepStrictEqual(seenFrom(300), [true, false]);
   assert.strictEqual(parked.getObjectByName('lod-full').visible, false, 'never both');
   assert.deepStrictEqual(seenFrom(20), [false, false]);
+  const down = new THREE.Raycaster(new THREE.Vector3(0, 10, 0), new THREE.Vector3(0, -1, 0));
+  parked.updateMatrixWorld(true);
+  assert.strictEqual(down.intersectObject(copy(parked), false).length, 0, 'a hidden copy stops no shot');
   seenFrom(300);
   delete parked.userData.unmerge;
   assert.deepStrictEqual(seenFrom(300), [false, false], 'a knocked car keeps its own model');
