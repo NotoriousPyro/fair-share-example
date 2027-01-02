@@ -1687,10 +1687,12 @@ RC.buildingDamage = (function () {
     if (!rafters || !roof || !plan || !plan.outline) return;
     if (body.name !== 'home' && body.name !== 'house') return;
     if (!f.roof) {
-      var eavesY = (data.floorY || 0) + (data.wallHeight || f.storey);
+      /* the wall top is the eaves: size.height is authored as exactly that */
+      var eavesY = data.size && data.size.height ? data.size.height :
+        (data.floorY || 0) + (data.wallHeight || f.storey);
       var slope = roof.slope(body, roof.sampler(body, eavesY), eavesY);
       f.roof = slope ? { slope: slope, sections: rafters.register({
-        outline: plan.outline, eaves: slope.eaves, rise: slope.rise, ridge: slope.ridge,
+        outline: plan.outline, eaves: slope.eaves, high: slope.high,
         heightAt: slope.heightAt }) } : { sections: [] };
     }
     var structure = f.structure || structureOf(f);
