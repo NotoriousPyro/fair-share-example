@@ -1527,22 +1527,26 @@ RC.buildingDamage = (function () {
     var lost = stairs.fallen(f.flights, f.spans, function (wall, z0, z1, y) {
       return spans.bears(f.structure, wall, z0, z1, y);
     });
-    /* one cut to each floor and side, not one to every strip of it */
-    var cuts = {};
+    /* one cut to strips that lie together, not one to each; what stands
+       between two that do not is left whole */
+    var cuts = [];
     lost.forEach(function (part, i) {
       /* clear of the outer walls, which are cut by what fell of them */
       var x0 = Math.max(part.box[0], -data.size.x / 2 + WALL), x1 = Math.min(part.box[1], data.size.x / 2 - WALL);
       var flight = !!part.ends;
       /* with what stood on it */
       var box = [x0, x1, flight ? part.y - f.storey : part.y - 0.35, part.y + 1.1, part.box[2], part.box[3]];
-      var key = (flight ? part.id : part.level) + '/' + part.wall, cut = cuts[key];
-      if (!cut) cuts[key] = box;
-      else for (var k = 0; k < 6; k++) cut[k] = (k % 2 ? Math.max : Math.min)(cut[k], box[k]);
+      var key = (flight ? part.id : part.level) + '/' + part.wall;
+      var cut = cuts.find(function (c) {
+        return c.key === key && box[4] <= c.box[5] + 0.01 && box[5] >= c.box[4] - 0.01;
+      });
+      if (!cut) cuts.push({ key: key, box: box });
+      else for (var k = 0; k < 6; k++) cut.box[k] = (k % 2 ? Math.max : Math.min)(cut.box[k], box[k]);
       cutLoose(f, f.structure, part.parts, null, i);
     });
-    Object.keys(cuts).forEach(function (key) {
-      f.notches.push(cuts[key]);
-      f.exposed.push(cuts[key]);
+    cuts.forEach(function (cut) {
+      f.notches.push(cut.box);
+      f.exposed.push(cut.box);
     });
     if (lost.length) {
       changes++;
