@@ -30,3 +30,40 @@ test('a lamp in a hidden group stays lit until and after the intro', () => {
   RC.intro.stop();
   assert.deepStrictEqual([lens.visible, town.visible, car.visible], [true, true, true]);
 });
+
+test('card 1 is made ready a mesh at a call, and it is the one shown', () => {
+  const mesh = () => ({ material: { map: {} }, visible: true, children: [] });
+  function Group() {
+    const group = { visible: true, children: [], add(o) { this.children.push(o); },
+      traverse(visit) { visit(this); this.children.forEach(visit); } };
+    return group;
+  }
+  const textures = [], compiled = [];
+  const scene = { children: [], add(o) { this.children.push(o); } };
+  const camera = { position: { set() {} }, lookAt() {} };
+  const RC = { core: { scene, renderer: { initTexture: t => textures.push(t),
+    compile: part => part.traverse(o => compiled.push(o)) } }, camera: { camera } };
+  const pen = { createLinearGradient: () => ({ addColorStop() {} }), fillRect() {} };
+  const element = () => ({ style: {}, setAttribute() {}, addEventListener() {}, removeEventListener() {},
+    appendChild() {}, getContext: () => pen });
+  const window = { RC, addEventListener() {}, removeEventListener() {} };
+  const anything = function () { return { position: { set() {}, y: 0 }, rotation: {}, material: null }; };
+  const card = { camera: { pos: {}, target: {} }, props: [] };
+  RC.data = { introScenes: [card] };
+  const ground = mesh();
+  vm.runInNewContext(source, { window, RC, document: { createElement: element, body: element() },
+    THREE: { Group, Mesh: function () { return Object.assign(anything(), ground); }, Color: anything,
+      MeshStandardMaterial: anything, CanvasTexture: anything, MeshBasicMaterial: anything, PlaneGeometry: anything,
+      SphereGeometry: anything, PerspectiveCamera: function () { return camera; } },
+    setTimeout, clearTimeout });
+
+  let calls = 1;
+  while (!RC.intro.prepare()) calls++;
+  assert.strictEqual(compiled.length, 2, 'sky and ground');
+  assert.strictEqual(calls, 3, 'one call to build, one a mesh');
+  assert.strictEqual(textures.length, 2);
+  assert.strictEqual(scene.children.length, 0, 'nothing retained in the town');
+  RC.intro.start();
+  assert.ok(scene.children[0].children.includes(compiled[0]), 'the card made ready');
+  RC.intro.stop();
+});
