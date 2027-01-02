@@ -734,6 +734,12 @@ RC.buildingDamage = (function () {
       if (!next) return;
       readying = ready(next.body);
     }
+    /* charged to the frame's share: what else waits takes that much less */
+    if (RC.frameBudget) RC.frameBudget.run(0, readyStep);
+    else readyStep();
+  }
+
+  function readyStep() {
     if (readying.next().done) readying = null;
   }
 
