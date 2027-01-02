@@ -7,8 +7,9 @@
  * car beyond FAR metres from the rendering camera shows the twin — one
  * merged vertex-colored mesh, a fraction of the packed triangles and a
  * single draw call — and shows the packed model again inside NEAR
- * metres. Near cars stay pixel-identical, and on hardware GPUs no twin is
- * built. The car the player currently drives is never swapped.
+ * metres. Near cars stay pixel-identical. On hardware GPUs only a parked
+ * car swaps, from PARKED_FAR metres and never on Ultra. The car the player
+ * currently drives is never swapped.
  *
  * The distance check runs inside a wrapper around renderer.render, so
  * the swap always follows the camera that actually draws the frame —
