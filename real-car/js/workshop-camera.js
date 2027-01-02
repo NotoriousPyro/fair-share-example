@@ -9,6 +9,13 @@ RC.workshopCamera = (function () {
   var VIEW = { forward: 3.9, side: 2.0, up: 1.1, at: { forward: 0.9, side: -0.3, up: 0.6 } };
   var REACH = 12;          /* m: a car further from the bay is left alone */
   var saved = null;
+  var handoff = null;      /* what update() showed of the driven car, for release() */
+
+  /* the driving view release() puts the car back into */
+  function inCockpit() {
+    return !!(RC.camera && typeof RC.camera.getMode === 'function' &&
+      RC.camera.getMode() === 'cockpit');
+  }
 
   function px(id, side) {
     var node = document.getElementById(id);
@@ -19,14 +26,51 @@ RC.workshopCamera = (function () {
   }
 
   function release() {
-    if (!saved) return;
-    var c = saved.camera;
-    c.position.copy(saved.position);
-    c.quaternion.copy(saved.quaternion);
-    c.fov = saved.fov;
-    if (c.clearViewOffset) c.clearViewOffset();
-    c.updateProjectionMatrix();
-    saved = null;
+    if (saved) {
+      var c = saved.camera;
+      c.position.copy(saved.position);
+      c.quaternion.copy(saved.quaternion);
+      c.fov = saved.fov;
+      if (c.clearViewOffset) c.clearViewOffset();
+      c.updateProjectionMatrix();
+      saved = null;
+    }
+    if (handoff) {
+      /* back to exactly the chosen driving view, whose mode this never
+         touches: cockpit hides the bodywork again, chase shows it, and a
+         taken car swaps with his own mesh as player.js enforces driving */
+      var cockpit = inCockpit();
+      if (handoff.own) {
+        if (RC.car && typeof RC.car.setCockpitView === 'function') {
+          RC.car.setCockpitView(cockpit);
+        }
+      } else {
+        handoff.mesh.visible = !cockpit;
+        if (handoff.car) handoff.car.visible = cockpit;
+      }
+      handoff = null;
+    }
+  }
+
+  /* The workshop looks at the car from outside, but the driving views hide
+     parts of it: cockpit view hides the bodywork (RC.car.setCockpitView)
+     and a taken car hides its own mesh for his (player.js enforces that
+     every frame). While the workshop is open the driven vehicle is shown
+     whole - body, wheels, glass, plate, upgrades and existing damage all
+     hang off these nodes - and no unrelated car stands in for it. Called
+     every frame, so a mode switch mid-session cannot hide it again. */
+  function showWhole(mesh) {
+    var car = RC.car || null, own = car && car.mesh;
+    var isOwn = !!(own && mesh === own);
+    if (!handoff || handoff.mesh !== mesh || handoff.own !== isOwn) {
+      handoff = { mesh: mesh, own: isOwn, car: own };
+    }
+    if (isOwn) {
+      if (typeof car.setCockpitView === 'function') car.setCockpitView(false);
+    } else {
+      mesh.visible = true;
+      if (own) own.visible = false;
+    }
   }
 
   /* every frame the workshop is open; building is the garage's middle */
@@ -41,6 +85,7 @@ RC.workshopCamera = (function () {
       saved = { camera: camera, position: camera.position.clone(),
         quaternion: camera.quaternion.clone(), fov: camera.fov };
     }
+    showWhole(mesh);
     var v = view || VIEW, at = v.at || VIEW.at, h = mesh.rotation.y;
     var fx = -Math.sin(h), fz = -Math.cos(h), sx = -fz, sz = fx;
     /* stand by the office wall and look across the floor: the other bay, its
