@@ -339,16 +339,30 @@ RC.workshopHood = (function () {
   function largest(slot) {
     if (now.largest[slot] === undefined) {
       var bay = RC.models.workshopEngine.build(now.space, RC.models.workshopUpgrades.largest, slot);
-      now.largest[slot] = bay.userData.selection[slot] || null;
+      var part = bay.userData.selection[slot] || null;
+      /* the coolers in the nose show the side that faces out of the bay —
+         forward, or the side an offset mount stands on — not their top tank.
+         Measured from the engine to the part's own box, offset mount included */
+      if (part && (slot === 'radiator' || slot === 'oilcooler')) {
+        var engine = bay.userData.anchors && bay.userData.anchors.engine, box = part.box;
+        if (engine && box) {
+          var dx = (box.min.x + box.max.x) / 2 - engine.x,
+            dz = (box.min.z + box.max.z) / 2 - engine.z;
+          if (dz && Math.abs(dz) >= Math.abs(dx)) part.face.set(0, 0, dz < 0 ? -1 : 1);
+          else if (dx) part.face.set(dx < 0 ? -1 : 1, 0, 0);
+        }
+      }
+      now.largest[slot] = part;
       bay.traverse(function (o) { if (o.geometry) o.geometry.dispose(); });
     }
     return now.largest[slot];
   }
 
-  /* a window in the nose ahead of a part behind it */
+  /* a window in the skin ahead of a part whose visible side faces out */
   function uncover(slot) {
     var part = slot && largest(slot);
-    var behind = part && part.face.z < 0 ? slot : null;
+    var behind = part && Math.max(Math.abs(part.face.x), Math.abs(part.face.z)) >
+      Math.abs(part.face.y) ? slot : null;
     if (behind === (now.window && now.window.slot || null)) return;
     cover();
     if (!behind) return;

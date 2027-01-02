@@ -70,6 +70,25 @@ test('no crash dent goes on the cabin or engine seen through a hole', () => {
   }
 });
 
+test('the coolers in the nose are faced from in front, through a window cut in the skin', () => {
+  const context = game(), { RC, THREE } = context;
+  const { model, pivot } = car(THREE);
+  RC.car = { panels: () => ({ hood: { pivot } }) };
+  const windows = [];
+  RC.models.cutaway = { open: (root, takes, planes) => { windows.push(planes); return () => {}; } };
+  RC.workshopHood.update(2, model, true, {}, 'radiator');
+  const radiator = RC.workshopHood.selection('radiator');
+  assert.ok(radiator, 'the radiator has selection bounds');
+  assert.ok(radiator.face.z < -0.9,
+    'its visible side faces the nose, not the sky: ' + radiator.face.toArray().map(v => v.toFixed(2)));
+  assert.equal(windows.length, 1, 'a window is cut in the nose ahead of it');
+  const cooler = RC.workshopHood.selection('oilcooler');
+  assert.ok(cooler, 'the oil cooler has selection bounds, offset mount included');
+  assert.ok(Math.abs(cooler.face.y) < 0.5,
+    'the oil cooler shows a side, not its top: ' + cooler.face.toArray().map(v => v.toFixed(2)));
+  RC.workshopHood.close();
+});
+
 test('the bay walls stay inside a nose that is rounded off', () => {
   const context = game(), { RC, THREE } = context;
   const { model, pivot } = car(THREE);
