@@ -134,7 +134,12 @@ RC.core = (function () {
 
   function applyQuality(detail) {
     var ratio = pixelRatio();
-    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+    /* the expensive parts go through the schedule: one per quiet frame,
+       so a switch never stacks them onto one frame (see quality-schedule.js) */
+    if (ratio !== renderer.getPixelRatio()) {
+      if (RC.qualitySchedule) RC.qualitySchedule.push('ratio', ratio);
+      else renderer.setPixelRatio(ratio);
+    }
     var enabled = detail.shadows !== 'off';
     // Changing the number of shadow lights recompiles every lit material.
     // Once a map exists, skip its pass and project outside the map so the
@@ -145,11 +150,14 @@ RC.core = (function () {
     var size = detail.fineShadows && renderer.capabilities.maxTextureSize >= FINE_SHADOW_MAP ?
       FINE_SHADOW_MAP : SHADOW_MAP;
     /* three.js makes a map once: another size needs the old one let go. With
-       shadows off the parked one stays. */
+       shadows off the parked one stays. The resize itself is scheduled. */
     if (enabled && size !== sun.shadow.mapSize.x) {
-      sun.shadow.mapSize.set(size, size);
-      if (sun.shadow.map) sun.shadow.map.dispose();
-      sun.shadow.map = null;
+      if (RC.qualitySchedule) RC.qualitySchedule.push('shadowSize', size);
+      else {
+        sun.shadow.mapSize.set(size, size);
+        if (sun.shadow.map) sun.shadow.map.dispose();
+        sun.shadow.map = null;
+      }
     }
     sun.castShadow = renderer.shadowMap.enabled = enabled || parked;
     renderer.shadowMap.autoUpdate = !parked;
@@ -159,7 +167,29 @@ RC.core = (function () {
     api.quality = (RC.graphicsQuality.preset ? RC.graphicsQuality.preset + ' (URL override)' : detail.mode) +
       ', scale ' + detail.scale + ', shadows ' + detail.shadows;
     sharpen();
-    if (RC.ultraLighting) RC.ultraLighting.apply(detail);
+    if (RC.qualitySchedule) RC.qualitySchedule.push('ultraLighting', detail);
+    else if (RC.ultraLighting) RC.ultraLighting.apply(detail);
+  }
+
+  /* apply one scheduled quality change, on a quiet frame only */
+  function stepQuality(spanMs) {
+    if (!RC.qualitySchedule) return;
+    RC.qualitySchedule.step(spanMs, function (kind, value) {
+      if (kind === 'ratio') {
+        if (value !== renderer.getPixelRatio()) renderer.setPixelRatio(value);
+      } else if (kind === 'shadowSize') {
+        if (value !== sun.shadow.mapSize.x) {
+          sun.shadow.mapSize.set(value, value);
+          if (sun.shadow.map) sun.shadow.map.dispose();
+          sun.shadow.map = null;
+          sun.shadow.needsUpdate = true;
+        }
+      } else if (kind === 'ultraLighting') {
+        if (RC.ultraLighting) RC.ultraLighting.apply(value);
+      } else if (kind === 'reflections') {
+        if (RC.ultraReflections) RC.ultraReflections.setQuality(value);
+      }
+    });
   }
 
   /* Ultra filters every surface's picture as finely as the card can, so roads
@@ -269,8 +299,12 @@ RC.core = (function () {
        when it does. The saved choice is never touched. */
     renderer.domElement.addEventListener('webglcontextlost', function () {
       if (RC.graphicsQuality && RC.graphicsQuality.degrade) RC.graphicsQuality.degrade();
+      /* a real driver loss may never fire a restore event: say so and
+         offer a reload instead of leaving the player on a white canvas */
+      if (RC.graphicsLost) RC.graphicsLost.show(1500);
     });
     renderer.domElement.addEventListener('webglcontextrestored', function () {
+      if (RC.graphicsLost) RC.graphicsLost.hide();
       if (sun && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
       if (RC.graphicsQuality && RC.graphicsQuality.refresh) RC.graphicsQuality.refresh();
     });
@@ -351,10 +385,12 @@ RC.core = (function () {
   function frame(now) {
     /* re-register first: one exception in update must not stop the whole loop */
     requestAnimationFrame(frame);
-    var dt = (now - last) / 1000;
+    var span = now - last;
+    var dt = span / 1000;
     last = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
+    stepQuality(span);
     var draw = updateFn ? updateFn(dt) : true;
     RC.graphicsQuality.sample(now, draw !== false && !document.hidden &&
       RC.app && RC.app.getState() === 'play');
