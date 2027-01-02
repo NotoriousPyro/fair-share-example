@@ -12,7 +12,8 @@
  * The car's anatomy and the parts on trial come from
  * js/models/workshop-running-gear.js, which also owns the cutaway; the
  * case and the train inside it are drawn by
- * js/models/workshop-gearbox-details.js.
+ * js/models/workshop-gearbox-details.js, the differential on the driven
+ * axle by js/models/workshop-differential.js.
  *
  * Which wheels drive is as in real life: a hatch pulls from the front,
  * a sedan, a coupe and a van push from the back.
@@ -37,7 +38,7 @@ RC.models.workshopDrivetrain = (function () {
   var now = null;
   var amber = null;
 
-  var SLOTS = { transmission: true, flywheel: true, clutch: true };
+  var SLOTS = { transmission: true, flywheel: true, clutch: true, differential: true };
   /* what each fitted flywheel and clutch looks like: thickness in metres */
   var FLYWHEEL = { stock: { skin: 'cast', t: 0.050 },
     'flywheel-sports': { skin: 'steel', t: 0.032 },
@@ -147,29 +148,29 @@ RC.models.workshopDrivetrain = (function () {
       ratios: ratios, cvt: !!box.cvt
     });
 
+    /* the differential: on the rear axle, or in a transaxle just behind
+       the box, where its output shaft reaches it */
+    var diff = RC.models.workshopDifferential, dif = rg.builder(resolve);
+    var axleY = drive === 'rear' ? radius * 0.85 : io.yOut;
+    var axleZ = drive === 'rear' ? rearZ : zc + l / 2 + 0.12;
+    var ends = diff.build(dif, { y: axleY, z: axleZ, part: parts[diff.SLOT],
+      trial: onTrial(state, parts, diff.SLOT) });
+
     if (drive === 'rear') {
-      /* the prop shaft back to the differential, and half shafts out */
-      var back = zc + l / 2;
-      line.can('steel', 0.026, Math.max(0.05, rearZ - back), 0, io.yOut, (back + rearZ) / 2,
-        Math.PI / 2, 0, 12);
-      line.can('cast', 0.085, 0.17, 0, radius * 0.85, rearZ, 0, Math.PI / 2, 16);
-      wheels.forEach(function (wh) {
-        if (wh.z !== rearZ) return;
-        var x0 = Math.sign(wh.x) * 0.09, x1 = wh.x * 0.82;
-        line.can('steel', 0.022, Math.abs(x1 - x0), (x0 + x1) / 2, radius * 0.85, rearZ,
-          0, Math.PI / 2, 10);
-      });
-    } else {
-      /* a transaxle: half shafts forward and out to the front wheels */
-      wheels.forEach(function (wh) {
-        if (wh.z !== frontZ) return;
-        line.pipe('steel', 0.024, [
-          [Math.sign(wh.x) * w * 0.4, io.yOut, zc],
-          [wh.x * 0.6, radius * 0.9, (zc + frontZ) / 2],
-          [wh.x * 0.82, radius * 0.85, frontZ]
-        ]);
-      });
+      /* the prop shaft back to the pinion, and half shafts out */
+      line.pipe('steel', 0.026, [[0, io.yOut, zc + l / 2], [0, axleY, ends.noseZ]]);
     }
+    wheels.forEach(function (wh) {
+      if (wh.z !== (drive === 'rear' ? rearZ : frontZ)) return;
+      var x0 = Math.sign(wh.x) * ends.half, x1 = wh.x * 0.82;
+      if (drive === 'rear') {
+        line.pipe('steel', 0.022, [[x0, axleY, rearZ], [x1, axleY, rearZ]]);
+      } else {
+        line.pipe('steel', 0.022, [[x0, axleY, axleZ],
+          [wh.x * 0.6, radius * 0.9, (axleZ + frontZ) / 2],
+          [x1, radius * 0.85, frontZ]]);
+      }
+    });
 
     /* a car that drives itself through a CVT's belt has no clutch to show */
     if (!box.cvt) {
@@ -181,6 +182,7 @@ RC.models.workshopDrivetrain = (function () {
     /* the focus measures the housing, while the attachment shafts stay in view */
     g.add(b.group('workshop-gearbox', 'workshop-drivetrain'));
     g.add(line.group('workshop-driveline'));
+    g.add(dif.group('workshop-differential'));
     g.add(bell.group('workshop-bellhousing'));
     car.add(g);
     return g;

@@ -20,7 +20,7 @@ function rig() {
   vm.createContext(context);
   ['js/data/transmissions.js', 'js/tuning-chassis.js', 'js/tuning-parts.js',
     'js/models/workshop-engine.js', 'js/models/workshop-running-gear.js',
-    'js/models/workshop-gearbox-details.js',
+    'js/models/workshop-gearbox-details.js', 'js/models/workshop-differential.js',
     'js/models/workshop-drivetrain.js'].forEach(f => {
     loadScript.run(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), context,
       { filename: f });
@@ -423,4 +423,29 @@ test('the case keeps its measured bounds, and a CVT shows a belt where gears wer
 
   dt.close();
   assert.strictEqual(named(c.root, /^workshop-/).length, 0);
+});
+
+test('the differential sits on the driven axle and shows the unit picked', () => {
+  const RC = rig(), c = car(RC);
+  const dt = RC.models.workshopDrivetrain;
+  const drawn = st => {
+    dt.update(0.016, c.root, st);
+    const unit = named(c.root, /^workshop-differential$/)[0];
+    const skins = unit.children.map(m => m.name.replace('workshop-differential-', ''));
+    return { at: new THREE.Box3().setFromObject(unit).getCenter(new THREE.Vector3()), skins };
+  };
+  const pick = extra => state(c, { system: 'Transmission', slot: 'differential', ...extra });
+
+  const open = drawn(pick());
+  assert.ok(Math.abs(open.at.z - 1.38) < 0.15, 'a sedan drives its rear axle');
+  assert.ok(!open.skins.includes('blue'), 'the stock unit has no clutch plates');
+  const race = drawn(pick({ fitted: { differential: 'differential-race' } }));
+  assert.ok(race.skins.includes('blue') && race.skins.includes('yellow'), 'plates and preload');
+  const trial = drawn(pick({ proposed: { differential: 'differential-street' } }));
+  assert.ok(trial.skins.includes('proposed'), 'a unit on trial glows');
+
+  const hatch = drawn(pick({ car: { id: 'own', model: 'vehicles.hatch', mesh: c.root } }));
+  assert.ok(hatch.at.z < 0, 'a hatch drives its front axle');
+  dt.close();
+  assert.strictEqual(named(c.root, /^workshop-differential/).length, 0);
 });
