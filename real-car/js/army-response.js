@@ -309,14 +309,23 @@ RC.armyResponse = (function () {
   }
 
   /* One tank drawn while the game loads, so that the first to arrive holds
-     no frame up. */
+     no frame up. Two stages, so the loading screen draws between them:
+     the tank-entry crew, then the spare tank. Returns true while more of
+     it is left. */
+  var warmed = 0;
   function warmUp(cam) {
-    if (RC.tankEntry) RC.tankEntry.warmUp(cam);
-    if (spare || units.length || !RC.models.armyTank) return;
+    if (warmed > 1) return false;
+    var stage = warmed++;
+    if (stage === 0) {
+      if (RC.tankEntry) RC.tankEntry.warmUp(cam);
+      return true;
+    }
+    if (spare || units.length || !RC.models.armyTank) return false;
     spare = RC.models.armyTank.create({ pos: RC.car.state.pos });
     RC.core.scene.add(spare.group);
     RC.core.renderer.render(RC.core.scene, cam);
     RC.core.scene.remove(spare.group);
+    return false;
   }
 
   return { update: update, reset: reset, warmUp: warmUp, units: units,
