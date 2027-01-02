@@ -36,23 +36,37 @@ RC.workshopHood = (function () {
       nose = Math.min(nose, p[2]);
       cowl = Math.max(cowl, p[2]);
     });
-    var high = [], n = 8;
+    /* in slices from nose to cowl: the crown, and the outline's side edge,
+       which a rounded nose draws in and lets down */
+    var high = [], wide = [], low = [], n = 8;
+    function slice(p) { return Math.round((p[2] - nose) / (cowl - nose) * n); }
     points.forEach(function (p) {
-      var k = Math.round((p[2] - nose) / (cowl - nose) * n);
+      var k = slice(p);
       if (!(high[k] >= p[1])) high[k] = p[1];
+      if (!(wide[k] >= Math.abs(p[0]))) wide[k] = Math.abs(p[0]);
     });
-    for (var k = 0; k <= n; k++) {
-      if (high[k] !== undefined) continue;
-      var a = k, b = k;
-      while (a > 0 && high[a] === undefined) a--;
-      while (b < n && high[b] === undefined) b++;
-      high[k] = Math.min(high[a] === undefined ? Infinity : high[a], high[b] === undefined ? Infinity : high[b]);
-    }
-    return { half: half - 0.015, nose: nose + 0.02, cowl: cowl - 0.01,
-      top: function (z) {
+    points.forEach(function (p) {
+      var k = slice(p);
+      if (Math.abs(p[0]) > wide[k] - 0.05 && !(low[k] >= p[1])) low[k] = p[1];
+    });
+    /* a slice without a corner takes the lower or narrower neighbour */
+    function profile(list) {
+      for (var k = 0; k <= n; k++) {
+        if (list[k] !== undefined) continue;
+        var a = k, b = k;
+        while (a > 0 && list[a] === undefined) a--;
+        while (b < n && list[b] === undefined) b++;
+        list[k] = Math.min(list[a] === undefined ? Infinity : list[a], list[b] === undefined ? Infinity : list[b]);
+      }
+      return function (z) {
         var t = Math.max(0, Math.min(n, (z - nose) / (cowl - nose) * n)), i = Math.min(n - 1, Math.floor(t));
-        return high[i] + (high[i + 1] - high[i]) * (t - i);
-      } };
+        return list[i] + (list[i + 1] - list[i]) * (t - i);
+      };
+    }
+    var width = profile(wide);
+    return { half: half - 0.015, nose: nose + 0.02, cowl: cowl - 0.01,
+      top: profile(high), edge: profile(low),
+      side: function (z) { return width(z) - 0.015; } };
   }
 
   /* the painted skin has one face: give it a pressed inner panel */

@@ -169,6 +169,8 @@ RC.models.sedanParts = (function () {
       var mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
       mesh.name = name;
       mesh.receiveShadow = true;
+      /* seen through a hole in the skin: no crash dent is painted on it */
+      mesh.userData.noDent = true;
       return mesh;
     }
     if (under) {

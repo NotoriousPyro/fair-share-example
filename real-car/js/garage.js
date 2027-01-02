@@ -213,6 +213,8 @@ RC.garage = (function () {
   function repairCurrentCar() {
     var d = drivenCar();
     if (!d || !g) return;
+    /* shut first, or closing later would put the damaged bonnet back */
+    if (RC.workshopHood) RC.workshopHood.close();
     if (RC.car && RC.car.health && typeof RC.car.health.reset === 'function') {
       RC.car.health.reset(d.mesh);
     }

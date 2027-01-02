@@ -55,3 +55,32 @@ test('a bonnet that was torn off stays off', () => {
   assert.equal(pivot.visible, false);
   assert.equal(model.children.length, 1);
 });
+
+test('no crash dent goes on the cabin or engine seen through a hole', () => {
+  const context = game(), { RC, THREE } = context;
+  /* only its fittings are wanted, not the sedan's painted skins */
+  RC.models.sedan = () => new THREE.Group();
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/sedan-parts.js'), 'utf8'), context);
+  const cabin = RC.models.sedanParts.cabin({ name: 'van', userData: { size: new THREE.Vector3(2, 2, 4.5) } });
+  for (const name of ['sedan-interior', 'engine-block']) {
+    assert.ok(cabin.getObjectByName(name).userData.noDent, name);
+  }
+});
+
+test('the bay walls stay inside a nose that is rounded off', () => {
+  const context = game(), { RC, THREE } = context;
+  const { model, pivot } = car(THREE);
+  /* narrower and lower towards the nose, as a real bonnet */
+  const at = pivot.children[0].geometry.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    const t = Math.max(0, (-1.5 - at.getZ(i)) / 0.5);
+    at.setX(i, at.getX(i) * (1 - 0.4 * t));
+    at.setY(i, at.getY(i) - 0.15 * t * Math.abs(at.getX(i)));
+  }
+  RC.car = { panels: () => ({ hood: { pivot } }) };
+  RC.workshopHood.update(2, model, true, {});
+  const walls = model.getObjectByName('bay-paint').geometry.attributes.position;
+  for (let i = 0; i < walls.count; i++) {
+    if (walls.getZ(i) < -1.9) assert.ok(Math.abs(walls.getX(i)) < 0.46, 'out at ' + walls.getX(i));
+  }
+});

@@ -2628,7 +2628,7 @@ RC.car = (function () {
           if (nose) h = surfacePoint(cx - sinH * 3, 0.63, cz - cosH * 3, sinH, cosH, target);
         }
         /* an open hole shows the damage: no dent on the seats or engine */
-        if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
+        if (h && !h.object.userData.noDent && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
             h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz,
             nose ? 0.16 : impact < DENT_IMPACT ? 0.28 : 0.9, seed, 'crashDent');

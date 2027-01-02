@@ -3,8 +3,9 @@
  * model gets a bay of its size.
  *
  * RC.models.workshopEngine.build(bay, parts) -> THREE.Group
- *   bay    { half, cowl, nose, top(z) }  the opening, in the car model's
- *          metres (-Z ahead), and the height of the bonnet over it
+ *   bay    { half, cowl, nose, top(z), edge(z), side(z) }  the opening, in the
+ *          car model's metres (-Z ahead): the height of the bonnet's crown and
+ *          of its side edge over it, and how far out that edge is
  *   parts  { turbo, intercooler }  what is fitted or on trial
  *   userData.anchors  name -> Vector3 in the same metres: engine, intake,
  *          cooling, battery, fluids and, when there, turbo, intercooler */
@@ -22,6 +23,7 @@ RC.models.workshopEngine = (function () {
     bottle: [0xd9dcd6, 0.22, 0], brass: [0xb08a4a, 0.35, 0.9], heat: [0x8d7c68, 0.5, 0.85]
   };
   var materials = null;
+  var WALLS = 6;          /* pieces along each side of the bay */
 
   function material(name) {
     if (!materials) materials = {};
@@ -87,15 +89,19 @@ RC.models.workshopEngine = (function () {
     var floor = Math.min(under(0, 0), under(0.5, 0), under(1, 0)) - 0.4;
 
     /* the tub: nothing is seen through it */
-    var wallTop = [under(0.05, 0.05), under(0.5, 0.05), under(0.95, 0.06)];
     box('paint', 2 * W, 0.02, L, 0, floor, z(0.5));
     [-1, 1].forEach(function (s) {
-      [0, 1, 2].forEach(function (i) {
-        var v = (i + 0.5) / 3, h = wallTop[i] - floor;
-        box('paint', 0.025, h, L / 3 + 0.01, x(s), floor + h / 2, z(v));
-        box('black', 0.05, 0.012, L / 3 + 0.01, x(s * 0.965), wallTop[i], z(v));   /* the channel */
-        bolt(x(s * 0.965), wallTop[i] + 0.006, z(v));
-      });
+      /* the walls keep inside the bonnet's edge all the way to the nose */
+      for (var i = 0; i < WALLS; i++) {
+        var v = (i + 0.5) / WALLS, long = L / WALLS + 0.01;
+        /* the narrower and lower end of the piece decides */
+        var ends = [z(i / WALLS), z((i + 1) / WALLS)];
+        var wx = s * Math.min(bay.side(ends[0]), bay.side(ends[1]));
+        var wy = Math.min(bay.edge(ends[0]), bay.edge(ends[1])) - 0.05, h = Math.max(0.02, wy - floor);
+        box('paint', 0.025, h, long, wx, floor + h / 2, z(v));
+        box('black', 0.05, 0.012, long, wx * 0.965, floor + h, z(v));   /* the channel */
+        bolt(wx * 0.965, floor + h + 0.006, z(v));
+      }
       /* strut tower with its three nuts */
       var ty = under(0.22, 0.12);
       can('paint', 0.13, ty - floor, x(s * 0.8), (ty + floor) / 2, z(0.22), 0, 0, 24, 0.095);
