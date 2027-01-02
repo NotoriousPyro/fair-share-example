@@ -9,7 +9,7 @@ const vm = require('node:vm');
 
 const window = { RC: {} };
 vm.createContext(Object.assign(window, { window }));
-for (const name of ['vendor/three.min', 'models/sedan']) {
+for (const name of ['vendor/three.min', 'models/starter-body', 'models/sedan']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
 }
 

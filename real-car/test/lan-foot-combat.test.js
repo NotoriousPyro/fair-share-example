@@ -16,7 +16,7 @@ function machine(role, id, wire, town) {
     hit: () => game.seen.push('hit'), stop: () => {}
   } };
   game.RC = {
-    lan: { role, id, peers: [role === 'host' ? 2 : 1],
+    lan: { role, id, capacity: 4, peers: [role === 'host' ? 2 : 1],
       define: (t, spec) => { types[t] = spec; },
       on: (t, fn) => { (on[t] = on[t] || []).push(fn); }, send: sent },
     lanMotion: { player: (n) => town.players[n] || null },

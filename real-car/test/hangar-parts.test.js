@@ -44,7 +44,8 @@ test('without one post a truss holds out only from the other, and only its own b
   assert.deepStrictEqual(gone(s, 'roof'), [0, 1, 2, 3, 4, 5].map(k => 'roof0/' + k));
 });
 
-test('a blast high on the roof of the real hangar opens it there, and repair closes it', () => {
+/* the game with the real hangar standing in it */
+function standing() {
   const g = game(), { THREE, RC } = g;
   /* a canvas that takes any drawing */
   const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
@@ -56,6 +57,11 @@ test('a blast high on the roof of the real hangar opens it there, and repair clo
   const body = RC.models.buildings.airportHangar(), scene = new THREE.Scene();
   scene.add(body);
   RC.core = { scene };
+  return { g, body };
+}
+
+test('a blast high on the roof of the real hangar opens it there, and repair closes it', () => {
+  const { g, body } = standing(), { THREE, RC } = g;
   const frame = body.children.find(o => o.name === 'hangar-frame');
   const whole = frame.geometry.attributes.position.count;
   RC.buildingDamage.blast(new THREE.Vector3(0, 19.5, 0.5), 6, 600000);
@@ -68,4 +74,26 @@ test('a blast high on the roof of the real hangar opens it there, and repair clo
   assert.ok(heights.length && heights.every(y => y >= 0 && y < 2), 'the fallen steel lies on the floor: ' + heights);
   assert.ok(RC.buildingDamage.restore(body));
   assert.strictEqual(frame.geometry.attributes.position.count, whole);
+});
+
+test('one blast at the front of the real hangar costs the panels it hits and no more', () => {
+  const { g, body } = standing(), { THREE, RC } = g;
+  RC.buildingDamage.blast(new THREE.Vector3(8, 1.5, 10.5), 6, 600000);
+  for (let i = 0; i < 900; i++) RC.buildingDamage.update(1 / 30);
+  const f = RC.buildingDamage.frameOf(body);
+  const broken = f.walls.filter(w => w.broken);
+  assert.ok(broken.length && broken.every(w => w.side === 'z1'), 'only the front is holed');
+  assert.ok(f.bays.every(b => b.top === f.storeys), 'the whole roof stays on its side walls');
+});
+
+test('blasts that take away both ends of a span bring it down, and the rest stands', () => {
+  const { g, body } = standing(), { THREE, RC } = g;
+  const f = RC.buildingDamage.frameOf(body);
+  for (const x of [13.5, 13.5, 13.5, -13.5, -13.5, -13.5]) {
+    RC.buildingDamage.blast(new THREE.Vector3(x, 1.5, 6.75), 3, 600000);
+  }
+  for (let i = 0; i < 90; i++) RC.buildingDamage.update(1 / 30);
+  const down = f.bays.filter(b => b.top < f.storeys).map(b => b.j);
+  assert.ok(down.includes(3), 'the span whose ends are gone has fallen');
+  assert.ok(f.bays.filter(b => b.j < 2).every(b => b.top === f.storeys), 'the spans clear of it stand');
 });

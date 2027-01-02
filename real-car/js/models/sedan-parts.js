@@ -264,6 +264,7 @@ RC.models.sedanParts = (function () {
         panel.name = name + '-' + mesh.name;
         panel.position.copy(pivots[name].position).negate();
         panel.castShadow = panel.receiveShadow = true;
+        panel.userData.onBody = mesh.userData.onBody;
         pivots[name].add(panel);
       });
       mesh.geometry = parts.shell;

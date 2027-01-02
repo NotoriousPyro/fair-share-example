@@ -15,7 +15,7 @@
  * alpha reduction on the glass. kind selects how the pane is found:
  *   'atlas'    road cars: two corners of the body's texture atlas
  *   'position' the packed player sedan: the shader already carries a
- *              `glass` factor from sedan.js's playerGlass
+ *              `glass` factor from sedan.js's glassShader
  * The material's customProgramCacheKey gains a prefix so the modified
  * program is not shared with unmodified copies of the same material.
  *

@@ -3,6 +3,7 @@
  *
  * RC.flight = { active(), update(dt), ambient(dt), quiet(), reset(),
  *               board(kind), destroy(craft), recover(), craft,
+ *               flashable(), flash(craft),
  *               hurt(craft, rotorDamage, dt) }
  * A destroyed craft is announced once as window 'rc:vehicle-destroyed'
  * {mesh, position, cause: 'rotor' | 'crash'}.
@@ -132,6 +133,7 @@ RC.flight = (function () {
     setUp();
     skyTime += dt;
     sky.forEach(function (s, i) {
+      if (s.burnt) return;
       var a = skyTime * s.v / s.r + i * 2;
       s.mesh.position.set(s.x + Math.cos(a) * s.r, s.y, s.z + Math.sin(a) * s.r);
       s.mesh.rotation.set(0, Math.PI - a, i ? 0 : 0.3);
@@ -642,6 +644,50 @@ RC.flight = (function () {
 
   /* The pilot is back. His wreck stays where it came down until it has been
      left long enough (vehicle-respawn.js), or a new round. */
+  /* ---- the warhead's flash (warhead-special.js) ---- */
+
+  /* what this machine decides about: all that no friend flies */
+  function flashable() {
+    return list.filter(function (c) { return !c.burnt && !c.remote; })
+      .concat(sky.filter(function (s) { return !s.burnt; }));
+  }
+
+  /* A wreck at once, falling from where it is, with no explosion of its own.
+     The vehicle damage switch spares the craft and invincibility its pilot,
+     each by itself. */
+  function flash(c) {
+    var cheats = RC.cheats, piloted = c === flying;
+    var spared = !!cheats && cheats.protectsVehicle(c.mesh);
+    var mortal = !(cheats && cheats.invincible);
+    if (spared && !(piloted && mortal)) return false;
+    var mesh = c.mesh, at = mesh.position.clone();
+    var aloft = at.y > ground(at) + 1;
+    if (!spared && list.indexOf(c) >= 0) {
+      window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', { detail: {
+        mesh: mesh, position: at.clone(), cause: 'warhead' } }));
+    }
+    /* before release() takes the motion away; one overhead has only its round */
+    RC.jetWreck.launch(c.yaw === undefined ? { mesh: mesh, yaw: mesh.rotation.y } : c,
+      c.yaw === undefined ? c.v : c.speed);
+    if (piloted) release(c);
+    silence(c);
+    /* its smoke stays where it is lit: none for one that has yet to fall */
+    if (!spared) {
+      c.burnt = RC.carFirefx.burnt(mesh, { plain: aloft });
+      RC.core.scene.add(c.burnt.group);
+    }
+    c.grounded = true;
+    if (piloted) {
+      if (mortal) RC.app.die(at);
+      else {
+        RC.player.state.pos.copy(cheats.escape(at, c.yaw, 10));
+        RC.player.state.speed = 0;
+        RC.player.hideBody(false);
+      }
+    }
+    return true;
+  }
+
   function recover() {
     if (wrecked) still();
     wrecked = null;
@@ -685,8 +731,8 @@ RC.flight = (function () {
   /* back on its stand, whole */
   function stand(c) {
     unwreck(c);
+    if (RC.jetWreck) RC.jetWreck.clear(c.mesh);
     if (c.mesh.userData.jet) {
-      if (RC.jetWreck) RC.jetWreck.clear(c.mesh);
       if (RC.models && RC.models.jetWreck) RC.models.jetWreck.mend();
     }
     if (RC.panelDeformation) RC.panelDeformation.repair(c.mesh);
@@ -1012,6 +1058,7 @@ RC.flight = (function () {
     if (RC.models && RC.models.jetWreck) RC.models.jetWreck.clear();
     /* a friend's wreck stays as long as he says (lan/aircraft.js) */
     list.forEach(function (c) { if (!c.remoteWreck) stand(c); });
+    sky.forEach(unwreck);
   }
 
   return {
@@ -1019,7 +1066,7 @@ RC.flight = (function () {
     get view() { return view; },
     crafts: function () { return list; },
     pose: pose, lie: lie, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
-    kick: kick,
+    kick: kick, flashable: flashable, flash: flash,
     reach: reach, stepOut: stepOut,
     active: function () { return !!flying; },
     update: update,

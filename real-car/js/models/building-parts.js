@@ -32,7 +32,17 @@
  *                     { boxes, debris }: boxes (as shape) of the drawn shell
  *                     that go, debris the kinds that fly
  * .supported(shell)   the ids of the parts that still reach the ground
- * .mend(shell)        as built again; all buildings without one */
+ * .mend(shell)        as built again; all buildings without one
+ *
+ * A civic canopy (userData.structure.canopy, registered by
+ * js/models/civic-structure.js) is read the same way, without a wall plan:
+ * .canopy(body)       { parts, frame } — each column an anchored post, each
+ *                     roof span linked to the columns that carry its outer
+ *                     edge; every part's shape is the box it owns of the
+ *                     drawn canopy, its local hit volume, and carries the
+ *                     holds of its material. Null where there is no canopy.
+ * .canopySupported(body, gone)  the ids that still reach the ground through
+ *                     a standing column, gone a Set of ids */
 window.RC = window.RC || {};
 RC.buildingParts = (function () {
   'use strict';
@@ -292,5 +302,51 @@ RC.buildingParts = (function () {
     else damage.clear();
   }
 
-  return { register: register, span: span, hit: hit, loads: loads, supported: supported, mend: mend };
+  /* ---- canopies ---- */
+
+  /* The canopy of a civic building as parts of the same kind as a wall
+     plan's. Each column is an anchored post whose shape is the box it owns
+     of the drawn canopy — its local hit volume; each roof span links to
+     the columns that carry its outer edge, the joints between them. The
+     wall the spans root in is the hinge the frame records, not a load
+     path: a cantilever comes down once no column carries it. */
+  var canopies = new WeakMap();
+  function canopy(body) {
+    if (!body || !body.userData) return null;
+    var known = canopies.get(body);
+    if (known) return known;
+    var frame = body.userData.structure && body.userData.structure.canopy;
+    if (!frame || !frame.columns || !frame.roof) return null;
+    function material(name, fallback) { return MATERIALS[name] ? name : fallback; }
+    var parts = [];
+    frame.columns.forEach(function (c, i) {
+      var p = part('column' + i, 'post',
+        [c.x - c.r, c.x + c.r, c.y0, c.y1, c.z - c.r, c.z + c.r],
+        material(frame.columnsMaterial, 'masonry'), true);
+      p.holds = MATERIALS[p.material].holds;
+      parts.push(p);
+    });
+    frame.roof.forEach(function (span, j) {
+      var p = part(span.id || 'roof' + j, 'floor', span.box,
+        material(frame.roofMaterial, 'timber'), false);
+      p.holds = MATERIALS[p.material].holds;
+      (span.columns || []).forEach(function (i) {
+        if (parts[i] && parts[i].kind === 'post') link(parts[i], p);
+      });
+      parts.push(p);
+    });
+    var made = { parts: parts, frame: frame };
+    canopies.set(body, made);
+    return made;
+  }
+
+  /* the ids of the canopy parts that still reach the ground through a
+     standing column; gone is a Set of ids */
+  function canopySupported(body, gone) {
+    var c = canopy(body);
+    return c ? reached(c, gone || new Set()) : new Set();
+  }
+
+  return { register: register, span: span, hit: hit, loads: loads, supported: supported,
+    mend: mend, canopy: canopy, canopySupported: canopySupported };
 })();

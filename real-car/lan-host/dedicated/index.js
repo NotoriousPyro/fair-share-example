@@ -11,6 +11,7 @@ const garage = require('./vehicles.js');
 const populations = require('./population.js');
 const errands = require('./missions.js');
 const weapons = require('./arms.js');
+const combat = require('./combat.js');
 
 function create({ read, name, capacity, password, log = () => {}, town = true }) {
   const game = rules.load(read);
@@ -44,7 +45,8 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
       else if (type === 'errand') missions.message(session, player, data);
       else if (Object.prototype.hasOwnProperty.call(world.actions, type)) {
         world.actions[type](session, player, data, snapshot.walkers.get(player.id));
-      } else if (arms.handles(type)) arms.message(session, player, type, data);
+      } else if (combat.message(session, player, type, data, population)) return;
+      else if (arms.handles(type)) arms.message(session, player, type, data);
       else if (vehicles.handles(type)) vehicles.message(player, type, data);
     }
   }, log, capacity, permissions.create(password));
@@ -56,8 +58,9 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
 
   /* traffic, passers-by and police round every player */
   const population = populations.create({ read, log, walkers: snapshot.walkers,
-    surveyed: world.surveyed, built: world.city.built,
+    surveyed: world.surveyed, built: world.city.built, cars: vehicles.driven,
     send(type, data, id) {
+      if (id === undefined) return session.broadcast(type, data);
       const p = session.players.get(id);
       if (p) p.link.send(JSON.stringify({ t: type, id: 1, d: data }), type !== 'busted');
     } });
