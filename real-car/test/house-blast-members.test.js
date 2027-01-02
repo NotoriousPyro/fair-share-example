@@ -275,3 +275,13 @@ test('a wide blast from inside takes the nearest wall only', () => {
   assert.ok(ids.every(id => /^f0\//.test(id)),
     'only the nearest wall: ' + [...new Set(ids.map(id => id.split('/')[0]))].join(','));
 });
+
+test('a floor or roof may give way in a house nothing has cut yet', () => {
+  const { RC } = town();
+  const frame = {}, cut = [0, 1, 0, 1, 0, 1];
+  RC.models.residentialParts = { strike: () => ({ broke: [], fell: [] }) };
+  /* building-damage.js cuts the drawing where what it gives up was */
+  RC.models.blastMembers.blast(frame, {}, { box: cut, load: 1 }, null,
+    { floors: f => f.notches.push(cut), roofs: f => f.notches.push(cut) });
+  assert.strictEqual(frame.notches.length, 2);
+});
