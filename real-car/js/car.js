@@ -3091,8 +3091,8 @@ RC.car = (function () {
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (driverPose) driverPose(1, false, false);
     if (updateLights) updateLights();
-    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
-    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer, state.boost);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     sync();
     syncLights();
     updateShadow();
@@ -3750,6 +3750,9 @@ RC.car = (function () {
       radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime) : 1;
+    /* for the cabin's boost dial: nothing where no turbo is fitted */
+    var engine = RC.tuningEngine && RC.tuningEngine.state;
+    state.boost = engine && engine.turbo ? engine.bar : null;
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) {
@@ -3993,8 +3996,8 @@ RC.car = (function () {
     lightBrakes(braking);
     if (signals) signals(reversing);
     if (updateLights) updateLights();
-    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
-    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer, state.boost);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     syncLights();
     skidUpdate(dt, driving);
     updateParts(dt);
