@@ -15,9 +15,11 @@
  *   box      [x0, x1, y0, y1, z0, z1] in the building's frame
  *   on       ids it rests on; by  ids that only hold it from beside or above
  *   anchored stands on the foundation;  harm  J taken;  gone  broken off
- * .strike(structure, box, joules) -> { broke: [member], fell: [member] }
+ * .strike(structure, box, joules, struck) -> { broke: [member], fell: [member] }
  *         the members reaching into box take the blow; broke are those it
- *         was too much for, fell those left without support */
+ *         was too much for, fell those left without support. struck, when
+ *         given, is a Set shared by the boxes of one blow: a member in it is
+ *         passed over, and those reached are added */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.residentialParts = (function () {
@@ -258,12 +260,16 @@ RC.models.residentialParts = (function () {
     return steps;
   }
 
-  function strike(structure, box, joules) {
+  function strike(structure, box, joules, struck) {
     var broke = [];
     structure.members.forEach(function (m) {
       var b = m.box;
       if (m.gone || !overlap(b[0], b[1], box[0], box[1]) || !overlap(b[2], b[3], box[2], box[3]) ||
           !overlap(b[4], b[5], box[4], box[5])) return;
+      if (struck) {
+        if (struck.has(m.id)) return;
+        struck.add(m.id);
+      }
       m.harm += joules;
       if (m.harm < HOLDS[m.kind]) return;
       m.gone = true;

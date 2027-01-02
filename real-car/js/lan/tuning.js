@@ -2,8 +2,9 @@
  *
  * A driven car's row (vehicles.js) ends with [front ride height mm, rear
  * ride height mm, sound parts, rpm, boost %, gear and throttle, exhaust
- * bursts, turbo rotor %, driveline, added kg, front shift]; a parked bought car's
- * with the two heights and the two weights. The weights are what fitted parts
+ * bursts, turbo rotor %, driveline, added kg, front shift, chassis work]; a
+ * parked bought car's with the two heights, the two weights and the chassis
+ * work (chassis-parts.js). The weights are what fitted parts
  * add (js/tuning-mass.js) and the change of the share on the front axle in
  * thousandths, both signed, so that a collision with a friend's car feels it.
  * Gear 0 stands for a continuously variable box. The driveline is one number:
@@ -11,8 +12,8 @@
  * travel: what is owned and fitted stays in its owner's save.
  *
  * RC.lanTuning = {
- *   fields(mesh, driven)   his own car's eleven numbers
- *   parked(mesh, carId)    the four of a car of his that is parked
+ *   fields(mesh, driven)   his own car's twelve numbers
+ *   parked(mesh, carId)    the five of a car of his that is parked
  *   weigh(mesh, numbers)   give a car the [added kg, front shift] it was sent
  *   valid(numbers)         whether a guest's can be
  *   pose(mesh, front, rear)  set a copy's body at that height
@@ -28,9 +29,10 @@ window.RC = window.RC || {};
 RC.lanTuning = (function () {
   'use strict';
 
-  var COUNT = 11, OLD = 7;     /* OLD: before the rotor was sent */
+  var COUNT = 12, OLD = 7;     /* OLD: before the rotor was sent */
   var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100],
-    [0, 99999999], [-500, 500], [-500, 500]];
+    [0, 99999999], [-500, 500], [-500, 500],
+    [0, 1619]];            /* the highest number of chassis-parts.js */
   var FINAL = 1000, SHIFT = 1000000;      /* places in the driveline number */
   var seen = null;          /* what the passenger heard last */
 
@@ -88,8 +90,12 @@ RC.lanTuning = (function () {
     mesh.userData.frontShift = (sent[1] || 0) / 1000;
   }
 
+  function chassis(carId) {
+    return RC.lanChassis ? RC.lanChassis.code(carId) : 0;
+  }
+
   function parked(mesh, carId) {
-    return heights(carId).concat(weights(mesh, carId));
+    return heights(carId).concat(weights(mesh, carId), chassis(carId));
   }
 
   function fields(mesh, driven) {
@@ -110,7 +116,7 @@ RC.lanTuning = (function () {
       bursts % 2001,
       e ? Math.round((e.rotor || 0) * 100) : 0,
       e ? packLine(RC.car.state.driveline) : 0,
-      w[0], w[1]];
+      w[0], w[1], chassis(carId)];
   }
 
   function valid(a) {
