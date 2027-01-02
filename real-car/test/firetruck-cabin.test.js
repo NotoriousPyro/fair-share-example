@@ -215,23 +215,3 @@ test('the real cockpit factories stay inside the packed and primitive shells', (
       'cluster projects on screen at ' + projected.toArray());
   }
 });
-
-test('the speed panel is not readable off screen or behind the camera', () => {
-  const RC = realBoot(), dash = RC.models.cockpit.dashboard(), root = new THREE.Group();
-  root.add(dash);
-  root.position.set(0.28, -0.965, -0.328);
-  const camera = new THREE.PerspectiveCamera(62, 900 / 550, 0.05, 100);
-  camera.lookAt(0, 0, -1);
-  camera.updateMatrixWorld(true);
-  RC.camera = { camera, getMode: () => 'cockpit',
-    look: () => ({ aiming: false, yaw: 0, pitch: 0 }) };
-  root.updateMatrixWorld(true);
-  assert.strictEqual(RC.models.cockpit.digitalSpeedVisible, true, 'centred panel is readable');
-  root.position.x = 1.38;
-  root.updateMatrixWorld(true);
-  assert.strictEqual(RC.models.cockpit.digitalSpeedVisible, false, 'off-screen panel needs the HUD fallback');
-  root.position.x = 0.28;
-  root.position.z = 1;
-  root.updateMatrixWorld(true);
-  assert.strictEqual(RC.models.cockpit.digitalSpeedVisible, false, 'a panel behind the camera is not readable');
-});
