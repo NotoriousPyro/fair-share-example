@@ -562,10 +562,12 @@ RC.world = (function () {
         street.updateStreetlightBatch(camera);
         RC.sceneryQuality.before(camera);
         RC.blockBatches.before(camera);
+        RC.windowBatches.before(camera);
         if (camera === RC.camera.camera) RC.lotResources.update(camera);
       };
       W.scene.onAfterRender = function () {
         RC.blockBatches.after();
+        RC.windowBatches.after();
         RC.sceneryQuality.after();
       };
     }
