@@ -9,7 +9,11 @@
  * Also shared: which buildings burn, which weapons lie taken, and the time of day. What a friend
  * earns in another's town is not written to his own save.
  *
- * RC.lanState = { init(), update(dt) } */
+ * RC.lanState = { init(), update(dt), pickUp(kind, i) }
+ *
+ * In a dedicated city a pickup is the server's to give: pickUp() asks for it,
+ * and the game hands it over (grant) only when the answer comes. kind 0 is
+ * a place of weapons.spots(), 1 one of extraWeapons.spots(). */
 window.RC = window.RC || {};
 RC.lanState = (function () {
   'use strict';
@@ -24,29 +28,15 @@ RC.lanState = (function () {
   var log = [], epoch = 1, sent = {};
   var seen = { epoch: 0, next: 0, asked: false };
   var moved = [];                    /* parked cars still sliding or going over */
-  var bodies = null, taken = '', guns = '', burning = '', shown = [], elapsed = 0, since = 0;
+  var taken = '', guns = '', burning = '', shown = [], elapsed = 0, since = 0;
 
   function guest() { return RC.lan.role === 'guest' && !!RC.lan.id; }
 
-  /* every building, in an order that is the same on every machine */
-  function all() {
-    if (bodies) return bodies;
-    var found = [];
-    RC.core.scene.updateMatrixWorld();
-    RC.core.scene.traverse(function (o) {
-      if (!RC.buildingDamage.covers(o)) return;
-      var at = o.getWorldPosition(new THREE.Vector3());
-      found.push({ o: o, key: o.name + ' ' + at.x.toFixed(1) + ' ' + at.y.toFixed(1) + ' ' + at.z.toFixed(1) });
-    });
-    found.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
-    bodies = found.map(function (f) { return f.o; });
-    return bodies;
-  }
-
-  /* one number for a building, however many solids it is made of; the town
-     garage is only the walls of it in the list */
-  function indexOfBody(body) {
-    return all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
+  /* the solid of building n, and the whole that it belongs to */
+  function solid(n) { return RC.buildingRegistry.find(n); }
+  function bodyAt(n) {
+    var o = solid(n);
+    return o ? RC.buildingDamage.bodyOf(o) : null;
   }
 
   function note(kind, data, only) {
@@ -56,6 +46,11 @@ RC.lanState = (function () {
 
   /* Do one blow from the list. */
   function apply(kind, d, only) {
+    /* a blow this town cannot take is not worth the game */
+    try { strike(kind, d, only); } catch (e) { console.warn('lan blow ' + kind, e); }
+  }
+
+  function strike(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
       return;
@@ -65,8 +60,11 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'restore') {
-      var mended = all()[d[0]];
-      if (mended) RC.buildingRestoration.restore(RC.buildingDamage.bodyOf(mended));
+      var mended = bodyAt(d[0]);
+      /* nothing broken of the building itself: its furniture may still be */
+      if (mended && !RC.buildingRestoration.restore(mended) && RC.furnitureImpact) {
+        RC.furnitureImpact.restore(mended);
+      }
       return;
     }
     if (kind === 'parked') {
@@ -78,7 +76,7 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'blast') {
-      var list = only && only.map(function (i) { return all()[i] && RC.buildingDamage.bodyOf(all()[i]); });
+      var list = only && only.map(bodyAt);
       own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4],
         list ? function (body) { return list.indexOf(body) >= 0; } : undefined);
       return;
@@ -87,7 +85,7 @@ RC.lanState = (function () {
       if (own.furniture) own.furniture({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
       return;
     }
-    var body = all()[d[0]];
+    var body = solid(d[0]);
     if (!body) return;
     if (kind === 'breach') {
       if (own.open) own.open(body, d.slice(1));
@@ -114,11 +112,11 @@ RC.lanState = (function () {
     damage.blast = function (p, radius, joules, sees) {
       var d = [p.x, p.y, p.z, radius, joules];
       /* not the building the jet that bursts here flew into (blast-effects.js) */
-      if (guest()) return forward('blast', d, sees && sees.spared ? indexOfBody(sees.spared) : -1), 0;
+      if (guest()) return forward('blast', d, sees && sees.spared ? RC.buildingRegistry.idOf(sees.spared) : -1), 0;
       /* which buildings it reached, to forget one that is mended again */
       var reached = [];
       var count = own.blast(p, radius, joules, function (body, near) {
-        var yes = !sees || sees(body, near), i = yes ? indexOfBody(body) : -1;
+        var yes = !sees || sees(body, near), i = yes ? RC.buildingRegistry.idOf(body) : -1;
         if (i >= 0 && reached && reached.indexOf(i) < 0) {
           reached.push(i);
           /* too many to name: everything in reach, then */
@@ -133,27 +131,27 @@ RC.lanState = (function () {
     damage.hit = function (obj, c, speed, spot, painted, mass) {
       /* below this every wall holds, those between rooms too: scraping
          along one is not news */
-      var d = speed >= 2.5 ? [all().indexOf(obj), c.x, c.z, c.nx, c.nz, speed, mass || 0] : null;
+      var d = speed >= 2.5 ? [RC.buildingRegistry.idOf(obj), c.x, c.z, c.nx, c.nz, speed, mass || 0] : null;
       if (d && d[0] >= 0 && forward('hit', d)) return;
       own.hit(obj, c, speed, spot, painted, mass);
       if (d && d[0] >= 0) note('hit', d);
     };
     damage.porch = function (home, c, speed) {
-      var d = [all().indexOf(home), c.x, c.z, c.nx, c.nz, speed];
+      var d = [RC.buildingRegistry.idOf(home), c.x, c.z, c.nx, c.nz, speed];
       if (d[0] >= 0 && speed >= 4 && forward('porch', d)) return;
       var result = own.porch(home, c, speed);
       if (d[0] >= 0 && speed >= 4) note('porch', d);
       return result;
     };
     damage.post = function (home, i, joules, c) {
-      var d = [all().indexOf(home), i, joules, c.nx, c.nz];
+      var d = [RC.buildingRegistry.idOf(home), i, joules, c.nx, c.nz];
       if (d[0] >= 0 && forward('post', d)) return 0;
       var cost = own.post(home, i, joules, c);
       if (cost && d[0] >= 0) note('post', d);
       return cost;
     };
     damage.rotor = function (obj, p, n, energy, torn) {
-      var d = [all().indexOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy, torn || 0];
+      var d = [RC.buildingRegistry.idOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy, torn || 0];
       if (d[0] >= 0 && forward('rotor', d)) return;
       own.rotor(obj, p, n, energy, torn);
       if (d[0] >= 0) note('rotor', d);
@@ -161,7 +159,7 @@ RC.lanState = (function () {
     /* a new town, so a new list */
     damage.clear = function () {
       own.clear();
-      bodies = null;
+      RC.buildingRegistry.clear();
       moved = [];
       if (guest()) {
         seen.epoch = seen.next = 0;
@@ -181,10 +179,10 @@ RC.lanState = (function () {
       own.restore = mending.restore;
       mending.restore = function (body) {
         if (!own.restore(body)) return false;
-        var i = indexOfBody(body);
+        var i = RC.buildingRegistry.idOf(body);
         if (i >= 0 && !guest()) {
           if (RC.lanStructural) RC.lanStructural.forget(log, i, body, function (n) {
-            return !!all()[n] && RC.buildingDamage.bodyOf(all()[n]) === body;
+            return bodyAt(n) === body;
           });
           note('restore', [i]);
         }
@@ -198,7 +196,7 @@ RC.lanState = (function () {
       own.open = breach.open;
       breach.open = function (shell, d) {
         if (!own.open(shell, d)) return false;
-        var full = [all().indexOf(shell)].concat(d);
+        var full = [RC.buildingRegistry.idOf(shell)].concat(d);
         if (full[0] >= 0 && !forward('breach', full)) note('breach', full);
         return true;
       };
@@ -318,6 +316,9 @@ RC.lanState = (function () {
 
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
+      /* which building, and which of its columns */
+      !(/^(hit|porch|post|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0)) &&
+      !(kind === 'post' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 64)) &&
       /* no bigger than the biggest bomb */
       !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
       /* no wider than an aeroplane's body tears */
@@ -385,8 +386,10 @@ RC.lanState = (function () {
     if (elapsed < PERIOD) return;
     since += elapsed;
     elapsed = 0;
-    pickups();
-    longGuns();
+    if (!dedicated()) {            /* there the server keeps them */
+      pickups();
+      longGuns();
+    }
     if (RC.lan.role !== 'host') return;
     fires();
     RC.lan.peers.forEach(function (id) {
@@ -406,15 +409,45 @@ RC.lanState = (function () {
     }
   }
 
+  var ASKS = 200;                  /* ms before asking for the same one again */
+  var asked = {};
+
+  function dedicated() { return !!(RC.lan && RC.lan.id && RC.lan.dedicated); }
+
+  /* true: a dedicated city decides, so do not take it here */
+  function pickUp(kind, i) {
+    if (!dedicated()) return false;
+    var key = kind + ':' + i, now = performance.now();
+    if (!(now - asked[key] < ASKS)) {
+      asked[key] = now;
+      RC.lan.send('pickup', [kind, i]);
+    }
+    return true;
+  }
+
   function init() {
     window.addEventListener('rc:vehicle-destroyed', burnt);
     var lan = RC.lan;
     wrap();
     lan.define('op', { valid: validOp });
+    lan.define('alarm', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && typeof d[0] === 'string' && d[0].length <= 48 &&
+        d[1] >= 0 && d[1] < 600 ? d : null;
+    } });
+    lan.on('alarm', function (d) { if (lan.dedicated && RC.burglary) RC.burglary.remote(d[0], d[1]); });
     lan.define('blow', { valid: function (m) { return Array.isArray(m) && blow(m[0], m[1]) ? m : null; } });
     lan.define('again', { valid: function (d) { return d === 1 ? d : null; } });
     lan.define('from', { valid: function (d) { return Number.isSafeInteger(d) && d >= 0 ? d : null; } });
     lan.define('clock', { valid: function (d) { return typeof d === 'number' && d >= 0 && d < 1e8 ? d : null; } });
+    lan.define('pickup', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && (d[0] === 0 || d[0] === 1) &&
+        Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 60 ? d : null;
+    } });
+    lan.on('pickup', function (d) {
+      if (!lan.dedicated) return;
+      var owner = d[0] ? RC.extraWeapons : RC.weapons;
+      if (owner) owner.handOver(d[1]);
+    });
     lan.define('spots', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 60 && numbers(d, d.length) ? d : null;
     } });
@@ -441,7 +474,7 @@ RC.lanState = (function () {
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
-        var spared = all()[m[2]] && RC.buildingDamage.bodyOf(all()[m[2]]);
+        var spared = m[2] >= 0 ? bodyAt(m[2]) : null;
         RC.buildingDamage.blast(at, d[3], d[4], RC.blast && function (body, near) {
           return body !== spared && RC.blast.clear(at, near, body);
         });
@@ -486,5 +519,6 @@ RC.lanState = (function () {
     });
   }
 
-  return { init: init, retired: retired, update: update };
+  /* blow: also what the dedicated server accepts (lan-host/dedicated/) */
+  return { init: init, retired: retired, update: update, blow: blow, pickUp: pickUp };
 })();

@@ -148,18 +148,24 @@
    * distances, switched automatically by the renderer from the camera
    * distance to the placed origin. userData is copied from the full
    * level, so placement code sees the same metadata as before. */
+  /* one level's geometry, in the materials of that distance */
+  function atBand(band, build) {
+    buildingBand = band;
+    var g = build(band);
+    neutralUndersides(g);
+    buildingBand = 'full';
+    return g;
+  }
+
   function buildingLOD(name, buildLevel) {
     var lod = new THREE.LOD();
     lod.name = name;
     var full = null;
     [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
-      buildingBand = level[0];
-      var g = buildLevel(level[0]);
-      neutralUndersides(g);
+      var g = atBand(level[0], buildLevel);
       if (level[0] === 'full') full = g;
       lod.addLevel(g, level[1]);
     });
-    buildingBand = 'full';
     for (var key in full.userData) {
       lod.userData[key] = full.userData[key];
     }
@@ -1078,6 +1084,7 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.overhang = { awning: 1.9 };
+    g.userData.construction = { walls: 'masonry', windows: 'shopfront', doors: 'timber' };
     g.userData.premises = {
       trade: 'CORNER SHOP',
       plan: plan,
@@ -1289,9 +1296,9 @@
      optionally its shutters' colour, the { half, peak } of its street gable
      and exterior(level, house), which adds its own chimney (and its own
      entry, where style says 'own') */
-  function house(variant, heightM, look) {
+  function house(variant, heightM, look, bay) {
     var lod = buildingLOD('house', function (band) {
-      return houseLevel(variant, heightM, band, look);
+      return houseLevel(variant, heightM, band, look, bay);
     });
     /* the furnished ground floor, for homes.js: needs models/interiors.js */
     var size = lod.userData.size;
@@ -1312,13 +1319,14 @@
      impact rays locate a pane from these coordinates. The outer ring is
      wall, the next two form a projecting casing and a deep reveal. The pane
      is a hole here: the glass in it is g.userData.glass (see glaze). */
-  function addHouseWalls(g, w, h, d, wall, base, style) {
+  /* bay: the side of the door whose ground-floor window is a bay, or 0 */
+  function addHouseWalls(g, w, h, d, wall, base, style, bay) {
     var facade = facadeMat(3, h, wall, style);
     var floors = Math.max(1, Math.round(h / 3)), storey = (h - base) / floors;
     var points = [], uv = [], faces = [], glass = g.userData.glass = { at: [], uv: [] },
       trim = mat(style.frameCss, 0.74), shutter = mat(style.shutter || style.door, 0.7);
     function face(nx, nz, width, depth) {
-      function bayWindow(col, row, x, bay) {
+      function bayWindow(col, row, x, bay, projects) {
         var bottom = base + row * storey;
         function ring(left, low, high, offset) {
           var first = points.length / 3;
@@ -1338,10 +1346,18 @@
           }
           return first;
         }
-        ring(0, 0, 64, 0);
+        /* an upper row laps a few mm over the one below: their windows are
+           spaced differently, and edges that only touch let the dark through */
+        ring(0, row ? -0.1 : 0, 64, 0);
         ring(12, 12, 56, 0);
         ring(13, 13, 55, 0.055);
         ring(15, 15, 53, 0.055);
+        if (projects) {                  /* a bay is built round the opening */
+          bayOn(g, { x: x + bay / 2, z: depth / 2, nx: 0, nz: 1 }, bay / 2,
+            bottom + storey * 16 / 64, bottom + storey * 52 / 64,
+            mat(wall, 0.8), trim, mat(style.roof, 0.82));
+          return;
+        }
         var pane = ring(16, 16, 52, -0.095);
         [0, 1, 2, 0, 2, 3].forEach(function (k) {
           glass.at.push(points[(pane + k) * 3], points[(pane + k) * 3 + 1], points[(pane + k) * 3 + 2]);
@@ -1389,9 +1405,11 @@
         var gap = nz === 1 && !j ? 1.68 : 0;
         var spacing = style.trim === 'sash' ? 3.8 : style.trim === 'shutters' ? 3.4 : 3;
         var bays = gap ? (width === 10 ? 2 : 4) : Math.round(width / spacing);
-        var bay = (width - gap) / bays;
+        var wide = (width - gap) / bays;
+        /* the window next to the door, on that side */
+        var next = gap && bay ? bays / 2 - (bay < 0 ? 1 : 0) : -1;
         for (var i = 0; i < bays; i++) {
-          bayWindow(i, j, i * bay - width / 2 + (i < bays / 2 ? 0 : gap), bay);
+          bayWindow(i, j, i * wide - width / 2 + (i < bays / 2 ? 0 : gap), wide, i === next);
         }
       }
     }
@@ -1403,6 +1421,14 @@
     geo.setIndex(faces);
     geo.computeVertexNormals();
     g.add(prep(new THREE.Mesh(geo, facade)));
+  }
+
+  /* A bay window round a front opening (neighbourhood-houses.js), glazed
+     with the house's other panes. */
+  function bayOn(g, at, w, y0, y1, wall, trim, roof) {
+    RC.models.neighbourhoodHouses.bay(g, { x: at.x, z: at.z, w: w, y0: y0, y1: y1,
+      wall: wall, trim: trim, roof: roof,
+      pane: function (wide, tall, face, y) { pane(g.userData.glass, wide, tall, face, y, 0); } });
   }
 
   /* Bars across the panes, in 64ths of a window bay: x0, y0, x1, y1. */
@@ -1485,7 +1511,7 @@
      what stands on the roof and how the entrance is sheltered. */
   var houseStyles = [
     ['#c8bca1', '#4b5054', '#f5ebd3', '#36524d', 'lap', 'sash', 'hip', 0.43, 'dormers', 'portico'],
-    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'brick', 'casement', 'front', 0.57, '', 'deep'],
+    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'lap', 'casement', 'front', 0.57, '', 'deep'],
     ['#85999b', '#3f454b', '#f2efe1', '#8d4130', 'lap', 'shutters', 'side', 0.53, 'gable', 'veranda'],
     ['#e0ceac', '#854a37', '#685045', '#643326', 'stucco', 'sill', 'gambrel', 0.62, '', 'canopy'],
     ['#a1a895', '#554841', '#ebe6d6', '#3a4441', 'lap', 'casement', 'hip', 0.55, 'gable', 'veranda'],
@@ -1494,7 +1520,7 @@
     ['#a2aeb8', '#424550', '#efe6d3', '#633b30', 'lap', 'shutters', 'side', 0.67, 'dormers', 'canopy'],
     ['#98a99e', '#49494a', '#faf1dc', '#435649', 'lap', 'casement', 'mansard', 0, 'dormers', 'deep'],
     ['#d7b584', '#794536', '#593f33', '#70412b', 'stucco', 'sill', 'hip', 0.61, '', 'veranda'],
-    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'brick', 'sash', 'side', 0.46, 'dormers', 'deep'],
+    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'lap', 'sash', 'side', 0.46, 'dormers', 'deep'],
     ['#e5d6b6', '#88513d', '#fff5da', '#315050', 'stucco', 'shutters', 'gambrel', 0.58, '', 'portico']
   ];
 
@@ -1732,7 +1758,7 @@
     }
   }
 
-  function houseLevel(variant, heightM, band, look) {
+  function houseLevel(variant, heightM, band, look, bay) {
     var hsh = hashVariant(variant);
     var W = look ? look.x : 10 + (hsh % 3) * 2;
     var D = look ? look.z : 8 + ((hsh >> 3) % 3) * 2;
@@ -1751,7 +1777,8 @@
     var base = 0.28, trim = mat(style.frameCss, 0.72);
     /* a hair under the floor of the rooms, which lies at base */
     g.add(box(W + 0.1, base - 0.006, D + 0.1, mat('#a9a49a', 0.85), 0, 0, 0));
-    addHouseWalls(g, W, H, D, style.wall, base, style);
+    /* a veranda's brackets come down where a bay's roof would be */
+    addHouseWalls(g, W, H, D, style.wall, base, style, style.entry === 'veranda' ? 0 : bay);
     houseRoof(g, W, D, H, style, number);
     var front = D / 2, floorH = (H - base) / Math.max(1, Math.round(H / 3));
     /* the wall round the doorway */
@@ -1823,6 +1850,7 @@
    *   outline   corners of the outer walls, front left first, going right
    *   rooms     [name, x0, z0, x1, z1] on the wall centre lines
    *   windows   [x, z, width, height, sill above the floor], on a wall
+   *   bays      indices of the windows with room for a bay, left to right
    *   front     the front door: x, z
    *   doors     [x, z, width], openings inside; wider than 1.1 has no leaf
    * userData.frontDoor moves the front door and tells where it is (see
@@ -1842,6 +1870,7 @@
         [-4.7, -2.2, 1.1, 1.1, 1.1], [-1.3, -4, 1.4, 1.0, 1.15], [4.7, 1.9, 1.3, 1.35, 0.8],
         [4.7, -2.5, 0.7, 0.8, 1.4]],
       doors: [[-2.4, -0.4, 1.7], [1.2, 0.5, 0.86], [2.2, -0.9, 0.8]],
+      bays: [0, 1],
       paints: [{ wall: '#e9e1cd', trim: '#fbfaf5', roof: '#6d4a40', door: '#8c2f2b', shutter: '#3f5a52' },
         { wall: '#b9cbd3', trim: '#fbfaf5', roof: '#4b4f57', door: '#d8a13c', shutter: '#2f4358' }]
     },
@@ -1867,6 +1896,7 @@
         [-3.6, -4.1, 1.5, 1.0, 1.15], [0.5, -4.1, 1.7, 1.4, 0.75], [4.1, 2.1, 1.7, 1.4, 0.75],
         [6.1, 0.3, 1.3, 1.4, 0.75], [6.1, -2.8, 0.7, 0.8, 1.4]],
       doors: [[-1.2, 0.8, 1.6], [-1.2, -2.3, 1.6], [2.2, 0.9, 0.86], [2.2, -2.0, 0.8]],
+      bays: [0],
       paints: [{ wall: '#f2f1ec', trim: '#ffffff', roof: '#33373d', door: '#2f2a28', shutter: '#2f3338', batten: true },
         { wall: '#9c3f34', trim: '#f6f2e8', roof: '#4a4744', door: '#f0ead8', shutter: '#f6f2e8', batten: true }]
     },
@@ -1881,6 +1911,7 @@
         [0.9, -3.9, 1.6, 1.0, 1.15], [-2.25, -3.9, 0.5, 1.35, 0.8]],
       doors: [[1.4, -0.8, 1.9], [-1.6, 1.4, 1.0], [-2.9, 1.7, 0.86], [-2.9, -0.3, 0.8], [-2.9, -2.5, 0.86]],
       garage: 5.55,
+      bays: [1],           /* the others have a porch in the way */
       paints: [{ wall: '#ffffff', brick: '#a5604a', trim: '#f4efe2', roof: '#5b5a58', door: '#345a78', shutter: '#e8e2d2' },
         { wall: '#ffffff', brick: '#c9b08e', trim: '#fdfbf4', roof: '#6a4436', door: '#7c2f2b', shutter: '#5a4334' }]
     }
@@ -2150,13 +2181,14 @@
     return door;
   }
 
-  function home(kind, paintIndex) {
+  /* bay: the side of the door a bay window is wanted on, -1 or 1, or 0 */
+  function home(kind, paintIndex, bay) {
     var plan = HOMES[kind] || HOMES.cottage;
     var paint = plan.paints[(paintIndex || 0) % plan.paints.length];
     /* one set for all the houses of this kind and paint */
     var maps = paint.maps || (paint.maps = homeMaps(plan, paint));
     var lod = buildingLOD('home', function (band) {
-      return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band);
+      return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band, bay);
     });
     neutralUndersides(lod);
     lod.userData.frontDoor = doorControl(lod, plan);
@@ -2164,7 +2196,7 @@
     return lod;
   }
 
-  function homeLevel(kind, plan, paint, maps, band) {
+  function homeLevel(kind, plan, paint, maps, band, bay) {
     var g = new THREE.Group();
     g.name = 'home-' + kind;
     var F = HOME_FLOOR, top = F + HOME_WALL;
@@ -2362,6 +2394,7 @@
     }
 
     /* ---- walls ---- */
+    var fitted = bay && plan.bays ? plan.bays[bay < 0 ? 0 : plan.bays.length - 1] : -1;
     var n = plan.outline.length;
     for (var i = 0; i < n; i++) {
       var p = plan.outline[i], q = plan.outline[(i + 1) % n];
@@ -2378,6 +2411,10 @@
         var u = along(w[0], w[1]);
         if (u === null) return;
         holes.push({ u0: u - w[2] / 2, u1: u + w[2] / 2, y0: F + w[4], y1: F + w[4] + w[3] });
+        if (k === fitted) {
+          bayOn(g, at(w[0], w[1]), w[2], F + w[4], F + w[4] + w[3], wallMat, trimMat, roofMat);
+          return;
+        }
         windowOn(at(w[0], w[1]), w[2], w[3], F + w[4],
           kind === 'cottage' && w[1] === plan.front.z ? 'flowers' : '');
       });
@@ -2542,6 +2579,7 @@
     g.userData.wallHeight = HOME_WALL;
     g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
     g.userData.wallColour = paint.brick || paint.wall;
+    g.userData.construction = { walls: brickWall ? 'masonry' : 'timber' };
     g.userData.trimColour = paint.trim;
     g.userData.roofColour = paint.roof;
     g.userData.chimneys = chimneys;
@@ -2565,7 +2603,7 @@
     /* for models/residential-detail.js */
     kit: { mat: mat, matte: matte, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
-      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
+      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, atBand: atBand, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
   };
 })();
