@@ -151,3 +151,18 @@ test('the pose turns after the aim off the nose, wrapped to one turn', () => {
   g.frames(1);
   assert.ok(Math.abs(g.RC.driveBy.pose().turn) <= Math.PI + 1e-9, 'still one turn');
 });
+
+test('the driver window rolls down with the aim and shuts with it', () => {
+  const g = game();
+  const calls = [];
+  g.RC.models.vehicleGlass = { roll: (mesh, side, open) => calls.push([side, +open.toFixed(3)]) };
+  g.frames(2);
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  const down = calls[calls.length - 1];
+  assert.strictEqual(down[0], -1, 'the driver side');
+  assert.ok(down[1] > 0.9, 'rolled down with the aim, got ' + down[1]);
+  g.fire('pointerup', { button: 2, buttons: 0 });
+  g.frames(10);
+  assert.strictEqual(calls[calls.length - 1][1], 0, 'shut again');
+});

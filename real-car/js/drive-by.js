@@ -5,7 +5,9 @@
  *
  * The aim is a direction in the world, so it stays put as the car turns.
  * The shoulder view is laid over whatever js/camera.js draws and taken off
- * again before it next works, so letting go eases back to that view.
+ * again before it next works, so letting go eases back to that view. The
+ * driver's window rolls down with the aim (js/models/vehicle-glass.js) and
+ * shuts as it ends.
  *
  * RC.driveBy = {
  *   active                 the button is held and he may shoot
@@ -42,6 +44,7 @@ RC.driveBy = (function () {
   var base = null, laid = false;   /* the camera as camera.js left it */
   var spot = null, window_ = null;
   var recoil = 0, unseen = false;  /* a kick not drawn yet */
+  var glassCar = null;             /* the car whose window is rolled down */
 
   function usable() {
     var w = RC.weapons, list = [];
@@ -151,6 +154,17 @@ RC.driveBy = (function () {
     }
     active = on;
     blend = Math.max(0, Math.min(1, blend + (on ? dt : -dt) / EASE));
+    /* the driver's window rolls down with the aim and shuts with it; the
+       car he left shuts at once, and a cracked pane stays put (the roll
+       itself refuses those) */
+    var vg = RC.models.vehicleGlass;
+    if (vg && vg.roll) {
+      if (mesh && mesh !== glassCar) {
+        if (glassCar) vg.roll(glassCar, -1, 0);
+        glassCar = mesh;
+      }
+      if (glassCar) vg.roll(glassCar, -1, blend);
+    }
     cross(active);
     if (gun) gun.visible = false;
     var kept = spot;                 /* where the gun hand was, for the retract */
