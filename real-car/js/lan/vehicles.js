@@ -642,8 +642,10 @@ RC.lanVehicles = (function () {
   /* ---- each frame ---- */
 
   function report(r) {
-    if (host()) accept(1, r);
-    else lan().send('car', r);
+    if (!host()) return lan().send('car', r);
+    /* a borrowed car is reported under its own number, as a guest's is */
+    var held = seats.seat(1);
+    accept(held && held.seat === 0 ? held.id : 1, r);
   }
 
   /* my own car: driven, or left standing */

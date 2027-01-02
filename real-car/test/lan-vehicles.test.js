@@ -494,3 +494,18 @@ test('a rear passenger leaves by the emergency cabin’s own exit anchors', () =
   assert.strictEqual(g.player.state.pos.x, 3);
   assert.strictEqual(g.player.state.pos.z, 4);
 });
+
+test('the host at the wheel of an empty car moves that car, not a second one', () => {
+  const g = game();
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);
+  g.drive(2, 10, 0);                                  /* left standing */
+  g.player.state.pos.x = 11;
+  g.RC.lanVehicles.reach(g.player.state.pos).run();
+  const key = g.sent.filter(m => m[0] === 'drive').pop()[1][0];
+  assert.strictEqual(g.player.state.mode, 'driving');
+  g.sent.length = 0;
+  g.RC.car.state.pos.x = 10;
+  g.RC.lanVehicles.update(1);
+  assert.deepStrictEqual(g.last('drive')[1].slice(0, 1), [key], 'under the car\u2019s number');
+});
