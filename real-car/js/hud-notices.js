@@ -321,7 +321,7 @@ RC.hudNotices = (function () {
       var continuing = active && active.el === c.el && active.norm === c.norm;
       c.el.classList.add('hud-notice');
       c.el.classList.toggle('hud-notice-danger', c.priority === 0);
-      c.el.classList.toggle('hud-notice-aside', side);
+      c.el.classList.toggle('hud-notice-aside', panel('dealership-choice') || panel('fence-shop'));
       c.suppressed = !!(c.tutorial && !c.managed && tutorials[c.tutorial] && !continuing) ||
         buttonDuplicate(c.el, c.text, c.priority) || full ||
         /* the shop's own line belongs with its list: price, key, refusals */
