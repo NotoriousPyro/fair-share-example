@@ -4,9 +4,10 @@
  *
  * RC.workshopGearingChart = {
  *   shifts(box, radius)    [{ from, to (gears), kmh, rpm, lands }]
- *   at(box, radius, kmh)   { gear, rpm } there, flat out
+ *   at(box, radius, kmh)   { gear, rpm } there, flat out; a cvt's gear is 'D'
  *   draw(host, current, selected, radius) -> canvas; move or tap over it to
- *                          read both at that speed
+ *                          read both at that speed. A cvt is drawn as the
+ *                          range it can work in, and its flat-out line
  * } */
 window.RC = window.RC || {};
 RC.workshopGearingChart = (function () {
@@ -24,6 +25,7 @@ RC.workshopGearingChart = (function () {
   }
 
   function shifts(box, radius) {
+    if (box.cvt) return [];
     return box.ratios.slice(1).map(function (r, i) {
       var kmh = kmhAt(box, i + 1, box.upRpm, radius);
       return { from: i + 1, to: i + 2, kmh: kmh, rpm: box.upRpm, lands: rpmAt(box, i + 2, kmh, radius) };
@@ -31,6 +33,10 @@ RC.workshopGearingChart = (function () {
   }
 
   function at(box, radius, kmh) {
+    if (box.cvt) {
+      var held = Math.max(rpmAt(box, 2, kmh, radius), Math.min(box.upRpm, rpmAt(box, 1, kmh, radius)));
+      return { gear: 'D', rpm: Math.min(RC.transmission.REDLINE, held) };
+    }
     var next = shifts(box, radius).filter(function (s) { return kmh < s.kmh; })[0];
     var gear = next ? next.from : box.ratios.length;
     return { gear: gear, rpm: Math.min(RC.transmission.REDLINE, rpmAt(box, gear, kmh, radius)) };
@@ -78,6 +84,7 @@ RC.workshopGearingChart = (function () {
 
     /* each gear from where it is taken up to where it is left */
     function gears(g, box) {
+      if (box.cvt) return envelope(g, box);
       var changes = shifts(box, radius);
       box.ratios.forEach(function (r, i) {
         var from = i ? changes[i - 1] : null, to = changes[i];
@@ -90,6 +97,23 @@ RC.workshopGearingChart = (function () {
         g.setLineDash([]);
         g.beginPath(); g.arc(px(s.kmh), py(s.rpm), 2.5, 0, 2 * Math.PI); g.stroke();
       });
+    }
+
+    /* everywhere between the two ratios, and the way up it flat out */
+    function envelope(g, box) {
+      var short = [kmhAt(box, 1, redline, radius), redline];
+      var tall = [kmhAt(box, 2, redline, radius), redline];
+      g.beginPath();
+      g.moveTo(px(0), py(0));
+      g.lineTo(px(short[0]), py(redline));
+      g.lineTo(px(tall[0]), py(redline));
+      g.globalAlpha = 0.18;
+      g.fillStyle = g.strokeStyle;
+      g.fill();
+      g.globalAlpha = 1;
+      g.stroke();
+      line(g, [[0, 0], [kmhAt(box, 1, box.upRpm, radius), box.upRpm],
+        [kmhAt(box, 2, box.upRpm, radius), box.upRpm], tall]);
     }
 
     function paint() {
@@ -125,7 +149,7 @@ RC.workshopGearingChart = (function () {
       line(g, [[kmh, 0], [kmh, top]]);
       var said = [current, selected].map(function (box) {
         var now = at(box, radius, kmh);
-        return 'gear ' + now.gear + ', ' + Math.round(now.rpm) + ' rpm';
+        return (box.cvt ? now.gear : 'gear ' + now.gear) + ', ' + Math.round(now.rpm) + ' rpm';
       });
       read.textContent = 'At ' + Math.round(kmh) + ' km/h \u2014 car: ' + said[0] + (said[1] === said[0] ?
         '' : ' \u00b7 selected: ' + said[1]);

@@ -1509,7 +1509,7 @@ RC.hud = (function () {
     speedGauge.setAttribute('aria-label', 'Speedometer, ' + kmh + ' kilometers per hour');
     var gear = 'N';
     if (carState.speed < -0.2) gear = 'R';
-    else if (kmh > 1) gear = String(carState.gear);
+    else if (kmh > 1) gear = carState.cvt ? 'D' : String(carState.gear);
     gearEl.textContent = gear;
     gearEl.parentNode.style.display = carState.aloft ? 'none' : '';
     setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?

@@ -102,7 +102,17 @@ const bought = (() => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/data/transmissions.js'), 'utf8'), { window, RC: window.RC });
   return Object.entries(window.RC.data.gearboxes);
 })();
-for (const [id, box] of bought) {
+test('the car with a CVT goes as fast as on its gears, in one gear', () => {
+  const geared = town('sedan'), varied = town('sedan');
+  varied.fit(bought.find(([, box]) => box.cvt)[1]);
+  assert.deepStrictEqual(run(varied, 90, 1), [1]);
+  run(geared, 90, 1);
+  assert.ok(varied.state.cvt, 'the dash knows');
+  assert.ok(varied.state.speed > 0.95 * geared.state.speed, varied.state.speed + ' of ' + geared.state.speed);
+  assert.ok(varied.state.rpm < 6500, 'rpm ' + varied.state.rpm);
+});
+
+for (const [id, box] of bought.filter(([, box]) => !box.cvt)) {
   test(`the car itself reaches top gear with ${id}, with road to spare`, () => {
     const car = town(box.kind);
     car.fit(box);

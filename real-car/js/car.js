@@ -1346,18 +1346,49 @@ RC.car = (function () {
     }
   }
 
+  /* The deepest overlap with what stands fixed, and the shift that answers
+     it: clear of it, or, where another solid presses back, the mean of all
+     the pushes, which settles where they balance. Clear of one and into
+     another, turn about, would shake a wedged car from side to side: so a
+     push back against the `last` one also goes only half the way. */
+  function deepestFixed(me, solids, last) {
+    var hits = [], best = null;
+    for (var i = 0; i < solids.length; i++) {
+      var hit = fixedHit(me, solids[i]);
+      if (!hit) continue;
+      hit.wall = solids[i];
+      hits.push(hit);
+      if (!best || hit.pen > best.pen) best = hit;
+    }
+    if (!best) return null;
+    var wedged = hits.some(function (a) {
+      return hits.some(function (b) { return a.nx * b.nx + a.nz * b.nz < 0; });
+    });
+    best.dx = best.nx * (best.pen + 0.001);
+    best.dz = best.nz * (best.pen + 0.001);
+    if (wedged) {
+      best.dx = best.dz = 0;
+      hits.forEach(function (h) {
+        best.dx += h.nx * h.pen / hits.length;
+        best.dz += h.nz * h.pen / hits.length;
+      });
+    } else if (last && best.nx * last.nx + best.nz * last.nz < 0) {
+      best.dx /= 2;
+      best.dz /= 2;
+    }
+    return best;
+  }
+
   /* A sliding vehicle against what stands fixed: walls, posts, trunks. */
   function meetWalls(v, solids) {
+    var best = null;
     for (var pass = 0; pass < 2; pass++) {
       var me = vehicleBody(v), m = { vx: me.vx, vz: me.vz };
       me.vx = me.vz = 0;
-      var best = null, wall = null;
-      for (var i = 0; i < solids.length; i++) {
-        var hit = solids[i].obj === v.mesh ? null : fixedHit(me, solids[i]);
-        if (hit && (!best || hit.pen > best.pen)) { best = hit; wall = solids[i]; }
-      }
+      best = deepestFixed(me, solids.filter(function (o) { return o.obj !== v.mesh; }), best);
       if (!best) return;
-      moveVehicle(v, best.nx * (best.pen + 0.001), best.nz * (best.pen + 0.001), 0);
+      var wall = best.wall;
+      moveVehicle(v, best.dx, best.dz, 0);
       me.vx = m.vx;
       me.vz = m.vz;
       var crash = RC.vehicleImpact.collide(me, wall, best);
@@ -1583,16 +1614,14 @@ RC.car = (function () {
   function resolveFixed(me, solids, contacts, sdt) {
     var sn = Math.sin(state.heading), cs = Math.cos(state.heading);
     me.heading = state.heading;
+    var best = null;
     for (var pass = 0; pass < 3; pass++) {
       me.x = state.pos.x;
       me.z = state.pos.z;
       me.vx = me.vz = 0;
-      var best = null, wall;
-      for (var i = 0; i < solids.length; i++) {
-        var hit = fixedHit(me, solids[i]);
-        if (hit && (!best || hit.pen > best.pen)) { best = hit; wall = solids[i]; }
-      }
+      best = deepestFixed(me, solids, best);
       if (!best) break;
+      var wall = best.wall;
       state.contact = true;
       /* A timber wall the car can break costs what it holds, and no stop. */
       if (wall.obj && !wall.inner && RC.vehicleBreach) {
@@ -1648,8 +1677,8 @@ RC.car = (function () {
         }
       }
       contacts.add(key);
-      state.pos.x += best.nx * (best.pen + 0.001);
-      state.pos.z += best.nz * (best.pen + 0.001);
+      state.pos.x += best.dx;
+      state.pos.z += best.dz;
       me.vx = -sn * state.speed + cs * latVel;
       me.vz = -cs * state.speed - sn * latVel;
       me.yawRate = turning;
@@ -3591,6 +3620,7 @@ RC.car = (function () {
         throttle: braking || handbrake ? 0 : pedalIn });
     state.gear = gearbox.gear;
     state.rpm = gearbox.rpm;
+    state.cvt = !!box.cvt;      /* the dash says D, there is no gear to count */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear) : 1;
     var drive = 0;

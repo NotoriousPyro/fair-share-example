@@ -1,4 +1,5 @@
-/* node --test — what shows in a hole through a timber wall. */
+/* node --test — the members of a house wall: what breaks, what falls, and how
+ * they are drawn. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -9,36 +10,78 @@ const vm = require('node:vm');
 const game = { console: { warn() {} } };
 game.window = game.self = game;
 vm.createContext(game);
-for (const name of ['vendor/three.min', 'models/house-structure']) {
+for (const name of ['vendor/three.min', 'models/residential-parts', 'models/house-structure']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
 }
-const framing = game.RC.models.houseStructure.framing;
+const parts = game.RC.models.residentialParts;
 
-/* an 8 by 6 m house of two floors with a window upstairs in front */
-const wall = { outline: [[-4, 3], [4, 3], [4, -3], [-4, -3]], floor: 0.3, storey: 3, top: 6.3,
-  windows: [[2, 3, 1.4, 1.4, 0.6]] };      /* upstairs from y 3.9 to 5.3 */
-const corners = geo => {
-  const a = geo.attributes.position.array, list = [];
-  for (let i = 0; i < a.length; i += 3) list.push({ x: a[i], y: a[i + 1], z: a[i + 2] });
-  return list;
-};
+/* an 8 by 6 m house of two floors, a window upstairs in front and a door below */
+const plan = timber => ({ outline: [[-4, 3], [4, 3], [4, -3], [-4, -3]], floor: 0.3, storey: 3, top: 6.3,
+  windows: [[2, 3, 1.4, 1.4, 0.6]], door: { x: -1, z: 3, w: 0.96, h: 2.16 }, timber });
+const inside = (m, box) => m.box[0] < box[1] && m.box[1] > box[0] && m.box[2] < box[3] &&
+  m.box[3] > box[2] && m.box[4] < box[5] && m.box[5] > box[4];
+const kinds = list => new Set(list.map(m => m.kind));
+/* the front wall upstairs, and the ground corner at the front right */
+const upstairs = [-0.6, 0.6, 4.4, 5.4, 2.5, 3.5];
+const corner = [2.4, 5, 0, 2.8, 1, 5];
 
-test('a hole upstairs shows timber behind that wall, and within the hole', () => {
-  const points = corners(framing(wall, [-1.2, 1.2, 3.8, 5.2, 1.8, 4.2]));
-  assert.ok(points.length > 100);
-  for (const p of points) {
-    assert.ok(p.z > 2.7 && p.z < 3.1, 'in the front wall: ' + p.z);
-    assert.ok(p.x > -1.35 && p.x < 1.35 && p.y > 3.6 && p.y < 5.4, 'in the hole: ' + p.x + ' ' + p.y);
+for (const timber of [true, false]) {
+  const name = timber ? 'timber' : 'masonry';
+
+  test(name + ': every member has its own id and nothing fills an opening', () => {
+    const s = parts.register(plan(timber));
+    assert.strictEqual(new Set(s.members.map(m => m.id)).size, s.members.length);
+    for (const kind of timber ? ['sill', 'stud', 'head', 'lintel', 'board'] : ['course', 'lintel']) {
+      assert.ok(kinds(s.members).has(kind), kind);
+    }
+    for (const opening of [[1.4, 2.6, 4, 5.2, 2.5, 3.5], [1.4, 2.6, 1, 2.2, 2.5, 3.5], [-1.4, -0.6, 0.4, 2.4, 2.5, 3.5]]) {
+      assert.strictEqual(s.members.filter(m => inside(m, opening)).map(m => m.id).join(), '');
+    }
+  });
+
+  test(name + ': as built, all of it is held', () => {
+    const result = parts.strike(parts.register(plan(timber)), [100, 101, 100, 101, 100, 101], 1e9);
+    assert.strictEqual(result.broke.length + result.fell.length, 0);
+  });
+
+  test(name + ': a light strike only harms the frame, the same spot again breaks it', () => {
+    const s = parts.register(plan(timber)), heavy = timber ? 'stud' : 'course';
+    const first = parts.strike(s, upstairs, 90000);
+    assert.ok(!kinds(first.broke).has(heavy), 'still standing');
+    const second = parts.strike(s, upstairs, 90000);
+    assert.ok(kinds(second.broke).has(heavy), 'broken by the second');
+    assert.ok(second.broke.every(m => inside(m, upstairs)));
+    /* the ground floor under it carries on */
+    assert.ok(s.members.every(m => !m.gone || m.y0 >= 3.3));
+  });
+
+  test(name + ': a ground corner takes what it held with it, and no more', () => {
+    const s = parts.register(plan(timber));
+    const result = parts.strike(s, corner, 1e6);
+    assert.ok(result.fell.some(m => m.y0 >= 3.3), 'the wall over the corner falls');
+    assert.ok(s.members.filter(m => m.box[0] < -2).every(m => !m.gone), 'the far end stands');
+    assert.ok(s.members.filter(m => inside(m, [-1.5, -0.5, 0, 6.3, -4, -2])).every(m => !m.gone),
+      'and the back wall');
+  });
+}
+
+test('members are drawn where they are, bricks one by one', () => {
+  const { THREE: T, RC } = game;
+  for (const timber of [true, false]) {
+    const s = parts.register(plan(timber));
+    const m = s.members.find(x => x.kind === (timber ? 'stud' : 'course'));
+    const geo = RC.models.houseStructure.draw(s, [m]);
+    const box = new T.Box3().setFromBufferAttribute(geo.attributes.position);
+    assert.ok(box.min.x >= m.box[0] - 1e-6 && box.max.x <= m.box[1] + 1e-6);
+    assert.ok(box.min.y >= m.box[2] - 1e-6 && box.max.y <= m.box[3] + 1e-6);
+    assert.strictEqual(geo.attributes.color.count, geo.attributes.position.count);
+    assert.ok(geo.attributes.position.count >= (timber ? 36 : 36 * 5));
   }
 });
 
-test('no stud stands across a window', () => {
-  for (const p of corners(framing(wall, [0.8, 3.2, 3.6, 5.6, 1.8, 4.2]))) {
-    assert.ok(!(p.z < 2.95 && Math.abs(p.x - 2) < 0.6 && Math.abs(p.y - 4.6) < 0.6),
-      'across the window at ' + p.x + ' ' + p.y);
+test('nothing of a wall lies on its painted face, where it would show through', () => {
+  for (const timber of [true, false]) {
+    const front = parts.register(plan(timber)).members.filter(m => m.id.startsWith('f0/'));
+    assert.ok(front.every(m => m.box[5] < 3 - 0.01), 'behind the face at z = 3');
   }
-});
-
-test('a hole that reaches no outer wall shows none', () => {
-  assert.strictEqual(framing(wall, [-1, 1, 3, 4, -1, 1]), null);
 });

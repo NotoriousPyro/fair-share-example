@@ -65,7 +65,6 @@ function loadAudio(opts) {
     synth: { outputNode: () => master, contextState: () => 'running' },
     app: { getState: () => appState },
     car: { state: { speed: 0.5, rpm: 2000, gear: 2, throttle: 1, surface: 'asphalt', slip: 0 } },
-    engineBank: { buffers: () => null, firing: rpm => rpm / 30 }
   };
   if (opts.roadLoading) {
     context.RC.roadAudio = { buffers: () => null,
@@ -73,7 +72,7 @@ function loadAudio(opts) {
       create: () => { throw new Error('create must not run while loading'); } };
   }
   vm.createContext(context);
-  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-buffer', 'engine-acoustics']
+  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-cycle', 'engine-parts', 'engine-buffer', 'engine-acoustics']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), context));
   vm.runInContext(read('js/audio.js'), context);
   return { RC: context.RC, ac, timers, setAppState: s => { appState = s; } };
