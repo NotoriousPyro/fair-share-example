@@ -1,19 +1,20 @@
 /* node --test real-car/test/*.test.js — the hole a car breaks is seen: the
  * boards in it leave the wall. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 test('a car breach knocks the boards out of the wall it goes through', () => {
   const punched = [];
   const RC = { models: { fracturedWall: { punch: (body, rect) => punched.push(rect) } } };
   const context = vm.createContext({ window: { RC }, RC, performance: { now: () => 0 }, console });
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), context);
   context.THREE = context.THREE || context.window.THREE;
   for (const file of ['world/building-registry.js', 'models/support-motion.js', 'building-damage.js']) {
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
   }
   const house = new context.THREE.Object3D();
   house.name = 'home';

@@ -1,13 +1,14 @@
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = vm.createContext({});
   context.window = context;
   for (const f of ['data/atmosphere', 'weather']) {
-    vm.runInContext(fs.readFileSync(`${__dirname}/../js/${f}.js`, 'utf8'), context);
+    loadScript.run(fs.readFileSync(`${__dirname}/../js/${f}.js`, 'utf8'), context);
   }
   return vm.runInContext('RC', context);
 }

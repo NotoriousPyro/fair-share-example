@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the cafés, tea rooms and offices are fitted
  * to their trade, and a walker still gets in, round and out. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const load = require('./helpers/load-shops.js');
 

@@ -1,17 +1,18 @@
 /* node --test real-car/test/ — the pipes delay a pulse by their length, faster
  * when the gas is hot, die away, and take a gear change without a click. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = { console, Math };
 game.window = game;
 vm.createContext(game);
 ['engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-gears', 'engine-cycle', 'engine-families'].forEach(n =>
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sounds', n + '.js'), 'utf8'), game));
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/sounds', n + '.js'), 'utf8'), game));
 const { RC } = game;
 const RATE = 48000;
 

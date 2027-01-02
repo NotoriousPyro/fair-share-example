@@ -1,6 +1,6 @@
 /* A soldier knocked down on one screen of a LAN game lies on the others. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');

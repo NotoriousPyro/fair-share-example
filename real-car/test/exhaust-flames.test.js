@@ -1,17 +1,18 @@
 /* node --test real-car/test/ — flames from a top build's tailpipes only. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const window = { RC: {} };
   window.window = window;
   const context = vm.createContext(Object.assign(window, { THREE }));
   for (const file of ['tuning-engine', 'models/exhaust-flames']) {
-    vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), context);
+    loadScript.run(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), context);
   }
   const RC = window.RC, mesh = new THREE.Group(), outlet = new THREE.Object3D();
   outlet.name = 'exhaust-outlet';

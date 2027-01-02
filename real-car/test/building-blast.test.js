@@ -1,18 +1,19 @@
 /* node --test real-car/test/*.test.js — a blast looks at the buildings about
  * it and no others, and every part of a building is the building. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town() {
   const context = { console, performance };
   context.window = context.self = context;
   vm.createContext(context);
   ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js'].forEach(file =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
   RC.core = { scene };

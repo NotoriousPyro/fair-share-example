@@ -2,11 +2,12 @@
  * and the sparse wear is deterministic: same seed, same picture, and the
  * old repeating crack, seal and patch-grid patterns are gone. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const context = { console, performance };
@@ -17,7 +18,7 @@ function load() {
   context.window = context.self = context;
   vm.createContext(context);
   for (const file of ['js/vendor/three.min.js', 'js/world/asphalt-wear.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   return context;
 }

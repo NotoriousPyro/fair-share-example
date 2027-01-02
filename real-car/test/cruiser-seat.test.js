@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — a police car is refused while its officer has
  * it, and is nobody's once the officer has left it for good. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

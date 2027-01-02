@@ -2,20 +2,21 @@
  * from outside, so it must show the whole vehicle whatever the driving view
  * hid, and hand the view back exactly as the chosen mode has it. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function shop() {
   const context = { THREE, innerWidth: 960, innerHeight: 540,
     document: { getElementById: () => null } };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-focus.js'), 'utf8'), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-camera.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-focus.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'workshop-camera.js'), 'utf8'), context);
   const RC = context.RC;
   /* his own car, built like car.js: a root with the exterior group (body,
      wheels, glass, plate, upgrades, damage decals) and the interior group */

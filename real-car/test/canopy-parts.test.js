@@ -5,7 +5,7 @@
  * inner group turned -PI/2), so its frame and drawn pieces are both read in
  * that turned frame, as the game has them; the hospital is not turned. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const path = require('path');
 const vm = require('vm');

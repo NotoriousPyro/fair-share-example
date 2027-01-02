@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — the jet flies by its own figures, the light
  * aeroplane as before, and the map's edge leaves it room over the ground. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');

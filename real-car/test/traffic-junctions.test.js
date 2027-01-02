@@ -1,10 +1,11 @@
 /* node --test — drivers signal their planned turn on the approach to a
  * junction and yield before turning left across oncoming traffic. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* a small graph: A(0,0) — B(100,0) — C(100,-100) north of B,
  * D(100,100) south of B, E(200,0) east of B.
@@ -12,7 +13,7 @@ const vm = require('node:vm');
 function load() {
   const window = { RC: {} };
   const context = vm.createContext({ window, RC: window.RC, console });
-  vm.runInContext(fs.readFileSync(`${__dirname}/../js/traffic-junctions.js`, 'utf8'), context);
+  loadScript.run(fs.readFileSync(`${__dirname}/../js/traffic-junctions.js`, 'utf8'), context);
   const RC = window.RC;
   RC.data = { graph: { nodes: {
     A: { x: 0, z: 0, class: 'city' },

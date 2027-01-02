@@ -1,18 +1,19 @@
 /* node --test real-car/test/*.test.js — the perimeter hills are one
  * hillside: no hidden gap lies behind a crest, straight or round a corner. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const context = { console, THREE };
 context.window = context;
 vm.createContext(context);
 for (const file of ['backdrop.js', 'hill-corners.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', file), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', file), 'utf8'), context);
 }
 
 /* the height a foot meets at (x, z): the highest surface under a ray */

@@ -1,12 +1,13 @@
 /* node --test real-car/test/ — doors friends share: they stay put when one
  * player's town starts over or his building is made good. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const load = require('./helpers/load-shops.js');
+const loadScript = require('./helpers/load-script.js');
 
 /* one machine's lan/motion.js, knowing one shop */
 function machine(id, role) {
@@ -50,7 +51,7 @@ test('a repaired shop shuts for everybody, on the host\'s word', () => {
   let restored;
   const game = load(), RC = game.RC;
   game.addEventListener = (type, fn) => { if (type === 'rc:structure-restored') restored = fn; };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/homes.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/homes.js'), 'utf8'), game);
   const shell = RC.models.buildings.frontage(8, 0, 2), told = [];
   RC.shopAccess.register('shop 3,4', shell, shell.userData.premises);
   const door = shell.userData.frontDoor;

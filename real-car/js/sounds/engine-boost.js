@@ -1,8 +1,8 @@
 /* Real Car — js/sounds/engine-boost.js: what a turbo adds at the intake,
- * sample by sample. Its compressor sings as fast as its shaft turns, the air
- * it moves rushes, and the charge caught by a shutting throttle is let go:
- * a big one flutters back through the blades, a small one is one breath.
- * A bigger stage sings lower and louder. With the shaft at rest and nothing
+ * sample by sample. The air it moves rushes, its shaft is heard faintly as
+ * fast as it turns, plainer while it spins up, and the charge caught by a
+ * shutting throttle is let go: a big one flutters back through the blades, a
+ * small one is one breath. A bigger stage sounds lower and rushes harder. With the shaft at rest and nothing
  * to let go it is silent.
  *
  * It runs where engine-cycle.js runs, and allocates nothing while it does.
@@ -16,7 +16,10 @@
   'use strict';
   var RC = root.RC = root.RC || {};
 
-  var BLADES = 2400;            /* Hz of the compressor at full shaft speed, about */
+  var SHAFT = 2400;             /* Hz of the shaft's tone at full speed, about */
+  var HUM = 0.012;              /* its level at full speed with full air */
+  var SPOOL = 0.12;             /* and what spinning up adds */
+  var SPOOL_TAU = 0.6;          /* s behind the shaft that "spinning up" is judged */
   var GLIDE = 0.05;             /* s the levels take to follow */
   var FLUTTERS = 0.75;          /* pressure over which a release flutters */
   var FLUTTER = [30, 16];       /* Hz, slowing as the pressure goes */
@@ -34,14 +37,16 @@
   function create(rate) {
     var follow = pole(1 / (2 * Math.PI * GLIDE), rate), fade = Math.exp(-1 / (VENT_TAU * rate));
     var rushing = [0, 0], venting = [0, 0];
+    var recent = pole(1 / (2 * Math.PI * SPOOL_TAU), rate), rotor = 0, lagged = 0;
     var under = 0, over = 0, ventUnder = 0, ventOver = 0;
     var hz = 0, whistle = 0, rush = 0, toHz = 0, toWhistle = 0, toRush = 0;
     var phase = 0, beat = 0, vent = 0, pressure = 0, seen = null;
 
     function tune(c) {
       var stage = c.stage || 0;
-      toHz = BLADES * (0.25 + 0.75 * c.rotor) * (1 - 0.07 * stage);
-      toWhistle = c.rotor * c.rotor * (0.18 + 0.82 * c.boost) * (0.16 + 0.04 * stage);
+      rotor = c.rotor;
+      toHz = SHAFT * (0.25 + 0.75 * c.rotor) * (1 - 0.07 * stage);
+      toWhistle = HUM * c.rotor * c.rotor * c.flow;
       toRush = c.boost * c.flow * (0.7 + 0.14 * stage);
       under = pole(1100 + 2800 * c.flow, rate);
       over = pole(500 + 1200 * c.flow, rate);
@@ -58,7 +63,8 @@
 
     function run(noise) {
       hz += follow * (toHz - hz);
-      whistle += follow * (toWhistle - whistle);
+      lagged += recent * (rotor - lagged);
+      whistle += follow * (toWhistle + SPOOL * rotor * Math.max(0, rotor - lagged) - whistle);
       rush += follow * (toRush - rush);
       phase += hz / rate;
       if (phase >= 1) phase -= 1;

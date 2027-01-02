@@ -1,16 +1,17 @@
 /* node --test real-car/test/ — a house's rooms are made as he comes near, a
  * step at a time, let go when far, and kept once it is damaged. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const game = { console };
 game.window = game;
 vm.createContext(game);
 for (const name of ['vendor/three.min', 'world/streaming', 'world/building-stream']) {
-  vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
+  loadScript.run(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), game);
 }
 const { THREE, RC } = game;
 let made = 0, harmed = false;

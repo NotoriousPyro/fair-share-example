@@ -1,15 +1,16 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const window = { RC: {} };
   const context = vm.createContext(Object.assign(window, { window, console }));
   for (const file of ['js/vendor/three.min', 'js/models/workshop-engine', 'js/models/workshop-upgrades', 'js/models/workshop-hood']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file + '.js'), 'utf8')
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', file + '.js'), 'utf8')
       .replace(/^/, file.includes('vendor') ? 'var module, exports, define;\n' : ''), context);
   }
   return context;
@@ -60,7 +61,7 @@ test('no crash dent goes on the cabin or engine seen through a hole', () => {
   const context = game(), { RC, THREE } = context;
   /* only its fittings are wanted, not the sedan's painted skins */
   RC.models.sedan = () => new THREE.Group();
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/sedan-parts.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/models/sedan-parts.js'), 'utf8'), context);
   const cabin = RC.models.sedanParts.cabin({ name: 'van', userData: { size: new THREE.Vector3(2, 2, 4.5) } });
   for (const name of ['sedan-interior', 'engine-block']) {
     assert.ok(cabin.getObjectByName(name).userData.noDent, name);

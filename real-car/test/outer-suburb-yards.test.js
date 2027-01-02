@@ -1,18 +1,19 @@
 /* Mill Lane's yards: off the houses, off the lane, and the same each time. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const RC = { data: { placements: [], parkedCars: [] }, cityLots: { suburb: {} } };
   RC.models = {};
   const ctx = vm.createContext({ window: { RC }, RC, THREE });
   for (const f of ['models/outbuilding-rooms.js', 'world/outer-suburb.js', 'world/outer-suburb-yards.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), ctx);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), ctx);
   }
   return RC;
 }

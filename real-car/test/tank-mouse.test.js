@@ -3,10 +3,11 @@
  * a button; a held right button is the closer, steadier sight, released
  * when the button or the tank is let go. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function boot() {
   const listeners = {}, docListeners = {}, shots = [], steady = [];
@@ -46,7 +47,7 @@ function boot() {
       pointerLockElement: null } };
   context.window = context.self = context;
   vm.createContext(context);
-  const run = f => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
+  const run = f => loadScript.run(fs.readFileSync(__dirname + '/../js/' + f, 'utf8'), context);
   run('vendor/three.min.js');
   RC.camera.camera = new context.THREE.PerspectiveCamera(62, 16 / 9, 0.1, 1600);
   run('tank-drive.js');

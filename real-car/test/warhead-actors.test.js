@@ -1,8 +1,9 @@
 /* node --test real-car/test/ — the warhead's flash takes the special people
  * at once: officers on foot, the return-fire officer, the officer making an
  * arrest, the cars still answering, the army's units and the seated crews. */
-const test = require('node:test'), assert = require('node:assert/strict');
+const test = require('./helpers/test.js'), assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const game = { Math, Infinity };
@@ -38,7 +39,7 @@ function load() {
     models: {},
   };
   for (const name of ['warhead-impact', 'models/vehicle-crew', 'warhead-actors']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game);
   }
   return { game, scene, calls, footOfficers, cruisers, units,
     setFire: root => { fireRoot = root; }, setArrest: root => { arrestRoot = root; } };

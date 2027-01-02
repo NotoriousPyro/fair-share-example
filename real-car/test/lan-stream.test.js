@@ -1,7 +1,7 @@
 'use strict';
 /* What the city sends: far players seldom, and nothing piles up for a reader
  * that falls behind. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
