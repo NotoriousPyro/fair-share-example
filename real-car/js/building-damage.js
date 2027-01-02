@@ -1133,7 +1133,8 @@ RC.buildingDamage = (function () {
     var sag = sagOf(f).map(function (v, n) { return Math.max(v, f.sag ? f.sag[n] : 0); });
     if (!sag.some(function (v) { return v > 0.05; })) return;
     var gone = f.walls.filter(function (w) { return w.broken; }).length;
-    if (!f.sag || gone !== f.gone || sag.some(function (v, n) { return Math.abs(v - f.sag[n]) > 0.01; })) {
+    if (f.cutting && !f.sag) return;
+    if (!f.cutting && (!f.sag || gone !== f.gone || sag.some(function (v, n) { return Math.abs(v - f.sag[n]) > 0.01; }))) {
       /* A finished spring leaves nothing of those before it, and one that
          had not started moved nothing. */
       if (!f.sag || f.spring >= 1) f.hung = [];
@@ -1847,31 +1848,33 @@ RC.buildingDamage = (function () {
        it was drawn: the break below is made in one. */
     walls.updateMatrixWorld(true);
     if (deformation) yield* deformation.prepareCrumple(record);
-    var bentRoofs, bentWalls, bentKept, sagged;
-    do {                        /* again if it has sagged further meanwhile */
-      sagged = f.sag;
-      bentRoofs = [];
-      bentWalls = [];
-      bentKept = [];
-      if (!f.bent) break;
-      for (var slab of roofs) {
-        bentRoofs.push(yield* posed(f, slab.geo,
-          new THREE.Matrix4().multiplyMatrices(toBody, slab.mesh.matrixWorld)));
+    var bentRoofs = [], bentWalls = [], bentKept = [];
+    /* Held to this sag while it is cut, over many frames: what comes meanwhile
+       is taken up after the break, or the cutting might never catch up. */
+    f.cutting = true;
+    try {
+      if (f.bent) {
+        for (var slab of roofs) {
+          bentRoofs.push(yield* posed(f, slab.geo,
+            new THREE.Matrix4().multiplyMatrices(toBody, slab.mesh.matrixWorld)));
+        }
+        for (var crumpled of record.crumpleMeshes || []) {
+          var shut = yield* posed(f, crumpled.mesh.geometry,
+            new THREE.Matrix4().multiplyMatrices(toBody, crumpled.mesh.matrixWorld));
+          shut.rec = crumpled;
+          bentWalls.push(shut);
+        }
+        for (var kept of replacements) {
+          var copy = (yield* fine(kept.geo)).clone();
+          var held = yield* posed(f, copy,
+            new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
+          held.cut = kept;
+          bentKept.push(held);
+        }
       }
-      for (var crumpled of record.crumpleMeshes || []) {
-        var shut = yield* posed(f, crumpled.mesh.geometry,
-          new THREE.Matrix4().multiplyMatrices(toBody, crumpled.mesh.matrixWorld));
-        shut.rec = crumpled;
-        bentWalls.push(shut);
-      }
-      for (var kept of replacements) {
-        var copy = (yield* fine(kept.geo)).clone();
-        var held = yield* posed(f, copy,
-          new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
-        held.cut = kept;
-        bentKept.push(held);
-      }
-    } while (sagged !== f.sag);
+    } finally {
+      f.cutting = false;
+    }
     var at = f.spring == null ? 1 : f.spring;        /* shape() eases it */
     bentRoofs.forEach(function (t) { shape(t, at); });
     bentWalls.forEach(function (t) {

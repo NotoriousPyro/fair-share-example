@@ -344,3 +344,24 @@ function roof(RC, THREE, body) {
   }
   assert.ok(Math.min(...low.values()) < 11.9, 'the roof did sag');
 }));
+
+test('hits that keep coming do not hold a break off', () => {
+  const game = integration(), { RC, THREE } = game;
+  let clock = 0;
+  game.performance = { now: () => (clock += 0.5) };
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial()));
+  RC.core.scene.add(body);
+  const hit = i => RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, [0, 8, -8][i % 3]), 6, 600000);
+  hit(0);
+  let broke = 0;
+  for (let i = 1; i < 600 && !broke; i++) {
+    if (i % 20 === 0 && i <= 480) hit(i / 20);
+    RC.buildingDamage.update(1 / 30);
+    if (RC.core.scene.children.length > 1) broke = i;        /* the pieces are out */
+  }
+  assert.ok(broke && broke < 400, 'broke at frame ' + broke);
+});
