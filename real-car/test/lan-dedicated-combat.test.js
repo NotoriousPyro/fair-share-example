@@ -99,3 +99,55 @@ test('the city judges shots, fists and blasts, and players above seat four see t
   await until(() => got(watcher, 'died'));
   assert.deepStrictEqual(got(watcher, 'died'), ['died', victim.id, 1]);
 });
+
+test('the warhead takes the town\u2019s own people and cars at once', async t => {
+  const real = Date.now;
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => real() + ahead);
+  const city = dedicated.create({ read, name: 'Test town', capacity: 2, log: line => t.diagnostic(line) });
+  let port;
+  const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  port = server.address().port;
+  t.after(() => { city.stop(); server.close(); server.closeAllConnections(); });
+
+  const socket = new WebSocket('ws://127.0.0.1:' + port + '/city', { headers: { origin: 'http://127.0.0.1:' + port } });
+  const people = new Map(), cars = new Map();   /* id -> its last row */
+  let id, sent = false;
+  socket.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'welcome') id = m.id;
+    if (m.t === 'op' && m.d[2] === 'warhead') sent = true;
+    if (m.t !== 'town') return;
+    const list = [cars, null, people][m.d[4]];     /* the kinds of row, as population.js */
+    if (list) m.d[5].forEach(row => list.set(row[0], row));
+  };
+  await new Promise(done => { socket.onopen = done; });
+  const say = (t, d) => socket.send(JSON.stringify({ t, d }));
+  say('hello');
+  await until(() => id && cars.size && people.size);
+
+  /* take the warhead at the bunker's cradle and carry it back to where the
+     town has its people, then arm it there */
+  const walker = city.snapshot.walkers.get(id), { x, z } = walker;
+  const near = (px, pz) => Math.hypot(px / 10 - x, pz / 10 - z) < 140;
+  const close = () => [...cars.values()].filter(c => near(c[3], c[4]));
+  await until(() => close().length);
+  Object.assign(walker, { x: -440, z: 419 });
+  say('bunker', ['take', 0]);
+  say('bunker', ['press']);
+  await pause(100);
+  Object.assign(walker, { x, z });
+  ahead += 1000;
+  say('bunker', ['arm']);
+  await pause(1000);
+  ahead += 31000;
+  await until(() => sent);
+  cars.clear();
+  people.clear();
+  await pause(1500);
+  const standing = [...people.values()].filter(p => near(p[2], p[3]) && !(p[5] & 1));
+  const whole = close().filter(c => !(c[6] & 2));
+  assert.ok(close().length, 'the wrecks are shown');
+  assert.deepStrictEqual([standing.length, whole.length], [0, 0]);
+});

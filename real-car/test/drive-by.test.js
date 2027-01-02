@@ -48,11 +48,11 @@ function game(options) {
     window.innerWidth = 390;
     window.navigator = { maxTouchPoints: 1 };
   }
-  const sandbox = { window, RC, THREE, document: { createElement: element, body },
+  const sandbox = { window, RC, THREE, performance, document: { createElement: element, body },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => {} };
   const context = vm.createContext(sandbox);
-  ['drive-by-clearance', 'drive-by'].forEach(name => vm.runInContext(
+  ['projectile-collision', 'drive-by-clearance', 'drive-by'].forEach(name => vm.runInContext(
     fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context));
   const fire = (type, e) => (on[type] || []).forEach(f => f(Object.assign(
     { pointerType: 'mouse', target: canvas, preventDefault() {} }, e)));

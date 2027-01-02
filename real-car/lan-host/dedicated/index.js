@@ -15,7 +15,8 @@ const combat = require('./combat.js');
 
 function create({ read, name, capacity, password, log = () => {}, town = true }) {
   const game = rules.load(read);
-  const world = worlds.create(game, Date.now, (...ask) => population.sight(...ask)),
+  const world = worlds.create(game, Date.now, (...ask) => population.sight(...ask),
+      (...blast) => population.warhead(...blast)),
     snapshot = snapshots.create(game);
   const left = new Map();     /* a browser's key -> where its player stood */
   const session = sessions.create(world.seed, {

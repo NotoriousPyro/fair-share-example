@@ -213,6 +213,7 @@ RC.worldParts.hills = function (W) {
      line), and the highway passes through the gap at x 390..410, up to
      its guardrails. A bent ridge closes each corner of the map. */
   function buildHillRing() {
+    W.root.add(RC.models.backdrop.range());
     var H = RC.models.backdrop.hillRidge;
     var R = 585, L = 140, HT = 12;
     var centers = [-490, -350, -210, -70, 70, 210, 350, 490];

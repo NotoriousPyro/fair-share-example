@@ -162,3 +162,17 @@ test('a lost column loads its neighbours more; a span with none left leans on no
   g.RC.buildingDamage.settleFrame(f);
   assert.ok(f.walls.every(w => !(w.stress >= 1)), 'the walls round it are not crushed');
 });
+
+test('a column holds against a bump and gives way to enough driven into it', () => {
+  const { g } = hospital();
+  const body = shell(g, 'hospital', { x: 60, z: 50, height: 24 }, g.RC.models.civicStructure.frame('hospital'), 24);
+  const hit = joules => g.RC.buildingDamage.column(body, 0, joules);
+  const standing = () => g.RC.buildingDamage.columns(body)[0].standing;
+  assert.equal(hit(20000), 0);
+  assert.equal(hit(200000), 0, 'worn, not broken');
+  assert.ok(standing());
+  const cost = hit(500000);
+  assert.ok(cost > 30000 && cost < 500000, 'takes what was left of it: ' + cost);
+  assert.ok(!standing());
+  assert.equal(hit(500000), 0, 'once only');
+});

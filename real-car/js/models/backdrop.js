@@ -1,11 +1,10 @@
 /* Real Car — layered low hill backdrop.
  *
- * RC.models.backdrop = { hillRidge(length, height) }
+ * RC.models.backdrop = { hillRidge(length, height), range() }
  *
  * One long low rolling ridge segment built as 2-3 nested layers: a low
- * green front ridge, a mid ridge and a taller blue-grey back ridge, so the
- * horizon reads as layered hills with atmospheric perspective instead of
- * one flat fill. Simple low-poly, for the ring of backdrop the world places
+ * green front ridge, a mid ridge and a taller, paler back ridge, so the
+ * horizon reads as layered hills instead of one flat fill. Simple low-poly, for the ring of backdrop the world places
  * beyond +/-550 (the station west-edge exception is
  * the world's placement job, not the model's).
  *
@@ -34,7 +33,7 @@
  *
  * Colour: per-vertex colors, deterministic (fixed-phase sines of x plus a
  * slight crest lightening, no Math.random). Each layer's base colour lerps
- * from the muted green-grey RIDGE_COLOR toward HAZE_COLOR — the atmosphere
+ * from the meadow green RIDGE_COLOR toward HAZE_COLOR — the atmosphere
  * data's fog colour (#9ec4e4) — by its distance layer, giving atmospheric
  * perspective. Segment counts stay low and shrink for the distant layers.
  * Materials and geometries are created per call (no module-level caches);
@@ -83,7 +82,7 @@ RC.models.backdrop = (function () {
   var DEPTH_PER_HEIGHT = 2.5;
   var MIN_DEPTH = 8;
   var END_TAPER = 0.12;
-  var RIDGE_COLOR = 0x6b7d66; /* muted green-grey, nearest layer */
+  var RIDGE_COLOR = 0x637a3e; /* meadow green, nearest layer */
   var HAZE_COLOR = 0x9ec4e4;  /* the atmosphere data's fog colour */
   /* Layers front to back. zc/hd are fractions of the depth (zc = layer
      center, hd = layer half-depth); together they span exactly
@@ -93,9 +92,9 @@ RC.models.backdrop = (function () {
      the segment count (distant layers need fewer), phase offsets the
      deterministic crest profile and shading so layers do not align. */
   var LAYERS = [
-    { zc: 0.30, hd: 0.20, h: 0.55, haze: 0.15, seg: 1.00, phase: 0.0 },
-    { zc: 0.00, hd: 0.25, h: 0.78, haze: 0.45, seg: 0.80, phase: 1.7 },
-    { zc: -0.30, hd: 0.20, h: 1.00, haze: 0.80, seg: 0.60, phase: 3.1 }
+    { zc: 0.30, hd: 0.20, h: 0.55, haze: 0.03, seg: 1.00, phase: 0.0 },
+    { zc: 0.00, hd: 0.25, h: 0.78, haze: 0.10, seg: 0.80, phase: 1.7 },
+    { zc: -0.30, hd: 0.20, h: 1.00, haze: 0.18, seg: 0.60, phase: 3.1 }
   ];
 
   /* Rolling crest profile in 0..1: two fixed-phase sines, tapered at both
@@ -278,5 +277,77 @@ RC.models.backdrop = (function () {
     return finish(lod, 'hill-ridge');
   }
 
-  return { hillRidge: hillRidge };
+  /* The high country round the whole map, beyond the ridges: one smooth
+     mesh that stands above a low flyer's eye, so that the horizon is hills
+     and not the far end of the flat ground. Each row here is a line round
+     the map: how far out (m), how high, and how much that height rolls. */
+  var RANGE_ROWS = [
+    [800, 0, 0], [835, 11, 6], [870, 23, 11], [900, 13, 8], [935, 31, 15],
+    [975, 57, 24], [1000, 70, 30], [1035, 48, 20], [1090, 0, 0]
+  ];
+  var RANGE_STEPS = 512;        /* points round the map, about 14 m apart */
+  var RANGE_BETWEEN = 4;        /* mesh rows from one line to the next */
+  /* 2 would be a circle; 4 follows the square map out into its corners */
+  var SQUARENESS = 4;
+  var MEADOW = 0x6f8440, WOOD = 0x2c4124, ROCK = 0x7d7a6c;
+
+  /* smooth deterministic noise in about -1..1, `size` m across */
+  function roll(x, z, size, phase) {
+    var k = 2 * Math.PI / size;
+    return (Math.sin(x * k + phase) * Math.cos(z * k * 1.31 + phase * 2.1) +
+      Math.sin((x * 0.62 + z * 0.79) * k * 1.87 + phase * 3.7)) / 2;
+  }
+
+  /* line `at` of RANGE_ROWS, whole or between two of them */
+  function rangeLine(at) {
+    var i = Math.min(Math.floor(at), RANGE_ROWS.length - 2), t = at - i;
+    return RANGE_ROWS[i].map(function (v, k) {
+      return THREE.MathUtils.lerp(v, RANGE_ROWS[i + 1][k], t);
+    });
+  }
+
+  function range() {
+    var positions = [], colors = [], index = [];
+    var meadow = new THREE.Color(MEADOW), wood = new THREE.Color(WOOD);
+    var rock = new THREE.Color(ROCK), haze = new THREE.Color(HAZE_COLOR);
+    var colour = new THREE.Color();
+    var rows = (RANGE_ROWS.length - 1) * RANGE_BETWEEN + 1;
+    for (var r = 0; r < rows; r++) {
+      var line = rangeLine(r / RANGE_BETWEEN);
+      for (var i = 0; i < RANGE_STEPS; i++) {
+        var a = 2 * Math.PI * i / RANGE_STEPS;
+        var c = Math.cos(a), n = Math.sin(a);
+        var out = line[0] / Math.pow(Math.pow(Math.abs(c), SQUARENESS) +
+          Math.pow(Math.abs(n), SQUARENESS), 1 / SQUARENESS);
+        var x = c * out, z = n * out;
+        /* summits that differ, and spurs and gullies down their slopes */
+        var y = line[1] + line[2] * (0.7 * roll(x, z, 420, 1.3) +
+          0.45 * roll(x, z, 170, 4.2) + 0.25 * roll(x, z, 80, 2.6) +
+          0.12 * roll(x, z, 45, 0.9));
+        y = Math.max(0, y);
+        positions.push(x, y, z);
+        var wooded = THREE.MathUtils.smoothstep(roll(x, z, 230, 5.1) +
+          0.7 * roll(x, z, 85, 0.4) + 0.5 * roll(x, z, 40, 3.3), -0.15, 0.2);
+        colour.copy(meadow).lerp(wood, wooded)
+          .lerp(rock, THREE.MathUtils.smoothstep(y, 65, 100))
+          .lerp(haze, 0.14 * THREE.MathUtils.smoothstep(out, 820, 1150));
+        colors.push(colour.r, colour.g, colour.b);
+        if (r === 0) continue;
+        var here = r * RANGE_STEPS + i, next = r * RANGE_STEPS + (i + 1) % RANGE_STEPS;
+        var inner = here - RANGE_STEPS, innerNext = next - RANGE_STEPS;
+        index.push(inner, next, here, inner, innerNext, next);
+      }
+    }
+    var geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    var mesh = new THREE.Mesh(geometry,
+      new THREE.MeshLambertMaterial({ vertexColors: true }));
+    mesh.name = 'hill-range';
+    return mesh;
+  }
+
+  return { hillRidge: hillRidge, range: range };
 })();

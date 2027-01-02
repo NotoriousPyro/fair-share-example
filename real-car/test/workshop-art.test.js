@@ -53,3 +53,47 @@ test('every catalogue slot and system has its own drawing', () => {
   assert.ok(RC.workshopArt.part('nonsense').indexOf('<svg') === 0);
   assert.strictEqual(systems.length, 3);
 });
+
+test('every stock slot and catalogue part has a shaded render of its own', () => {
+  const RC = load(['data/transmissions.js', 'tuning-parts.js', 'workshop-art.js']);
+  const art = RC.workshopArt;
+  assert.ok(art.renderNames().length >= 14, 'a render per slot');
+  const strip = (s) => s.replace(/wr\d+-/g, '');
+  RC.tuningParts.CATEGORIES.forEach(cat => {
+    const stock = art.render(cat.id, 0);
+    assert.ok(stock.indexOf('<svg') === 0, 'svg for ' + cat.id);
+    assert.ok(/Gradient/.test(stock), 'shaded, not flat: ' + cat.id);
+    assert.ok(!EMOJI.test(stock), 'no emoji in ' + cat.id);
+    RC.tuningParts.catalogue().filter(p => p.slot === cat.id).forEach(p => {
+      const svg = art.render(p.slot, p.level, p.id);
+      assert.ok(svg.indexOf('<svg') === 0 && /Gradient/.test(svg), 'shaded render for ' + p.id);
+      assert.ok(!EMOJI.test(svg), 'no emoji in ' + p.id);
+      assert.ok(strip(svg) !== strip(stock), p.id + ' looks unlike the stock part');
+    });
+  });
+});
+
+test('renders keep gradient ids unique and navigation stays line art', () => {
+  const RC = load(['workshop-art.js']);
+  const art = RC.workshopArt;
+  const ids = (s) => s.match(/id="[^"]+"/g) || [];
+  const a = ids(art.render('exhaust', 1)), b = ids(art.render('exhaust', 1));
+  assert.ok(a.length > 0 && b.length > 0, 'gradients are defined');
+  assert.strictEqual(a.filter(x => b.indexOf(x) >= 0).length, 0, 'no shared gradient ids between cards');
+  /* the navigation chips keep the compact line drawings */
+  art.partNames().forEach(slot => {
+    assert.ok(art.part(slot).indexOf('Gradient') < 0, 'line art stays flat: ' + slot);
+    assert.ok(art.part(slot).indexOf('currentColor') >= 0, 'line art tints: ' + slot);
+  });
+});
+
+test('data-driven gearboxes each draw their own part', () => {
+  const RC = load(['data/transmissions.js', 'tuning-parts.js', 'workshop-art.js']);
+  const art = RC.workshopArt;
+  const strip = (s) => s.replace(/wr\d+-/g, '');
+  const cvt = strip(art.render('transmission', 1, 'gearbox-cvt'));
+  const race = strip(art.render('transmission', 1, 'gearbox-race-6'));
+  const road = strip(art.render('transmission', 1, 'gearbox-road-6'));
+  assert.ok(cvt !== race && race !== road && cvt !== road, 'each gearbox draws its own part');
+  assert.ok(art.render('transmission', 1, 'nonsense').indexOf('<svg') === 0, 'unknown id still draws');
+});

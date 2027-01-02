@@ -54,6 +54,12 @@ function inTown(RC) {
   /* walls break in the players' towns, by the city's list (city.js): one
      broken here alone would be cover to them and none to the town */
   RC.buildingDamage.blast = () => 0;
+  /* the warhead's front and cloud are each browser's, and city.js's */
+  RC.warheadWave.start = nothing;
+  RC.warheadEffects.start = nothing;
+  /* the player the town takes for its host is a stand-in (population.js):
+     whom a blast hurts is each player's own game to say */
+  RC.satnavHealth.hurt = nothing;
   RC.lanNames = { of: () => '' };
   Object.assign(RC.lanVehicles, {
     occupied: () => [...driven].map(([driver, { mesh, vx, vz }]) => ({ driver, mesh, vx, vz })),
@@ -96,7 +102,13 @@ function inTown(RC) {
     RC.lanWounds.update(dt);
   }
 
-  return { update };
+  /* The city's warhead (city.js) takes the town's own people and cars as a
+     browser host's takes a friend's: walls and bunker are the city's. */
+  function warhead({ at, seat }) {
+    RC.blast.detonate(at, { kind: 'warhead', remote: seat });
+  }
+
+  return { update, warhead };
 }
 
 module.exports = { message, inTown, JUDGED };
