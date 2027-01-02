@@ -35,6 +35,7 @@
  * RC.buildingDamage.follow(obj, part)  swings a ruin's real rooms along
  * RC.buildingDamage.footprint(obj) null while whole, else what still stands
  *   and the large rubble, as [{ x, z, hx, hz }] in the building's own frame
+ * RC.buildingDamage.columns(obj)   its inner columns as they are now
  * RC.buildingDamage.clear() puts everything back.
  * RC.buildingDamage.restore(building) puts that one back; false if whole.
  * RC.buildingDamage.revision(building) changes with every ruin and repair.
@@ -693,6 +694,21 @@ RC.buildingDamage = (function () {
   function upright(c) {
     for (var at = c; at; at = at.below) if (at.broken) return false;
     return c.bays.some(function (b) { return c.level < b.top; });
+  }
+
+  /* The inner columns of a building with column lines, a section a storey,
+     in its own frame: { a: foot, b: head, level, standing }, as bent as what
+     they carry. */
+  function columns(body) {
+    var f = frameOf(body), deformation = RC.models.structuralDeformation;
+    return f.columns.map(function (c) {
+      function at(y) {
+        var p = new THREE.Vector3(c.x, y, c.z);
+        if (f.sag && deformation) deformation.sample(f, f.sag, c.x, y, c.z, p);
+        return p;
+      }
+      return { level: c.level, standing: upright(c), a: at(c.level * f.storey), b: at((c.level + 1) * f.storey) };
+    });
   }
 
   function next(f, bay, side) { return f.grid[(bay.i + side[1]) + ',' + (bay.j + side[2])]; }
@@ -3266,6 +3282,7 @@ RC.buildingDamage = (function () {
   function update(dt) {
     if (RC.structuralDebris) RC.structuralDebris.step(dt);
     if (RC.buildingRestoration) RC.buildingRestoration.update(dt);
+    if (RC.interiorColumns) RC.interiorColumns.update();
     warmUp();
     thin();
     var until = performance.now() + SLICE;
@@ -3630,5 +3647,5 @@ RC.buildingDamage = (function () {
   return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, exposed: exposed, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, follow: follow, floorGone: floorGone, flightGone: flightGone, holed: holed, timber: isTimber, breach: breach,
-    refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
+    refresh: refresh, snapshot: snapshot, surface: surface, columns: columns, version: function () { return changes; } };
 })();
