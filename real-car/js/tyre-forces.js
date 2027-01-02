@@ -18,6 +18,10 @@
  * fade (a factor, 1 = stock) is how well the fitted pads and kits resist
  * brake fade on repeated stops (js/tuning-chassis.js).
  *
+ * ABS works each axle's service brake by its wheel slip, above walking
+ * speed; abs is the share of the asked force it lets through. The handbrake
+ * is past it.
+ *
  * Returned speed, lateral and yawRate are ready for the next step. Move
  * heading by yaw radians. ax, ay are body accelerations from forces, not
  * including frame rotation. front/rear each represent two matching wheels:
@@ -36,6 +40,14 @@ RC.tyreForces = (function () {
   /* a wheel kept from spinning lets the tread dig into grass: this much
      more pull than its grip across it */
   var GRASS_BITE = 0.25;
+  /* tyre force per unit of load and of slip ratio */
+  var SLIP_STIFF = 12;
+  /* ABS holds a braked wheel at the slip of full grip. A tyre that is also
+     cornering (up to ABS_CORNER radians of slip angle) is eased by up to
+     ABS_STEER of that grip, to steer with. Its valve lets go faster than it
+     comes back (shares of the asked force a second). It hands over to the
+     plain brake from ABS_FULL down to ABS_OFF (m/s). */
+  var ABS_STEER = 0.15, ABS_CORNER = 0.08, ABS_RELEASE = 20, ABS_APPLY = 5, ABS_FULL = 2.5, ABS_OFF = 0.5;
 
   /* the pull a lifting engine can put through a locking unit, m/s² */
   var OVERRUN = 1.2;
@@ -63,7 +75,7 @@ RC.tyreForces = (function () {
   }
 
   function axle() {
-    return { loadN: 0, fx: 0, fy: 0, omega: 0, angle: 0, slip: 0, slipAngle: 0, torque: 0 };
+    return { loadN: 0, fx: 0, fy: 0, omega: 0, angle: 0, slip: 0, slipAngle: 0, torque: 0, abs: 1 };
   }
 
   function create() {
@@ -130,6 +142,16 @@ RC.tyreForces = (function () {
         return Math.sign(motor) * Math.min(Math.abs(motor), w.torque);
       }
 
+      /* The service force the valve passes on to a wheel rolling at
+         `along`, from how much slower than the ground it turned. */
+      function antilock(w, asked, along, target) {
+        var error = 1 - -w.slip * Math.sign(along) / (target || 1);
+        var rate = error < 0 ? Math.max(-1, error) * ABS_RELEASE : Math.min(1, error) * ABS_APPLY;
+        w.abs = asked ? clamp(w.abs + h * rate, 0, 1) : 1;
+        var working = clamp((Math.abs(along) - ABS_OFF) / (ABS_FULL - ABS_OFF), 0, 1);
+        return asked * (1 - working * (1 - w.abs));
+      }
+
       function contact(w, arm, normal, friction, cos, sin, motor, brake, lock) {
         var side = lateral - yawRate * arm;
         var along = speed * cos + side * sin, cross = side * cos - speed * sin;
@@ -139,8 +161,10 @@ RC.tyreForces = (function () {
         var reference = Math.max(1, Math.abs(along));
         // Solve the stiff wheel/ground speed difference implicitly. Torque
         // builds slip; the road force spins a coasting wheel back up.
-        var stiffness = 12 * normal / reference;
-        var brakeForce = Math.min(brake, limit * 0.96) + lock * weight;
+        var stiffness = SLIP_STIFF * normal / reference;
+        var held = 1 - ABS_STEER * clamp(Math.abs(Math.atan2(cross, reference)) / ABS_CORNER, 0, 1);
+        var brakeForce = antilock(w, brake, along, held * limit / (SLIP_STIFF * normal)) +
+          lock * weight;
         var torque = motor - Math.sign(along || rim) * brakeForce;
         var delta = rim - along + h * torque / wheelMass;
         var compliance = 1 / wheelMass + 1 / mass;
