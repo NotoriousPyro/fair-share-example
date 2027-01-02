@@ -5,9 +5,12 @@
  * RC.models.driveByArm = {
  *   seat(root, rig, mesh, steer)  every frame; steer -1 left .. 1 right.
  *                                 false for a car without a door to a seat
+ *   sit(root, rig, frame, at, steer)  the pose itself, on a cushion at `at`;
+ *                                 steer null: a passenger
  *   rest(rig)                     arms as they were, once he is out of it
  *   points(mesh, rig)             world places for aiming: shoulder, elbow,
  *                                 wrist, window, hand { position, quaternion }
+ *   WHEEL                         { y, z, r, tilt } of the rim, from the seat
  * } */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -16,6 +19,7 @@ RC.models.driveByArm = (function () {
 
   var HIP_UP = -0.09;                /* hip joints in the cushion, as it gives */
   var WHEEL = { y: 0.34, z: -0.43, r: 0.16, tilt: -0.28 };   /* from the seat */
+  var LAP = { x: 0.12, y: 0.1, z: -0.25 };      /* a passenger's hands */
   var TURN = 0.7;                    /* rad the hands go round at full lock */
   /* the cabs' own seats (vehicle-cabins.js): top of the cushion, place */
   var CABS = { ambulance: [-0.46, 0.93, -0.9], 'fire-truck': [-0.55, 1.26, -2.05] };
@@ -65,37 +69,43 @@ RC.models.driveByArm = (function () {
     elbow.quaternion.copy(shoulder.invert().multiply(forearm));
   }
 
-  function seat(root, rig, mesh, steer) {
-    var placed = place(mesh);
-    if (!placed) return false;
-    var at = placed.point;
-    mesh = placed.frame;
-    mesh.updateWorldMatrix(true, false);
-    var turned = mesh.getWorldQuaternion(new THREE.Quaternion());
-    root.quaternion.copy(turned);
+  /* the sitting pose: hips on the cushion at `at` (in `frame`), hands on the
+     wheel, or in the lap when steer is null */
+  function sit(root, rig, frame, at, steer) {
+    frame.updateWorldMatrix(true, false);
+    root.quaternion.copy(frame.getWorldQuaternion(new THREE.Quaternion()));
     rig.seated = true;
     rig.armR.parent.rotation.set(0.24, 0, 0);       /* leaning on the backrest */
     ['L', 'R'].forEach(function (side) {
       rig['leg' + side].rotation.set(1.5, 0, 0);
       rig['knee' + side].rotation.set(-0.7, 0, 0);
     });
-    if (rig.fists) rig.fists(1, 1);
+    if (rig.fists && steer !== null) rig.fists(1, 1);
     /* his hips go onto the cushion, whatever his size */
     root.updateMatrixWorld(true);
     var hips = rig.legL.getWorldPosition(new THREE.Vector3())
       .add(rig.legR.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
-    var cushion = new THREE.Vector3(at.x, at.y + HIP_UP, at.z).applyMatrix4(mesh.matrixWorld);
+    var cushion = new THREE.Vector3(at.x, at.y + HIP_UP, at.z).applyMatrix4(frame.matrixWorld);
     root.position.add(cushion.sub(hips));
     root.updateMatrixWorld(true);
     var turn = -Math.max(-1, Math.min(1, steer || 0)) * TURN;
     [['L', -1, Math.PI - 0.4], ['R', 1, 0.4]].forEach(function (hand) {
       var a = hand[2] + turn, up = Math.sin(a) * WHEEL.r;
-      var rim = new THREE.Vector3(at.x + Math.cos(a) * WHEEL.r,
-        at.y + WHEEL.y + up * Math.cos(WHEEL.tilt),
-        at.z + WHEEL.z + up * Math.sin(WHEEL.tilt)).applyMatrix4(mesh.matrixWorld);
-      reach(rig['arm' + hand[0]], rig['elbow' + hand[0]], rig['palm' + hand[0]], rim, hand[1]);
+      var to = steer === null ?
+        new THREE.Vector3(at.x + hand[1] * LAP.x, at.y + LAP.y, at.z + LAP.z) :
+        new THREE.Vector3(at.x + Math.cos(a) * WHEEL.r,
+          at.y + WHEEL.y + up * Math.cos(WHEEL.tilt),
+          at.z + WHEEL.z + up * Math.sin(WHEEL.tilt));
+      reach(rig['arm' + hand[0]], rig['elbow' + hand[0]], rig['palm' + hand[0]],
+        to.applyMatrix4(frame.matrixWorld), hand[1]);
     });
     root.updateMatrixWorld(true);
+  }
+
+  function seat(root, rig, mesh, steer) {
+    var placed = place(mesh);
+    if (!placed) return false;
+    sit(root, rig, placed.frame, placed.point, steer || 0);
     return true;
   }
 
@@ -127,5 +137,5 @@ RC.models.driveByArm = (function () {
     };
   }
 
-  return { seat: seat, rest: rest, points: points };
+  return { WHEEL: WHEEL, seat: seat, sit: sit, rest: rest, points: points };
 })();

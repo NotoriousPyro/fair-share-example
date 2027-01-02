@@ -8,10 +8,56 @@ const path = require('path');
 const vm = require('vm');
 const THREE = require('../js/vendor/three.min.js');
 
+/* the real seats, with a skinned stand-in for the packed figures */
+function cabins(extra) {
+  const RC = Object.assign({ models: {} }, extra);
+  const context = { window: { RC }, RC, THREE, Float32Array };
+  for (const name of ['vehicle-crew', 'drive-by-arm', 'vehicle-cabins']) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', name + '.js'), 'utf8'), context);
+  }
+  RC.pedestrians = { dress: () => {} };
+  RC.models.firefighter = { LOOK: {}, wear: () => {} };
+  RC.models.characters = { officer: figure, pedestrian: figure, skin };
+  return RC;
+}
+function figure() {
+  const root = new THREE.Group();
+  const geometry = new THREE.BoxGeometry(0.4, 1.8, 0.2);
+  geometry.translate(0, 0.9, 0);
+  root.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial()));
+  return root;
+}
+function skin(src) {
+  const bone = (x, y, parent) => {
+    const b = new THREE.Bone();
+    b.position.set(x, y, 0);
+    if (parent) parent.add(b);
+    return b;
+  };
+  const spine = bone(0, 0.9), legL = bone(-0.1, 0.9), legR = bone(0.1, 0.9);
+  const armL = bone(-0.2, 0.5, spine), armR = bone(0.2, 0.5, spine);
+  const rig = { spine, legL, legR, armL, armR, kneeL: bone(0, -0.45, legL), kneeR: bone(0, -0.45, legR),
+    elbowL: bone(0, -0.3, armL), elbowR: bone(0, -0.3, armR),
+    palmL: new THREE.Vector3(0, -0.6, 0), palmR: new THREE.Vector3(0, -0.6, 0) };
+  const geometry = src.geometry.clone(), count = geometry.attributes.position.count;
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(count * 4), 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(count * 4).map((v, i) => i % 4 ? 0 : 1), 4));
+  const skinned = new THREE.SkinnedMesh(geometry, src.material), pivot = new THREE.Group();
+  pivot.add(spine, legL, legR, skinned);
+  pivot.updateMatrixWorld(true);
+  skinned.bind(new THREE.Skeleton([spine]));
+  return { pivot, skinned, rig };
+}
+function fitted(RC, kind) {
+  const model = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  body.name = 'body';
+  model.add(body);
+  return { model, crew: RC.vehicleCabins.fit(model, kind) };
+}
+
 test('an ambulance gets clear glass, a cab and a crew that shows when it drives', () => {
-  const RC = {};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'vehicle-cabins.js'), 'utf8'),
-    { window: { RC }, RC, THREE, Float32Array });
+  const RC = cabins();
   const model = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial();
   paint.onBeforeCompile = () => {};
@@ -25,7 +71,7 @@ test('an ambulance gets clear glass, a cab and a crew that shows when it drives'
     m.onBeforeCompile(shader);
     assert(m.transparent && m.userData.clear && /gl_FragColor\.a \*=/.test(shader.fragmentShader));
   }
-  model.children.forEach(c => assert(c === body || c.geometry.attributes.uv, c.name + ' has no uv'));
+  model.children.forEach(c => assert(c === body || !c.isMesh || c.geometry.attributes.uv, c.name + ' has no uv'));
   assert.strictEqual(crew.length, 2);
   assert(!crew[0].visible);
 
@@ -38,29 +84,52 @@ test('an ambulance gets clear glass, a cab and a crew that shows when it drives'
   assert(!crew[0].visible);
 });
 
-test('the car he drives has no stand-in crew: he is seen himself', () => {
-  const ps = { mode: 'driving' };
-  const RC = { player: { state: ps } };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'vehicle-cabins.js'), 'utf8'),
-    { window: { RC }, RC, THREE, Float32Array });
-  const model = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
-  body.name = 'body';
-  model.add(body);
-  const crew = RC.vehicleCabins.fit(model, 'ambulance');
-  crew.forEach(c => { c.visible = true; });          /* as it drove up */
-  RC.car = { contactVehicles: () => [{ own: true, mesh: { crew } }] };
+test('whoever sat in the car he takes is gone, also after he leaves it', () => {
+  const ps = { mode: 'foot' };
+  const RC = cabins({ player: { state: ps } });
+  const { crew } = fitted(RC, 'firetruck');
+  const truck = { mesh: { crew }, parked: false };
+  RC.traffic = { vehicles: [truck] };
   RC.vehicleCabins.update();
-  assert.strictEqual(crew.map(c => c.visible).join(), 'false,false');
+  assert.strictEqual(crew.map(c => c.visible).join(), 'true,true', 'as it drives by');
+  ps.mode = 'driving';
+  ps.car = { mesh: truck.mesh };
+  RC.vehicleCabins.update();
   ps.mode = 'foot';
   RC.vehicleCabins.update();
-  assert.strictEqual(crew.map(c => c.visible).join(), 'false,false', 'left empty');
+  assert.strictEqual(crew.map(c => c.visible).join(), 'false,false');
+});
+
+test('two different firefighters, and a driver in a traffic car; a parked one is empty', () => {
+  const RC = cabins();
+  const truck = fitted(RC, 'firetruck').crew, sedan = fitted(RC, 'sedan').crew;
+  assert.strictEqual(truck.map(c => c.userData.role).join(), 'firefighter,firefighter');
+  assert.notStrictEqual(truck[0].userData.variant, truck[1].userData.variant);
+  assert.strictEqual(sedan.length, 1);
+  RC.traffic = { vehicles: [{ mesh: { crew: truck }, parked: true }] };
+  RC.vehicleCabins.update();
+  assert(truck.every(c => !c.visible && !c.children.length), 'nobody, and nothing built');
+  RC.vehicleCabins.board({ crew: truck });
+  assert(truck.every(c => c.visible && c.children.length === 1));
+});
+
+test('a seated one can be taken out as a rigged figure, once', () => {
+  const RC = cabins();
+  const { model, crew } = fitted(RC, 'ambulance');
+  model.position.set(10, 0, 20);
+  RC.vehicleCabins.board({ crew });
+  model.updateMatrixWorld(true);
+  const out = RC.models.vehicleCrew.release(crew[0]);
+  assert(out.rig.seated && out.figure.position.distanceTo(new THREE.Vector3(9.54, 0, 19.1)) < 1.5);
+  assert.strictEqual(RC.models.vehicleCrew.release(crew[0]), null);
+  RC.vehicleCabins.board({ crew });
+  assert.strictEqual(crew.map(c => c.visible).join(), 'false,true');
 });
 
 test('a pane that is see-through already is not thinned twice', () => {
-  const RC = {};
+  const RC = { models: {} };
   const context = { window: { RC }, RC, THREE, Float32Array };
-  for (const name of ['vehicle-glass', 'vehicle-cabins']) {
+  for (const name of ['vehicle-glass', 'drive-by-arm', 'vehicle-cabins']) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', name + '.js'), 'utf8'), context);
   }
   const model = new THREE.Group();
