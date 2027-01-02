@@ -351,9 +351,9 @@ test('an empty city mends its buildings and runs the warhead down', () => {
   pass(29);
   assert.strictEqual(city.log.length, 2);
   pass(2);                                     /* nobody need be there */
-  assert.deepStrictEqual(city.log.slice(2, 4).map(e => e[0]), ['warhead', 'furniture']);
+  assert.deepStrictEqual(city.log.slice(2, 5).map(e => e[0]), ['warhead', 'furniture', 'bunker']);
   pass(5);
-  assert.ok(city.log.length > 4 && city.log.slice(4).every(e => e[0] === 'wave'), 'and the front sets out');
+  assert.ok(city.log.length > 5 && city.log.slice(5).every(e => e[0] === 'wave'), 'and the front sets out');
   pass(300);
   assert.strictEqual(said.filter(d => d[0] === 'state').pop()[1][0], 1, 'a new one on the cradle');
 });
@@ -711,4 +711,10 @@ test('a blow the city passes on names only what is in sight of it', () => {
   city.tick({ players: new Map([[3, { id: 3 }]]), send: (p, type, d) => heard.push(d), broadcast() {} }, []);
   assert.deepStrictEqual(heard[0].slice(2), ['blast', [HOUSE_AT.x, 1, HOUSE_AT.z, 20, 1000], [HOUSE]],
     'not the one the jet flew into');
+});
+
+test('a browser may break the bunker, and the city passes it on', () => {
+  const city = require('../lan-host/dedicated/city.js').create(GAME, () => 0);
+  city.blow({ id: 2 }, ['bunker', [-440, 1, 430, 12, 900000]]);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['bunker']);
 });

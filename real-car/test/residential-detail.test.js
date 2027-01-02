@@ -9,7 +9,7 @@ const THREE = require('../js/vendor/three.min.js');
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; } });
 for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'blue-house-exterior.js',
-  'blue-house-interior.js', 'nature.js']) {
+  'blue-house-interior.js', 'nature.js', 'residential-parts.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, nature } = window.RC.models;
@@ -98,4 +98,32 @@ test('the inside of the barn is drawn before the town behind its walls', () => {
   assert.strictEqual(walls.length, 1, 'the boards lining the walls');
   assert.ok(walls[0].material.map && walls[0].material.isMeshLambertMaterial);
   assert.ok(full.getObjectByName('barn-fittings').children.every(o => o.renderOrder < 0));
+});
+
+test('no member of a wall stands in a window that is drawn, upstairs neither', () => {
+  for (const lod of [buildings.blueHouse(), buildings.house(3, 9), buildings.house(8, 6)]) {
+    const { size, windowLevels } = lod.userData, floor = 0.28, x = size.x / 2, z = size.z / 2;
+    const storey = (size.height - floor) / windowLevels.length;
+    const { members } = window.RC.models.residentialParts.register({ outline: [[-x, z], [x, z], [x, -z], [-x, -z]],
+      floor, storey, top: size.height, levels: windowLevels, timber: true });
+    /* every pane of the glass in the walls, from the drawn mesh itself */
+    const glass = lod.levels[0].object.getObjectByName('window-glass').geometry.attributes.position;
+    let panes = 0;
+    for (let i = 0; i < glass.count; i += 6) {
+      const box = new THREE.Box3().setFromArray(Array.from(glass.array.slice(i * 3, (i + 6) * 3)));
+      const middle = box.getCenter(new THREE.Vector3());
+      if (Math.abs(Math.abs(middle.x) - x) > 0.3 && Math.abs(Math.abs(middle.z) - z) > 0.3) continue;
+      if (middle.y > size.height || Math.abs(middle.x) > x + 0.3 || Math.abs(middle.z) > z + 0.3) continue;
+      box.expandByScalar(0.25).min.y = middle.y - 0.1;
+      box.max.y = middle.y + 0.1;
+      const narrow = Math.abs(middle.z) > z - 0.3 ? 'x' : 'z';
+      box.min[narrow] = middle[narrow] - 0.1;
+      box.max[narrow] = middle[narrow] + 0.1;
+      const inside = members.filter(m => m.box[0] < box.max.x && m.box[1] > box.min.x && m.box[2] < box.max.y &&
+        m.box[3] > box.min.y && m.box[4] < box.max.z && m.box[5] > box.min.z);
+      assert.strictEqual(inside.map(m => m.id).join(), '', lod.name + ' ' + size.height + ' pane at ' + middle.toArray());
+      panes++;
+    }
+    assert.ok(panes > 8, 'panes checked: ' + panes);
+  }
 });

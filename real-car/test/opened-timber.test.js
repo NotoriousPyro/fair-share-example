@@ -95,7 +95,8 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
   assert.strictEqual(house.userData.wallFinish, 'lap', 'a boarded house');
   const front = house.userData.plan.outline[0][1];
-  RC.buildingDamage.rotor(house, new T.Vector3(1, 4, front), new T.Vector3(0, 0, 1), 200000);
+  /* hard enough for the boards, not for the studs behind them */
+  RC.buildingDamage.rotor(house, new T.Vector3(1, 4, front), new T.Vector3(0, 0, 1), 100000);
   for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
   assert.ok(house.getObjectByName('framing'), 'studs in the hole');
   const loose = () => scene.children.filter(o => o.name === 'member').length;
