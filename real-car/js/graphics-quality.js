@@ -32,7 +32,7 @@ RC.graphicsQuality = (function () {
   var previous = 0, trial = null, rejected = 0, settle = 0;
   /* ms: a frame this long counts only as one of a run of them, so that a
      hitch or two says nothing; a longer gap than the other is no frame */
-  var LONG = 250, RUN = 3, BREAK = 10000;
+  var LONG = 500, RUN = 3, BREAK = 10000;
   var longs = 0;
   /* the shadows coming and going shows: each time they had to go again, they
      wait twice as long to come back, whatever the rest recovers in */
@@ -144,6 +144,7 @@ RC.graphicsQuality = (function () {
     recovery = 8;
     probing = false;
     shadowWait = 0;
+    shadowsBack = false;
     settings = defaults();
     set({});
   }
@@ -206,11 +207,13 @@ RC.graphicsQuality = (function () {
       level = next;
       // A failed recovery probe should not keep repeating in the same scene.
       if (probing) recovery = Math.min(32, recovery * 2);
-      if (probing && shadowsBack) shadowWait = Math.max(16, shadowWait * 2);
-      shadowsBack = false;
+      if (shadowsBack && !steps[level][1]) {
+        shadowWait = Math.max(16, shadowWait * 2);
+        shadowsBack = false;
+      }
       probing = false;
     } else if (level > 0 && fast >= (returnsShadows() ? Math.max(recovery, shadowWait) : recovery)) {
-      shadowsBack = returnsShadows();
+      if (returnsShadows()) shadowsBack = true;
       rejected = 0;
       level--;
       while (level && steps[level][0] < 1 && steps[level][0] >= settings.scale) level--;

@@ -92,3 +92,36 @@ test('shadows that had to go again stay away longer before they return', () => {
   const third = until('low');
   assert.ok(second > first && third > second + 10, [first, second, third].join());
 });
+
+test('a stall that keeps coming back counts against the frame rate', () => {
+  const g = load();
+  g.q.init(0);
+  const clock = { now: 0 };
+  for (let i = 0; i < 12; i++) {
+    drive(g.q, clock, 16, 0.3);
+    g.q.sample(clock.now += 400, true);
+  }
+  assert.strictEqual(g.q.effective.particles, 'off');
+});
+
+test('shadows wait longer even when more detail came back after them', () => {
+  const g = load();
+  g.q.init(0);
+  const clock = { now: 0 };
+  const shed = () => { while (g.q.effective.shadows !== 'off') drive(g.q, clock, 30, 1); };
+  const until = done => {
+    let seconds = 0;
+    while (!done() && seconds < 300) { drive(g.q, clock, 16, 1); seconds++; }
+    return seconds;
+  };
+  const back = () => g.q.effective.shadows !== 'off';
+  const waits = [];
+  for (let round = 0; round < 4; round++) {
+    shed();
+    waits.push(until(back));
+    const level = JSON.stringify(g.q.effective);
+    until(() => JSON.stringify(g.q.effective) !== level);
+  }
+  /* recovery alone never waits this long */
+  assert.ok(waits[3] > 45, waits.join());
+});
