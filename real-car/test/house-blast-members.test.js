@@ -370,6 +370,8 @@ test('on a slow machine a house falls in the time that passed, not in capped fra
     const { RC, THREE, home } = town();
     const house = home(0);
     RC.core.elapsed = elapsed;
+    const wall = RC.models.fracturedWall, bricks = wall.update;
+    wall.update = dt => { assert.strictEqual(dt, elapsed, 'loose bricks too'); bricks(dt); };
     RC.buildingDamage.blast(new THREE.Vector3(0, 1, 0), 20, 40000000);
     let count = 0;
     while (RC.buildingDamage.busy(house) && count < 2000) { RC.buildingDamage.update(0.05); count++; }
