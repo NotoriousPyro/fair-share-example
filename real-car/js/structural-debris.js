@@ -4,7 +4,8 @@
  * On the way it strikes the vehicles and the other falling sections
  * (js/models/structural-contact.js).
  * What lies too high to climb stops cars and feet just there. One at rest is
- * woken again when what held it goes, or a car drives into it.
+ * woken again when what held it goes, or a car drives into it. In a crowd
+ * each takes longer steps and tries only what it can reach this frame.
  *
  * RC.structuralDebris = {
  *   body(object, o) -> body   object falls from where it is. o: { v, w } its
@@ -35,6 +36,8 @@ RC.structuralDebris = (function () {
   var MOST_TICKS = 24;          /* a frame: a slow machine falls no slower */
   var LONGEST = 5;              /* s, then it lies where it has got to */
   var BOUNCE = 0.18, GRIP = 0.7;
+  var CROWD = 60;               /* more in the air than this are stepped less finely */
+  var COARSEST = 4;             /* times TICK, at most */
   var TIP = 14;                 /* rad/s2 that lays a standing sheet down */
   var CLIMB = 0.65;             /* m: as building-damage.js */
   var CELL = 0.4;               /* m, fineness of the piles and what they block */
@@ -211,10 +214,10 @@ RC.structuralDebris = (function () {
   };
 
   /* what moves about it: { touching, held: by what has not come to rest } */
-  function contacts(b, cars, lag) {
+  function contacts(b, lag) {
     var touching = false, held = false;
     if (!RC.structuralContact) return { touching: touching, held: held };
-    cars.forEach(function (car) {
+    b.cars.forEach(function (car) {
       var speed = RC.structuralContact.vehicle(b, car, lag, solver);
       if (speed === null) return;
       touching = true;
@@ -224,9 +227,9 @@ RC.structuralDebris = (function () {
       if (RC.structuralContact.moving(speed)) held = true;
     });
     if (b.light) return { touching: touching, held: held };
-    for (var i = 0, tried = 0; i < awake.length && tried < MOST_NEAR; i++) {
-      var o = awake[i];
-      if (o === b || o.light || o.asleep || b.at.distanceTo(o.at) > b.half.length() + o.half.length() + 1) continue;
+    for (var i = 0, tried = 0; i < b.near.length && tried < MOST_NEAR; i++) {
+      var o = b.near[i];
+      if (o.asleep || b.at.distanceTo(o.at) > b.half.length() + o.half.length() + 1) continue;
       tried++;
       if (RC.structuralContact.piece(b, o, solver)) touching = held = true;
     }
@@ -234,7 +237,7 @@ RC.structuralDebris = (function () {
   }
 
   /* lag: s before the end of the frame that this step is at */
-  function tick(b, dt, cars, lag) {
+  function tick(b, dt, lag) {
     b.v.y -= G * dt;
     b.at.addScaledVector(b.v, dt);
     var rate = b.w.length();
@@ -258,7 +261,7 @@ RC.structuralDebris = (function () {
       if (slide > 1e-4) push(b, r, vel.divideScalar(-slide).clone(), Math.min(slide, GRIP * Math.abs(j)));
     }
     b.at.y += Math.min(deepest, 0.12) * 0.6;
-    var met = contacts(b, cars, lag);
+    var met = contacts(b, lag);
     if (met.touching) touching++;
     var tipped = false;
     if (b.up && touching) {
@@ -338,7 +341,12 @@ RC.structuralDebris = (function () {
     });
   }
 
-  function stride(b) { return b.light && saving() ? 2 * TICK : TICK; }
+  /* s, one step of b. In a crowd each is stepped less often, so that a town
+     falling at once does not hold up the frame; not one a car may meet. */
+  function stride(b) {
+    var coarse = b.cars.length ? 1 : Math.min(COARSEST, Math.ceil(awake.length / CROWD));
+    return TICK * Math.max(coarse, b.light && saving() ? 2 : 1);
+  }
 
   function step(dt) {
     if (RC.physicsDetail) RC.physicsDetail.sample(dt);
@@ -350,7 +358,12 @@ RC.structuralDebris = (function () {
     }
     var cars = contact ? contact.vehicles() : [];
     if (contact) contact.stirred(cars).forEach(wake);
-    awake.forEach(function (b) { b.owed = Math.min(b.owed + dt, MOST_TICKS * TICK); });
+    var heavy = awake.filter(function (b) { return !b.light; });
+    awake.forEach(function (b) {
+      b.owed = Math.min(b.owed + dt, MOST_TICKS * TICK);
+      b.cars = contact ? contact.carsNear(b, cars, b.owed) : [];
+      b.near = !contact || b.light ? [] : contact.piecesNear(b, heavy, b.owed);
+    });
     /* all a step at a time, so that they meet where and when they are */
     for (var moved = true; moved;) {
       moved = false;
@@ -358,7 +371,7 @@ RC.structuralDebris = (function () {
         var b = awake[i], long = stride(b);
         if (b.asleep || b.owed < long) continue;
         b.owed -= long;
-        tick(b, long, cars, b.owed);
+        tick(b, long, b.owed);
         moved = true;
       }
     }

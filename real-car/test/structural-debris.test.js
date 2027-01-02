@@ -145,3 +145,20 @@ test('reduced, a grouped fragment neither starts far above the ground it lands o
     assert.ok(lowest(THREE, low) > -0.08, 'under the ground: ' + lowest(THREE, low));
   }
 });
+
+test('a crowd falls in longer steps and still all comes down', () => {
+  const steps = count => {
+    const { THREE, RC } = load(), debris = RC.structuralDebris;
+    let read = 0;
+    const slabs = [], bodies = [];
+    for (let i = 0; i < count; i++) {
+      slabs.push(slab(THREE, 1, 0.2, 1, i * 4, 3, 0));
+      bodies.push(debris.body(slabs[i], { floor: () => { if (i === 0) read++; return 0; } }));
+    }
+    fall(debris, bodies, 1 / 60);
+    assert.ok(bodies.every(b => b.asleep));
+    assert.ok(slabs.every(m => Math.abs(lowest(THREE, m)) < 0.06), 'all on the ground');
+    return read;
+  };
+  assert.ok(steps(200) < steps(1) / 2, 'the first of many is worked out less often');
+});
