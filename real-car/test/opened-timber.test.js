@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(__dirname + '/../js/' + file, 'utf8');
 
@@ -50,7 +51,7 @@ test('rafters stay under the roof when it sags', () => {
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']
-    .forEach(name => vm.runInContext(read(name + '.js'), game));
+    .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
   const scene = new T.Scene(), house = RC.models.buildings.home('bungalow');
@@ -83,7 +84,7 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
     'models/structural-parts', 'models/fractured-wall', 'models/residential-parts', 'models/house-structure', 'models/exposed-room',
     'models/house-stairs', 'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'models/support-motion', 'building-damage']
-    .forEach(name => vm.runInContext(read(name + '.js'), game));
+    .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
   RC.buildingRestoration = { touch() {}, update() {} };    /* what is hurt can be repaired */
@@ -112,7 +113,7 @@ test('glass never stretches: a pane whose frame splits falls out as shards', () 
     'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/structural-deformation',
     'models/house-structure', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
     'rotor-strike', 'models/support-motion', 'building-damage']
-    .forEach(name => vm.runInContext(read(name + '.js'), game));
+    .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
   const { THREE: T, RC } = game;
   const panes = [];
   RC.models.brokenPane = { create: pane => {

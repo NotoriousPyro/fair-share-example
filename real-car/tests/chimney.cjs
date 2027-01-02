@@ -2,6 +2,7 @@
    comes down with it. While the house is whole beside it, it stands. */
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 const game = { console: { log: console.log, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
@@ -9,7 +10,7 @@ vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
   'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
   'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage']
-  .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+  .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
 const { THREE, RC } = game;
 /* panes need a canvas to draw their cracks on */
 RC.models.brokenPane = { create: () => { const g = new THREE.Group(); g.userData.hit = () => {}; g.userData.dispose = () => {}; return g; } };

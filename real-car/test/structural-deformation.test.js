@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const root = path.join(__dirname, '..');
 function context(names) {
@@ -12,9 +13,10 @@ function context(names) {
   game.window = game.self = game;
   vm.createContext(game);
   names.forEach(name => {
-    const source = fs.readFileSync(path.join(root, 'js', name + '.js'), 'utf8')
+    const file = path.join(root, 'js', name + '.js');
+    const source = fs.readFileSync(file, 'utf8')
       .replace('return { carve: carve,', 'return { frameOf: frameOf, held: held, carve: carve,');
-    vm.runInContext(source, game);
+    loadScript(game, file, source);
   });
   return game;
 }

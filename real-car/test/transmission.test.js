@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town(kind) {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
@@ -14,7 +15,7 @@ function town(kind) {
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/transmissions', 'data/inputMap',
     'vehicle-handling', 'transmission', 'firetruck-drive', 'tyre-forces', 'models/wheel-damage', 'body-attitude',
     'vehicle-impact', 'vehicle-roll', 'car']
-    .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+    .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
   const own = game.RC.vehicleHandling.PROFILES[kind];
   game.RC.vehicleHandling.of = () => own;
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
