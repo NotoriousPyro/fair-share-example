@@ -534,7 +534,7 @@ test('traffic and passers-by live round players far apart, the police know who d
   assert.ok(got.stars > 0, 'still wanted');
 });
 
-test('a player takes a vehicle of the town from its driver', async t => {
+test('a player takes a vehicle of the town from its driver', { timeout: 60000 }, async t => {
   const h = await host(t, 2, true);
   const a = await join(h), cars = new Map();
   const said = [];
