@@ -3,7 +3,8 @@
  * floors still standing, cars and the pieces already down, and then sleeps.
  * On the way it strikes the vehicles and the other falling sections
  * (js/models/structural-contact.js).
- * What lies too high to climb stops cars and feet just there.
+ * What lies too high to climb stops cars and feet just there. One at rest is
+ * woken again when what held it goes, or a car drives into it.
  *
  * RC.structuralDebris = {
  *   body(object, o) -> body   object falls from where it is. o: { v, w } its
@@ -11,7 +12,11 @@
  *                             of what is under a point (default: the ground);
  *                             up: which of its own ways a sheet ends facing
  *   step(dt)                  moves all that is awake, once a frame
- *   settle(body, key)         key: the building it came from
+ *   settle(body, key, o)      key: the building it came from. o: { block }
+ *                             the ground height, to block as it stands;
+ *                             after() once it lies on nothing that may leave.
+ *                             On a vehicle it waits for that, its object
+ *                             userData.held meanwhile
  *   unsettle(key, gone)       the piles of it where gone(x, y, z) have lost
  *                             what they lay on: nothing rests there now
  *   block(key, objects, groundY)  what of these stands too high to climb
@@ -38,7 +43,8 @@ RC.structuralDebris = (function () {
   var GROUP = 6;                /* followers of one fragment */
   var LEVEL = 0.3;              /* m: more above or below, it falls on its own */
   var SOON = 2;                 /* s, LONGEST of a grouped fragment */
-  var MOVING = 0.3;             /* m/s: nothing comes to rest on a car faster */
+  var STILL_ON = 0.3;           /* s since a car was last felt: it lies on it */
+  var SPAN = 0.5;               /* m each way, over which a floor's slope is read */
   var MOST_NEAR = 8;            /* other sections one is tried against a step */
 
   var awake = [];
@@ -163,6 +169,18 @@ RC.structuralDebris = (function () {
   var r = null, vel = null, arm = null, tmp = null, inverse = null, spin = null, turning = null;
   var UP = null;
 
+  /* which way what is under b faces. A step, as a kerb or the edge of a
+     floor, is no slope. Read again only once b has moved on. */
+  function facing(b) {
+    if (b.read && b.read.distanceToSquared(b.at) < SPAN * SPAN / 4) return b.normal;
+    function rise(dx, dz) {
+      var d = b.floor(b.at.x + dx, b.at.z + dz, b.at.y) - b.floor(b.at.x - dx, b.at.z - dz, b.at.y);
+      return Math.abs(d) < 2 * SPAN ? d / (2 * SPAN) : 0;
+    }
+    b.read = (b.read || new THREE.Vector3()).copy(b.at);
+    return (b.normal || (b.normal = new THREE.Vector3())).set(-rise(SPAN, 0), 1, -rise(0, SPAN)).normalize();
+  }
+
   /* the turning that an impulse j at r gives, in the world */
   function turned(b, rr, j, out) {
     out.crossVectors(rr, j);
@@ -200,7 +218,10 @@ RC.structuralDebris = (function () {
       var speed = RC.structuralContact.vehicle(b, car, lag, solver);
       if (speed === null) return;
       touching = true;
-      if (speed > MOVING) held = true;
+      b.on = car.mesh;
+      b.car = car;
+      b.onAge = b.age;
+      if (RC.structuralContact.moving(speed)) held = true;
     });
     if (b.light) return { touching: touching, held: held };
     for (var i = 0, tried = 0; i < awake.length && tried < MOST_NEAR; i++) {
@@ -223,13 +244,16 @@ RC.structuralDebris = (function () {
       r.copy(b.points[i]).applyQuaternion(b.q);
       var p = vel.copy(b.at).add(r), depth = support(b, p) - p.y;
       if (depth <= 0) continue;
+      var n = facing(b);
       touching++;
       deepest = Math.max(deepest, depth);
       vel.crossVectors(b.w, r).add(b.v);
-      if (vel.y >= 0) continue;
-      b.hit = Math.max(b.hit, -vel.y);
-      var j = push(b, r, UP, -vel.y * (vel.y < -2 ? 1 + BOUNCE : 1));
-      vel.crossVectors(b.w, r).add(b.v).setY(0);
+      var into = vel.dot(n);
+      if (into >= 0) continue;
+      b.hit = Math.max(b.hit, -into);
+      var j = push(b, r, n, -into * (into < -2 ? 1 + BOUNCE : 1));
+      vel.crossVectors(b.w, r).add(b.v);
+      vel.addScaledVector(n, -vel.dot(n));
       var slide = vel.length();
       if (slide > 1e-4) push(b, r, vel.divideScalar(-slide).clone(), Math.min(slide, GRIP * Math.abs(j)));
     }
@@ -238,10 +262,11 @@ RC.structuralDebris = (function () {
     if (met.touching) touching++;
     var tipped = false;
     if (b.up && touching) {
-      var n = vel.copy(b.up).applyQuaternion(b.q), lean = Math.acos(Math.min(1, Math.max(-1, n.y)));
+      var out = vel.copy(b.up).applyQuaternion(b.q), under = facing(b);
+      var lean = Math.acos(Math.min(1, Math.max(-1, out.dot(under))));
       tipped = lean > 0.6;
       if (lean > 0.05) {
-        tmp.crossVectors(n, UP);
+        tmp.crossVectors(out, under);
         if (tmp.lengthSq() < 1e-6) tmp.set(1, 0, 0);
         b.w.addScaledVector(tmp.normalize(), TIP * Math.min(1, lean) * dt);
       }
@@ -259,6 +284,14 @@ RC.structuralDebris = (function () {
 
   /* neither hanging over what it lies on nor sunk in it */
   function rest(b) {
+    /* on a car it stays as it is: what is under it is the car, not the floor */
+    if (b.on && b.age - b.onAge < STILL_ON) {
+      b.asleep = true;
+      place(b);
+      return;
+    }
+    b.on = null;
+    var under = facing(b);
     var gap = Infinity, gaps = b.points.map(function (point) {
       var p = vel.copy(point).applyQuaternion(b.q).add(b.at), over = p.y - support(b, p);
       gap = Math.min(gap, over);
@@ -267,13 +300,13 @@ RC.structuralDebris = (function () {
     /* held only far out to one side of its middle, it cannot have stopped
        there: it comes down flat on what is under the middle */
     /* and a sheet does not stand on its edge */
-    var stood = b.up && Math.abs(vel.copy(b.up).applyQuaternion(b.q).y) < 0.75;
+    var stood = b.up && Math.abs(vel.copy(b.up).applyQuaternion(b.q).dot(under)) < 0.75;
     if (stood || gaps.every(function (g) { return g.over - gap > 0.15 || g.aside > 0.8; })) {
       var h = b.half, thin = h.x < h.y && h.x < h.z ? 0 : h.y < h.z ? 1 : 2;
       var face = b.up || new THREE.Vector3().setComponent(thin, 1);
       var now = face.clone().applyQuaternion(b.q);
       if (!b.up && now.y < 0) now.negate();
-      b.q.premultiply(spin.setFromUnitVectors(now, UP));
+      b.q.premultiply(spin.setFromUnitVectors(now, under));
       b.at.y = support(b, b.at) + h.getComponent(thin);
     } else if (isFinite(gap)) b.at.y -= gap;
     b.asleep = true;
@@ -309,12 +342,14 @@ RC.structuralDebris = (function () {
 
   function step(dt) {
     if (RC.physicsDetail) RC.physicsDetail.sample(dt);
-    if (!awake.length) return;
+    var contact = RC.structuralContact;
+    if (!awake.length && !(contact && contact.watching())) return;
     if (!r) {
       r = new THREE.Vector3(); vel = new THREE.Vector3(); arm = new THREE.Vector3(); tmp = new THREE.Vector3();
       inverse = new THREE.Quaternion(); spin = new THREE.Quaternion(); turning = new THREE.Matrix4(); UP = new THREE.Vector3(0, 1, 0);
     }
-    var cars = RC.structuralContact ? RC.structuralContact.vehicles() : [];
+    var cars = contact ? contact.vehicles() : [];
+    if (contact) contact.stirred(cars).forEach(wake);
     awake.forEach(function (b) { b.owed = Math.min(b.owed + dt, MOST_TICKS * TICK); });
     /* all a step at a time, so that they meet where and when they are */
     for (var moved = true; moved;) {
@@ -332,6 +367,7 @@ RC.structuralDebris = (function () {
       if (done.asleep) awake.splice(n, 1);
       else place(done);
       if (done.group) lead(done);
+      if (done.asleep) slept(done);
     }
   }
 
@@ -373,11 +409,54 @@ RC.structuralDebris = (function () {
   }
 
   /* it is down: the ones still falling lie on it */
-  function settle(b, key) {
-    var cells = owners.get(key);
-    if (!cells) owners.set(key, cells = new Set());
-    if (b.light && saving()) cells.add(raise(piles, topOf(b)));
-    else eachPoint(b.object, -Infinity, Infinity, function (p) { cells.add(raise(piles, p)); });
+  function settle(b, key, o) {
+    b.key = key;
+    b.how = o || {};
+    if (b.on) b.object.userData.held = true;
+    else lie(b);
+  }
+
+  /* it lies on nothing that may drive off: part of the heap from now on */
+  function lie(b) {
+    var cells = owners.get(b.key);
+    if (!cells) owners.set(b.key, cells = new Set());
+    b.cells = new Map();
+    function add(p) {
+      var at = raise(piles, p);
+      cells.add(at);
+      b.cells.set(at, piles.get(at));
+    }
+    if (b.light && saving()) add(topOf(b));
+    else eachPoint(b.object, -Infinity, Infinity, add);
+    if (b.how.block !== undefined) b.rects = block(b.key, [b.object], b.how.block);
+    b.object.userData.held = false;
+    if (b.how.after) b.how.after();
+  }
+
+  /* a body has stopped */
+  function slept(b) {
+    if (!RC.structuralContact || b.light && !b.on) return;
+    RC.structuralContact.sleep(b);
+    if (b.key === undefined) return;
+    if (b.on) b.object.userData.held = true;
+    else if (!b.cells) lie(b);
+  }
+
+  /* it falls on: what it added to the heap goes, and what lay on it follows */
+  function wake(b) {
+    if (!b.asleep) return;
+    var above = RC.structuralContact.over(b);
+    RC.structuralContact.forget(b);
+    (b.cells || []).forEach(function (top, at) { if (piles.get(at) === top) piles.delete(at); });
+    if (b.rects) {
+      blocked.set(b.key, blockers(b.key).filter(function (q) { return b.rects.indexOf(q) < 0; }));
+      version++;
+    }
+    b.cells = b.rects = b.on = b.read = null;
+    b.asleep = false;
+    b.age = b.still = b.owed = 0;
+    awake.push(b);
+    above.forEach(wake);
   }
 
   function unsettle(key, gone) {
@@ -385,6 +464,7 @@ RC.structuralDebris = (function () {
       var top = piles.get(cell), at = cell.split(',');
       if (top !== undefined && gone((+at[0] + 0.5) * CELL, top, (+at[1] + 0.5) * CELL)) piles.delete(cell);
     });
+    if (RC.structuralContact) RC.structuralContact.within(gone).forEach(wake);
   }
 
   /* cells as few rectangles: runs along x, then equal runs joined along z */
@@ -425,8 +505,10 @@ RC.structuralDebris = (function () {
       eachPoint(object, low, ceiling, function (p) { raise(high, p); });
     });
     if (!high.size) return;
-    blocked.set(key, (blocked.get(key) || []).concat(rectangles(high)));
+    var added = rectangles(high);
+    blocked.set(key, (blocked.get(key) || []).concat(added));
     version++;
+    return added;
   }
 
   function blockers(key) { return blocked.get(key) || []; }
@@ -452,6 +534,7 @@ RC.structuralDebris = (function () {
       leader = null;
       piles.clear();
       blocked.clear();
+      if (RC.structuralContact) RC.structuralContact.clear();
     } else blocked.delete(key);
     version++;
   }
