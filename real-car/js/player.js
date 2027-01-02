@@ -997,6 +997,8 @@ RC.player = (function () {
       if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
       mesh.visible = true;
     }
+    /* whoever drives from the seat gets in and out through his own eyes */
+    path.eye = (taking ? modeBeforeExit : path.camera) === 'cockpit';
     if (taking) path.extract = RC.driverExtraction.plan(vehicle, mesh);
     RC.vehicleEntry.begin(path, vehicle, function (t) {
       if (taking) {

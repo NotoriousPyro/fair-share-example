@@ -18,6 +18,9 @@ function setup() {
     traffic: { vehicles: [], wrecks: [] }, police: { roadblocks: [] }, player: { props: [] },
     arrest: {}, audio: { arrest() {} }, models: { characters: { reachGrip() {} } }
   };
+  const heads = [];
+  context.RC.lanPassengerCamera = { head: (rig, off) => heads.push(off) };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/entry-camera.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/vehicle-entry.js'), 'utf8'), context);
 
   const scene = new T.Group(), car = new T.Group(), figure = new T.Group();
@@ -48,7 +51,7 @@ function setup() {
   entry.begin(trip, null, () => { out = true; });
   const state = { pos: new T.Vector3() };
   const frame = () => entry.update(0.05, figure, rig, state, { rest() {} });
-  return { T, car, trip, entry, figure, rig, state, frame, out: () => out };
+  return { T, car, trip, entry, figure, rig, state, frame, camera: camera.camera, heads, out: () => out };
 }
 
 test('he still gets out of a car that is eased out of a broken wall', () => {
@@ -88,4 +91,23 @@ test('broken off while he climbs in from the other way, he stands upright', () =
     assert.ok(Math.abs(facing.x + Math.sin(heading)) < 1e-6, 'facing as he was');
     assert.strictEqual(t.rig.legL.rotation.x, 0);
   }
+});
+
+test('chosen from the driver\'s seat, the view goes out with his eyes, his head not drawn', () => {
+  const t = setup();
+  t.trip.eye = true;
+  let furthest = 0, last = null;
+  for (let i = 0; i < 60 && !t.out(); i++) {
+    t.frame();
+    if (t.out()) break;
+    if (i > 12) {                    /* past the ease from how it began */
+      const eye = t.figure.position.clone();
+      furthest = Math.max(furthest, Math.hypot(t.camera.position.x - eye.x, t.camera.position.z - eye.z));
+      if (last) assert.ok(t.camera.position.distanceTo(last) < 0.35, 'no jump');
+      last = t.camera.position.clone();
+    }
+  }
+  assert.ok(t.out());
+  assert.ok(furthest < 0.9, 'never a look from across the road: ' + furthest);
+  assert.deepStrictEqual([t.heads[0], t.heads.at(-1)], [true, false]);
 });
