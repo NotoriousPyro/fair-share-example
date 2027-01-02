@@ -6,6 +6,7 @@
  * the time it was last harmed. It times the warhead's front itself; what a
  * building shields from an ordinary blast only the town knows (sight). */
 'use strict';
+const { plot } = require('./places.js');
 
 const EPOCH = 1, BATCH = 4;      /* blows a tick to each, as a browser host */
 const MOST = 4000;
@@ -14,6 +15,7 @@ const FUSE = 30, RESTOCK = 300;  /* s, as js/warhead.js */
 /* ms between the two presses, as js/warhead.js, give or take the wire */
 const SOONEST = 500, LATEST = 6500;
 const NEAR = 5;                  /* m: this close to a case or the cradle */
+const SMALL = 3;                 /* m from a shed's or garage's middle to its corner */
 const SITE = { x: -440, z: 430 }; /* the bunker, as js/models/army-bunker.js */
 const CRADLE = { x: -440, z: 419 };
 const INSIDE = 30;               /* m from its middle: at one of its doors */
@@ -32,7 +34,7 @@ const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'bunker', 
    or done() where there is no saying */
 function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   const log = [], sent = new WeakMap(), open = new Set();
-  const catalogue = rules.buildingRegistry.catalogue();
+  const catalogue = new Map(rules.buildingRegistry.catalogue());
   const harmed = new Map();      /* building or BUNKER -> when last */
   let blows = [];                /* with buildings still broken: { n, left } */
   let stocked = true, due = 0, number = 0, last = now();
@@ -41,6 +43,17 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
   let bombs = [], cases = [];    /* { id, at: [x, y, z, h], seat, from, left } */
   let looked = now();
   const waves = [];              /* fronts under way: { at, since, queue } */
+
+  /* whether the city has such a building: a shed or garage is learnt of
+     when it is first struck, and from then on mended like any other */
+  function known(id) {
+    if (catalogue.has(id)) return true;
+    if (!Number.isSafeInteger(id)) return false;
+    const { x, z } = rules.buildingRegistry.at(id);
+    if (!plot(rules, x, z)) return false;
+    catalogue.set(id, { x, z, half: SMALL });
+    return true;
+  }
 
   /* the buildings a blow may have harmed */
   function reached(kind, d, only) {
@@ -56,7 +69,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
 
   function note(kind, data, only) {
     if (log.length >= MOST) return;
-    const left = reached(kind, data, only);
+    const left = reached(kind, data, only).filter(id => id === BUNKER || known(id));
     left.forEach(id => harmed.set(id, now()));
     if (left.length) blows.push({ n: log.length, left: new Set(left) });
     log.push([kind, data, now(), only]);
@@ -64,7 +77,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
 
   function blow(player, m) {
     if (!Array.isArray(m) || !ASKED.includes(m[0]) || !rules.lanState.blow(m[0], m[1]) ||
-        ON_ONE.test(m[0]) && !catalogue.has(m[1][0])) return;
+        ON_ONE.test(m[0]) && !known(m[1][0])) return;
     const [kind, d, spared] = m;
     if (kind !== 'blast') return note(kind, d);
     sight({ x: d[0], y: d[1], z: d[2] }, d[3], ids =>

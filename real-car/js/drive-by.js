@@ -29,7 +29,8 @@
  *                          null when the view is fully back
  *   gun()                  the gun in that hand, or null
  *   muzzle(v)              the barrel's mouth (world), or null
- *   shot()                 { weapon, from, window, aim, car } or null
+ *   shot()                 { weapon, from, window, aim, obstructed, car } or null;
+ *                          obstructed: their own car is in the way
  * } */
 window.RC = window.RC || {};
 RC.driveBy = (function () {
@@ -45,11 +46,18 @@ RC.driveBy = (function () {
   var REACH = 0.26;                /* m the hand is out past the window */
   var WALL_ROOM = 0.15;            /* of the way to the eye, kept off a wall */
   var OVER_ROOF = 0.8;             /* m above the window that clears the roof */
+  var ABOVE_GROUND = 0.35;         /* m the eye keeps over a bank or a slope */
+  var MOVE = 10;                   /* of the way to a clear arm position, a second */
+  var DRAW_IN = 6;                 /* s^-1, the arm pulled in or put out again */
+  var INSIDE = { out: -0.08, up: -0.12 }, DRAWN = 0.05;   /* m, the arm drawn in */
 
   var held = false, active = false, blend = 0, yaw = 0, pitch = 0;
   var chosen = 'pistol', guns = {}, gun = null, reticle = null;
   var base = null, laid = false;   /* the camera as camera.js left it */
   var spot = null, window_ = null;
+  /* the arm beside the car's own frame: where it is moved to, how far it is
+     drawn in, and whether any position lets the round out */
+  var move = { out: 0, up: 0 }, drawn = 0, obstructed = false;
   /* touch: the compact aim button, its press, and the fingers laying the aim */
   var aimBtn = null, pressId = null, pressTimer = 0, committed = false, pressing = false;
   var touchAim = {}, wasMay = false, coarseMql = null;
@@ -221,13 +229,28 @@ RC.driveBy = (function () {
 
   /* the gun with its grip in the hand, thrown back and up by the kick */
   function place(dir) {
-    spot = window_.clone().addScaledVector(dir, REACH - recoil * SHOVE);
+    var mesh = carMesh(), clear = RC.driveByClearance;
+    spot = clear.grip(mesh, window_, dir, REACH - recoil * SHOVE, move)
+      .lerp(clear.grip(mesh, window_, dir, DRAWN, INSIDE), drawn);
     spot.y += 0.02;
     gun.quaternion.setFromRotationMatrix(new THREE.Matrix4()
       .lookAt(spot, spot.clone().add(dir), new THREE.Vector3(0, 1, 0)));
     gun.rotateX(recoil);
     gun.position.copy(spot).sub(gun.userData.grip.clone().applyQuaternion(gun.quaternion));
     gun.updateMatrixWorld(true);
+  }
+
+  /* round the pillar or over the roof, else back inside */
+  function keepClear(dt, mesh, dir) {
+    var barrel = gun.userData.muzzle.position.distanceTo(gun.userData.grip);
+    var found = RC.driveByClearance.find(mesh, window_, dir, REACH, barrel);
+    if (found) {
+      var k = Math.min(1, dt * MOVE);
+      move.out += (found.out - move.out) * k;
+      move.up += (found.up - move.up) * k;
+    }
+    drawn = Math.max(0, Math.min(1, drawn + (found ? -dt : dt) * DRAW_IN));
+    obstructed = !found || drawn > 0;
   }
 
   /* a live round has left the gun (js/weapons.js); it shows at once */
@@ -253,6 +276,7 @@ RC.driveBy = (function () {
     if (on && !active) {
       var d = camera.getWorldDirection(new THREE.Vector3());
       yaw = Math.atan2(-d.x, -d.z);
+      move.out = move.up = drawn = 0;
       pitch = Math.max(LOW, Math.min(HIGH, Math.asin(d.y) + 0.12));
     }
     active = on;
@@ -294,6 +318,7 @@ RC.driveBy = (function () {
     if (active) {
       gun = prop(weapon());
       gun.visible = true;
+      keepClear(dt, mesh, dir);
       place(dir);
     } else {
       spot = kept;       /* the hand eases back from where the gun was */
@@ -316,6 +341,7 @@ RC.driveBy = (function () {
       eye.z = window_.z + (eye.z - window_.z) * share;
       eye.y += (1 - share) * Math.max(0, OVER_ROOF - (eye.y - window_.y));
     }
+    eye.y = Math.max(eye.y, RC.car.groundHeight(eye.x, eye.z) + ABOVE_GROUND);
     var look = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4()
       .lookAt(eye, eye.clone().add(dir), new THREE.Vector3(0, 1, 0)));
     var k = blend * blend * (3 - 2 * blend);
@@ -428,6 +454,7 @@ RC.driveBy = (function () {
     shot: function () {
       if (!active || !gun) return null;
       return { weapon: weapon(), from: api.muzzle(), window: window_.clone(), aim: direction(),
+        obstructed: obstructed,
         car: RC.player.state.car.kind === 'own' ? RC.car.mesh : RC.player.state.car.mesh };
     }
   };

@@ -741,6 +741,22 @@ test('a blow the city passes on names only what is in sight of it', () => {
     'not the one the jet flew into');
 });
 
+test('the city passes on a blow on a shed, which is in no list, and mends it', () => {
+  let now = 0;
+  const city = require('../lan-host/dedicated/city.js').create(GAME, () => now);
+  const lot = GAME.cityLots.parcels[0].bounds;
+  const shed = GAME.buildingRegistry.id(lot.x0 + 1, lot.z0 + 1);
+  assert.ok(!GAME.buildingRegistry.catalogue().has(shed));
+  city.blow({ id: 2 }, ['breach', [shed, 1, 0, 1, 0, 0, 0, 0, 1, 5, 0]]);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['breach']);
+  city.blow({ id: 2 }, ['breach', [GAME.buildingRegistry.id(2000, 2000), 1, 0, 1, 0, 0, 0, 0, 1, 5, 0]]);
+  assert.strictEqual(city.log.length, 1, 'but not one where nothing is built');
+  now = 400000;
+  city.tick({ players: new Map(), send() {}, broadcast() {} }, []);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['skip', 'restore']);
+  assert.ok(!GAME.buildingRegistry.catalogue().has(shed), 'the game\'s own list is left alone');
+});
+
 test('a browser may break the bunker, and the city passes it on', () => {
   const city = require('../lan-host/dedicated/city.js').create(GAME, () => 0);
   city.blow({ id: 2 }, ['bunker', [-440, 1, 430, 12, 900000]]);

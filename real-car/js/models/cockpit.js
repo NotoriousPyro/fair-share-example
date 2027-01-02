@@ -51,13 +51,19 @@ RC.models.cockpit = (function () {
   /* Keep the HUD fallback for short displays, looking away and a spoke
      passing between the driver's eye and the centre of the cluster. */
   function readable() {
-    if (!panel || !panel.parent || !panel.parent.visible || !RC.camera || RC.camera.getMode() !== 'cockpit') return false;
+    if (!panel || !panel.parent || !panel.visible || !panel.parent.visible || !RC.camera || RC.camera.getMode() !== 'cockpit') return false;
     var camera = RC.camera.camera;
     if (!camera) return false;
     var look = RC.camera.look();
     if (look.aiming || Math.abs(look.yaw) > 0.25 || Math.abs(look.pitch) > 0.08) return false;
+    camera.updateWorldMatrix(true, false);
+    var at = panel.getWorldPosition(new THREE.Vector3());
+    var view = at.clone().applyMatrix4(camera.matrixWorldInverse);
+    if (view.z >= 0) return false;
+    var projected = at.clone().project(camera);
+    if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) return false;
     var pixels = window.innerHeight * camera.projectionMatrix.elements[5] / 2;
-    if (pixels * 0.104 / 0.672 < 60) return false;
+    if (pixels * 0.104 / -view.z < 60) return false;
     if (steering) {
       var angle = steering.rotation.z;
       /* Keep the fallback steady as successive spokes go by. */
@@ -401,6 +407,7 @@ RC.models.cockpit = (function () {
 
     /* instrument binnacle hood over the cluster, in front of the driver */
     var cluster = new THREE.Group();
+    cluster.name = 'cockpit-cluster';
     cluster.position.x = DRIVER_X;
     g.add(cluster);
     var hood = new THREE.Shape();
@@ -467,9 +474,10 @@ RC.models.cockpit = (function () {
     var lastSpeed, lastGear;
     if (display) {
       var readout = new THREE.Mesh(new THREE.PlaneGeometry(0.104, 0.078), display);
+      readout.name = 'cockpit-speed-panel';
       readout.position.set(0, 0.965, -0.672);
       cluster.add(readout);
-      panel = g;
+      panel = readout;
     }
     function digits(speed, gear) {
       if (!display || (lastSpeed === speed && lastGear === gear)) return;
