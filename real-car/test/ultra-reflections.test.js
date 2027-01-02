@@ -11,13 +11,17 @@ const loadScript = require('./helpers/load-script.js');
 
 function load() {
   const clock = { now: 0 };
-  const calls = { targets: [], renders: [] };
+  const calls = { targets: [], renders: [], copies: [] };
+  const held = {};
+  const gl = {
+    TEXTURE_CUBE_MAP: 1, TEXTURE_CUBE_MAP_POSITIVE_X: 100,
+    copyTexSubImage2D: side => calls.copies.push(side - 100)
+  };
   const renderer = {
-    shadowMap: { autoUpdate: true },
-    getRenderTarget: () => null,
-    setRenderTarget: (t, f) => calls.targets.push([t, f]),
-    render: (scene, cam) => calls.renders.push({ cam, carShown: context.RC.car.mesh.visible,
-      city: calls.city && calls.city.value })
+    getContext: () => gl,
+    properties: { get: () => held },
+    state: { bindTexture() {}, unbindTexture() {} },
+    setRenderTarget: t => { calls.targets.push(t); held.__webglTexture = held.__webglTexture || {}; }
   };
   function material(extra) {
     return Object.assign({
@@ -64,6 +68,13 @@ function load() {
   context.window = context;
   context.RC = {
     core: { renderer, scene: { name: 'scene' } },
+    cornerView: {
+      draw(r, scene, cam, width, height, copy) {
+        calls.renders.push({ cam, width, height, target: calls.targets[calls.targets.length - 1],
+          carShown: context.RC.car.mesh.visible });
+        copy(r);
+      }
+    },
     car: { mesh: carMesh, state: { pos: { x: 0, y: 0, z: 0 }, heading: 0 } }
   };
   vm.createContext(context);
@@ -92,20 +103,15 @@ test('ultra-reflections: no pass at all unless Ultra with reflections on', () =>
   assert.ok(api.texture(), 'Ultra has a cube texture');
 });
 
-test('ultra-reflections: shaders are made into the probe a step a frame before its first face', () => {
-  const { api, calls, context, renderer } = load();
-  let left = 2;
-  context.RC.firstDraw = { create: () => () => --left === 0 };
+test('ultra-reflections: a face is drawn on the canvas, which needs no second shaders', () => {
+  const { api, calls, clock } = load();
   api.setQuality(ULTRA);
-  api.update();
-  assert.strictEqual(left, 1, 'one step a frame');
-  assert.ok(calls.targets[0][0], 'drawn into the probe, not the canvas');
-  assert.strictEqual(calls.targets[1][0], null);
-  assert.strictEqual(renderer.shadowMap.autoUpdate, true);
-  api.update();
-  assert.strictEqual(calls.renders.length, 0, 'no face until all are made');
-  api.update();
-  assert.strictEqual(calls.renders.length, 1);
+  for (let i = 0; i < 2; i++) { clock.now += 300; api.update(); }
+  assert.strictEqual(calls.renders.length, 2, 'the first face comes at once');
+  calls.renders.forEach(drawn => {
+    assert.ok(!drawn.target, 'never with the cube as the target');
+    assert.deepStrictEqual([drawn.width, drawn.height], [128, 128]);
+  });
 });
 
 test('ultra-reflections: one face per due update, round robin', () => {
@@ -113,18 +119,18 @@ test('ultra-reflections: one face per due update, round robin', () => {
   api.setQuality(ULTRA);
   for (let i = 0; i < 8; i++) { clock.now += 300; api.update(); }
   assert.strictEqual(calls.renders.length, 8, 'one render per due update');
-  const faces = calls.targets.filter(t => t[0]).map(t => t[1]);
-  assert.deepStrictEqual(faces, [0, 1, 2, 3, 4, 5, 0, 1], 'faces round robin');
+  const order = [0, 1, 2, 3, 4, 5, 0, 1];
+  assert.deepStrictEqual(calls.renders.map(drawn => drawn.cam.face), order, 'faces round robin');
+  assert.deepStrictEqual(calls.copies, order, 'each on its own side of the cube');
 });
 
-test('ultra-reflections: the car never sees itself, state is restored', () => {
-  const { api, calls, carMesh, renderer } = load();
+test('ultra-reflections: the car never sees itself', () => {
+  const { api, calls, carMesh } = load();
   api.setQuality(ULTRA);
   api.update();
   assert.strictEqual(calls.renders.length, 1);
   assert.strictEqual(calls.renders[0].carShown, false, 'car hidden during its own probe');
   assert.strictEqual(carMesh.visible, true, 'car visible again after');
-  assert.strictEqual(renderer.shadowMap.autoUpdate, true, 'shadow autoUpdate restored');
 });
 
 test('ultra-reflections: a parked car re-renders only when time passed or it moved', () => {
@@ -262,18 +268,6 @@ test('ultra-reflections: a wrapper replaced from outside is dressed again', () =
   paint.onBeforeCompile(shader, null);
   assert.strictEqual(shader.uniforms.foreign, true, 'the foreign wrapper still runs inside');
   assert.ok(shader.uniforms.uCityMap, 'and the city uniforms are back');
-});
-
-test('ultra-reflections: nothing samples the cube while it is drawn into', () => {
-  const { api, calls, paint } = load();
-  api.setQuality(ULTRA);
-  const shader = fakeShader();
-  api.dress(paint, { value: 0.2 });
-  paint.onBeforeCompile(shader, null);
-  calls.city = shader.uniforms.uCityMap;
-  api.update();
-  assert.strictEqual(calls.renders[0].city, null, 'unbound during the probe');
-  assert.strictEqual(calls.city.value, api.texture(), 'bound again after');
 });
 
 test('ultra-reflections: dressed again round another wrapper, the chunk is there once', () => {
