@@ -211,7 +211,8 @@ RC.satnavUI = (function () {
       }
     };
     refresh();
-    if (live.status === 'driving') map.fit(live.route.points);
+    var guide = RC.missionGuide.guided().state;
+    if (guide.status === 'driving') map.fit(guide.route.points);
     if (matchMedia('(pointer:fine)').matches) search.focus();
   }
 
