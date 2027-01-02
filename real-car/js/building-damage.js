@@ -23,6 +23,8 @@
  *   less the further off; returns how many buildings it reached.
  *   sees(building, nearestPoint) may leave one out: blast-effects.js
  *   only, a list of buildings, looks at those and no others
+ * RC.buildingDamage.exposed(entry, point, radius, sees) whether such a blast
+ *   gets at that building of the registry
  * RC.buildingDamage.update(dt)     what is falling
  * RC.buildingDamage.fallen(obj)    true once any of it has come down
  * RC.buildingDamage.furnished(obj) true once such a ruin shows its real rooms
@@ -1694,29 +1696,36 @@ RC.buildingDamage = (function () {
   /* How far `value` lies outside low..high. */
   function outside(value, low, high) { return Math.max(0, low - value, value - high); }
 
+  /* Whether a blast gets at a building of the registry: null if it is out of
+     reach or out of sight, else { body, under: at the hospital's canopy }. */
+  function exposed(entry, point, radius, sees) {
+    var body = entry.body, near = entry.solids.filter(function (o) {
+      o.updateWorldMatrix(true, false);
+      var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
+      return Math.hypot(outside(at.x, -size.x / 2, size.x / 2), outside(at.z, -size.z / 2, size.z / 2),
+        outside(at.y, 0, size.height || 5)) < radius;
+    });
+    /* the canopy stands out well beyond the walls, in the open */
+    var under = body.name === 'hospital' && !!RC.models.landmarkDamage &&
+      RC.models.landmarkDamage.reaches(body, point, radius);
+    /* not what another building stands in front of */
+    if (sees) near = near.filter(function (o) {
+      var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
+      at.set(Math.max(-size.x / 2, Math.min(size.x / 2, at.x)),
+        Math.max(0.5, Math.min((size.height || 5) - 0.1, at.y)),
+        Math.max(-size.z / 2, Math.min(size.z / 2, at.z)));
+      return sees(body, o.localToWorld(at));
+    });
+    return near.length || under ? { body: body, under: under } : null;
+  }
+
   function blast(point, radius, joules, sees, only) {
     var reached = only ? only.map(RC.buildingRegistry.of) : RC.buildingRegistry.near(point, radius);
     var count = 0;
     reached.forEach(function (entry) {
-      if (!entry) return;
-      var body = entry.body, near = entry.solids.filter(function (o) {
-        o.updateWorldMatrix(true, false);
-        var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
-        return Math.hypot(outside(at.x, -size.x / 2, size.x / 2), outside(at.z, -size.z / 2, size.z / 2),
-          outside(at.y, 0, size.height || 5)) < radius;
-      });
-      /* the canopy stands out well beyond the walls, in the open */
-      var under = body.name === 'hospital' && !!RC.models.landmarkDamage &&
-        RC.models.landmarkDamage.reaches(body, point, radius);
-      /* not what another building stands in front of */
-      if (sees) near = near.filter(function (o) {
-        var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
-        at.set(Math.max(-size.x / 2, Math.min(size.x / 2, at.x)),
-          Math.max(0.5, Math.min((size.height || 5) - 0.1, at.y)),
-          Math.max(-size.z / 2, Math.min(size.z / 2, at.z)));
-        return sees(body, o.localToWorld(at));
-      });
-      if (!near.length && !under) return;
+      var struck = entry && exposed(entry, point, radius, sees);
+      if (!struck) return;
+      var body = struck.body, under = struck.under;
       count++;
       hurt(body);
       straight(body, function () {
@@ -3366,7 +3375,7 @@ RC.buildingDamage = (function () {
     return rec && mesh.geometry === rec.geo ? rec.base : mesh.geometry;
   }
 
-  return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
+  return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, exposed: exposed, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
