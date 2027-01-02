@@ -272,7 +272,7 @@ RC.workshopArt = (function () {
         d += 'L' + (x + (i % 2 ? w : 0)) + ' ' + (y + step * i).toFixed(2);
       }
       return boxRect(x + w / 2 - 1.6, y - 5, 3.2, h + 10, M.steel, null, 1.6) +
-        '<path d="' + d + '" fill="none" stroke="' + fill + '" stroke-width="3.4" stroke-linecap="round"/>';
+        '<path d="' + d + '" fill="none" stroke="' + fill + '" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>';
     }
     /* intercooler core: end tanks and a finned middle */
     function fins(x, y, w, h, n, tankFill) {
@@ -465,7 +465,7 @@ RC.workshopArt = (function () {
       out += c.fins(x, y, w, h, L === 1 ? 7 : 11, L === 1 ? M.steel : M.titanium) +
         c.pipe('M' + x + ' ' + (y + h / 2) + 'h-8', 5, M.rubber) +
         c.pipe('M' + (x + w) + ' ' + (y + h / 2) + 'h8', 5, M.rubber);
-      if (L > 1) out += c.bolts(x + 4, y + 3, 0, 0) + c.rect(x + 3, y + 2, w - 6, 2, '#ffffff', 0.2, 1);
+      if (L > 1) out += c.rect(x + 3, y + 2, w - 6, 2, '#ffffff', 0.2, 1);
       return out;
     },
     tyres: function (L, id, gear, c) {
@@ -481,7 +481,7 @@ RC.workshopArt = (function () {
       var M = c.M, out = c.glow(32, 30, 22) + c.shadow(32, 12);
       var spring = L === 0 ? M.steel : L === 1 ? M.amber : M.red;
       out += c.rect(20, 8, 24, 5, M.steel, null, 2) + c.bolts(32, 10.5, 8, 2) +
-        c.coil(23, 15, 18, L === 0 ? 20 : 26, L === 0 ? 5 : 6, spring) +
+        c.coil(23, 15, 18, L === 0 ? 20 : 26, L === 0 ? 3 : 4, spring) +
         c.cylV(28, 40, 8, 12, L > 1 ? M.titanium : M.steel, M.chrome) +
         c.ell(32, 53, 6, 2.6, M.iron);
       if (L > 0) out += c.ell(32, 15, 10, 2.6, M.gold);
