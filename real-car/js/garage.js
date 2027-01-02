@@ -991,10 +991,6 @@ RC.garage = (function () {
     return car && car.mesh && car.kind !== 'tank' ? car.mesh : null;
   }
 
-  /* That car, all of it inside the marked bay and pointing along it
-     (either way, so reversing in counts). openPanel
-     guards on this with the rest check; the respray rules read inBay
-     while the panel is open. */
   /* the workshop as it stands in the town, once it is built */
   var shell = null;
 
@@ -1015,11 +1011,15 @@ RC.garage = (function () {
     });
   }
 
+  /* asked every frame of a drive, so the cheap test of where he is goes first */
   function bayFit() {
-    return bayStands() && inMarks();
+    return inMarks() && bayStands();
   }
 
-  /* the whole car inside the marks, standing bay or not */
+  /* That car, all of it inside the marked bay and pointing along it
+     (either way, so reversing in counts). openPanel
+     guards on this with the rest check; the respray rules read inBay
+     while the panel is open. */
   function inMarks() {
     var mesh = atWheel(), st = RC.car && RC.car.state;
     if (!mesh || !st || !st.pos) return false;
