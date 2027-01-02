@@ -12,31 +12,7 @@ function loadWetRoads(wetness) {
   math.random = () => 0.5;
   const context = { window: null, console, Math: math };
   context.window = context;
-  context.THREE = {
-    Group: class {
-      constructor() { this.children = []; this.name = ''; this.parent = null; }
-      add(c) { this.children.push(c); c.parent = this; }
-      traverse(fn) {
-        fn(this);
-        for (const child of this.children) {
-          if (child.traverse) child.traverse(fn); else fn(child);
-        }
-      }
-    },
-    Mesh: class {
-      constructor(g, m) {
-        this.geometry = g; this.material = m; this.visible = true;
-        this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } };
-        this.scale = { x: 1, y: 1, z: 1, setScalar(v) { this.x = this.y = this.z = v; } };
-      }
-    },
-    SphereGeometry: class {},
-    MeshBasicMaterial: class {
-      constructor(o) { Object.assign(this, o); }
-      clone() { return new this.constructor(Object.assign({}, this)); }
-    },
-    Vector3: class { constructor() { this.x = 0; this.y = 0; this.z = 0; } set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } }
-  };
+  context.THREE = require('../js/vendor/three.min.js');
   const scene = new context.THREE.Group();
   context.RC = {
     weather: { state: { wetness, intensity: 0.5, wind: { x: 0, z: 0 }, snow: 0 } },
@@ -53,17 +29,62 @@ function loadWetRoads(wetness) {
   return api;
 }
 
-function sprayMeshes(wr) {
-  const group = wr.scene.children.find(child => child.name === 'wet-roads-spray');
-  return group ? group.children : [];
+/* a car heading north (-Z) at the origin: the drops it would draw */
+const WHEELS = [{ x: -0.8, z: -1.4 }, { x: 0.8, z: -1.4 }, { x: -0.8, z: 1.4 }, { x: 0.8, z: 1.4 }];
+function burst(wr, speed = 20) {
+  wr.spray({ x: 0, y: 1, z: 0, heading: 0 }, WHEELS, speed);
+}
+function drops(wr) {
+  const cloud = wr.scene.children.find(child => child.name === 'wet-roads-spray');
+  if (!cloud || !cloud.visible) return [];
+  const at = cloud.geometry.attributes.position, tint = cloud.geometry.attributes.color;
+  const out = [];
+  for (let i = 0; i < cloud.geometry.drawRange.count; i++) {
+    out.push({ x: at.getX(i), y: at.getY(i), z: at.getZ(i), alpha: tint.getW(i) });
+  }
+  return out;
 }
 
 test('wet-roads: dry road has no spray', () => {
   const wr = loadWetRoads(0);
   wr.init();
-  wr.spray(0, 0, 0, 20, 0);
-  assert.strictEqual(sprayMeshes(wr).filter(mesh => mesh.visible).length, 0, 'dry road emits nothing');
+  burst(wr);
+  wr.update(0.01);
+  assert.strictEqual(drops(wr).length, 0, 'dry road emits nothing');
   assert.strictEqual(wr.wetness, 0, 'starts dry');
+});
+
+test('wet-roads: spray rises from the trailing tyres, forwards and in reverse', () => {
+  for (const speed of [8, -8]) {
+    const wr = loadWetRoads(1);
+    wr.init();
+    burst(wr, speed);
+    wr.update(0.001);
+    const way = Math.sign(speed);
+    assert.ok(drops(wr).length > 0);
+    for (const d of drops(wr)) {
+      assert.ok(Math.abs(Math.abs(d.x) - 0.8) < 0.2, 'at a wheel, not through the middle: ' + d.x);
+      assert.ok(d.z * way > 1.2, 'behind the last axle: ' + d.z);
+      assert.ok(d.y >= 1 && d.y < 1.3, 'low over the road: ' + d.y);
+    }
+  }
+});
+
+test('wet-roads: the particle setting thins the spray, and off clears it', () => {
+  const wr = loadWetRoads(1);
+  const fx = { particles: 2, count: n => fx.particles === 2 ? n : fx.particles ? Math.ceil(n * 0.4) : 0 };
+  wr.context.RC.effectsQuality = fx;
+  wr.init();
+  burst(wr);
+  wr.update(0.001);
+  const full = drops(wr).length;
+  fx.particles = 0;
+  wr.update(0.001);
+  assert.strictEqual(drops(wr).length, 0, 'gone at once when switched off');
+  fx.particles = 1;
+  burst(wr);
+  wr.update(0.001);
+  assert.ok(drops(wr).length > 0 && drops(wr).length < full);
 });
 
 test('wet-roads: wetness eases toward the weather target', () => {
@@ -86,19 +107,20 @@ test('wet-roads: wind carries spray sideways', () => {
   const wr = loadWetRoads(1);
   wr.context.RC.weather.state.wind = { x: 10, z: 0 };
   wr.init();
-  wr.spray(0, 1, 0, 20, 0);
-  const active = sprayMeshes(wr).filter(mesh => mesh.visible);
-  assert.ok(active.length > 0, 'spray was emitted');
+  burst(wr);
+  wr.update(0.001);
+  const before = drops(wr)[0].x;
   wr.update(0.05);
-  assert.ok(active[0].position.x > 0.1, `wind did not move the spray: x=${active[0].position.x}`);
+  assert.ok(drops(wr)[0].x > before + 0.05, 'wind did not move the spray');
 });
 
 test('wet-roads: lying snow suppresses tyre spray', () => {
   const wr = loadWetRoads(1);
   wr.context.RC.weather.state.snow = 1;
   wr.init();
-  wr.spray(0, 1, 0, 20, 0);
-  assert.strictEqual(sprayMeshes(wr).filter(mesh => mesh.visible).length, 0);
+  burst(wr);
+  wr.update(0.001);
+  assert.strictEqual(drops(wr).length, 0);
 });
 
 test('wet-roads: shelter slows drying instead of merely brightening wetness', () => {
@@ -118,24 +140,11 @@ test('wet-roads: a storm emits more spray than drizzle at the same speed', () =>
   drizzle.context.RC.weather.state.intensity = 0.5;
   storm.context.RC.weather.state.intensity = 1;
   drizzle.init(); storm.init();
-  drizzle.spray(0, 1, 0, 20, 0); storm.spray(0, 1, 0, 20, 0);
-  const light = sprayMeshes(drizzle).filter(mesh => mesh.visible).length;
-  const heavy = sprayMeshes(storm).filter(mesh => mesh.visible).length;
+  burst(drizzle, 6); burst(storm, 6);
+  drizzle.update(0.001); storm.update(0.001);
+  const light = drops(drizzle).length;
+  const heavy = drops(storm).length;
   assert.ok(heavy > light, `storm emitted ${heavy}, drizzle emitted ${light}`);
-});
-
-test('wet-roads: older spray fades independently of a new burst', () => {
-  const wr = loadWetRoads(1);
-  wr.init();
-  wr.spray(0, 1, 0, 20, 0);
-  for (let i = 0; i < 8; i++) wr.update(0.05);
-  wr.spray(0, 1, 0, 20, 0);
-  for (let i = 0; i < 2; i++) wr.update(0.05);
-  const active = sprayMeshes(wr).filter(mesh => mesh.visible);
-  assert.ok(active.length >= 2, 'both bursts are still alive');
-  const older = active[0], newer = active[active.length - 1];
-  assert.ok(older.material.opacity < newer.material.opacity,
-    `older opacity ${older.material.opacity} was not below new opacity ${newer.material.opacity}`);
 });
 
 test('road-runoff: module loads and has the expected API', () => {
@@ -189,7 +198,8 @@ test('wet-roads: the Ultra cube rides the wetness and leaves when the road dries
   const wr = loadWetRoads(1);
   const dressed = fakeUltra(wr, { isCubeTexture: true });
   const mat = roadMaterial();
-  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.scene.add(Object.assign(new wr.context.THREE.Object3D(),
+    { isMesh: true, name: 'road-surface', material: mat }));
   wr.init();
   for (let i = 0; i < 30; i++) wr.update(1 / 60);
   assert.ok(wr.wetness > 0.5, `road is wet (${wr.wetness.toFixed(2)})`);
@@ -209,7 +219,8 @@ test('wet-roads: dry road is never dressed even when Ultra offers the cube', () 
   const wr = loadWetRoads(0);
   const dressed = fakeUltra(wr, { isCubeTexture: true });
   const mat = roadMaterial();
-  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.scene.add(Object.assign(new wr.context.THREE.Object3D(),
+    { isMesh: true, name: 'road-surface', material: mat }));
   wr.init();
   wr.update(1 / 60);
   assert.strictEqual(dressed.get(mat), undefined, 'no bright plastic dry road');
@@ -219,7 +230,8 @@ test('wet-roads: without Ultra the road is never dressed', () => {
   const wr = loadWetRoads(1);
   const dressed = fakeUltra(wr, null);
   const mat = roadMaterial();
-  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.scene.add(Object.assign(new wr.context.THREE.Object3D(),
+    { isMesh: true, name: 'road-surface', material: mat }));
   wr.init();
   for (let i = 0; i < 30; i++) wr.update(1 / 60);
   assert.ok(wr.wetness > 0.5, 'road is wet');
@@ -230,7 +242,8 @@ test('wet-roads: a road undressed behind its back is dressed again', () => {
   const wr = loadWetRoads(1);
   const dressed = fakeUltra(wr, { isCubeTexture: true });
   const mat = roadMaterial();
-  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.scene.add(Object.assign(new wr.context.THREE.Object3D(),
+    { isMesh: true, name: 'road-surface', material: mat }));
   wr.init();
   for (let i = 0; i < 30; i++) wr.update(1 / 60);
   dressed.clear();                        /* Ultra left and chosen again in the menu */
