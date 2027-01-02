@@ -37,7 +37,7 @@ function town(mode) {
   RC.rotorStrike = { update() {} };
   RC.models.fracturedWall = { pieces: () => null, strike: () => ({ hole: true }), update() {},
     changed: () => false, register() {}, clear() {}, punch() {}, restore() {},
-    shatter() {}, collapse() {} };
+    cut: () => () => 0, collapse() {} };
   RC.models.interiorDamage = { struck() {}, update() {}, clear() {}, gap() {} };
   RC.impactDebris = { emit() {} };
   if (mode) RC.save = { load: () => ({ physicsDetail: mode }), save() {} };
