@@ -155,9 +155,15 @@ RC.models.warheadCollapse = (function () {
      source mesh's own, retained. */
   var cutCache = new WeakMap(), released = new WeakSet();
 
+  /* rounded: the same model placed elsewhere gets its frame with other noise
+     in the last digits, and must still find its sections */
+  var KEY_SCALE = 1e4;          /* per metre: a tenth of a millimetre */
+  function rounded(v) { return Math.round(v * KEY_SCALE); }
+
   function signature(toBody, range, edges, half) {
-    return toBody.elements.join(',') + '|' + range.start + ',' + range.count + ',' +
-      (range.materialIndex || 0) + '|' + edges.join(',') + '|' + half.x + ',' + half.z;
+    return toBody.elements.map(rounded).join(',') + '|' + range.start + ',' + range.count + ',' +
+      (range.materialIndex || 0) + '|' + edges.map(rounded).join(',') + '|' +
+      rounded(half.x) + ',' + rounded(half.z);
   }
 
   /* the parts of one material range of one mesh, as built geometries per

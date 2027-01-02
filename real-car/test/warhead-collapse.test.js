@@ -295,3 +295,19 @@ test('kept sections are released when their source geometry is disposed', () => 
   collapse.end(f);
   collapse.end(g);
 });
+
+test('the same model placed elsewhere uses the sections already cut', () => {
+  const f = house(), g = house();
+  g.walls.geometry = f.walls.geometry;
+  g.body.position.set(137.3, 0.4, 91.9);
+  g.body.rotation.y = 0.7;
+  const spy = clipSpy();
+  try {
+    collapse.sink(f, 1);
+    const first = spy.clips;
+    collapse.sink(g, 1);
+    assert.strictEqual(spy.clips, first, 'the second house clips nothing: ' + spy.clips + ' vs ' + first);
+  } finally { spy.restore(); }
+  collapse.end(f);
+  collapse.end(g);
+});
