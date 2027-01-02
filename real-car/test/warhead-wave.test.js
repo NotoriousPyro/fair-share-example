@@ -22,14 +22,13 @@ function load() {
     core: { scene },
     buildingDamage: {
       covers: o => o.name === 'house',
-      blast: (point, radius, joules, sees) => scene.children.forEach(o => {
-        if (o.name === 'house' && sees(o)) struck.push(Math.round(o.position.x));
-      })
+      bodyOf: o => o,
+      blast: (point, radius, joules, sees, only) => only.forEach(o => struck.push(Math.round(o.position.x)))
     }
   };
   const window = { RC };
   const context = { window, RC, THREE, document: {} };
-  for (const file of ['warhead-effects', 'vehicle-roll', 'warhead-impact', 'warhead-wave']) {
+  for (const file of ['warhead-effects', 'vehicle-roll', 'world/building-registry', 'warhead-impact', 'warhead-wave']) {
     vm.runInNewContext(fs.readFileSync(__dirname + '/../js/' + file + '.js', 'utf8'), context);
   }
   return { RC, scene, struck, at };
@@ -48,8 +47,8 @@ test('buildings are struck as the front reaches them, the nearest first', () => 
 test('walls give out to 260 m, harder near the centre; further only glass', () => {
   const { RC, at } = load(), joules = {};
   const houses = [30, 120, 250, 400].map(x => at(x, 'house'));
-  RC.buildingDamage.blast = (p, radius, j, sees) => houses.forEach(h => {
-    if (sees(h)) joules[h.position.x] = j;
+  RC.buildingDamage.blast = (p, radius, j, sees, only) => only.forEach(h => {
+    joules[h.position.x] = j;
   });
   RC.warheadWave.start({ x: 0, y: 1, z: 0 });
   for (let t = 0; t < 30; t += 0.05) RC.warheadWave.update(0.05);
@@ -61,7 +60,6 @@ test('the scorch goes once the buildings stand again, not before', () => {
   const { RC, scene, at } = load();
   let down = true;
   at(100, 'house');
-  RC.buildingDamage.bodyOf = o => o;
   RC.buildingDamage.footprint = () => down ? [] : null;
   RC.scorchMark = { texture: () => null };
   RC.warheadWave.start({ x: 0, y: 1, z: 0 });

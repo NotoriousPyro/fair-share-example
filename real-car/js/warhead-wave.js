@@ -27,20 +27,23 @@ RC.warheadWave = (function () {
   var live = null, rubble = null, scorch = null, fires = [];
 
   /* the buildings, each with its distance and the spot nearest to the blast */
+  /* the buildings the front will reach, nearest first, each with the point of
+     it that faces the blast */
   function streets(at) {
-    var damage = RC.buildingDamage, found = [];
-    if (!damage) return found;
-    RC.core.scene.updateMatrixWorld();
-    RC.core.scene.traverse(function (o) {
-      if (!damage.covers(o) || !o.userData.size) return;
-      /* a house's levels of detail are the house */
-      for (var up = o.parent; up; up = up.parent) if (damage.covers(up)) return;
-      var size = o.userData.size, p = o.worldToLocal(new THREE.Vector3(at.x, at.y, at.z));
-      p.set(Math.max(-size.x / 2, Math.min(size.x / 2, p.x)), 0,
-        Math.max(-size.z / 2, Math.min(size.z / 2, p.z)));
-      o.localToWorld(p);
-      var d = Math.hypot(p.x - at.x, p.z - at.z);
-      if (d < REACH) found.push({ o: o, x: p.x, z: p.z, d: d });
+    var registry = RC.buildingRegistry, found = [];
+    if (!registry) return found;
+    registry.near(at, REACH).forEach(function (entry) {
+      var nearest = null;
+      entry.solids.forEach(function (o) {
+        o.updateWorldMatrix(true, false);
+        var size = o.userData.size, p = o.worldToLocal(new THREE.Vector3(at.x, at.y, at.z));
+        p.set(Math.max(-size.x / 2, Math.min(size.x / 2, p.x)), 0,
+          Math.max(-size.z / 2, Math.min(size.z / 2, p.z)));
+        o.localToWorld(p);
+        var d = Math.hypot(p.x - at.x, p.z - at.z);
+        if (!nearest || d < nearest.d) nearest = { body: entry.body, x: p.x, z: p.z, d: d };
+      });
+      if (nearest.d < REACH) found.push(nearest);
     });
     return found.sort(function (a, b) { return a.d - b.d; });
   }
@@ -95,7 +98,7 @@ RC.warheadWave = (function () {
     var at = live.at;
     if (!live.looks) {
       var joules = b.d < WALLS ? JOULES * (1 + CORE * (1 - b.d / WALLS)) : 0;
-      RC.buildingDamage.blast(at, REACH, joules, function (body) { return body === b.o; });
+      RC.buildingDamage.blast(at, REACH, joules, null, [b.body]);
     }
     var ux = (at.x - b.x) / (b.d || 1), uz = (at.z - b.z) / (b.d || 1);
     for (var i = Math.round(16 * (1 - b.d / REACH)) + 5; i > 0; i--) {
@@ -152,7 +155,7 @@ RC.warheadWave = (function () {
       if (live.wait > 0) return;
       live.wait = 2;
       var damage = RC.buildingDamage;
-      if (live.hit.some(function (o) { return damage.footprint(damage.bodyOf(o)); })) return;
+      if (live.hit.some(damage.footprint)) return;
       live.healing = 0;
     }
     live.healing += dt;
@@ -174,7 +177,7 @@ RC.warheadWave = (function () {
     live = { at: { x: at.x, y: at.y, z: at.z }, looks: !!looks, t: age || 0, late: age >= 1, life: RC.warheadImpact.life, front: 0, seed: 11, struck: 0, over: 0,
       most: RC.effectsQuality ? Math.max(RUBBLE / 2, RC.effectsQuality.count(RUBBLE)) : RUBBLE,
       queue: streets(at) };
-    live.hit = live.queue.filter(function (b) { return b.d < WALLS; }).map(function (b) { return b.o; });
+    live.hit = live.queue.filter(function (b) { return b.d < WALLS; }).map(function (b) { return b.body; });
     if (RC.scorchMark) {
       scorch = new THREE.Mesh(new THREE.PlaneGeometry(SCORCH, SCORCH), new THREE.MeshBasicMaterial({
         map: RC.scorchMark.texture(), transparent: true, depthWrite: false,

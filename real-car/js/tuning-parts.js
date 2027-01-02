@@ -311,6 +311,25 @@ RC.tuningParts = (function () {
     return true;
   }
 
+  /* How he set up a gearbox of this car (js/transmission-setup.js), or
+     null for one as it is sold. Kept for each box, also while it is off. */
+  function gearing(carId, boxId) {
+    var all = record(store(), carId).settings.gearing;
+    return isObject(all) && isObject(all[boxId]) ? all[boxId] : null;
+  }
+
+  function setGearing(carId, values) {
+    var id = fitted(carId).transmission, box = gearboxes[id];
+    if (!box || !box.race) return false;
+    var r = record(store(), carId, true), setup = RC.transmissionSetup;
+    if (!isObject(r.settings.gearing)) r.settings.gearing = {};
+    var clean = values && setup.clean(box, values);
+    if (clean && JSON.stringify(clean) !== JSON.stringify(setup.values(box))) r.settings.gearing[id] = clean;
+    else delete r.settings.gearing[id];
+    RC.save.save();
+    return true;
+  }
+
   /* The next step of a one-press kit: tier counts the steps on the car
      (a better part counts), parts and cost what the next one takes. */
   function kit(carId, kind) {
@@ -345,6 +364,8 @@ RC.tuningParts = (function () {
     current: current,
     owns: owns,
     fitted: fitted,
+    gearing: gearing,
+    setGearing: setGearing,
     blocker: blocker,
     view: view,
     fit: fit,

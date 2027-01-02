@@ -48,8 +48,8 @@ test('rafters stay under the roof when it sags', () => {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
-    'models/roof-debris', 'rotor-strike', 'building-damage']
+    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage']
     .forEach(name => vm.runInContext(read(name + '.js'), game));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
