@@ -5,6 +5,7 @@
  * RC.models.houseStructure.draw(structure, members) -> BufferGeometry in the
  *   building's frame, coloured by vertex; structure and members as
  *   models/residential-parts.js has them
+ *   A member with ends a and b ([x, y]) is a strut of its colour.
  * .material() -> the one material all of it is drawn with */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -62,6 +63,14 @@ RC.models.houseStructure = (function () {
     }
   }
 
+  /* a straight member from m.a to m.b, [x, y] each, as deep as its box */
+  function strut(pieces, m, seed) {
+    var dx = m.b[0] - m.a[0], dy = m.b[1] - m.a[1], long = Math.hypot(dx, dy);
+    block(pieces, [-long / 2, long / 2, -m.thick / 2, m.thick / 2, m.box[4], m.box[5]], m.colour, seed);
+    pieces[pieces.length - 1].rotateZ(Math.atan2(dy, dx))
+      .translate((m.a[0] + m.b[0]) / 2, (m.a[1] + m.b[1]) / 2, 0);
+  }
+
   function seedOf(id) {
     var n = 0;
     for (var i = 0; i < id.length; i++) n = (n * 31 + id.charCodeAt(i)) % 9973;
@@ -73,7 +82,8 @@ RC.models.houseStructure = (function () {
     function gone(ids) { return ids.some(function (id) { return structure.byId[id].gone; }); }
     members.forEach(function (m) {
       var seed = seedOf(m.id);
-      if (m.kind === 'course') bricks(pieces, m, seed);
+      if (m.a) strut(pieces, m, seed);
+      else if (m.kind === 'course') bricks(pieces, m, seed);
       /* a stud broken off, or whose neighbour was, ends in splinters */
       else block(pieces, m.box, TIMBER, seed,
         m.kind === 'stud' && [m.gone || gone(m.on), m.gone || gone(m.by)]);

@@ -2,26 +2,32 @@
  *
  * A driven car's row (vehicles.js) ends with [front ride height mm, rear
  * ride height mm, sound parts, rpm, boost %, gear and throttle, exhaust
- * bursts, turbo rotor %]; a parked bought car's with the two heights. Only looks and sound
+ * bursts, turbo rotor %, driveline]; a parked bought car's with the two heights.
+ * Gear 0 stands for a continuously variable box. The driveline is one number:
+ * ratio, final drive (both x100) and the time a change takes (x100 s). Only looks and sound
  * travel: what is owned and fitted stays in its owner's save.
  *
  * RC.lanTuning = {
- *   fields(mesh, driven)   his own car's eight numbers
+ *   fields(mesh, driven)   his own car's nine numbers
  *   heights(carId)         [front mm, rear mm] of a car of his, [0, 0] stock
  *   valid(numbers)         whether a guest's can be
  *   pose(mesh, front, rear)  set a copy's body at that height
  *   update(car, dt)        a friend's drawn car: stance and exhaust flames
  *   heard(car)             what a passenger in it hears, for js/audio.js:
  *                          { rpm, speed, throttle, gear, surface,
- *                            grassFraction, engine } or null
- * An older friend sends seven, without the turbo rotor.
+ *                            grassFraction, driveline, engine } or null
+ *   read(car)              the same current driving numbers without the
+ *                          passenger's shift history or a surface lookup
+ * An older friend sends seven or eight, without the turbo rotor or driveline.
  * } */
 window.RC = window.RC || {};
 RC.lanTuning = (function () {
   'use strict';
 
-  var COUNT = 8, OLD = 7;     /* OLD: before the rotor was sent */
-  var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100]];
+  var COUNT = 9, OLD = 7;     /* OLD: before the rotor was sent */
+  var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100],
+    [0, 99999999]];
+  var FINAL = 1000, SHIFT = 1000000;      /* places in the driveline number */
   var seen = null;          /* what the passenger heard last */
 
   function level(id) { return !id ? 0 : /-race$/.test(id) ? 2 : 1; }
@@ -43,6 +49,18 @@ RC.lanTuning = (function () {
     return parts;
   }
 
+  function packLine(d) {
+    return d ? Math.round(d.ratio * 100) + FINAL * Math.round(d.final * 100) +
+      SHIFT * Math.round(d.shiftTime * 100) : 0;
+  }
+
+  function unpackLine(n, mesh, cvt) {
+    if (!n) return undefined;
+    return { ratio: n % FINAL / 100, final: Math.floor(n % SHIFT / FINAL) / 100,
+      shiftTime: Math.floor(n / SHIFT) / 100, cvt: cvt,
+      radius: RC.transmission.wheelRadius(mesh) };
+  }
+
   function heights(carId) {
     if (!carId || !RC.tuningChassis) return [0, 0];
     var c = RC.tuningChassis.forCar(carId);
@@ -62,13 +80,14 @@ RC.lanTuning = (function () {
     return [h[0], h[1], e ? pack(e.parts || {}) : 0,
       e ? Math.max(0, Math.min(8000, Math.round(RC.car.state.rpm || 0))) : 0,
       e ? Math.round((e.boost || 0) * 100) : 0,
-      e ? (RC.car.state.gear || 1) * 2 + (RC.car.state.throttle ? 1 : 0) : 0,
+      e ? (RC.car.state.cvt ? 0 : RC.car.state.gear || 1) * 2 + (RC.car.state.throttle ? 1 : 0) : 0,
       bursts % 2001,
-      e ? Math.round((e.rotor || 0) * 100) : 0];
+      e ? Math.round((e.rotor || 0) * 100) : 0,
+      e ? packLine(RC.car.state.driveline) : 0];
   }
 
   function valid(a) {
-    return (a.length === COUNT || a.length === OLD) && a.every(function (v, i) {
+    return a.length >= OLD && a.length <= COUNT && a.every(function (v, i) {
       return Number.isInteger(v) && v >= LIMITS[i][0] && v <= LIMITS[i][1];
     });
   }
@@ -142,6 +161,18 @@ RC.lanTuning = (function () {
     return { surface: surfaceAt(mesh.position), grassFraction: wheels.length ? grass / wheels.length : undefined };
   }
 
+  /* Current engine numbers for another listener. Unlike heard(), this has
+     no shift history to disturb and does not inspect the car's surroundings. */
+  function read(c) {
+    var r = c && c.row;
+    if (!r || r.length < 13 + OLD || !r[6] || c.burnt) return null;
+    var boost = r[17] / 100, gear = r[18] >> 1;
+    return { rpm: r[16], speed: c.speed || 0, throttle: r[18] & 1, gear: gear,
+      driveline: unpackLine(r[21], c.mesh, !gear),
+      engine: { parts: unpack(r[15]), boost: boost,
+        rotor: r.length < 21 ? boost : r[20] / 100 } };
+  }
+
   function heard(c) {
     var r = c && c.row;
     if (!r || r.length < 13 + OLD || !r[6]) { seen = null; return null; }
@@ -156,12 +187,13 @@ RC.lanTuning = (function () {
     seen.load = load;
     seen.boost = boost;
     /* without the rotor's own speed it is taken to spin as the pressure says */
-    var rotor = r.length < 13 + COUNT ? boost : r[20] / 100, under = ground(c.mesh);
+    var rotor = r.length < 21 ? boost : r[20] / 100, under = ground(c.mesh);
     return { rpm: r[16], speed: c.speed || 0, throttle: load, gear: gear,
       surface: under.surface, grassFraction: under.grassFraction,
+      driveline: unpackLine(r[21], c.mesh, !gear),
       engine: { parts: parts, boost: boost, rotor: rotor, valve: valve, shifts: seen.shifts, shift: seen.shift,
         releases: seen.releases } };
   }
 
-  return { fields: fields, heights: heights, valid: valid, pose: pose, update: update, heard: heard };
+  return { fields: fields, heights: heights, valid: valid, pose: pose, update: update, heard: heard, read: read };
 })();

@@ -432,9 +432,16 @@ RC.player = (function () {
     if (hit && !fall) stopAtWalls(from, pos);
   }
 
-  /* One step from `from` to `pos` that ends at walls and slides along
-     them; changes pos. The four homes keep their own walls and doors. */
+  /* One step from `from` to `pos` that ends at walls and inner columns;
+     changes pos. */
   function stopAtWalls(from, pos) {
+    walls(from, pos);
+    if (RC.interiorColumns) RC.interiorColumns.push(pos);
+  }
+
+  /* ends at walls and slides along them; the four homes keep their own
+     walls and doors */
+  function walls(from, pos) {
     /* the hospital's stairs and upper floors, for him alone */
     if (pos === state.pos && RC.hospitalFloors && RC.hospitalFloors.move(from, pos)) return;
     /* the barn's stair and loft, for him alone */
@@ -990,6 +997,8 @@ RC.player = (function () {
       if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
       mesh.visible = true;
     }
+    /* whoever drives from the seat gets in and out through his own eyes */
+    path.eye = (taking ? modeBeforeExit : path.camera) === 'cockpit';
     if (taking) path.extract = RC.driverExtraction.plan(vehicle, mesh);
     RC.vehicleEntry.begin(path, vehicle, function (t) {
       if (taking) {
@@ -1621,6 +1630,8 @@ RC.player = (function () {
     /* traffic: carjack — the driver flees on foot, the theft is reported,
        and the taken car keeps its own mesh and colour */
     var v = c.vehicle;
+    /* The LAN row reads the mesh, so a former traffic car keeps its net ID. */
+    if (v.mesh && v.net) v.mesh.userData.net = v.net;
     var fx = v.fx || 0, fz = v.fz || 0;
     var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
     /* a block car stands across the road */

@@ -721,6 +721,7 @@ RC.hospitalFloors = (function () {
     stand: stand,
     stairAt: stairAt,
     floorAt: floorAt,
+    surfaces: surfaces,
     view: view,
     update: update,
     reset: reset,

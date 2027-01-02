@@ -234,6 +234,22 @@ test("the dealer's line stays up beside its panel; other routine lines wait", ()
   assert.ok(other.classList.contains('hud-notice-standby'));
 });
 
+test("the fence's line stays up beside its panel; other routine lines wait", () => {
+  const g = game();
+  const panel = g.add('', 'fence-shop', 'Cash & carry');
+  const other = g.add('shop-msg', 'job-line', 'Parcel waiting');
+  const fence = g.add('shop-msg dealership-msg', '', 'Cash & carry - nothing to sell');
+  g.RC.fenceShop = { hint: () => ({ name: 'Cash & carry', reason: 'nothing to sell', count: 0 }) };
+  g.RC.hudNotices.update();
+  assert.ok(!fence.classList.contains('hud-notice-standby'), 'the line shows');
+  assert.ok(fence.classList.contains('hud-notice-aside'), 'and not over the sell button');
+  assert.ok(other.classList.contains('hud-notice-standby'));
+  panel.style.display = 'none';
+  g.RC.hudNotices.update();
+  assert.ok(!fence.classList.contains('hud-notice-aside'), 'with the panel gone the line returns');
+  assert.ok(!fence.classList.contains('hud-notice-standby'));
+});
+
 test('the drive-by hint is a first-use tutorial in both wordings', () => {
   const g = game(), notices = g.RC.hudNotices;
   const el = g.add('shop-msg', '', '');

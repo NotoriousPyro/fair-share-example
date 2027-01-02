@@ -15,7 +15,7 @@ const sent = tuning.fields(RC.car.mesh, true);
 assert(tuning.valid(sent));
 assert.deepStrictEqual(sent.slice(0, 2), [-50, -40]);
 assert(!tuning.valid([-500].concat(sent.slice(1))), 'no car sits that low');
-assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0], 'parked: looks only');
+assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0, 0], 'parked: looks only');
 
 const verge = { position: { x: 10, z: 0 }, rotation: { y: 0 }, userData: {
   wheels: [-1, 1].map(x => ({ position: { x, z: 1 } })) } };
@@ -25,7 +25,12 @@ assert.deepStrictEqual(heard.engine.parts, {
   exhaust: 'exhaust-race', intake: 'intake-sports', turbo: 'turbo-conversion', stage: 'turbo-stage-2' });
 assert.deepStrictEqual([heard.rpm, heard.gear, heard.throttle, heard.speed], [3200, 2, 1, 12]);
 assert.strictEqual(heard.engine.rotor, 0.9, 'the friend hears the same spin');
+let passing = tuning.read(car);
+assert.deepStrictEqual([passing.rpm, passing.gear, passing.throttle, passing.speed], [3200, 2, 1, 12]);
+assert.deepStrictEqual(passing.engine.parts, heard.engine.parts, 'another listener gets the same fitted engine');
 car.row[13 + 5] = 3 * 2;                           /* changes up and lifts off */
+passing = tuning.read(car);
+assert.deepStrictEqual([passing.gear, passing.throttle], [3, 0], 'the pool sees the current gear and pedal');
 heard = tuning.heard(car);
 assert.deepStrictEqual([heard.engine.shift, heard.engine.shifts, heard.engine.releases], ['up', 1, 1]);
 assert.strictEqual(tuning.heard({ row: car.row.slice(0, 13) }), null);
@@ -68,4 +73,19 @@ assert.strictEqual(pops, 0, 'bursts from before the friend saw the car do not sh
 drawn.row = drawn.row.slice(); drawn.row[19] = 5;
 tuning.update(drawn, 0.016);
 assert.strictEqual(pops, 1);
+/* the box: its ratio, final drive and time a change takes; gear 0 is a cvt */
+RC.transmission = { wheelRadius: () => 0.33 };
+RC.car.state.driveline = { ratio: 2.31, final: 5.4, shiftTime: 0.11 };
+const ride = () => tuning.heard({ row: car.row.slice(0, 13).concat(tuning.fields(RC.car.mesh, true)), speed: 12, mesh: verge });
+RC.car.state.gear = 8;
+heard = ride();
+assert.deepStrictEqual([heard.gear, heard.driveline], [8, { ratio: 2.31, final: 5.4, shiftTime: 0.11, cvt: false, radius: 0.33 }]);
+let pool = tuning.read({ row: car.row.slice(0, 13).concat(tuning.fields(RC.car.mesh, true)), speed: 12, mesh: verge });
+assert.deepStrictEqual(pool.driveline, heard.driveline, 'the pool gets the same box without touching shift history');
+Object.assign(RC.car.state, { cvt: true, gear: 1, driveline: { ratio: 4.5, final: 5, shiftTime: 0 } });
+heard = ride();
+assert.deepStrictEqual([heard.gear, heard.driveline.cvt, heard.driveline.ratio], [0, true, 4.5]);
+pool = tuning.read({ row: car.row.slice(0, 13).concat(tuning.fields(RC.car.mesh, true)), speed: 12, mesh: verge });
+assert.deepStrictEqual([pool.gear, pool.driveline.cvt, pool.driveline.ratio], [0, true, 4.5]);
+assert(tuning.valid(tuning.fields(RC.car.mesh, true)));
 console.log('lan tuning ok');

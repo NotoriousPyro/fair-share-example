@@ -19,7 +19,7 @@
  *
  * engine(rpm): the engine and road audio. app.js calls
  * it every frame while driving; each call reads the car state — rpm
- * (clamped 800..6000), speed, gear, pedal, through js/sounds/engine-state.js
+ * (clamped 800..6500), speed, gear, pedal, through js/sounds/engine-state.js
  * — and drives ONE continuous
  * voice built on the synth foundation (context and master come from
  * RC.synth.outputNode()): the live engine (js/sounds/engine-acoustics.js),
@@ -39,9 +39,8 @@
  * supplies the shift points) apply audio envelopes on a trim
  * gain and, once the road sounds have decoded, a short recorded
  * mechanical clunk (more insulated in the cockpit): upshift torque cut
- * to 70% for 100 ms then restore over 120 ms,
- * downshift rev-match blip +10% for ~90 ms, kickdown (full throttle
- * below 2200 rpm) +15% for 120 ms — frequency always follows the
+ * to 70%, downshift rev-match blip +10%, kickdown (full throttle
+ * below 2200 rpm) +15%, each as long as the box takes for a change — frequency always follows the
  * physical rpm, never swept artificially, and the trim never drops
  * below 0.70 so there is no silent gap. rpm <= 0 fades the engine out
  * over 0.20 s (menu / round end / pause); driving again fades in over
@@ -282,11 +281,10 @@ RC.audio = (function () {
   }
 
   /* Shift audio envelopes only — the physics gearbox owns the gears. */
-  function shiftEnvelope(v, t, up, kick) {
+  function shiftEnvelope(v, t, up, kick, shiftTime) {
     var g = v.trim.gain;
     var peak = up ? 0.70 : (kick ? 1.15 : 1.10);
-    var hold = up ? 0.10 : (kick ? 0.12 : 0.09);
-    var restore = up ? 0.12 : 0.06;
+    var hold = (shiftTime || 0.25) / 2, restore = hold;     /* as long as the box takes */
     g.cancelScheduledValues(t);
     g.setValueAtTime(Math.max(g.value, 0.0001), t);
     g.linearRampToValueAtTime(peak, t + 0.02);                 /* click-free */
@@ -346,7 +344,7 @@ RC.audio = (function () {
     var ridden = RC.lanVehicles && RC.lanVehicles.ridden() || null;
     var rode = ridden && RC.lanTuning ? RC.lanTuning.heard(ridden) : null;
     if (ridden !== heardCar) changeCar(ridden);
-    if (ridden && !rode) { stopVoice(); return; }
+    if (ridden && (!rode || !(rode.rpm > 0))) { stopVoice(); return; }
     var v = ensureVoice();
     if (!v) return;
     var ac = voiceCtx, t = ac.currentTime;
@@ -361,7 +359,9 @@ RC.audio = (function () {
     var drivetrain = !rode && RC.tuningEngine && RC.tuningEngine.state;
     var pedal = drivetrain ? drivetrain.load : st.throttle ? 1 : 0;
     if (brake && (st.speed || 0) < -0.2) { pedal = 1; brake = 0; }
+    var line = st.driveline;
     var engine = RC.engineState.read({ t: t, pedal: pedal, gear: st.gear, speed: speed,
+      shiftTime: line && line.shiftTime,
       rpm: rpmArg === undefined ? st.rpm : rpmArg });
     var rpm = engine.rpm, load = engine.load;
     var r = clamp((rpm - 800) / 5200, 0, 1);
@@ -376,7 +376,8 @@ RC.audio = (function () {
     var turbo = RC.tuningAudio && RC.tuningAudio.turbo(rode ? rode.engine : drivetrain,
       { t: t, rpm: rpm, load: load, driving: driving });
     v.engine.update(RC.engineParts.of(family.motor, parts),
-      Object.assign({ rpm: rpm, load: load, cut: engine.overrun }, turbo));
+      Object.assign({ rpm: rpm, load: load, cut: engine.overrun }, turbo,
+        RC.engineGears.shafts(line, speed)));
     var fade = rode ? 1 : engineFade();
     v.eg.gain.setTargetAtTime(Math.max(gain * family.level, 0.0001), t, 0.05);
     v.away.gain.setTargetAtTime(fade, t, 0.05);
@@ -415,7 +416,7 @@ RC.audio = (function () {
     if (gear !== lastGear) {
       var up = gear > lastGear;
       var kick = !up && pedal > 0.85 && rpm < 2200;
-      shiftEnvelope(v, t, up, kick);
+      shiftEnvelope(v, t, up, kick, line && line.shiftTime);
       if (v.road) v.road.shift(up ? 'shiftUp' : 'shiftDown', t);
       lastGear = gear;
     }
@@ -440,7 +441,10 @@ RC.audio = (function () {
       var st = appState();
       if (st === lastAppState) return;
       lastAppState = st;
-      if (st !== 'play') stopPlayerSounds();
+      if (st !== 'play') {
+        stopPlayerSounds();
+        if (RC.passingEngines) RC.passingEngines.stop();
+      }
       if (st === 'pause') stopArrestSounds();
       if (st === 'pause' && voice) {
         lastRpm = 0;
@@ -705,6 +709,7 @@ RC.audio = (function () {
     watchAppState();
     startAmbientWatch();
     startSirenWatch();
+    if (RC.passingEngines) RC.passingEngines.start();
     if (!bound) {
       bound = true;
       /* One-time gesture unlock, owned here instead of synth's
@@ -730,6 +735,7 @@ RC.audio = (function () {
         p.then(function () {
           ensureEngine(s);
           sirenPass();
+          if (RC.passingEngines) RC.passingEngines.update();
           /* An activation that was pended before the context existed
              (the first tap's click sounds after resume). */
           if (pendingClick) {
@@ -828,6 +834,7 @@ RC.audio = (function () {
     if (!s) return;
     watchAppState();
     startAmbientWatch();
+    if (RC.passingEngines) RC.passingEngines.update();
     skidPass();          /* the skid loop rides this per-frame call */
     lastRpm = rpm || 0;
     if (lastRpm > 0) playerSounds(s);
@@ -1030,7 +1037,11 @@ RC.audio = (function () {
 
   function setMuted(m) {
     muted = !!m;
-    if (muted) { stopPlayerSounds(); stopArrestSounds(); }
+    if (muted) {
+      stopPlayerSounds();
+      stopArrestSounds();
+      if (RC.passingEngines) RC.passingEngines.stop();
+    }
     var s = synth();
     if (s) s.setMuted(muted);
   }

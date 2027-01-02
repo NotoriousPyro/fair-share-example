@@ -146,7 +146,7 @@ RC.lanWorld = (function () {
   }
 
   /* behind the wheel or in a passenger's seat, as the car stands */
-  function seat(a, at) {
+  function seat(a, at, id, dt) {
     var mesh = at.mesh;
     if (a.in !== mesh) {
       var door = RC.models.vehicleAccess.get(mesh, -1);
@@ -160,8 +160,8 @@ RC.lanWorld = (function () {
     var front = (mesh.userData.wheels || []).find(function (w, i) {
       return w.userData.front === undefined ? i < 2 : w.userData.front;
     });
-    if (!at.seat && RC.models.driveByArm && RC.models.driveByArm.seat(a.root, a.rig, mesh,
-      front ? -front.rotation.y / 0.55 : 0)) return;
+    if (!at.seat && RC.lanDriveBy.seat(a, id, mesh, front ? -front.rotation.y / 0.55 : 0, dt)) return;
+    if (at.seat) RC.lanDriveBy.leave(a);
     RC.models.driveByArm && RC.models.driveByArm.rest(a.rig);
     a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
       a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
@@ -183,9 +183,10 @@ RC.lanWorld = (function () {
     var p = RC.lanMotion.sample(a.trail);
     a.mode = p.m;
     var at = !p.m && RC.lanVehicles.sitting(id);
-    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at); }
+    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at, id, dt); }
     if (a.in) {
       a.in = null;
+      RC.lanDriveBy.leave(a);
       RC.models.driveByArm && RC.models.driveByArm.rest(a.rig);
       limbs(a.rig, 0, 0, 0, 0);
       a.root.rotation.set(0, p.h, 0);
@@ -338,6 +339,7 @@ RC.lanWorld = (function () {
     });
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
+    if (RC.lanVehicleCrew) RC.lanVehicleCrew.init();
     RC.lanArrest.init();
     RC.lanState.init();
     if (RC.lanMissions) RC.lanMissions.init();

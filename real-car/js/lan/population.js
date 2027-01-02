@@ -86,7 +86,7 @@ RC.lanPopulation = (function () {
       (over ? (over.side > 0 ? 4 : 8) : 0) |
       /* the indicator and brake lamps as the host's car shows them */
       (signal === 'left' ? 16 : signal === 'right' ? 32 : 0) |
-      (v.braking && !burnt ? 64 : 0),
+      (v.braking && !burnt ? 64 : 0) | (RC.lanVehicleCrew ? RC.lanVehicleCrew.bits(mesh) : 0),
       mrad(v.steerVis || 0)];            /* where the front wheels point */
   }
 
@@ -196,7 +196,7 @@ RC.lanPopulation = (function () {
         h: r[5] / 1000, siren: !!(r[6] & 1), burnt: !!(r[6] & 2),
         over: r[6] & 4 ? 1 : r[6] & 8 ? -1 : 0,
         signal: r[6] & 16 ? 'left' : r[6] & 32 ? 'right' : null,
-        braking: !!(r[6] & 64), wheel: r[7] / 1000 };
+        braking: !!(r[6] & 64), wheel: r[7] / 1000, crew: r[6] };
     }
     town = { cars: incoming.rows[0].map(car), blocks: incoming.rows[1].map(car),
       people: incoming.rows[2].map(function (r) {

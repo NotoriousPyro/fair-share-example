@@ -3570,6 +3570,7 @@ RC.traffic = (function () {
         vehicles.push(c);
       }
       delete have[r.id];
+      if (RC.lanVehicleCrew) RC.lanVehicleCrew.dress(c, r.crew);
       if (c.over) return;                /* lies where vehicle-roll.js has it */
       var jump = Math.hypot(r.x - c.x, r.z - c.z) > 8;
       var x = jump ? r.x : c.x + (r.x - c.x) * k, z = jump ? r.z : c.z + (r.z - c.z) * k;

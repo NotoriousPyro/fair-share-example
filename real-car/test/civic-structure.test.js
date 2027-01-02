@@ -34,7 +34,7 @@ function damage() {
     'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage'].forEach(name => {
     const source = fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')
-      .replace('return { carve: carve,', 'return { frameOf: frameOf, held: held, carve: carve,');
+      .replace('return { carve: carve,', 'return { frameOf: frameOf, held: held, settleFrame: shed, carve: carve,');
     vm.runInContext(source, game);
   });
   return game;
@@ -110,9 +110,55 @@ test('the core bay hangs on one standing neighbour, an ordinary inner bay needs 
   f.grid['1,2'].top = 0;
   f.grid['3,2'].top = 0;
   f.grid['2,1'].top = 0;
+  /* with one column left under the core bay: two would hold it by
+     themselves */
+  f.columns.forEach(c => { c.broken = !(c.x === 6 && c.z === 6.4); });
   assert.ok(RC.buildingDamage.held(f, centre, 0), 'the core spans to the one side left');
   /* the ordinary inner bay (1,1) has one standing neighbour on each axis,
      but never a standing opposite pair */
   assert.ok(!f.grid['1,1'].coreBay);
   assert.ok(!RC.buildingDamage.held(f, f.grid['1,1'], 0));
+});
+
+/* the hospital, with the entry points a blast and a floor's support go by */
+function hospital() {
+  const g = damage(), record = g.RC.models.civicStructure.frame('hospital');
+  const f = g.RC.buildingDamage.frameOf(shell(g, 'hospital', { x: 60, z: 50, height: 24 }, record, 24));
+  const held = (key, level = 0) => g.RC.buildingDamage.held(f, f.grid[key], level);
+  const post = (x, z, level = 0) => f.columns.find(c => c.x === x && c.z === z && c.level === level);
+  return { g, f, held, post };
+}
+
+test('inner columns stand on the column lines and carry the floors down', () => {
+  const { f, post } = hospital();
+  assert.equal(f.columns.length, 4 * 4 * 6);
+  assert.ok(post(-6, -6.4).force > 4 * post(-6, -6.4, 5).force, 'each floor adds to the one below');
+  assert.ok(f.columns.every(c => c.stress < 1), 'none is near giving way while all stands');
+});
+
+test('columns keep a roof up without cladding; each span falls when its own support goes', () => {
+  const { f, held, post } = hospital();
+  f.walls.forEach(w => { w.broken = true; });
+  assert.ok(held('1,1') && held('3,3') && held('2,0'), 'the frame holds without its walls');
+  assert.ok(!held('0,0'), 'a corner with one column does not');
+  /* bay 1,1 lies between x -18..-6 and z -19.2..-6.4 */
+  post(-18, -19.2).broken = post(-6, -19.2).broken = true;
+  assert.ok(held('1,1'), 'two columns still bear it');
+  post(-18, -6.4).broken = true;
+  assert.ok(held('1,1'), 'in the stiff core, one with its neighbours does');
+  post(-6, -6.4).broken = true;
+  assert.ok(!held('1,1'), 'none does not');
+  assert.ok(!held('1,1', 3), 'nor the floors stacked over it');
+  assert.ok(held('3,3') && held('2,2'), 'spans away from it stay');
+});
+
+test('a lost column loads its neighbours more; a span with none left leans on nobody', () => {
+  const { g, f, post } = hospital();
+  const before = post(-6, -6.4).force;
+  post(-18, -6.4).broken = true;
+  g.RC.buildingDamage.settleFrame(f);
+  assert.ok(post(-6, -6.4).force > before);
+  [[-18, -19.2], [-6, -19.2], [-6, -6.4]].forEach(p => { post(...p).broken = true; });
+  g.RC.buildingDamage.settleFrame(f);
+  assert.ok(f.walls.every(w => !(w.stress >= 1)), 'the walls round it are not crushed');
 });

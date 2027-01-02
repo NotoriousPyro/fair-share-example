@@ -516,8 +516,9 @@ RC.car = (function () {
           piece.rail = b[4];
         });
       }
-      if (o.name === 'home' && RC.structuralParts) {
+      if ((o.name === 'home' || o.name === 'house') && RC.structuralParts) {
         RC.structuralParts.posts(o).forEach(function (p, i) {
+          if (p.hung) return;        /* over any bumper */
           var at = o.localToWorld(new THREE.Vector3(p.x, 0, p.z));
           solid(at.x, at.z, p.r, p.r, null);
           var piece = obstacles[obstacles.length - 1];
@@ -1719,7 +1720,7 @@ RC.car = (function () {
         }, function () {
           return paintedWindow(building, touched.x, touched.z, touched.nx, touched.nz);
         }, 1 / me.invMass);
-      } else if (damage && wall.porch && wall.porch.name === 'home') {
+      } else if (damage && wall.porch && wall.porch.name !== 'hospital') {
         damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
           1 / me.invMass);
       } else scatterImpact(best, impact, wall.obj);
@@ -3657,8 +3658,10 @@ RC.car = (function () {
     state.gear = gearbox.gear;
     state.rpm = gearbox.rpm;
     state.cvt = !!box.cvt;      /* the dash says D, there is no gear to count */
+    state.driveline = { ratio: RC.transmission.ratio(gearbox, box), final: box.final,
+      radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
-      braking || handbrake ? 0 : pedalIn, state.gear) : 1;
+      braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime) : 1;
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) {

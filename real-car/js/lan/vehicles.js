@@ -578,7 +578,7 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    var tuned = Array.isArray(r) && (r.length === 21 || r.length === 20);
+    var tuned = Array.isArray(r) && r.length >= 20 && r.length <= 22;
     return whole(r, tuned ? r.length : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] < CODES &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
@@ -627,6 +627,15 @@ RC.lanVehicles = (function () {
 
   /* the drawn cars, for their emergency lamps' light (emergency-lighting.js) */
   function meshes(fn) { for (var id in cars) fn(cars[id].mesh); }
+
+  /* driven friends' cars and their current engine numbers, for other listeners */
+  function engines(fn) {
+    for (var id in cars) {
+      var c = cars[id];
+      if (!c.row[6] || c.burnt) continue;
+      fn(c.mesh, RC.lanTuning && RC.lanTuning.read ? RC.lanTuning.read(c) : null, c);
+    }
+  }
 
   /* the friends' cars on the move, for who stands in their way (player.js) */
   function moving(fn) {
@@ -743,7 +752,7 @@ RC.lanVehicles = (function () {
   }
 
   return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
-    occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
+    occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, engines: engines, sitting: sitting,
     TYPES: TYPES, bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
     last: function () { return latest; },
     get riding() { return riding; },

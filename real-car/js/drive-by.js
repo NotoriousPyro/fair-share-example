@@ -28,6 +28,8 @@
  *   pose()                 { blend, turn, recoil } for the seated pose, or
  *                          null when the view is fully back
  *   gun()                  the gun in that hand, or null
+ *   model(id), lay(gun, at, dir, up), rise(up, id), settle(up, dt)
+ *                          the gun and its jump, for a friend's (lan/drive-by.js)
  *   muzzle(v)              the barrel's mouth (world), or null
  *   shot()                 { weapon, from, window, aim, obstructed, car } or null;
  *                          obstructed: their own car is in the way
@@ -187,7 +189,16 @@ RC.driveBy = (function () {
   }
 
   function prop(id) {
-    if (guns[id]) return guns[id];
+    if (!guns[id]) {
+      guns[id] = model(id);
+      guns[id].userData.ownPlayer = true;
+      RC.core.scene.add(guns[id]);
+    }
+    return guns[id];
+  }
+
+  /* one of the guns as it is held out of a window, with its flame */
+  function model(id) {
     var g;
     if (id === 'smg') {
       g = RC.models.extraWeapons.make('smg');
@@ -208,10 +219,21 @@ RC.driveBy = (function () {
     g.add(flash);
     g.userData.flash = flash;
     g.traverse(function (o) { o.userData.weaponEffect = true; });
-    g.userData.ownPlayer = true;
-    RC.core.scene.add(g);
-    return (guns[id] = g);
+    return g;
   }
+
+  /* its grip in the hand at `at`, pointing along dir, thrown up by recoil */
+  function lay(g, at, dir, up) {
+    g.quaternion.setFromRotationMatrix(new THREE.Matrix4()
+      .lookAt(at, at.clone().add(dir), new THREE.Vector3(0, 1, 0)));
+    g.rotateX(up);
+    g.position.copy(at).sub(g.userData.grip.clone().applyQuaternion(g.quaternion));
+    g.updateMatrixWorld(true);
+  }
+
+  /* the barrel's jump: after one more round, and dt later */
+  function rise(up, id) { return Math.min(MOST, up + KICK[id]); }
+  function settle(up, dt) { return up * Math.exp(-dt / SETTLE); }
 
   function cross(on) {
     if (!reticle) {
@@ -233,11 +255,7 @@ RC.driveBy = (function () {
     spot = clear.grip(mesh, window_, dir, REACH - recoil * SHOVE, move)
       .lerp(clear.grip(mesh, window_, dir, DRAWN, INSIDE), drawn);
     spot.y += 0.02;
-    gun.quaternion.setFromRotationMatrix(new THREE.Matrix4()
-      .lookAt(spot, spot.clone().add(dir), new THREE.Vector3(0, 1, 0)));
-    gun.rotateX(recoil);
-    gun.position.copy(spot).sub(gun.userData.grip.clone().applyQuaternion(gun.quaternion));
-    gun.updateMatrixWorld(true);
+    lay(gun, spot, dir, recoil);
   }
 
   /* round the pillar or over the roof, else back inside */
@@ -256,14 +274,14 @@ RC.driveBy = (function () {
   /* a live round has left the gun (js/weapons.js); it shows at once */
   function kick() {
     if (!active || !gun) return;
-    recoil = Math.min(MOST, recoil + KICK[weapon()]);
+    recoil = rise(recoil, weapon());
     unseen = true;
     place(direction());
   }
 
   /* after camera.js has placed its view: the gun, then the view laid over it */
   function update(dt, camera) {
-    recoil = unseen ? recoil : recoil * Math.exp(-dt / SETTLE);
+    recoil = unseen ? recoil : settle(recoil, dt);
     unseen = false;
     var allowed = may();
     if (isTouch()) buildButton();
@@ -439,6 +457,7 @@ RC.driveBy = (function () {
     get recoil() { return recoil; },
     kick: kick,
     weapon: weapon,
+    model: model, lay: lay, rise: rise, settle: settle,
     aim: function () { return active ? direction() : null; },
     hand: function () { return (active || blend > 0) && spot ? spot : null; },
     /* what the seated pose needs while the view is at the window or easing

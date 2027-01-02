@@ -1839,9 +1839,10 @@
   /* the painted windscreen post of each side, foot and head at +x */
   sedan.windscreenPost = { ends: POST, radius: POST_RADIUS };
   /* where the side windows sit, for rolling one down (vehicle-glass.js):
-     the belt line under them, the B-pillar behind the front pane and the
-     windscreen post's foot ahead of it */
-  sedan.glassLine = { belt: BELT, pillar: PILLAR_Z, screen: POST[0][2] };
+     the belt line under them, the B-pillar behind the front pane, and the
+     windscreen post's foot and lean ahead of it */
+  sedan.glassLine = { belt: BELT, pillar: PILLAR_Z, screen: POST[0][2],
+    rake: (POST[1][2] - POST[0][2]) / (POST[1][1] - POST[0][1]) };
   sedan.fairFlanks = fairFlanks;
   /* the shaped nose: lenses, housings, grille, intake and plate mount */
   sedan.buildNose = buildNose;

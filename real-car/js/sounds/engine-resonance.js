@@ -3,9 +3,10 @@
  * on their seats ring the light ones of the head and cover. Each dies away.
  * It runs where engine-cycle.js runs, and allocates nothing while it does.
  *
- * RC.engineResonance = { create(rate, ring) -> (knock, tick) -> sample }
+ * RC.engineResonance = { create(rate, ring, simple) -> (knock, tick) -> sample }
  * ring  Hz of the block's lowest mode (engine-geometry.js); the other block
- *       modes keep their distance from it */
+ *       modes keep their distance from it. simple keeps only the lowest block
+ *       mode for a nearby voice. */
 (function (root) {
   'use strict';
   var RC = root.RC = root.RC || {};
@@ -27,7 +28,7 @@
     };
   }
 
-  function create(rate, ring) {
+  function create(rate, ring, simple) {
     function set(list, base) {
       var modes = list.map(function (m) { return mode(Math.min(base * m[0], rate * 0.4), m[1], rate); });
       return function (x) {
@@ -35,6 +36,10 @@
         for (var i = 0; i < modes.length; i++) sum += list[i][2] * modes[i](x);
         return sum;
       };
+    }
+    if (simple) {
+      var nearby = set(BLOCK.slice(0, 1), ring);
+      return function (knock) { return nearby(knock); };
     }
     var block = set(BLOCK, ring), head = set(HEAD, 1);
     return function (knock, tick) { return block(knock) + head(tick); };

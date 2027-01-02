@@ -15,7 +15,7 @@ function load() {
   game.window = game;
   vm.createContext(game);
   ['tuning-engine', 'sounds/engine-geometry', 'sounds/engine-pipes', 'sounds/engine-resonance',
-    'sounds/engine-boost', 'sounds/engine-cycle', 'sounds/engine-families', 'sounds/engine-parts', 'tuning-audio']
+    'sounds/engine-boost', 'sounds/engine-gears', 'sounds/engine-cycle', 'sounds/engine-families', 'sounds/engine-parts', 'tuning-audio']
     .forEach(f => vm.runInContext(read('js/' + f + '.js'), game));
   return game.RC;
 }
