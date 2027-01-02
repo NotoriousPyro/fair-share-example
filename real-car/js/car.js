@@ -3520,7 +3520,10 @@ RC.car = (function () {
     /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
-    var shifted = RC.transmission.step(gearbox, RC.transmission.of(mesh === root ? null : mesh), dt,
+    var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
+    var box = RC.transmission.of(mesh === root ? null : mesh,
+      tuneId && RC.tuningParts.fitted(tuneId).transmission);
+    var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
     state.gear = gearbox.gear;
@@ -3570,6 +3573,8 @@ RC.car = (function () {
       drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
+      rimMax: RC.transmission.speed(RC.transmission.of(mesh === root ? null : mesh), gearbox.gear,
+        RC.transmission.REDLINE, tyreRadius),
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
