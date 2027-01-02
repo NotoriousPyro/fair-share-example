@@ -64,6 +64,14 @@ RC.workshopHood = (function () {
       if (!(high[k] >= p[1])) high[k] = p[1];
       if (!(wide[k] >= Math.abs(p[0]))) wide[k] = Math.abs(p[0]);
     });
+    /* the outline bulges and never pinches: a slice narrower than both
+       sides of it only has no vertex at the edge of a sparse bonnet */
+    var ahead = [], widest = 0, behind = 0;
+    for (var f = 0; f <= n; f++) ahead[f] = widest = Math.max(widest, wide[f] || 0);
+    for (var r = n; r >= 0; r--) {
+      behind = Math.max(behind, wide[r] || 0);
+      if (wide[r] !== undefined) wide[r] = Math.max(wide[r], Math.min(ahead[r], behind));
+    }
     points.forEach(function (p) {
       var k = slice(p);
       if (Math.abs(p[0]) > wide[k] - 0.05 && !(low[k] >= p[1])) low[k] = p[1];

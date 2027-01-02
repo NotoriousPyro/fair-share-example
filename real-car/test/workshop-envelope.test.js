@@ -228,3 +228,16 @@ for (const kind of ['van', 'sedan']) {
     }
   });
 }
+
+test('a bonnet with few vertices along its edge does not pinch the bay', () => {
+  const { RC } = roadGame();
+  for (const kind of ['ambulance', 'firetruck', 'cruiser']) {
+    const { bay } = roadCar(RC, kind);
+    const sides = [];
+    for (let i = 0; i <= 24; i++) sides.push(bay.side(bay.nose + (bay.cowl - bay.nose) * i / 24));
+    for (let i = 1; i < 24; i++) {
+      assert.ok(sides[i] >= Math.min(Math.max(...sides.slice(0, i)), Math.max(...sides.slice(i + 1))) - 1e-6,
+        kind + ' pinched at slice ' + i + ': ' + sides.map(w => w.toFixed(2)).join(' '));
+    }
+  }
+});
