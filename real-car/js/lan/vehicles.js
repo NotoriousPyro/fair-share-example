@@ -852,7 +852,21 @@ RC.lanVehicles = (function () {
     net.define('boom', { valid: function (d) { return player(d) ? d : null; } });
     net.on('car', function (r, from) { if (host()) accept(from, r); });
     net.on('drive', function (d, from) {
-      if (!host() && from === 1 && d[0] !== net.id) show(d[0], d.slice(1));
+      if (host() || from !== 1) return;
+      var row = d.slice(1), ps = RC.player.state;
+      if (d[0] === net.id) {
+        /* His own machine draws what he drives, his own sedan while it
+           stands, and a jacked car he left standing as a prop; a borrowed
+           car keyed to his seat is none of those and must be drawn, or he
+           could never take its wheel. */
+        if (ps.mode === 'driving' || TYPES[row[0]] === 'own') return;
+        var props = RC.player.props || [];
+        for (var i = 0; i < props.length; i++) {
+          var p = props[i].mesh && props[i].mesh.position;
+          if (p && Math.hypot(p.x - row[2] / 100, p.z - row[4] / 100) < 1) return;
+        }
+      }
+      show(d[0], row);
     });
     net.on('fix', function (d, from) {
       if (!host() && from === 1 && RC.player.state.mode === 'driving') {
