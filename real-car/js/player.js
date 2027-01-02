@@ -1652,6 +1652,8 @@ RC.player = (function () {
       var lmesh = c.mesh;
       /* his machine says when it breaks now, and tells the others */
       lmesh.userData.lanGhost = null;
+      /* not a solid static while he drives it: it would collide with itself */
+      if (RC.car && typeof RC.car.removeDynamicStatic === 'function') RC.car.removeDynamicStatic(lmesh);
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: lmesh.position.x, y: 0, z: lmesh.position.z }, lmesh.rotation.y);
@@ -1758,6 +1760,11 @@ RC.player = (function () {
       if (RC.car && RC.car.mesh) RC.car.mesh.visible = false;
     } else {
       ownStanding = true;
+    }
+    if (state.car && state.car.kind === 'lan' && state.car.mesh && RC.car &&
+        typeof RC.car.addDynamicStatic === 'function') {
+      /* back among the solid statics now that he is out of it */
+      RC.car.addDynamicStatic(state.car.mesh);
     }
     state.mode = 'foot';
     /* stepping out of a cockpit view would leave the car exterior

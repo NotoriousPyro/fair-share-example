@@ -80,6 +80,7 @@ RC.lanVehicles = (function () {
   var mine = null, boomed = false, elapsed = 0;
   var latest = null;        /* my car the others have a copy of */
   var mySeat = 0, leaving = false;   /* my seat; out, the host not yet told */
+  var carKeys = 1000000;             /* rows of borrowed cars, own numbers */
   var QUIET = 500;          /* ms without word of a car: it counts as standing */
   var STANDBY = -1;         /* the net number of the one standby ambulance */
   var BOUGHT = 0.5, SAME = 2.5;    /* s between tellings; m: that very car */
@@ -382,23 +383,23 @@ RC.lanVehicles = (function () {
     if (!car || !w || had) return;
     if (!car.row[6]) {
       /* An empty car changes hands: the first to ask takes the driver's
-         seat, and the car's row moves to his seat so that his reports
-         drive it. A friend's own car stays his own. */
+         seat, and the car's row moves to a number of its own (as the
+         strays of players who left do), so that his own car's row never
+         replaces it. A friend's own car stays his own. */
       if (TYPES[car.row[0]] === 'own') return;
       if (riders.some(function (r) { return r[1] === driver; })) return;
       var row = car.row;
       if (Math.hypot(w.x - row[2] / 100, w.z - row[4] / 100) > 4) return;
-      riders = riders.filter(function (r) { return r[0] !== id && r[1] !== driver && r[1] !== id; });
+      var key = carKeys++;
       seats.remove(driver);
-      seats.remove(id);
-      said[id] = car; delete said[driver];
-      if (cars[driver]) { cars[id] = cars[driver]; delete cars[driver]; }
+      said[key] = car; delete said[driver];
+      if (cars[driver]) { cars[key] = cars[driver]; delete cars[driver]; }
       lan().send('gone', [0, driver, row[2], row[4]]);
-      lan().send('drive', [id].concat(row));
-      seats.register(id, cars[id] ? cars[id].mesh :
+      lan().send('drive', [key].concat(row));
+      seats.register(key, cars[key] ? cars[key].mesh :
         { position: { x: row[2] / 100, y: row[3] / 100, z: row[4] / 100 } }, 4);
-      if (!seats.claim(id, id, 0, { x: w.x, y: row[3] / 100, z: w.z })) return;
-      riders.push([id, id, 0]);
+      if (!seats.claim(id, key, 0, { x: w.x, y: row[3] / 100, z: w.z })) return;
+      riders.push([id, key, 0]);
       return publishSeats();
     }
     for (var seat = 1; seat < 4; seat++) {
@@ -640,12 +641,14 @@ RC.lanVehicles = (function () {
   function update(dt) {
     if (!lan().id) return;
     var now = performance.now();
+    var ps = RC.player.state, playing = RC.app.getState() === 'play';
     for (var id in cars) {
+      /* his own machine drives the car he is driving: no glide, no copy */
+      if (ps.car && cars[id].mesh === ps.car.mesh) continue;
       glide(cars[id], dt);
       RC.lanVehicleVisuals.update(cars[id], Number(id), dt, now);
       if (RC.lanTuning) RC.lanTuning.update(cars[id], dt);
     }
-    var ps = RC.player.state, playing = RC.app.getState() === 'play';
     if (riding !== null && ps.mode === 'passenger') {
       if (carry) {
         carry.t += dt;
@@ -664,8 +667,6 @@ RC.lanVehicles = (function () {
       }
     }
     if (riding !== null && mySeat === 0 && ps.mode !== 'driving' && !leaving) {
-      /* he stepped out of the driver's seat: it is free again, and the
-         car stands as the row his machine last reported */
       riding = null;
       mySeat = 0;
       request(0);
@@ -683,6 +684,13 @@ RC.lanVehicles = (function () {
       if (!boomed) report(row(mine.mesh, mine.pos, mine.heading, false));
       mine = null;
       boomed = false;
+    }
+    if (riding !== null && mySeat === 0 && ps.mode !== 'driving' && !leaving) {
+      /* he stepped out of the driver's seat: his last row (reported above)
+         parks the car under its own number, and the seat is free again */
+      riding = null;
+      mySeat = 0;
+      request(0);
     }
   }
 
@@ -737,7 +745,7 @@ RC.lanVehicles = (function () {
   function highest() { return lan().dedicated ? lan().capacity + 1 : 4; }
   function player(d) { return Number.isInteger(d) && d >= 1 && d <= highest(); }
   function owner(d) {
-    return player(d) || !!lan().dedicated && Number.isInteger(d) && d >= 1000 && d <= 1e9;
+    return player(d) || Number.isInteger(d) && d >= 1000 && d <= 1e9;
   }
 
   /* the cars somebody drives, mine too, for a friend's gun (combat.js) */
@@ -836,7 +844,7 @@ RC.lanVehicles = (function () {
     } });
     net.define('seats', { valid: function (d) {
       return Array.isArray(d) && d.length < highest() && d.every(function (r) {
-        return whole(r, 3) && player(r[0]) && player(r[1]);
+        return whole(r, 3) && player(r[0]) && owner(r[1]);
       }) ? d : null;
     } });
     net.define('bought', { relay: true, valid: function (d) {
@@ -850,7 +858,12 @@ RC.lanVehicles = (function () {
     } });
     net.on('bought', function (rows, from) { if (from !== net.id && RC.dealership) showBought(from, rows); });
     net.define('boom', { valid: function (d) { return player(d) ? d : null; } });
-    net.on('car', function (r, from) { if (host()) accept(from, r); });
+    net.on('car', function (r, from) {
+      if (!host()) return;
+      /* the driver of a borrowed car reports under the car's own number */
+      var held = seats.seat(from);
+      accept(held && held.seat === 0 ? held.id : from, r);
+    });
     net.on('drive', function (d, from) {
       if (host() || from !== 1) return;
       var row = d.slice(1), ps = RC.player.state;
@@ -900,11 +913,19 @@ RC.lanVehicles = (function () {
     net.on('welcome', clear);
     net.on('end', clear);
     net.on('leave', function (id) {
+      var held = host() && seats.seat(id);
       drop(id);
       dropBought(id);
       if (!host()) { delete said[id]; return; }
       empty(id);
       delete said[id];
+      if (held && held.seat === 0 && said[held.id]) {
+        /* he left at the wheel of a borrowed car: it stands where it was */
+        var row = said[held.id].row.slice();
+        row[6] = 0;
+        said[held.id].row = row;
+        lan().send('drive', [held.id].concat(row));
+      }
       if (seats.release(id)) {
         riders = riders.filter(function (r) { return r[0] !== id; });
         publishSeats();
