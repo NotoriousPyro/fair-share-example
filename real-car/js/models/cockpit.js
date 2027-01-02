@@ -772,7 +772,7 @@ RC.models.cockpit = (function () {
      userData.wheel (rotate .rotation.z to steer), on a tilted column with
      a stalk towards the dash. Pre-offset to the driver side (DRIVER_X) so
      it sits in front of the driver seat, not the cabin center. Center at
-     (DRIVER_X, 0.905, -0.52), low enough that the driver looks through the
+     (DRIVER_X, RIM.y, RIM.z), low enough that the driver looks through the
      upper half of the rim at the whole cluster; spokes at 9, 3 and 6
      o'clock, below the dials. */
   /* The rim the hands hold, in interior coordinates: its centre, the radius
