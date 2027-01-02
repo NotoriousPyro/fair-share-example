@@ -318,13 +318,13 @@ RC.models.interiorDamage = (function () {
   /* The wall's face drawn anew, a few ms a frame. The old one hangs until the
      new is ready; a blow meanwhile is drawn next, so a long push into a wall
      never starts it over and over. True while it has work. */
-  function line(body, h) {
+  function line(body, h, until) {
     if (!h.lining) {
       if (!h.found) return false;
       h.lining = marks(body, h.found.pieces, h.found.hurt, Array.from(h.cut), h.found.rooms);
       h.found = null;
     }
-    var until = performance.now() + SLICE, step;
+    var step;
     do { step = h.lining.next(); } while (!step.done && performance.now() < until);
     if (!step.done) return true;
     h.lining = null;
@@ -398,17 +398,16 @@ RC.models.interiorDamage = (function () {
   }
 
   /* A little a frame, so a blow never stalls the drive. */
-  function cut(body, h) {
+  function cut(body, h, until) {
     var boxes = h.boxes.concat(h.gaps);
     if (!boxes.length) return false;
     var side = roomSideOf(body);
     var list = targets(body, !!side), home = homeOf(body);
     /* the light of a room is baked after it appears: cut again then */
     var key = h.key + '/' + h.gaps.length + (home && home.job ? 'unlit' : '');
-    /* one time budget for the whole list: a room of many thousand faces
-       takes it all, but small ones are cut as many as it allows, so a
-       furnishing of a hundred pieces is not a hundred frames */
-    var until = performance.now() + SLICE;
+    /* the caller's time budget covers the whole list: a room of many
+       thousand faces takes it all, but small ones are cut as many as it
+       allows, so a furnishing of a hundred pieces is not a hundred frames */
     for (var i = 0; i < list.length; i++) {
       var mesh = list[i], done = mesh.userData.holed;
       /* furniture moves inside the whole geometry: cut that again */
@@ -487,12 +486,17 @@ RC.models.interiorDamage = (function () {
 
   function update() {
     /* one house's wall and one house's rooms a frame, however many were hit */
-    var busy = false, lining = false;
-    houses.forEach(function (h, body) {
-      read(body, h);
-      lining = lining || line(body, h);
-      busy = busy || cut(body, h);
-    });
+    if (!houses.size) return;
+    function work(until) {
+      var busy = false, lining = false;
+      houses.forEach(function (h, body) {
+        read(body, h);
+        lining = lining || line(body, h, until);
+        busy = busy || cut(body, h, until);
+      });
+    }
+    if (RC.frameBudget) RC.frameBudget.run(SLICE, work);
+    else work(performance.now() + SLICE);
   }
 
   function floorOf(body) {

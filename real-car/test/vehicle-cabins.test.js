@@ -11,7 +11,7 @@ const THREE = require('../js/vendor/three.min.js');
 /* the real seats, with a skinned stand-in for the packed figures */
 function cabins(extra) {
   const RC = Object.assign({ models: {} }, extra);
-  const context = { window: { RC }, RC, THREE, Float32Array };
+  const context = { window: { RC }, RC, THREE, Float32Array, performance };
   for (const name of ['vehicle-crew', 'drive-by-arm', 'vehicle-cabins']) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', name + '.js'), 'utf8'), context);
   }
@@ -148,7 +148,7 @@ test('a seated one can be taken out as a rigged figure, once', () => {
 
 test('a pane that is see-through already is not thinned twice', () => {
   const RC = { models: {} };
-  const context = { window: { RC }, RC, THREE, Float32Array };
+  const context = { window: { RC }, RC, THREE, Float32Array, performance };
   for (const name of ['vehicle-glass', 'drive-by-arm', 'vehicle-cabins']) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', name + '.js'), 'utf8'), context);
   }
@@ -166,4 +166,26 @@ test('a pane that is see-through already is not thinned twice', () => {
     assert.strictEqual(shader.fragmentShader.match(/gl_FragColor\.a \*=/g).length, 1);
     assert(/diffuseColor\.rgb = vec3/.test(shader.fragmentShader), 'no painted seats');
   }
+});
+
+test('with no time to spare, one crew a frame is looked at and none is left out', () => {
+  /* a frame whose spare time is already gone */
+  const RC = cabins({ frameBudget: { run: (most, work) => work(-1) } });
+  const crews = [0, 1, 2].map(() => fitted(RC, 'sedan').crew);
+  RC.traffic = { vehicles: crews.map(crew => ({ mesh: { crew }, parked: false })) };
+  const seated = () => crews.filter(c => c[0].visible).length;
+  const counts = [1, 2, 3].map(() => { RC.vehicleCabins.update(); return seated(); });
+  assert.deepStrictEqual(counts, [1, 2, 3]);
+});
+
+test('with no time to spare, a driver who got out is still hidden at once', () => {
+  let spare = 1e12;
+  const RC = cabins({ frameBudget: { run: (most, work) => work(spare) } });
+  const crews = [0, 1, 2].map(() => fitted(RC, 'sedan').crew);
+  RC.traffic = { vehicles: crews.map(crew => ({ mesh: { crew }, parked: false })) };
+  RC.vehicleCabins.update();
+  spare = -1;
+  RC.traffic.vehicles.forEach(v => { v.driverOut = true; });
+  RC.vehicleCabins.update();
+  assert.ok(crews.every(c => !c[0].visible));
 });
