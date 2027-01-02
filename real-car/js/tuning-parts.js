@@ -20,8 +20,8 @@ RC.tuningParts = (function () {
     { id: 'pistons', name: 'Pistons', system: 'Engine' },
     { id: 'balancing', name: 'Engine balancing', system: 'Engine' },
     { id: 'turbo', name: 'Turbo conversion', system: 'Turbo' },
-    { id: 'stage', name: 'Turbo stage', system: 'Turbo' },
     { id: 'intercooler', name: 'Intercooler', system: 'Turbo' },
+    { id: 'stage', name: 'Turbo stage', system: 'Turbo' },
     { id: 'tyres', name: 'Tyres', system: 'Chassis' },
     { id: 'suspension', name: 'Suspension', system: 'Chassis' },
     { id: 'pads', name: 'Brake pads', system: 'Chassis' },
@@ -57,8 +57,11 @@ RC.tuningParts = (function () {
   add('pistons-race', 'pistons', 2, 'Race pistons', 320, { accel: 0.04, speed: 0.02 });
   add('balancing', 'balancing', 1, 'Engine balancing', 150, { accel: 0.02, speed: 0.01 });
   add('turbo-conversion', 'turbo', 1, 'Turbo conversion', 400, { accel: 0.04, speed: 0.02 });
+  /* cooling comes before even the first stage: boost heats the intake air
+     (js/tuning-engine.js), and an uncooled stage would cost more than it
+     adds. The higher stages keep their own restrictions. */
   add('turbo-stage-1', 'stage', 1, 'Turbo stage 1', 250, { accel: 0.08, speed: 0.04 },
-    { turbo: 1 });
+    { turbo: 1, intercooler: 1 });
   add('turbo-stage-2', 'stage', 2, 'Turbo stage 2', 450, { accel: 0.14, speed: 0.08 },
     { turbo: 1, intercooler: 1 });
   add('turbo-stage-3', 'stage', 3, 'Turbo stage 3', 700, { accel: 0.2, speed: 0.12 },
@@ -128,26 +131,50 @@ RC.tuningParts = (function () {
   function isObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
   /* Engine and handling tiers of an older save were paid for once and
-     worked in every car: his car and every car he owns keep them. */
+     worked in every car: his car and every car he owns keep them. Part
+     families (js/tuning-turbo.js and the ones after it) register their own
+     old-save repairs through onMigrate; each gets the save, the catalogue
+     and a free fit that bills nothing, and says whether it changed
+     anything. */
+  var migrations = [];
+  function onMigrate(fn) { migrations.push(fn); }
+
+  var family = {
+    record: record,
+    part: function (id) { return byId[id] || null; },
+    at: function (slot, level) {
+      return PARTS.filter(function (x) { return x.slot === slot && x.level === level; })[0] || null;
+    },
+    give: function (r, partId) {
+      var p = byId[partId];
+      if (!p) return;
+      if (r.owned.indexOf(partId) < 0) r.owned.push(partId);
+      r.fitted[p.slot] = partId;
+    }
+  };
+
   function migrate(data) {
-    var g = data.garage;
-    if (!g || !(g.engine > 0 || g.handling > 0)) return;
-    var ids = ['own'].concat((data.ownedCars || []).map(function (c) { return c.id; }));
-    ids.forEach(function (id) {
-      var r = record(data, id, true);
-      Object.keys(KITS).forEach(function (kind) {
-        var tier = Math.min(KITS[kind].length, Math.round(g[kind]) || 0);
-        for (var i = 0; i < tier; i++) {
-          KITS[kind][i].forEach(function (partId) {
-            if (r.owned.indexOf(partId) < 0) r.owned.push(partId);
-            r.fitted[byId[partId].slot] = partId;
-          });
-        }
+    var changed = false, g = data.garage;
+    if (g && (g.engine > 0 || g.handling > 0)) {
+      var ids = ['own'].concat((data.ownedCars || []).map(function (c) { return c.id; }));
+      ids.forEach(function (id) {
+        var r = record(data, id, true);
+        Object.keys(KITS).forEach(function (kind) {
+          var tier = Math.min(KITS[kind].length, Math.round(g[kind]) || 0);
+          for (var i = 0; i < tier; i++) {
+            KITS[kind][i].forEach(function (partId) {
+              if (r.owned.indexOf(partId) < 0) r.owned.push(partId);
+              r.fitted[byId[partId].slot] = partId;
+            });
+          }
+        });
       });
-    });
-    g.engine = 0;
-    g.handling = 0;
-    RC.save.save();
+      g.engine = 0;
+      g.handling = 0;
+      changed = true;
+    }
+    migrations.forEach(function (fn) { if (fn(data, family)) changed = true; });
+    if (changed) RC.save.save();
   }
 
   function record(data, carId, create) {
@@ -390,6 +417,7 @@ RC.tuningParts = (function () {
     CATEGORIES: CATEGORIES,
     catalogue: function () { return PARTS.slice(); },
     part: function (id) { return byId[id] || null; },
+    onMigrate: onMigrate,
     cars: cars,
     current: current,
     owns: owns,
