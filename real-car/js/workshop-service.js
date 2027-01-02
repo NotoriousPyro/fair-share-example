@@ -59,7 +59,7 @@ RC.workshopService = (function () {
   function buildCard(pane) {
     card = el('div', 'ws-svc-card', pane);
     card.id = 'workshop-service-card';
-    el('div', 'ws-caption', card, 'Vehicle condition');
+    el('div', 'ws-caption', card, 'Workshop job sheet');
     var top = el('div', 'ws-svc-top', card);
     els.condition = el('div', 'ws-svc-condition', top, '100%');
     var bar = el('div', 'ws-svc-bar', top);
@@ -156,10 +156,10 @@ RC.workshopService = (function () {
       '<stop offset="0.55" stop-color="' + c + '"/>' +
       '<stop offset="1" stop-color="' + shade(colour, false) + '"/>' +
       '</linearGradient></defs>' +
-      '<rect x="2" y="2" width="60" height="36" rx="5" fill="url(#ws-svc-g' + colour + ')"/>' +
+      '<rect x="2" y="2" width="60" height="36" rx="1" fill="url(#ws-svc-g' + colour + ')"/>' +
       '<ellipse cx="32" cy="7" rx="24" ry="4" fill="#ffffff" opacity="0.20"/>' +
       '<path d="M8 34L30 4h10L18 34z" fill="#ffffff" opacity="0.13"/>' +
-      '<rect x="2" y="2" width="60" height="36" rx="5" fill="none" stroke="#000000" stroke-opacity="0.35"/>' +
+      '<rect x="2" y="2" width="60" height="36" rx="1" fill="none" stroke="#000000" stroke-opacity="0.35"/>' +
       '</svg>';
     el('span', 'ws-svc-swatch-name', button, name);
     var tag = el('span', 'ws-state ws-svc-tag', button, '');
