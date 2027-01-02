@@ -45,3 +45,47 @@ test('only a far parked car is swapped for its one-mesh copy', () => {
   assert.deepStrictEqual(seenFrom(300), [false, false], 'a knocked car keeps its own model');
   assert.strictEqual(parked.getObjectByName('lod-full').visible, true);
 });
+
+test('the player\'s own car is one shape when left far off, never while driven', () => {
+  const camera = new THREE.PerspectiveCamera();
+  let health = 100;
+  const context = { THREE, RC: { core: { renderer: { render() {} } }, camera: { camera },
+    car: { health: { max: 100, of: () => health } }, player: { state: { mode: 'foot' } } } };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/car-lod.js'), 'utf8'), context);
+  const RC = context.RC;
+  const box = () => new THREE.Mesh(new THREE.BoxGeometry(2, 1, 4), new THREE.MeshStandardMaterial());
+  const root = new THREE.Group(), model = new THREE.Group(), paint = box();
+  paint.name = 'body-paint';
+  paint.material.color.setHex(0x123456);
+  model.add(paint);
+  root.add(model);
+  new THREE.Scene().add(root);
+  let colour;
+  RC.garagePaint = { colourOf: m => m.getObjectByName('body-paint').material.color.getHex() };
+  RC.models = { vehicles: { standIn: c => { colour = c; return new THREE.Group().add(box()); } } };
+  RC.carLod.attachOwn(model, root);
+  const full = () => (model.getObjectByName('lod-full') || model).visible;
+  function seenFrom(z) {
+    camera.position.set(0, 2, z);
+    RC.carLod.update();
+    return !full();
+  }
+  assert.strictEqual(seenFrom(20), false);
+  assert.strictEqual(seenFrom(300), true);
+  assert.strictEqual(colour, 0x123456);
+  RC.player.state = { mode: 'driving', car: { mesh: root } };
+  assert.strictEqual(seenFrom(300), false, 'whole at once when he is back in it');
+  RC.player.state = { mode: 'foot' };
+  assert.strictEqual(seenFrom(300), true);
+  health = 60;
+  assert.strictEqual(seenFrom(300), false, 'a hurt car keeps its own model');
+  health = 100;
+  seenFrom(300);
+  paint.material.color.setHex(0x654321);
+  RC.carLod.repaint(root);
+  assert.strictEqual(full(), true);
+  seenFrom(300);
+  assert.strictEqual(colour, 0x654321, 'made again after a respray');
+});

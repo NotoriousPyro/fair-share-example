@@ -2841,6 +2841,7 @@ RC.car = (function () {
     if (RC.models && RC.models.sedan) {
       var sedan = RC.models.sedan({ headlightPool: true });
       exterior.add(sedan);
+      if (RC.carLod) RC.carLod.attachOwn(sedan, root);
       sedanSize = sedan.userData.size;
       /* The beams ride their own rig under the scene, not under root.
          Cockpit view hides the bodywork, and player.js hides root while

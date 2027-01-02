@@ -8,8 +8,9 @@
  * merged vertex-colored mesh, a fraction of the packed triangles and a
  * single draw call — and shows the packed model again inside NEAR
  * metres. Near cars stay pixel-identical. On hardware GPUs only a parked
- * car swaps, from PARKED_FAR metres and never on Ultra. The car the player
- * currently drives is never swapped.
+ * car swaps, from PARKED_FAR metres and never on Ultra, as does the player's
+ * own car left standing (attachOwn). The car the player currently drives is
+ * never swapped.
  *
  * The distance check runs inside a wrapper around renderer.render, so
  * the swap always follows the camera that actually draws the frame —
@@ -699,11 +700,13 @@ RC.carLod = (function () {
 
   /* whether this car stands to be shown by its copy at this distance */
   function standsFar(e, d2, camera) {
-    var g = e.group, weak = active();
+    var car = e.car || e.group, weak = active();
     /* the far twin is whole: a damaged car keeps its own model */
-    if (g.userData.damaged) return false;
+    if (car.userData.damaged) return false;
+    /* his own may also be holed, smoking or burnt out */
+    if (e.car && RC.car && RC.car.health.of(car) < RC.car.health.max) return false;
     var ultra = RC.graphicsQuality && RC.graphicsQuality.effective.longRange;
-    if (!weak && (!g.userData.unmerge || ultra)) return false;
+    if (!weak && (!(e.car || car.userData.unmerge) || ultra)) return false;
     var zoom = camera.zoom || 1;
     var limit = (e.far ? weak ? NEAR : PARKED_NEAR : weak ? FAR : PARKED_FAR) * zoom;
     return d2 > limit * limit;
@@ -730,6 +733,7 @@ RC.carLod = (function () {
       if (o.material) o.material.dispose();
     });
     mesh.visible = false;
+    mesh.castShadow = !!entry.car;  /* his own stands where he looks for it */
     mesh.userData.lodMaterial = mesh.material;
     mesh.userData.lodGroupName = entry.group.name;
     /* All full-detail content moves under one sub-group at the group
@@ -807,12 +811,14 @@ RC.carLod = (function () {
     for (var i = entries.length - 1; i >= 0; i--) {
       var e = entries[i];
       if (!e.group.parent) { entries.splice(i, 1); continue; }
-      if (!e.group.visible || e.group === driven) continue;
+      var inUse = (e.car || e.group) === driven;
+      /* his own car is whole again the moment he is back in it */
+      if (!e.group.visible || inUse && !(e.car && e.far)) continue;
       e.group.getWorldPosition(tmp);
       var dx = tmp.x - cx, dz = tmp.z - cz;
       var d2 = dx * dx + dz * dz;
-      var far = standsFar(e, d2, camera);
-      if (far && !e.twin && budget > 0) {
+      var far = !inUse && standsFar(e, d2, camera);
+      if (far && !e.twin && (budget > 0 || e.car)) {   /* his at once */
         budget--;
         makeTwin(e);
       }
@@ -845,7 +851,8 @@ RC.carLod = (function () {
   function repaint(group) {
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
-      if (e.group !== group || !e.twin) continue;
+      if ((e.car || e.group) !== group || !e.twin) continue;
+      group = e.group;
       group.remove(e.twin);
       e.twin.geometry.dispose();
       e.twin.material.dispose();
@@ -853,7 +860,8 @@ RC.carLod = (function () {
       while (e.full.children.length) group.add(e.full.children[0]);
       group.remove(e.full);
       entries.splice(i, 1);
-      pending.push({ group: group, factory: e.factory });
+      if (e.car) attachOwn(group, e.car);
+      else pending.push({ group: group, factory: e.factory });
       return;
     }
   }
@@ -863,10 +871,19 @@ RC.carLod = (function () {
     pending.push({ group: group, factory: factory });
     installWrap();
   }
+  /* The player's own sedan, as `model` inside `car`: its copy is made when
+     first left far enough behind, a plain saloon in its paint. */
+  function attachOwn(model, car) {
+    keep({ group: model, car: car, factory: function () {
+      return RC.models.vehicles.standIn(RC.garagePaint.colourOf(model));
+    } });
+    installWrap();
+  }
+
   function update() {
     installWrap();
     evaluate(RC.camera && RC.camera.camera, null);
   }
 
-  return { attach: attach, update: update, repaint: repaint };
+  return { attach: attach, attachOwn: attachOwn, update: update, repaint: repaint };
 })()
