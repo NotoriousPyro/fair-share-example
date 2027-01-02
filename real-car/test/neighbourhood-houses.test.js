@@ -114,7 +114,7 @@ test('dress adds awnings and a garage without blocking the door', () => {
   /* the door slab and its step stay clear: nothing NEW in front of the door */
   obj.updateMatrixWorld(true);
   const doorX = obj.userData.plan ? obj.userData.plan.front.x : 0;
-  let blocked = null, garageX = null, added = 0;
+  let blocked = null, added = 0;
   obj.traverse(o => {
     if (!o.isMesh || before.has(o)) return;
     added++;
@@ -125,11 +125,12 @@ test('dress adds awnings and a garage without blocking the door', () => {
         bb.max.x > doorX - 0.75 && bb.min.x < doorX + 0.75) {
       if (!blocked) blocked = [bb.min.x, bb.max.x, bb.min.y, bb.max.y, bb.min.z, bb.max.z];
     }
-    if (bb.min.x > size.x / 2 && bb.min.z < 0) garageX = [bb.min.x, bb.max.x];
   });
-  assert.ok(added > 2, 'the dress added its parts: ' + added);
+  assert.ok(added > 0, 'the dress added its parts: ' + added);
   assert.strictEqual(blocked, null, 'nothing new stands in the doorway: ' + JSON.stringify(blocked));
-  assert.ok(garageX && garageX[0] >= size.x / 2, 'the garage hangs off the drive side');
+  /* a building of its own, drawn and broken apart from the house */
+  const garage = obj.userData.outbuilding;
+  assert.ok(garage.x - garage.plan.w / 2 >= size.x / 2, 'the garage stands on the drive side');
 });
 
 /* the front-facing panes of one ground-floor window: [middle x, z] of each */

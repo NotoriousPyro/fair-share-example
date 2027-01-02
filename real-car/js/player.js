@@ -421,7 +421,7 @@ RC.player = (function () {
       if (o.obj && o.obj.userData.wheels !== undefined) vehicle(o.obj);
       /* a swimming pool stops cars; he walks into it. A shed's walls are
          RC.homes' business: it has a way in */
-      else if (!o.obj && !o.key && !(o.door && (o.door.swim || o.door.hollow))) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
+      else if (!o.obj && !o.key && !(o.door && o.door.swim)) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
     });
     if (ownStanding) vehicle(RC.car.mesh);
     props.forEach(function (p) { vehicle(p.mesh); });
@@ -536,8 +536,15 @@ RC.player = (function () {
     }
   }
 
+  function showHead(off) {
+    if (rig && rig.body && RC.lanPassengerCamera) RC.lanPassengerCamera.head(rig, !!off);
+  }
+
   function showFigure(on) {
     if (!on) clearCrouch();
+    /* Every visible figure starts with its head; showDriver removes it
+       again only while the real cockpit eye is inside that head. */
+    if (on) showHead(false);
     if (figure) figure.visible = on;
     if (contactShadow) contactShadow.visible = on;
   }
@@ -800,6 +807,16 @@ RC.player = (function () {
 
   function carMesh() { return (state.car && state.car.mesh) || RC.car.mesh; }
 
+  function firetruckCabin(mesh) {
+    return mesh && RC.models && RC.models.firetruckCabin && RC.models.firetruckCabin.of(mesh);
+  }
+
+  function fitFiretruck(mesh) {
+    if (mesh && mesh.name === 'fire-truck' && RC.models && RC.models.firetruckCabin) {
+      RC.models.firetruckCabin.fit(mesh);
+    }
+  }
+
   function jump() {
     if (RC.arrest.holding && !atFreeCruiser()) return;
     var mesh = carMesh(), body = rig && figure ? { rig: rig, figure: figure } : null;
@@ -818,6 +835,7 @@ RC.player = (function () {
       tell(isTouchDevice() ? 'Hold Exit to stop first' : 'Hold F to stop first');
       return;
     }
+    showHead(false);
     clearCrouch();
     releaseGrip();
     RC.weapons.cancelFire();
@@ -957,6 +975,7 @@ RC.player = (function () {
     var mesh = c.mesh || (c.prop ? c.prop.mesh : vehicle ? vehicle.mesh :
       c.entry ? parkedMesh(c.entry) : RC.car.mesh);
     if (!mesh || RC.car.sliding(mesh)) return;
+    if (taking) fitFiretruck(mesh);
     var path = RC.vehicleEntry.opening(mesh, -1, taking ? state.pos : null);
     if (path === null || !rig) return a.run();  // bikes have no door
     if (!path) return tell('No room to open the door');
@@ -967,6 +986,7 @@ RC.player = (function () {
       RC.car.state.speed = 0;
       path.camera = RC.camera.getMode();
       RC.camera.setMode('chase');
+      showHead(false);
       if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
       mesh.visible = true;
     }
@@ -1459,6 +1479,7 @@ RC.player = (function () {
      exterior must show), and enter() gives the mode back before the
      snap, so the view returns to what he left. */
   function restoreDriveCamera() {
+    fitFiretruck(state.car && state.car.mesh);
     if (RC.camera && typeof RC.camera.setMode === 'function') {
       RC.camera.setMode(modeBeforeExit);
     }
@@ -1749,6 +1770,9 @@ RC.player = (function () {
      of the own car). Mirrors traffic.js removeVehicle. */
   function disposeTree(root, perInstanceMaps) {
     if (!root) return;
+    if (RC.models && RC.models.firetruckCabin && typeof RC.models.firetruckCabin.dispose === 'function') {
+      RC.models.firetruckCabin.dispose(root);
+    }
     root.traverse(function (o) {
       if (o.geometry && o.geometry.dispose) o.geometry.dispose();
       if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose();
@@ -1990,7 +2014,8 @@ RC.player = (function () {
      k 0 seated to 1 standing where exit(side) puts him; tug 0..1 is how
      hard he holds himself back. The body stays with the moving car. */
   function posePulled(k, side, tug, bike) {
-    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
+    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit' &&
+      !firetruckCabin(carMesh());
     if (state.mode !== 'driving' || !figure || inside) return showFigure(false);
     showFigure(true);
     var car = RC.car.state;
@@ -2237,10 +2262,12 @@ RC.player = (function () {
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit' &&
       !(RC.workshopCamera && RC.workshopCamera.outside()) &&   /* the workshop looks in */
       !(RC.driveBy && RC.driveBy.blend);                       /* so does an aim */
+    var realInside = !!(inside && firetruckCabin(mesh));
     var arm = RC.models.driveByArm;
-    var shown = !!mesh && !inside && !!arm && !!rig;
+    var shown = !!(mesh && (!inside || realInside) && arm && rig);
     if (shown && !rig.seated) { releaseGrip(); clearCrouch(); }
     showFigure(shown);
+    showHead(!!(shown && realInside));
     if (!shown) return;
     if (rig.pistol) rig.pistol.visible = false;
     var db = RC.driveBy;
@@ -2508,6 +2535,7 @@ RC.player = (function () {
       if (fall || RC.vehicleEntry.blockedByArrest()) RC.vehicleEntry.cancel();
       else {
         figure.visible = rig.body.visible = true;
+        showHead(false);
         if (rig.pistol) rig.pistol.visible = false;
         if (contactShadow) contactShadow.visible = false;
         state.speed = 0;
@@ -2563,15 +2591,18 @@ RC.player = (function () {
           RC.vehicleRoll.pose(state.car.mesh, car.pos, car.heading);
           /* Wheel spin and steer for a taken car are driven in car.js
              update (the same pattern as his own sedan), so nothing here. */
-          /* cockpit in a taken car shows the own car's interior (its
-             exterior is hidden by setCockpitView) and hides the taken
-             body that would block the view; chase shows the taken car
-             and hides the own mesh. Enforced every frame so any camera
-             mode switch stays consistent. */
+          /* A fitted fire engine keeps its real body in both views. Other
+             taken cars keep the starter interior in cockpit and their own
+             body in chase. Enforced every frame so mode switches agree. */
           var inCockpit = RC.camera && typeof RC.camera.getMode === 'function' &&
             RC.camera.getMode() === 'cockpit';
-          state.car.mesh.visible = !inCockpit;
-          if (RC.car && RC.car.mesh) RC.car.mesh.visible = inCockpit;
+          if (firetruckCabin(state.car.mesh)) {
+            state.car.mesh.visible = true;
+            if (RC.car && RC.car.mesh) RC.car.mesh.visible = false;
+          } else {
+            state.car.mesh.visible = !inCockpit;
+            if (RC.car && RC.car.mesh) RC.car.mesh.visible = inCockpit;
+          }
         }
       }
       showDriver();

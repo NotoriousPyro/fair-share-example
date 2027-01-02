@@ -6,7 +6,7 @@
  * RC.outerSuburbYards = {
  *   yards     [{ id, kind, x0, x1, z0, z1, style }] one to a plot
  *   cars      the cars it adds to RC.data.parkedCars
- *   build()   a Group; userData.solids holds the fences and sheds,
+ *   build()   a Group; userData.solids holds the fences,
  *             userData.sheds the sheds' doors and rooms to place
  * }
  * The same town every time. Loads after outer-suburb.js and
@@ -216,15 +216,11 @@ RC.outerSuburbYards = (function () {
 
   /* a shed he can walk into (models/outbuilding-rooms.js), its door to the
      house; sheds gets what places it */
-  function shed(out, solids, sheds, x, z, r) {
+  function shed(sheds, x, z, r) {
     var wall = one(['#6f5a43', '#7b8388', '#5c6e59'], r);
-    var made = RC.models.outbuildings.spec('shed', x, z, Math.PI, 2.4, 1.8, { door: '#3f3a33', trim: '#463a2c' });
-    RC.models.outbuildings.walls(made.plan, wall, '#463a2c', '#6d5747').forEach(function (b) {
-      out.box(b[1], b[2], b[3], x - b[4], b[5] + b[2] / 2, z - b[6], b[0]);
-    });
-    if (r() < 0.6) out.box(1.1, 0.05, 0.9, x + 0.5, 2.42, z + 0.2, '#35679a', 0.4);   /* a tarp */
-    sheds.push(made);
-    solids.push({ x: x, z: z, hx: 1.2, hz: 0.9, hollow: true });   /* stops a car */
+    var tarp = r() < 0.6 ? [['#35679a', 1.1, 0.05, 0.9, -0.5, 2.37, -0.2]] : [];
+    sheds.push(RC.models.outbuildings.spec('shed', x, z, Math.PI, 2.4, 1.8,
+      { wall: wall, roof: '#6d5747', door: '#3f3a33', trim: '#463a2c' }, tarp));
   }
 
   /* pallets, timber, tyres and a ladder: work half done */
@@ -268,17 +264,17 @@ RC.outerSuburbYards = (function () {
       laundry(out, y.x0 + 1.2, y.x1 - 1.4, y.z0 + d * 0.55, r);
       p = at(0.72, 0.2); seating(out, Math.min(right, p[0]), p[1], r, false);
       bed(out, left, y.z1 - 1.5, 2.6, 1.1, r);
-      shed(out, solids, sheds, right, y.z1 - 1.7, r);
+      shed(sheds, right, y.z1 - 1.7, r);
     } else if (y.style === 'neat') {
       p = at(0.25, 0.22);
       out.box(3.4, 0.05, 2.8, left + 0.3, 0.035, p[1], '#b9b3a6');
       seating(out, left + 0.3, p[1], r, true);
       bed(out, right, y.z0 + d * 0.45, 1.4, 3.2, r);
       for (var f = y.x0 + 0.8; f < y.x1 - 0.6; f += 0.75) plant(out, f, 0, y.z1 - 0.7, 0.24 + r() * 0.14, r, true);
-      shed(out, solids, sheds, left, y.z1 - 2.4, r);
+      shed(sheds, left, y.z1 - 2.4, r);
     } else if (y.style === 'repair') {
       works(out, left + 0.4, y.z0 + d * 0.5, r);
-      shed(out, solids, sheds, right, y.z1 - 1.7, r);
+      shed(sheds, right, y.z1 - 1.7, r);
       out.patch(right - 0.6, y.z0 + 3, 3, 3.4, 0.022, '#63605a', r);
       chair(out, right - 0.4, y.z0 + 3, r() * 6, '#7d3f36');
       /* a trailer being mended */
@@ -293,7 +289,7 @@ RC.outerSuburbYards = (function () {
           p[0] + side * Math.cos(0.2), 0.34, p[1] - side * Math.sin(0.2), '#1c1d1f', 0.2);
       });
     } else if (y.style === 'junk') {
-      shed(out, solids, sheds, left, y.z1 - 1.6, r);
+      shed(sheds, left, y.z1 - 1.6, r);
       works(out, right - 1.4, y.z1 - 5, r);
       /* a sofa put out, and its cushion on the ground */
       solids.push({ x: right, z: y.z0 + 2.9, hx: 0.95, hz: 0.55 });

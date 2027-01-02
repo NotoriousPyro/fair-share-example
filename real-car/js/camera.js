@@ -385,7 +385,7 @@ RC.camera = (function () {
   /* borrowed: a view from another's car, which has nothing to do with his own */
   function setMode(m, borrowed) {
     mode = m === 'cockpit' ? 'cockpit' : 'chase';
-    if (!borrowed && RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
+    if (!borrowed && !firetruckMesh() && RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
   }
 
   function getMode() { return mode; }
@@ -450,6 +450,12 @@ RC.camera = (function () {
     var ps = RC.player && RC.player.state;
     if (!ps || RC.flight && RC.flight.active && RC.flight.active()) return false;
     return ps.mode === 'driving' || ps.mode === 'passenger' && !!RC.lanVehicles && RC.lanVehicles.riding !== null;
+  }
+
+  /* A fitted fire engine keeps its own body and sprung eye in both views. */
+  function firetruckMesh() {
+    var ps = RC.player && RC.player.state, mesh = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
+    return mesh && RC.models && RC.models.firetruckCabin && RC.models.firetruckCabin.of(mesh) ? mesh : null;
   }
 
   /* the view from outside such a car goes all the way round it */
@@ -1151,6 +1157,8 @@ RC.camera = (function () {
   }
 
   function cockpitTarget(carState, outPos, outLook) {
+    var truck = firetruckMesh();
+    if (truck && RC.models.firetruckCabin.target(truck, outPos, outLook, lookYaw, lookPitch, camera.up)) return;
     var eye = carState.eye || carState.seatEye || tuning.cockpitEye;   /* a passenger has his own */
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
