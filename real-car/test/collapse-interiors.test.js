@@ -38,6 +38,12 @@ function load(withUpper) {
     hidden.visible = false;
     hidden.add(new THREE.Mesh(new THREE.BoxGeometry()));
     inside.add(upper, hidden);
+    /* out of sight from the street, as homes.js leaves it, and one thing taken */
+    const unseen = upper.children[1], taken = new THREE.Mesh(new THREE.BoxGeometry());
+    unseen.visible = taken.visible = false;
+    upper.add(taken);
+    upper.fittings = [{ item: unseen }, { item: taken }];
+    upper.userData.valuables = [{ object: taken }];
   }
   scene.add(body, inside);
   inside.updateMatrixWorld(true);
@@ -85,7 +91,7 @@ test('every furnished floor is staged, upper groups at their own height', () => 
   const copy = shown()[0];
   assert.ok(copy, 'the copy is shown');
   /* ground floor's two meshes and the upper floor's two, at its height */
-  assert.strictEqual(copy.children.length, 4, 'ground and upper floors are both copied');
+  assert.strictEqual(copy.children.length, 4, 'both floors, with what is only out of sight, without what was taken');
   const raised = copy.children.filter(m => Math.abs(m.matrix.elements[13] - 3.1) < 1e-6);
   assert.strictEqual(raised.length, 2, 'the upper floor keeps its own height');
   assert.ok(!copy.children.some(m => m.userData.source.parent === hidden),

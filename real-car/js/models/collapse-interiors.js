@@ -43,14 +43,17 @@ RC.models.collapseInteriors = (function () {
       group.position.copy(f.body.position);
       group.rotation.copy(f.body.rotation);
       f.inside.updateMatrixWorld(true);
-      /* Every floor that shows is staged: the ground floor and each upper
-         group are children of the inside, and a floor whose group is hidden
-         (not ready yet) stays out of the copy, so the ruin shows exactly
-         the rooms the house showed — no floor lost, none drawn twice. */
+      /* The ground floor and each upper group are children of the inside. */
       f.inside.children.forEach(function (floor) {
+        var culled = (floor.fittings || []).map(function (e) { return e.item; });
+        var valuables = (floor.userData.valuables || []).map(function (v) { return v.object; });
         floor.traverse(function (o) {
           if (!o.isMesh) return;
-          for (var p = o; p && p !== f.inside; p = p.parent) if (!p.visible) return;
+          /* a floor not ready yet, or a thing he has taken, stays out; what
+             homes.js only hides from this viewpoint is still in the house */
+          for (var p = o; p && p !== f.inside; p = p.parent) {
+            if (!p.visible && (culled.indexOf(p) < 0 || valuables.indexOf(p) >= 0)) return;
+          }
           list.push(o);
         });
       });
