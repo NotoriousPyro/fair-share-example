@@ -734,13 +734,13 @@ RC.emergency = (function () {
       var start = new THREE.Vector3((red ? -1 : 1) * size.x * 0.29, size.height + 1, size.z * 0.35);
       var ray = new THREE.Raycaster(group.localToWorld(start), down);
       var hit = ray.intersectObject(model, true)[0];
-      if (!hit || group.worldToLocal(hit.point).y < size.height * 0.35) return;
+      if (!hit || group.worldToLocal(hit.point.clone()).y < size.height * 0.35) return;
       var rear = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.22), lamp.material);
       rear.name = 'rear-flasher';
-      rear.position.copy(hit.point);
+      /* on the body that carries the lamp, so it pitches and rolls with it */
+      rear.position.copy(lamp.parent.worldToLocal(hit.point));
       rear.position.y += 0.06;
-      group.add(rear);
-      if (group !== model) model.attach(rear);
+      lamp.parent.add(rear);
       flare(rear, colour, list);
     });
   }

@@ -234,7 +234,7 @@ RC.audio = (function () {
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
     return { out: out, trim: trim, eg: eg, lp: lp, hp: hp,
-             bank: null, road: null, f0: 0,   /* the recorded loops, once decoded */
+             bank: null, layers: null, road: null, f0: 0,   /* the recorded loops, once decoded */
              bp: bp, ng: ng, noise: noise,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
              sources: [noise, tire, wind],
@@ -416,11 +416,24 @@ RC.audio = (function () {
       v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
       v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
     }
+    var ps = RC.player && RC.player.state;
+    /* exhaust, block, intake and transmission beside the recordings, once
+       those are there; after the shift envelope, so a change takes them too */
+    if (RC.engineLayers && v.bank) {
+      var machine = { f0: f0 * family.pitch, rpm: rpm, load: load, overrun: engine.overrun,
+        speed: speed, tone: family.tone, gain: Math.max(gain * fade * family.level, 0.0001),
+        parts: rode ? rode.engine && rode.engine.parts : drivetrain && drivetrain.parts };
+      if (v.layers) v.layers.update(machine, t);
+      else if (RC.engineLayers.ready(ac)) {
+        v.layers = RC.engineLayers.create(ac, v.trim, machine);
+        v.sources.push.apply(v.sources, v.layers.sources);
+        v.nodes.push.apply(v.nodes, v.layers.nodes);
+      }
+    }
     /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
     if (RC.tuningAudio) {
-      var ps = RC.player && RC.player.state;
       RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: load,
-        fade: fade, gain: Math.max(gain * fade, 0.0001), cutoff: cutoff,
+        fade: fade,
         engine: rode && rode.engine, driving: !!rode || !ps || ps.mode === 'driving' });
     }
     var gear = st.gear || 1;
@@ -1058,6 +1071,7 @@ RC.audio = (function () {
       f0: Math.round(voice.f0 * 10) / 10,
       family: voice.family,
       loops: voice.bank && voice.bank.weights,
+      layers: voice.layers && voice.layers.levels,
       cutoff: Math.round(voice.lp.frequency.value),
       engineGain: Math.round(voice.eg.gain.value * 10000) / 10000,
       noiseGain: Math.round(voice.ng.gain.value * 10000) / 10000,

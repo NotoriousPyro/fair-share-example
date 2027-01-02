@@ -37,6 +37,7 @@ RC.lanAircraft = (function () {
   var mine = null;          /* the craft I fly, or wrecked: { i, burnt, rotor } */
   var rotors = {};          /* by craft: the last rotor damage heard */
   var elapsed = 0;
+  var toldStands = 0;
 
   function lan() { return RC.lan; }
   function craftNo(v) { return Number.isInteger(v) && v >= 0 && v < 8; }
@@ -343,8 +344,20 @@ RC.lanAircraft = (function () {
     }
   }
 
+  /* a city has no airfield of its own: it is told where the craft stand */
+  function tellStands() {
+    if (!lan().dedicated || toldStands === crafts().length) return;
+    toldStands = crafts().length;
+    lan().send('stands', crafts().map(function (c) {
+      var h = c.home;
+      return [cm(h.x), cm(h.y), cm(h.z), Math.round(c.homeYaw * 1000), cm(c.door.x), cm(c.door.z),
+        c.mesh.userData.jet ? 100 : 0];
+    }));
+  }
+
   function update(dt) {
     if (!lan().id || !crafts().length) return;
+    tellStands();
     settle();
     crafts().forEach(function (c) { if (c.remote) parts.glide(c, dt); });
     /* a new round stood him up again */
@@ -372,7 +385,7 @@ RC.lanAircraft = (function () {
       c.remote = c.to = null;
       RC.flight.stand(c);
     });
-    said = {}; crew = []; rotors = {}; mine = null;
+    said = {}; crew = []; rotors = {}; mine = null; toldStands = 0;
     seats = RC.lanVehicleSeats();
   }
 

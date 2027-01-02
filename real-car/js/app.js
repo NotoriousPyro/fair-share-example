@@ -110,7 +110,8 @@ RC.app = (function () {
         view(function (cam) { RC.models.patientStretcher.warmUp(cam); }),
         view(function (cam) { RC.armyResponse.warmUp(cam); }),
         function () { RC.models.interiors.warmPlayer(RC.core.renderer); },
-        view(RC.core.warmShadows)
+        view(RC.core.warmShadows),
+        RC.core.sharpen
       ];
     }
     if (playParts.length && !playParts[0]()) playParts.shift();
@@ -594,6 +595,7 @@ RC.app = (function () {
       RC.armyResponse.warmUp(RC.camera.camera);
       RC.models.interiors.warmPlayer(RC.core.renderer);
       RC.core.warmShadows(RC.camera.camera);
+      RC.core.sharpen();
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
