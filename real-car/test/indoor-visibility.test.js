@@ -101,3 +101,57 @@ test('a home tells its windows, its glass and its door, from its ground floor on
   assert.strictEqual(homes.shelter(new THREE.Vector3(104.9, 1.7, 0)), null, 'in the wall');
   assert.strictEqual(homes.shelter(new THREE.Vector3(100, 1.7, 6)), null, 'outdoors');
 });
+
+test('through a window only what can be seen there, or throws its shadow there, is drawn', () => {
+  const context = { THREE, RC: {} };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/world/indoor-visibility.js'), 'utf8'), context);
+  const RC = context.RC;
+  const scene = new THREE.Scene(), world = Object.assign(new THREE.Group(), { name: 'world' });
+  const house = new THREE.Mesh(new THREE.BoxGeometry(8, 4, 8));
+  const building = (x, z) => {
+    const lod = new THREE.LOD();
+    const block = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 4));
+    block.position.y = 2;
+    lod.addLevel(block, 0);
+    lod.position.set(x, 0, z);
+    world.add(lod);
+    return lod;
+  };
+  const ahead = building(0, -40), aside = building(40, -30), behind = building(0, 40);
+  const car = Object.assign(new THREE.Group(), { userData: { size: { x: 2, z: 4, height: 1.5 } } });
+  car.position.set(40, 0, -30);
+  const batch = new THREE.Group();          /* nobody knows where its things are */
+  world.add(house, batch);
+  scene.add(world, car);
+  world.updateMatrixWorld(true);
+  RC.farm = { shelter: () => ({ building: house, keep: [],
+    openings: [new THREE.Box3(new THREE.Vector3(-0.5, 1, -4), new THREE.Vector3(0.5, 2, -4))] }) };
+  const camera = new THREE.PerspectiveCamera(75, 1.6, 0.1, 500);
+  camera.position.set(0, 1.5, 0);
+  const drawn = () => {
+    let during;
+    RC.indoorVisibility.render({ render: () => {
+      during = [ahead, aside, behind, car, batch].map(o => o.visible);
+    } }, scene, camera);
+    return during;
+  };
+  assert.deepStrictEqual(drawn(), [true, false, false, false, true]);
+  car.position.set(1, 0, -20);
+  assert.deepStrictEqual(drawn(), [true, false, false, true, true], 'it drives past the window');
+  const sun = new THREE.DirectionalLight();
+  sun.castShadow = true;
+  sun.position.set(40, 2, -30);
+  sun.target.position.set(0, -3, -30);      /* low, from the side */
+  scene.add(sun);
+  assert.deepStrictEqual(drawn(), [true, true, false, true, true], 'its shadow reaches into view');
+  scene.remove(sun);
+  /* only its front is built, well to the side; the rest of it reaches into view */
+  const shop = building(12, -10);
+  shop.userData.size = { x: 30, z: 4, height: 4 };
+  world.updateMatrixWorld(true);
+  let seen;
+  RC.indoorVisibility.render({ render: () => { seen = shop.visible; } }, scene, camera);
+  assert.ok(seen, 'its footprint counts');
+});

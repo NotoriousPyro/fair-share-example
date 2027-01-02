@@ -367,6 +367,17 @@ RC.buildingDamage = (function () {
     return pane;
   }
 
+  /* The airfield glass loses the very section that was struck, once the pane
+     has lost any: a crack leaves it in its frame. */
+  function openAirfield(body, win, pane) {
+    if (pane.gone && RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
+  }
+
+  /* What is left of that section hangs in an opening that is seen through. */
+  function seenThrough(body, win) {
+    return !!(win.clear || RC.models.airfieldFittings && RC.models.airfieldFittings.panes(body).length);
+  }
+
   /* An explosion takes the glass of every window that faces it within reach,
      on any side and storey. */
   function shatter(body, point, radius) {
@@ -380,13 +391,12 @@ RC.buildingDamage = (function () {
       var to = new THREE.Vector3(point.x, point.y, point.z).sub(center);
       var d = to.length();
       if (d >= radius || to.dot(normal) <= 0 || bayDown(body, center.x, center.z)) return;
-      var clear = !!win.clear || body.name === 'house' && !!body.userData.plan;
+      var clear = seenThrough(body, win) || body.name === 'house' && !!body.userData.plan;
       var pane = paneAt(body, center, normal, win.w, win.h, clear);
       /* near, only teeth stay in the frame; far off, a hole */
       pane.gone = pane.mesh.userData.hit(center, 20,
         Math.min(win.w, win.h) * (d < radius * 0.6 ? 0.55 : 1 - d / radius));
-      /* the airfield glass loses the very section that was struck */
-      if (RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
+      openAirfield(body, win, pane);
     });
   }
 
@@ -406,13 +416,12 @@ RC.buildingDamage = (function () {
       /* the car is wider than the one point of contact */
       if (Math.abs(depth) > 1.3 || Math.abs(along) > win.w / 2 + 0.5 || low > 1.6) return;   /* up to a car's roof */
       var pane = paneAt(body, body.localToWorld(new THREE.Vector3(win.x, win.y, win.z)),
-        new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn), win.w, win.h, !!win.clear);
+        new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn), win.w, win.h, seenThrough(body, win));
       var u = Math.max(-win.w / 2 + 0.1, Math.min(win.w / 2 - 0.1, along));
       var point = body.localToWorld(new THREE.Vector3(win.x + win.nz * u,
         Math.max(low + 0.2, 0.85), win.z - win.nx * u));
       pane.gone = pane.mesh.userData.hit(point, speed);
-      /* the airfield glass loses the very section that was struck */
-      if (RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
+      openAirfield(body, win, pane);
       struck = { point: point, normal: new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn),
         gone: pane.gone, below: null };
       if (body.name === 'home' && low > 0.8) {
@@ -889,6 +898,10 @@ RC.buildingDamage = (function () {
     /* what is solid changed with it: the car and the walker look again */
     f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     if (w.level) puncture(f, w);
+    else {
+      var hole = holeOf(w);
+      dropPanes(f.body, [[hole.x0, hole.x1, 0, f.storey, hole.z0, hole.z1]]);
+    }
     tell('rc:structure-damaged', { body: f.body, level: w.level, x0: Math.min(w.ax, w.bx), x1: Math.max(w.ax, w.bx),
       z0: Math.min(w.az, w.bz), z1: Math.max(w.az, w.bz) });
     if (!RC.impactDebris) return;
@@ -2058,6 +2071,8 @@ RC.buildingDamage = (function () {
         saved.bare = t.geo;
         mesh.geometry = t.geo;
         hangCut(f, mesh, t.geo, t.bent);
+        /* a wall hanging out of true keeps the edge it had */
+        if (!t.bent) tearEdge(f, { mesh: mesh, torn: edgeOf(body, saved.was, t.geo) });
         if (t.took) releaseDebris(f, mesh, t.took);
       });
       if (stale) {
@@ -2554,6 +2569,30 @@ RC.buildingDamage = (function () {
     });
   }
 
+  function edgeOf(body, was, left) {
+    var edges = RC.models.fractureEdges;
+    return edges ? edges.between(was, left, boarded(body)) : null;
+  }
+
+  /* The thickness shown at the torn border of a wall that stays up. It hangs
+     with the wall it edges, and goes when that is cut again or rebuilt. */
+  function tearEdge(f, r) {
+    var old = r.mesh.getObjectByName('torn-edge');
+    if (old) {
+      f.kept.delete(old);
+      r.mesh.remove(old);
+      old.geometry.dispose();
+    }
+    if (!r.torn) return;
+    var edge = r.edge = new THREE.Mesh(r.torn, RC.models.fractureEdges.material());
+    edge.name = 'torn-edge';
+    edge.userData.ruin = true;
+    edge.castShadow = true;
+    edge.raycast = function () {};
+    r.mesh.add(edge);
+    (f.edges || (f.edges = [])).push(edge);
+  }
+
   /* The storeys from `level` up come down in these bays. */
   function* collapse(f, bays, level) {
     var body = f.body, full = body.levels ? body.levels[0].object : body;
@@ -2619,7 +2658,8 @@ RC.buildingDamage = (function () {
       var base = saved ? saved.bare : rec ? rec.base : o.geometry;
       var cut = yield* carve(base, matrix, o.name === 'distant-rooms' ? open : boxes);
       if (!cut) continue;
-      replacements.push({ mesh: o, saved: saved, bare: cut.keep, geo: yield* lined(cut.keep, matrix, eaves, o.userData.undersideTint) });
+      replacements.push({ mesh: o, saved: saved, bare: cut.keep,
+        torn: edgeOf(body, saved ? saved.was : o.geometry, cut.keep), geo: yield* lined(cut.keep, matrix, eaves, o.userData.undersideTint) });
       var p = o, drawn = false;
       while (p) { drawn = drawn || p === full; p = p.parent; }
       if (drawn) {
@@ -2683,7 +2723,7 @@ RC.buildingDamage = (function () {
     var deformation = RC.models.structuralDeformation;
     /* All that takes frames comes first, while the building still stands as
        it was drawn: the break below is made in one. */
-    var bentSections = [], bentKept = [];
+    var bentSections = [], bentKept = [], bentEdges = [];
     /* Held to this sag while it is cut, over many frames: what comes meanwhile
        is taken up after the break, or the cutting might never catch up. */
     f.posing = true;
@@ -2698,6 +2738,12 @@ RC.buildingDamage = (function () {
             new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
           hung.cut = kept;
           bentKept.push(hung);
+          if (kept.torn) {
+            var edge = yield* bentCopy(f, kept.torn,
+              new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
+            edge.cut = kept;
+            bentEdges.push(edge);
+          }
         }
       }
     } finally {
@@ -2717,11 +2763,16 @@ RC.buildingDamage = (function () {
       } else f.saved.push(prev = { mesh: mesh, was: mesh.geometry });
       prev.bare = r.bare;
       mesh.geometry = r.geo;
+      tearEdge(f, r);
     });
     /* what stays up goes on hanging as it hung */
     bentKept.forEach(function (t) {
       hangCut(f, t.cut.mesh, t.cut.geo, t);
       t.cut.mesh.geometry = t.geo;
+    });
+    bentEdges.forEach(function (t) {
+      hangCut(f, t.cut.edge, t.cut.torn, t);
+      t.cut.edge.geometry = t.geo;
     });
     if (f.bent) {
       f.bent = Array.from(f.kept.values());
@@ -3691,6 +3742,11 @@ RC.buildingDamage = (function () {
     Array.from(f.kept.keys()).forEach(function (mesh) { drop(f, mesh); });
     if (f.cutting) scrap(f.cutting.group);
     f.pieces.forEach(scrap);
+    (f.edges || []).forEach(function (edge) {
+      if (edge.parent) edge.parent.remove(edge);
+      edge.geometry.dispose();
+    });
+    f.edges = [];
     f.saved.forEach(function (s) {
       s.mesh.geometry.dispose();
       if (s.bare !== s.mesh.geometry) s.bare.dispose();
