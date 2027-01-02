@@ -171,7 +171,7 @@ test('end reports late and restores the shell', () => {
   assert.strictEqual(c2.poses(f2), null, 'poses cleared');
 });
 
-test('without section spans the shell falls back to one uniform scale', () => {
+test('without section spans the shell still breaks into height-band slabs', () => {
   const f = realHouse('cottage');
   const c = f.collapse;
   /* strip section spans to simulate models built before section-awareness */
@@ -181,7 +181,12 @@ test('without section spans the shell falls back to one uniform scale', () => {
     }
   });
   c.sink(f, 1);
-  assert.strictEqual(c.poses(f), null, 'no slab poses without spans');
-  assert(f.body.scale.y < 1, 'uniform scale fallback');
+  const poses = c.poses(f);
+  assert(poses && poses.length >= 1, 'height-band slabs created: ' + (poses && poses.length));
+  /* every visible mesh is hidden and replaced by slab meshes */
+  assert(f.sinking.hidden.length > 0, 'originals hidden');
+  f.sinking.hidden.forEach(m => assert(!m.visible, 'original hidden'));
+  const slabMeshes = f.body.children.filter(o => o.isMesh && o.visible);
+  assert(slabMeshes.length > 0, 'slab meshes visible');
   c.end(f);
 });
