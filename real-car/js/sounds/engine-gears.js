@@ -70,7 +70,7 @@
       if (c.race) toLevel[0] = rolling * (COAST.level + (DRIVE.level - COAST.level) * c.load);
       for (var i = 0; i < 3; i++) {
         var share = c.race ? COAST.tones[i] + (DRIVE.tones[i] - COAST.tones[i]) * c.load : i ? 0 : 1;
-        toTone[i] = share * Math.min(1, SHRILL / ((i + 1) * now.gear || 1));
+        toTone[i] = share * (c.race ? Math.min(1, SHRILL / ((i + 1) * now.gear || 1)) : 1);
       }
       /* another pair of wheels is at its own pitch at once, not swept there */
       if (!c.cvt && c.ratio !== ratio) hz[0] = now.gear;

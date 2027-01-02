@@ -35,9 +35,9 @@ test('it is heard under load and silent standing', () => {
 });
 
 /* how loud the tone of one pitch is in a second of a steady box */
-function heard(extra, load, times) {
+function heard(extra, load, times, speed = 25) {
   const rate = 16000, g = gears.create(rate);
-  const c = Object.assign(gears.shafts(Object.assign({}, box, extra), 25), { load });
+  const c = Object.assign(gears.shafts(Object.assign({}, box, extra), speed), { load });
   g.tune(c);
   for (let i = 0; i < rate; i++) g.run();
   const hz = gears.mesh(c).gear * times;
@@ -57,4 +57,11 @@ test('a race box sings louder than an ordinary one, and coasts on its octave', (
   assert.ok(heard(race, 0, 1) < 0.4 * heard(race, 1, 1), 'softer off the throttle');
   assert.ok(heard(race, 0, 2) > 1.5 * heard(race, 0, 1), 'another note there');
   assert.ok(heard(race, 1, 2) < heard(race, 1, 1));
+});
+
+test('only a race box fades where it would whistle', () => {
+  const top = { ratio: 0.8 };
+  assert.ok(gears.mesh(gears.shafts(Object.assign({}, box, top), 70)).gear > 2200);
+  assert.ok(Math.abs(heard(top, 1, 1, 70) - 0.016) < 0.001, 'an ordinary one is as loud as before');
+  assert.ok(heard({ ratio: 0.8, race: true }, 1, 1, 70) < 0.07 * 0.8);
 });
