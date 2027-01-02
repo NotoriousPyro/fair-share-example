@@ -61,11 +61,33 @@ test('rooms come on approach, go far behind, and stay on a damaged house', () =>
   harmed = false;
 });
 
-test('a blow gets the rooms at once, and only once', () => {
+test('a collapse has the rooms put on a step at a time, and only once', () => {
   const b = house(5000);
-  RC.buildingStream.ensure(b);
-  RC.buildingStream.ensure(b);
+  const job = RC.buildingStream.steps(b);
+  assert.ok(!job.next().done && rooms(b).length === 0, 'not all at once');
+  while (!job.next().done);
+  assert.ok(RC.buildingStream.steps(b).next().done);
   assert.ok(rooms(b).length === 1 && !panes(b));
   at(5000);
   assert.strictEqual(rooms(b).length, 1);
+});
+
+test('the camera may finish the rooms first', () => {
+  const b = house(8000), before = made;
+  const job = RC.buildingStream.steps(b);
+  job.next();
+  at(8000);
+  assert.ok(job.next().done);
+  assert.strictEqual(rooms(b).length, 1);
+  assert.strictEqual(made, before + 1, 'the other work is dropped');
+});
+
+test('rooms of a repaired house are let go again', () => {
+  const b = house(11000);
+  harmed = true;
+  for (const step of RC.buildingStream.steps(b)) ;
+  harmed = false;
+  at(11000);
+  at(0);
+  assert.strictEqual(rooms(b).length, 0);
 });

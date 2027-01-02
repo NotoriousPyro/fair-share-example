@@ -196,7 +196,6 @@ RC.buildingDamage = (function () {
   /* A blow on the porch, short of the wall: the railing, or the brick of
      the pier it stands between. */
   function hurt(body) {
-    if (RC.buildingStream) RC.buildingStream.ensure(body);   /* whole, before it breaks */
     if (!RC.buildingRestoration) return;
     damaged.add(body);
     RC.buildingRestoration.touch(body);
@@ -1524,6 +1523,7 @@ RC.buildingDamage = (function () {
     }
     body.traverse(visit);
     f.rooted = insideOf(body);
+    f.distant = distantOf(body);
     if (f.rooted && !f.hurt) f.rooted.traverse(visit);
     if (f.real) f.real.traverse(visit);
     f.todo = later.reverse();
@@ -1569,6 +1569,9 @@ RC.buildingDamage = (function () {
   function homeOf(body) {
     return RC.homes && RC.homes.list.filter(function (h) { return h.shell === body; })[0];
   }
+
+  /* the simple rooms behind the windows, once js/world/building-stream.js has them on */
+  function distantOf(body) { return body.children.find(function (o) { return o.name === 'distant-rooms'; }); }
 
   /* the furnished rooms there are, on the ground and over it */
   function furnishedRooms(body) {
@@ -2747,7 +2750,8 @@ RC.buildingDamage = (function () {
     // Prepare all replacements off scene. Commit the break together
     // so an intact floor is never left hanging over a half-cut shell.
     var meshes = [], replacements = [];
-    if (RC.buildingStream) RC.buildingStream.ensure(body);     /* its rooms are cut too */
+    /* its rooms are cut too */
+    if (RC.buildingStream) yield* RC.buildingStream.steps(body);
     body.traverse(function (o) {
       if (o.isMesh && o.name !== 'pane-stand-in' && !o.isInstancedMesh && o !== f.ruin && !o.userData.ruin && !o.userData.canopy) meshes.push(o);
     });
@@ -3761,7 +3765,9 @@ RC.buildingDamage = (function () {
       if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
       if (f.creak > 0 && (f.creak -= dt) <= 0) straight(f.body, function () { give(f); });
       /* rooms finished, or made anew, since it was bent */
-      if (f.bent && insideOf(f.body) !== f.rooted) straight(f.body, function () {});
+      if (f.bent && (insideOf(f.body) !== f.rooted || distantOf(f.body) !== f.distant)) {
+        straight(f.body, function () {});
+      }
       flex(f, dt);
       if (f.cut && f.inside) cutInside(f);
       if (f.wave || f.cutting || f.todo.length) busy.push(f);
