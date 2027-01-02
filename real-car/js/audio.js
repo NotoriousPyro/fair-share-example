@@ -236,7 +236,7 @@ RC.audio = (function () {
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
     return { out: out, trim: trim, eg: eg, lp: lp, hp: hp,
-             bank: null, layers: null, road: null, f0: 0,   /* the recorded loops, once decoded */
+             bank: null, retiring: null, layers: null, road: null, f0: 0,   /* the recorded loops, once decoded */
              bp: bp, ng: ng, noise: noise,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
              sources: [noise, tire, wind],
@@ -328,7 +328,10 @@ RC.audio = (function () {
 
   /* Fade the old loops out under the new ones, then let them go. */
   function dropBank(v, t) {
-    var bank = v.bank;
+    var bank = v.bank, older = v.retiring;
+    v.retiring = null;
+    /* another switch during the fade ends the oldest one, not the current */
+    if (older) older.sources.forEach(function (s) { try { s.stop(t); } catch (e) {} });
     Object.keys(bank.layers).forEach(function (name) {
       var gain = bank.layers[name].gain.gain;
       gain.cancelScheduledValues(t);
@@ -338,7 +341,9 @@ RC.audio = (function () {
     function release() {
       if (--left) return;
       bank.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+      if (v.retiring === bank) v.retiring = null;
     }
+    v.retiring = bank;
     bank.sources.forEach(function (s) {
       s.onended = release;
       try { s.stop(t + HANDOVER); } catch (e) { release(); }

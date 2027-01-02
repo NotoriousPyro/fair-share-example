@@ -44,7 +44,7 @@ function game() {
   };
   const frame = () => RC.audio.engine(2000);
   const playing = () => sources.filter(s => s.loop && s.buffer && !s.buffer.getChannelData && !s.buffer.length && s.stopped === undefined);
-  return { RC, ac, scripts, decodes, arrive, frame, playing };
+  return { RC, ac, scripts, decodes, sources, arrive, frame, playing };
 }
 
 test('the old engine plays on until the new one is ready, then gives way', () => {
@@ -83,6 +83,23 @@ test('a set that fails leaves the engine sounding and is asked for again only la
   g.arrive('heavy');
   g.frame();
   assert.strictEqual(g.playing().length, 2);
+});
+
+test('a rapid switch back keeps only the outgoing and incoming banks', () => {
+  const g = game();
+  g.frame();
+  g.arrive('stock');
+  g.frame();
+  g.RC.car.mesh = { heavy: true };
+  g.frame();
+  g.arrive('heavy');
+  g.frame();
+  g.ac.currentTime += 0.1;
+  g.RC.car.mesh = {};
+  g.frame();
+  const live = g.sources.filter(s => s.loop && s.buffer && !s.buffer.getChannelData && !s.buffer.length &&
+    (s.stopped === undefined || s.stopped > g.ac.currentTime));
+  assert.strictEqual(live.length, 4, 'two loops from each of two banks, not three banks');
 });
 
 test('a recording that will not decode, or throws, is tried again', () => {
