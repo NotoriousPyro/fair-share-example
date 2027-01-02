@@ -3,6 +3,9 @@ window.RC = window.RC || {};
 RC.core = (function () {
   'use strict';
 
+  /* device pixels a CSS pixel is drawn with, at most; and in Ultra */
+  var RATIO = 2, NATIVE_RATIO = 3;
+  var SHADOW_MAP = 4096, FINE_SHADOW_MAP = 8192;   /* texels a side */
   var renderer = null;
   var scene = null;
   var sun = null;
@@ -66,7 +69,8 @@ RC.core = (function () {
   // Hardware only seeds Auto and selects immutable renderer/batching paths.
   // Frame timings determine the detail used after play begins.
   function pixelRatio() {
-    return Math.min(window.devicePixelRatio || 1, 2) * RC.graphicsQuality.effective.scale;
+    var detail = RC.graphicsQuality.effective;
+    return Math.min(window.devicePixelRatio || 1, detail.nativeClarity ? NATIVE_RATIO : RATIO) * detail.scale;
   }
 
   /* What gives a thing that throws a shadow a shader of its own. */
@@ -138,6 +142,15 @@ RC.core = (function () {
     // Manual Off can happen after the same programs have warmed. Keep
     // those programs too, with no shadow pass and no stale map samples.
     var parked = !enabled && !!sun.shadow.map;
+    var size = detail.fineShadows && renderer.capabilities.maxTextureSize >= FINE_SHADOW_MAP ?
+      FINE_SHADOW_MAP : SHADOW_MAP;
+    /* three.js makes a map once: another size needs the old one let go. With
+       shadows off the parked one stays. */
+    if (enabled && size !== sun.shadow.mapSize.x) {
+      sun.shadow.mapSize.set(size, size);
+      if (sun.shadow.map) sun.shadow.map.dispose();
+      sun.shadow.map = null;
+    }
     sun.castShadow = renderer.shadowMap.enabled = enabled || parked;
     renderer.shadowMap.autoUpdate = !parked;
     sun.shadow.autoUpdate = detail.shadows === 'high';
@@ -145,6 +158,30 @@ RC.core = (function () {
     if (parked) sun.shadow.matrix.set(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1);
     api.quality = (RC.graphicsQuality.preset ? RC.graphicsQuality.preset + ' (URL override)' : detail.mode) +
       ', scale ' + detail.scale + ', shadows ' + detail.shadows;
+    sharpen();
+  }
+
+  /* Ultra filters every surface's picture as finely as the card can, so roads
+     and walls stay crisp at a glance along them; other modes give each its own
+     filtering back. Called again once the world is built. */
+  var sharpened = false;
+  function sharpen() {
+    var fine = RC.graphicsQuality.effective.fineTextures;
+    if (!api.scene || (!fine && !sharpened)) return;
+    sharpened = fine;
+    var most = renderer.capabilities.getMaxAnisotropy();
+    api.scene.traverse(function (o) {
+      [].concat(o.material || []).forEach(function (m) {
+        var map = m.map;
+        if (!map || !map.image || map.isRenderTargetTexture) return;
+        var own = map.userData.anisotropy === undefined ? map.anisotropy : map.userData.anisotropy;
+        var wanted = fine ? most : own;
+        map.userData.anisotropy = own;
+        if (map.anisotropy === wanted) return;
+        map.anisotropy = wanted;
+        map.needsUpdate = true;
+      });
+    });
   }
 
   function noGraphics(container) {
@@ -213,7 +250,7 @@ RC.core = (function () {
 
     sun = new THREE.DirectionalLight(0xfff1de, 3.0);
     sun.position.set(70, 110, 45);
-    sun.shadow.mapSize.set(4096, 4096); /* 0.063 m/texel over +/-130 m: fine enough that normalBias 0.10 (data/atmosphere.js) clears glass acne without detaching trunk shadows */
+    sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP); /* 0.063 m/texel over +/-130 m: fine enough that normalBias 0.10 (data/atmosphere.js) clears glass acne without detaching trunk shadows */
     sun.shadow.camera.left = -130;
     sun.shadow.camera.right = 130;
     sun.shadow.camera.top = 130;
@@ -242,9 +279,9 @@ RC.core = (function () {
 
     api.renderer = renderer;
     api.weak = weak;
-    RC.graphicsQuality.onChange(applyQuality);
     api.scene = scene;
     api.sun = sun;
+    RC.graphicsQuality.onChange(applyQuality);
   }
 
   function onResize() {
@@ -299,6 +336,7 @@ RC.core = (function () {
   var api = {
     init: init,
     warmShadows: warmShadows,
+    sharpen: sharpen,
     keepShaders: keepShaders,
     shadowSamples: shadowSamples,
     softwareRenderer: softwareRenderer,

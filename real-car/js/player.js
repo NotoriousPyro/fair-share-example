@@ -1341,7 +1341,8 @@ RC.player = (function () {
     var twin = null;
     try { twin = RC.models.sedan({}); } catch (e) { twin = null; }
     if (!twin) return;
-    RC.models.sedanParts.attach(twin);
+    var parts = RC.models.sedanParts.attach(twin);
+    if (RC.fittedCabin && parts.doorLeft) RC.fittedCabin.fit(parts.doorLeft.parent);
     twin.name = 'standing-car';
     if (RC.garagePaint) RC.garagePaint.keepOwn(twin);
     var stood = RC.vehicleRoll.base(RC.car.mesh);

@@ -85,3 +85,38 @@ for (const [id, box] of bought) {
     assert.ok(into < 0.92 * car.state.speed, 'top gear only at ' + (into / car.state.speed).toFixed(2));
   });
 }
+
+test('a tap winds the revs up and down again without a jump', () => {
+  const car = town('sedan');
+  let last = car.state.rpm, top = 0, most = 0;
+  for (let t = 0; t < 90; t++) {
+    car.update(1 / 60, { throttle: t < 15 ? 1 : 0, steer: 0, brake: 0 });
+    most = Math.max(most, Math.abs(car.state.rpm - last));
+    last = car.state.rpm;
+    top = Math.max(top, last);
+  }
+  assert.ok(top > 1500, 'the tap is heard: ' + top);
+  assert.ok(most < 100, 'rpm in one frame: ' + most);
+  assert.strictEqual(car.state.rpm, 700);
+});
+
+test('the wheels spin no faster than the engine has wound up, and stay with it on the brakes', () => {
+  const window = { RC: { data: {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/transmission.js'), 'utf8'), { window, RC: window.RC });
+  const gears = window.RC.transmission, box = { ratios: [4], final: 5, shiftTime: 0.2, upRpm: 5600 };
+  const s = gears.create(), drive = { road: 0, wheel: 0, radius: 0.32, throttle: 1 };
+  for (let t = 0; t < 30; t++) {
+    const most = gears.reach(box, s, 1 / 60, 0.32);
+    drive.wheel = most;                          /* nothing holds them */
+    gears.step(s, box, 1 / 60, drive);
+    assert.ok(Math.abs(gears.speed(box, 1, s.rpm, 0.32) - most) < 1e-9 || s.rpm === 2100, 'engine with wheels');
+  }
+  assert.ok(s.rpm > 2500 && s.rpm < 3600, 'half a second in: ' + s.rpm);
+  /* a hard stop: faster than a free engine falls, and still exact */
+  for (let v = drive.wheel; v > 2; v -= 12 / 60) {
+    drive.road = drive.wheel = v;
+    drive.throttle = 0;
+    gears.step(s, box, 1 / 60, drive);
+    assert.strictEqual(s.rpm, Math.max(700, gears.rpm(box, 1, v, 0.32)));
+  }
+});

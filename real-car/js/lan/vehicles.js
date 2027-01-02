@@ -583,7 +583,13 @@ RC.lanVehicles = (function () {
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
 
-  function player(d) { return d === 1 || d === 2 || d === 3 || d === 4; }
+  /* A browser room has seats 1 to 4. A city numbers its players from 2, as
+     many as it holds, and the cars of those who have left from 1000. */
+  function highest() { return lan().dedicated ? lan().capacity + 1 : 4; }
+  function player(d) { return Number.isInteger(d) && d >= 1 && d <= highest(); }
+  function owner(d) {
+    return player(d) || !!lan().dedicated && Number.isInteger(d) && d >= 1000 && d <= 1e9;
+  }
 
   /* the cars somebody drives, mine too, for a friend's gun (combat.js) */
   function occupied() {
@@ -660,14 +666,14 @@ RC.lanVehicles = (function () {
     net.define('horn', { relay: true, valid: function (d) { return whole(d, 2) ? d : null; } });
     net.on('horn', function (d) { RC.audio.farHorn(d[0] / 10, d[1] / 10); });
     net.define('drive', { valid: function (d) {
-      return Array.isArray(d) && player(d[0]) && validRow(d.slice(1)) ? d : null;
+      return Array.isArray(d) && owner(d[0]) && validRow(d.slice(1)) ? d : null;
     } });
     net.define('fix', { valid: function (d) { return whole(d, 3) ? d : null; } });
     net.define('ride', { valid: function (d) {
       return whole(d, 3) && (d[0] === 0 || player(d[0])) ? d : null;
     } });
     net.define('seats', { valid: function (d) {
-      return Array.isArray(d) && d.length <= 3 && d.every(function (r) {
+      return Array.isArray(d) && d.length < highest() && d.every(function (r) {
         return whole(r, 3) && player(r[0]) && player(r[1]);
       }) ? d : null;
     } });
@@ -692,7 +698,7 @@ RC.lanVehicles = (function () {
     net.on('ride', function (d, from) { if (host()) ask(from, d[0], d[1] / 100, d[2] / 100); });
     net.on('seats', function (list, from) { if (!host() && from === 1) applySeats(list); });
     /* it blew up before this friend came: the wreck, without the blast */
-    net.define('wreck', { valid: function (d) { return player(d) ? d : null; } });
+    net.define('wreck', { valid: function (d) { return owner(d) ? d : null; } });
     net.on('wreck', function (driver, from) {
       var c = cars[driver];
       if (!host() && from === 1 && c && !c.burnt) char(c);
