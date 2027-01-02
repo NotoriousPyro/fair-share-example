@@ -133,13 +133,11 @@ RC.core = (function () {
   }
 
   function applyQuality(detail) {
-    var ratio = pixelRatio();
     /* the expensive parts go through the schedule: one per quiet frame,
-       so a switch never stacks them onto one frame (see quality-schedule.js) */
-    if (ratio !== renderer.getPixelRatio()) {
-      if (RC.qualitySchedule) RC.qualitySchedule.push('ratio', ratio);
-      else renderer.setPixelRatio(ratio);
-    }
+       so a switch never stacks them onto one frame (see quality-schedule.js).
+       Each is sent even when nothing differs yet: the newest choice has to
+       replace one still waiting. */
+    later('ratio', pixelRatio());
     var enabled = detail.shadows !== 'off';
     // Changing the number of shadow lights recompiles every lit material.
     // Once a map exists, skip its pass and project outside the map so the
@@ -149,16 +147,7 @@ RC.core = (function () {
     var parked = !enabled && !!sun.shadow.map;
     var size = detail.fineShadows && renderer.capabilities.maxTextureSize >= FINE_SHADOW_MAP ?
       FINE_SHADOW_MAP : SHADOW_MAP;
-    /* three.js makes a map once: another size needs the old one let go. With
-       shadows off the parked one stays. The resize itself is scheduled. */
-    if (enabled && size !== sun.shadow.mapSize.x) {
-      if (RC.qualitySchedule) RC.qualitySchedule.push('shadowSize', size);
-      else {
-        sun.shadow.mapSize.set(size, size);
-        if (sun.shadow.map) sun.shadow.map.dispose();
-        sun.shadow.map = null;
-      }
-    }
+    later('shadowSize', enabled ? size : sun.shadow.mapSize.x);
     sun.castShadow = renderer.shadowMap.enabled = enabled || parked;
     renderer.shadowMap.autoUpdate = !parked;
     sun.shadow.autoUpdate = detail.shadows === 'high';
@@ -167,29 +156,36 @@ RC.core = (function () {
     api.quality = (RC.graphicsQuality.preset ? RC.graphicsQuality.preset + ' (URL override)' : detail.mode) +
       ', scale ' + detail.scale + ', shadows ' + detail.shadows;
     sharpen();
-    if (RC.qualitySchedule) RC.qualitySchedule.push('ultraLighting', detail);
-    else if (RC.ultraLighting) RC.ultraLighting.apply(detail);
+    later('ultraLighting', detail);
+  }
+
+  function later(kind, value) {
+    if (RC.qualitySchedule) RC.qualitySchedule.push(kind, value);
+    else change(kind, value);
+  }
+
+  function change(kind, value) {
+    if (kind === 'ratio') {
+      if (value !== renderer.getPixelRatio()) renderer.setPixelRatio(value);
+    } else if (kind === 'shadowSize') {
+      /* three.js makes a map once: another size needs the old one let go.
+         With shadows off the parked one stays. */
+      if (value !== sun.shadow.mapSize.x) {
+        sun.shadow.mapSize.set(value, value);
+        if (sun.shadow.map) sun.shadow.map.dispose();
+        sun.shadow.map = null;
+        sun.shadow.needsUpdate = true;
+      }
+    } else if (kind === 'ultraLighting') {
+      if (RC.ultraLighting) RC.ultraLighting.apply(value);
+    } else if (kind === 'reflections') {
+      if (RC.ultraReflections) RC.ultraReflections.setQuality(value);
+    }
   }
 
   /* apply one scheduled quality change, on a quiet frame only */
   function stepQuality(spanMs) {
-    if (!RC.qualitySchedule) return;
-    RC.qualitySchedule.step(spanMs, function (kind, value) {
-      if (kind === 'ratio') {
-        if (value !== renderer.getPixelRatio()) renderer.setPixelRatio(value);
-      } else if (kind === 'shadowSize') {
-        if (value !== sun.shadow.mapSize.x) {
-          sun.shadow.mapSize.set(value, value);
-          if (sun.shadow.map) sun.shadow.map.dispose();
-          sun.shadow.map = null;
-          sun.shadow.needsUpdate = true;
-        }
-      } else if (kind === 'ultraLighting') {
-        if (RC.ultraLighting) RC.ultraLighting.apply(value);
-      } else if (kind === 'reflections') {
-        if (RC.ultraReflections) RC.ultraReflections.setQuality(value);
-      }
-    });
+    if (RC.qualitySchedule) RC.qualitySchedule.step(spanMs, change);
   }
 
   /* Ultra filters every surface's picture as finely as the card can, so roads
