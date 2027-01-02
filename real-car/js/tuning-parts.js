@@ -24,7 +24,11 @@ RC.tuningParts = (function () {
     { id: 'intercooler', name: 'Intercooler', system: 'Turbo' },
     { id: 'tyres', name: 'Tyres', system: 'Chassis' },
     { id: 'suspension', name: 'Suspension', system: 'Chassis' },
-    { id: 'transmission', name: 'Gearbox', system: 'Transmission' }
+    { id: 'pads', name: 'Brake pads', system: 'Chassis' },
+    { id: 'brakes', name: 'Brakes', system: 'Chassis' },
+    { id: 'transmission', name: 'Gearbox', system: 'Transmission' },
+    { id: 'flywheel', name: 'Flywheel', system: 'Transmission' },
+    { id: 'clutch', name: 'Clutch', system: 'Transmission' }
   ];
 
   var PARTS = [];
@@ -70,6 +74,21 @@ RC.tuningParts = (function () {
   add('suspension-sports', 'suspension', 1, 'Sports suspension', 240, {});
   add('suspension-race', 'suspension', 2, 'Race suspension', 420, {});
 
+  /* pads and kits: the torque they add reaches car.js's brakeScale through
+     the brake effect above (js/garage.js applies it to brakeDecel); what
+     repeated stops do to them is in js/tuning-chassis.js. The race kit's
+     bigger caliper needs the wheel a sports tyre hangs on. */
+  add('pads-sports', 'pads', 1, 'Sports brake pads', 90, { brake: 0.05 });
+  add('pads-race', 'pads', 2, 'Race brake pads', 210, { brake: 0.09 });
+  add('brakes-sports', 'brakes', 1, 'Sports brake kit', 280, { brake: 0.07 });
+  add('brakes-race', 'brakes', 2, 'Race brake kit', 560, { brake: 0.13 }, { tyres: 2 });
+
+  /* what these two do is in js/transmission.js */
+  add('flywheel-sports', 'flywheel', 1, 'Sports flywheel', 180, {});
+  add('flywheel-race', 'flywheel', 2, 'Race flywheel', 360, {});
+  add('clutch-sports', 'clutch', 1, 'Sports clutch', 160, {});
+  add('clutch-race', 'clutch', 2, 'Race clutch', 340, {});
+
   var gearboxes = RC.data && RC.data.gearboxes || {};
   Object.keys(gearboxes).forEach(function (id) {
     add(id, 'transmission', 1, gearboxes[id].name, gearboxes[id].price, {});
@@ -78,7 +97,7 @@ RC.tuningParts = (function () {
   var TAKES = { 'vehicles.van': 'van', 'vehicles.hatch': 'compact', 'vehicles.coupe': 'sports' };
   var FITS = { van: 'vans', compact: 'hatchbacks', sports: 'coupes', sedan: 'sedans and estates' };
 
-  var NOT_ON = { 'vehicles.van': ['tyres-race', 'suspension-race', 'cams-race'] };
+  var NOT_ON = { 'vehicles.van': ['tyres-race', 'suspension-race', 'cams-race', 'brakes-race'] };
 
   /* Adjustable once a suspension kit is fitted; heights in metres from
      stock, the rest as shares of stock. */
@@ -92,7 +111,12 @@ RC.tuningParts = (function () {
     { key: 'damping', name: 'Damping', needs: 'suspension',
       min: 0.7, max: 1.6, step: 0.1, stock: 1 },
     { key: 'antiRoll', name: 'Anti-roll bars', needs: 'suspension',
-      min: 0.5, max: 1.8, step: 0.1, stock: 1 }
+      min: 0.5, max: 1.8, step: 0.1, stock: 1 },
+    /* the share of braking on the front axle, as the sedan's 0.8 stock
+       reads; the race kit unlocks it, and each car's own stock bias
+       (js/vehicle-handling.js) stays the centre it moves around */
+    { key: 'brakeBias', name: 'Front brake bias', needs: 'brakes', level: 2,
+      min: 0.65, max: 0.85, step: 0.01, stock: 0.8, unit: 'bias' }
   ];
 
   /* The garage's two one-press kits: each step fits these parts. */
@@ -193,6 +217,8 @@ RC.tuningParts = (function () {
     return record(store(), carId).owned.indexOf(partId) >= 0;
   }
 
+  function noClutch(on) { return !!(gearboxes[on.transmission] || {}).cvt; }
+
   /* Why this part cannot go on this car now, or null. */
   function blocker(carId, partId) {
     var car = carOf(carId), p = byId[partId];
@@ -202,6 +228,7 @@ RC.tuningParts = (function () {
     var box = gearboxes[partId];
     if (box && box.kind !== (TAKES[car.model] || 'sedan')) return 'Made for ' + FITS[box.kind];
     var on = fitted(carId);
+    if (p.slot === 'clutch' && noClutch(on)) return 'A CVT has no clutch';
     for (var slot in p.needs) {
       var have = byId[on[slot]];
       if (have && have.level >= p.needs[slot]) continue;
@@ -228,9 +255,10 @@ RC.tuningParts = (function () {
   function settings(carId) {
     var r = record(store(), carId), on = fitted(carId);
     return SETTINGS.map(function (s) {
-      var open = !!on[s.needs], v = r.settings[s.key];
+      var have = byId[on[s.needs]];
+      var open = !!have && have.level >= (s.level || 1), v = r.settings[s.key];
       return { key: s.key, name: s.name, min: s.min, max: s.max, step: s.step,
-        stock: s.stock, unlocked: open,
+        stock: s.stock, unit: s.unit, unlocked: open,
         value: open && typeof v === 'number' ? v : s.stock };
     });
   }
@@ -268,24 +296,26 @@ RC.tuningParts = (function () {
       r.owned.push(partId);
       RC.save.spendWallet(cost);
     }
-    if (before !== partId) drop(r);
+    if (before !== partId) settle(r.fitted);
     RC.save.save();
     return { ok: true, reason: null, cost: cost };
   }
 
-  /* Take off whatever lost the part it stands on. It stays owned. */
-  function drop(r) {
+  /* Take off whatever lost the part it stands on. It stays owned.
+     fitted: { slot: partId }, changed in place */
+  function settle(fitted) {
+    if (noClutch(fitted)) delete fitted.clutch;
     var again = true;
     while (again) {
       again = false;
-      Object.keys(r.fitted).forEach(function (slot) {
-        var p = byId[r.fitted[slot]];
+      Object.keys(fitted).forEach(function (slot) {
+        var p = byId[fitted[slot]];
         var held = p && Object.keys(p.needs).every(function (n) {
-          var have = byId[r.fitted[n]];
+          var have = byId[fitted[n]];
           return have && have.level >= p.needs[n];
         });
         if (!held) {
-          delete r.fitted[slot];
+          delete fitted[slot];
           again = true;
         }
       });
@@ -297,7 +327,7 @@ RC.tuningParts = (function () {
     var data = store(), r = record(data, carId);
     if (!r.fitted[slot]) return false;
     delete r.fitted[slot];
-    drop(r);
+    settle(r.fitted);
     RC.save.save();
     return true;
   }
@@ -370,6 +400,7 @@ RC.tuningParts = (function () {
     view: view,
     fit: fit,
     remove: remove,
+    settle: settle,
     settings: settings,
     set: set,
     performance: performance,

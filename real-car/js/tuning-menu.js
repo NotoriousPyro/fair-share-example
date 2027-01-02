@@ -45,21 +45,7 @@ RC.tuningMenu = (function () {
     if (partId) out[slot] = partId;
     else delete out[slot];
     /* what stood on the part that went comes off with it */
-    var again = true;
-    while (again) {
-      again = false;
-      Object.keys(out).forEach(function (s) {
-        var needs = RC.tuningParts.part(out[s]).needs;
-        var held = Object.keys(needs).every(function (n) {
-          var have = out[n] && RC.tuningParts.part(out[n]);
-          return have && have.level >= needs[n];
-        });
-        if (!held) {
-          delete out[s];
-          again = true;
-        }
-      });
-    }
+    RC.tuningParts.settle(out);
     return out;
   }
 
@@ -93,7 +79,7 @@ RC.tuningMenu = (function () {
     var mesh = car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') };
     var radius = RC.transmission.wheelRadius(car.mesh);
     var box = RC.transmission.of(mesh, parts.transmission,
-      car.id && parts.transmission && RC.tuningParts.gearing(car.id, parts.transmission));
+      car.id && parts.transmission && RC.tuningParts.gearing(car.id, parts.transmission), parts);
     var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
     while (v < cap && t < 120) {
@@ -118,7 +104,8 @@ RC.tuningMenu = (function () {
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),
       grass: chassis.grass * (wear ? (wear.muFront + wear.muRear) / 2 : 1), response: 1 / chassis.turnIn,
-      front: chassis.front, rear: chassis.rear, roll: chassis.roll
+      front: chassis.front, rear: chassis.rear, roll: chassis.roll,
+      brake: perf.brake, fade: chassis.fade, bias: m.kind.bias + chassis.biasShift
     };
   }
 
@@ -245,18 +232,24 @@ RC.tuningMenu = (function () {
 
   function setup(car) {
     var list = RC.tuningParts.settings(car.id);
+    var open = list.filter(function (s) { return s.unlocked; });
     add(el.detail, 'b', 'ws-sub', 'Set-up');
-    if (!list[0].unlocked) {
-      add(el.detail, 'div', 'ws-caption', 'Fit a suspension kit to adjust ride height, springs and bars');
+    if (!open.length) {
+      add(el.detail, 'div', 'ws-caption',
+        'Fit a suspension kit to adjust ride height, springs and bars, or a race brake kit to adjust brake balance');
       return;
     }
-    list.forEach(function (s) {
+    /* the bias reads as this car's own front share, not the sedan's */
+    var kind = RC.vehicleHandling ?
+      RC.vehicleHandling.of(car.id === 'own' ? null : car.mesh) : { bias: 0.8 };
+    open.forEach(function (s) {
       var line = add(el.detail, 'div', 'ws-step');
       add(line, 'span', '', s.name);
       function step(way) { done(RC.tuningParts.set(car.id, s.key, s.value + way * s.step)); }
       button(line, 'tuning-less-' + s.key, '\u2212', function () { step(-1); });
-      add(line, 'span', 'ws-value', s.stock === 0 ?
-        Math.round(s.value * 1000) + ' mm' : Math.round(s.value * 100) + ' %');
+      var shown = s.unit === 'bias' ? Math.round((kind.bias + s.value - s.stock) * 100) + ' %' :
+        s.stock === 0 ? Math.round(s.value * 1000) + ' mm' : Math.round(s.value * 100) + ' %';
+      add(line, 'span', 'ws-value', shown);
       button(line, 'tuning-more-' + s.key, '+', function () { step(1); });
     });
   }
@@ -310,7 +303,7 @@ RC.tuningMenu = (function () {
     /* what fits this car comes first */
     offered.sort(function (a, b) { return b.compatible - a.compatible; });
     offered.forEach(function (p) {
-      var note = p.fitted ? 'Fitted' : !p.compatible ? (p.slot === 'transmission' ? p.reason : 'Needs other parts') :
+      var note = p.fitted ? 'Fitted' : !p.compatible ? (system === 'Transmission' ? p.reason : 'Needs other parts') :
         p.owned ? 'Owned' : '$' + p.price;
       var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,

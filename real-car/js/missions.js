@@ -259,6 +259,24 @@ RC.missions = (function () {
     giverLine.style.display = text ? '' : 'none';
   }
 
+  /* What can be looked up on a map, and how each stands. The jobs are
+     there once the opening story is told, and not in a browser's shared
+     game, where nothing of either runs. */
+  function listed() {
+    if (!solo()) return { missions: [], jobs: false };
+    if (storyDue()) {
+      return { missions: [{ id: 'hospitalDrive', title: data().intro.cards[3].title, giver: '',
+        place: 'hospital', status: 'Active' }], jobs: false };
+    }
+    return { jobs: true, missions: quests().map(function (q) {
+      var status = activeQuest === q ? 'Active' :
+        activeQuest ? 'Finish your current mission first' :
+        !available(q) ? 'Come by car' :
+        RC.save.isQuestCompleted(q.id) ? 'Done, can be played again' : 'Available';
+      return { id: q.id, title: q.title, giver: q.giverName, place: q.giver, status: status };
+    }) };
+  }
+
   /* ---------- markers ---------- */
 
   function markerColor(poiId) {
@@ -1059,6 +1077,7 @@ RC.missions = (function () {
     getMarker: getMarker,
     objectiveTarget: objectiveTarget,
     getObjective: getObjective,
+    listed: listed,
     /* for a job that stops at a giver: its card waits until he has left */
     passBy: function (id) { dismissedPoi = id; },
     /* for the optional jobs (js/jobs.js), which make way for a mission */

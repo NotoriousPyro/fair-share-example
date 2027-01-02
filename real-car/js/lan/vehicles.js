@@ -309,6 +309,7 @@ RC.lanVehicles = (function () {
     }
     said[driver] = { row: r, at: now, seatAt: old && old.seatAt };
     if (r[6]) {
+      if (r[7] && RC.lanTrafficEntry) RC.lanTrafficEntry.driven(r[7]);
       var list = RC.traffic.vehicles;
       for (var i = list.length - 1; i >= 0; i--) {
         if (r[7] && list[i].net === r[7]) {
@@ -414,7 +415,8 @@ RC.lanVehicles = (function () {
     var a = carry.from, b = carry.via, c = carry.to;
     return { x: u * u * a.x + 2 * u * e * b.x + e * e * c.x,
       y: u * u * a.y + 2 * u * e * b.y + e * e * c.y,
-      z: u * u * a.z + 2 * u * e * b.z + e * e * c.z };
+      z: u * u * a.z + 2 * u * e * b.z + e * e * c.z,
+      yaw: (carry.fromYaw || 0) + ((carry.toYaw || 0) - (carry.fromYaw || 0)) * e };
   }
 
   /* start the carry; false when there is no door to carry through */
@@ -423,7 +425,7 @@ RC.lanVehicles = (function () {
     if (!RC.models || !RC.models.vehicleAccess || !RC.lanPassengerCamera) return false;
     var eye = RC.lanPassengerCamera.eye(mesh, seat);
     var side = occ ? occ.side(seat) : (seat === 2 ? -1 : 1);
-    var door = RC.models.vehicleAccess.get(mesh, side);
+    var door = occ && occ.access && occ.access(mesh, seat) || RC.models.vehicleAccess.get(mesh, side);
     if (!eye || !door || door.missing) return false;
     var via = door.sill.clone();
     via.y += 1.05;                       /* mid-opening, in the car's frame */
@@ -437,15 +439,16 @@ RC.lanVehicles = (function () {
       from = mesh.worldToLocal(RC.camera.camera.position.clone());
       to = eye;
     }
-    carry = { t: 0, dur: 0.9, from: from, via: via, to: to, done: done };
+    carry = { t: 0, dur: 0.9, from: from, via: via, to: to, done: done,
+      fromYaw: leaving ? eye.yaw || 0 : 0, toYaw: leaving ? 0 : eye.yaw || 0 };
     return true;
   }
 
   function view() {
-    var c = cars[riding];
+    var c = cars[riding], eye = carry ? carryPoint() : RC.lanPassengerCamera.eye(c.mesh, mySeat);
     return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed,
       bodyPitch: c.mesh.rotation.x, bodyRoll: c.mesh.rotation.z,
-      eye: carry ? carryPoint() : RC.lanPassengerCamera.eye(c.mesh, mySeat) };
+      eye: eye, eyeYaw: eye.yaw || 0 };
   }
 
   /* a passenger's camera key: behind the car, or from his own seat. It is
@@ -483,8 +486,10 @@ RC.lanVehicles = (function () {
     var occ = RC.models && RC.models.cabinOccupants;
     var side = occ ? occ.side(seat) : (seat === 2 ? -1 : 1);
     [false, true].forEach(function (other) {
-      var door = RC.models && RC.models.vehicleAccess &&
-        RC.models.vehicleAccess.get(mesh, other ? -side : side);
+      var door = occ && occ.access && occ.access(mesh, seat);
+      if (!door && RC.models && RC.models.vehicleAccess) {
+        door = RC.models.vehicleAccess.get(mesh, other ? -side : side);
+      }
       var spot = door && !door.missing && door.approach
         ? (function () { var w = mesh.localToWorld(door.approach.clone()); return { x: w.x, z: w.z }; })()
         : doorOf(at.x, at.z, h, seat, other);

@@ -1,15 +1,23 @@
 /* Real Car — what is under the bonnet, built only while the workshop looks
  * there. It is fitted to the opening the car's own bonnet leaves, so every
- * model gets a bay of its size.
+ * model gets a bay of its size. The shell (tub, walls, towers, scuttle) and
+ * the reference points are built here; the hardware bolted into it — shaped
+ * castings, pulleys, hoses, bottles, the harness — is built by
+ * workshop-engine-detail.js from these same reference points.
  *
- * RC.models.workshopEngine.build(bay, parts) -> THREE.Group
+ * RC.models.workshopEngine.build(bay, parts, slot) -> THREE.Group
  *   bay    { half, cowl, nose, top(z), edge(z), side(z) }  the opening, in the
  *          car model's metres (-Z ahead): the height of the bonnet's crown and
  *          of its side edge over it, and how far out that edge is
  *   parts  the fitted or proposed slot map
  *   slot   the selected catalogue slot, for its outline or internal view
  *   userData.anchors  name -> Vector3 in the same metres: engine, cooling,
- *          battery, fluids and the selected hardware's component anchors */
+ *          battery, fluids and the selected hardware's component anchors
+ *   userData.selection  slot -> { box: Box3, face: Vector3 } of that hardware
+ *
+ * RC.models.workshopEngine.kit(bay) -> shapes to build a bay with; what is
+ *   put between select(slot, ...) and select() is measured, and target(slot)
+ *   -> { box, edges: [x, y, z, ...] line ends along its shapes } or undefined */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
@@ -41,7 +49,20 @@ RC.models.workshopEngine = (function () {
   /* What a bay is built with: shapes placed in it, welded by finish() into
      one mesh for each material, named prefix-material, added to group. */
   function kit(bay) {
-    var bins = {};
+    var bins = {}, targets = {}, selected = [];
+
+    /* the lines along a shape's creases; fins and bolt heads would only
+       turn an outline into a blot */
+    function trace(g, target) {
+      g.computeBoundingBox();
+      target.box.union(g.boundingBox);
+      var size = g.boundingBox.getSize(new THREE.Vector3()).toArray().sort(function (a, b) { return a - b; });
+      if (size[0] < 0.012 || size[1] < 0.02) return;
+      var edges = new THREE.EdgesGeometry(g, 40);
+      Array.prototype.push.apply(target.edges, edges.attributes.position.array);
+      edges.dispose();
+    }
+    function select() { selected = Array.prototype.slice.call(arguments); }
     var W = bay.half, L = bay.cowl - bay.nose;
 
     /* one mesh for each material */
@@ -52,6 +73,9 @@ RC.models.workshopEngine = (function () {
         new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
         new THREE.Vector3(1, 1, 1));
       g.applyMatrix4(m);
+      selected.forEach(function (slot) {
+        trace(g, targets[slot] || (targets[slot] = { box: new THREE.Box3(), edges: [] }));
+      });
       (bins[name] = bins[name] || []).push(g);
     }
     function box(name, w, h, d, x, y, z, rx, ry, rz) {
@@ -107,13 +131,14 @@ RC.models.workshopEngine = (function () {
       });
     }
     return { W: W, L: L, put: put, box: box, can: can, pipe: pipe, hose: hose, bolt: bolt,
-      x: x, z: z, under: under, finish: finish };
+      x: x, z: z, under: under, finish: finish, select: select,
+      target: function (slot) { return targets[slot]; } };
   }
 
   function build(bay, parts, slot) {
     parts = parts || {};
     var k = kit(bay), anchors = {};
-    var put = k.put, box = k.box, can = k.can, pipe = k.pipe, hose = k.hose, bolt = k.bolt;
+    var box = k.box, can = k.can, bolt = k.bolt;
     var x = k.x, z = k.z, under = k.under, W = k.W, L = k.L;
     var floor = Math.min(under(0, 0), under(0.5, 0), under(1, 0)) - 0.4;
 
@@ -145,119 +170,37 @@ RC.models.workshopEngine = (function () {
     box('black', 2 * W, 0.03, 0.09, 0, under(0.03, 0.05), z(0.04));              /* cowl panel */
     for (var s = -14; s <= 14; s++) box('paint', 0.012, 0.006, 0.06, s * W / 16, under(0.03, 0.033), z(0.04));
 
-    /* radiator across the nose, with its tanks, fan and cap */
+    /* the hardware, shaped by the detail module from these reference points */
+    var D = RC.models.workshopEngineDetail;
     var rTop = under(0.93, 0.09), rH = rTop - floor - 0.04, rY = floor + 0.04 + rH / 2, rz = z(0.9);
-    box('black', 1.28 * W, rH, 0.025, 0, rY, rz - 0.012);
-    for (var f = 0; f <= 34; f++) box('alloy', 0.006, rH - 0.04, 0.046, x(-0.6 + f * 1.2 / 34), rY, rz);
-    box('plastic', 1.34 * W, 0.045, 0.075, 0, rTop, rz);
-    [-1, 1].forEach(function (k) {
-      box('plastic', 0.07, rH, 0.075, x(k * 0.68), rY, rz);
-      bolt(x(k * 0.55), rTop + 0.023, rz);
-    });
-    can('steel', 0.032, 0.02, x(-0.45), rTop + 0.03, rz);
-    put('plastic', new THREE.TorusGeometry(0.15, 0.02, 8, 28), x(0.18), rTop - 0.05, z(0.79), Math.PI / 2);
-    for (var b = 0; b < 7; b++) {
-      var a = b * Math.PI * 2 / 7;
-      box('black', 0.12, 0.006, 0.05, x(0.18) + Math.cos(a) * 0.07, rTop - 0.06, z(0.79) + Math.sin(a) * 0.07, 0.3, -a, 0);
-    }
-    can('plastic', 0.045, 0.04, x(0.18), rTop - 0.05, z(0.79));
-    anchors.cooling = new THREE.Vector3(0, rTop, rz);
-
-    /* the engine, across the car: block, head, cover */
     var eTop = under(0.46, 0.085), ex = x(-0.04), ez = z(0.45);
     var eW = Math.min(0.62, 1.05 * W), eD = Math.min(0.36, 0.44 * L);
-    box('cast', eW, eTop - floor - 0.15, eD, ex, (floor + eTop - 0.15) / 2, ez);
-    box('alloy', eW * 0.98, 0.075, eD * 0.92, ex, eTop - 0.11, ez);
-    box('plastic', eW * 0.9, 0.06, eD * 0.74, ex, eTop - 0.045, ez);
-    box('plastic', eW * 0.62, 0.028, eD * 0.5, ex, eTop - 0.006, ez);
-    for (var r = 0; r < 5; r++) box('alloy', eW * 0.5, 0.006, 0.012, ex, eTop + 0.01, ez + (r - 2) * eD * 0.085);
-    box('red', eW * 0.13, 0.008, eD * 0.28, ex - eW * 0.37, eTop - 0.012, ez);   /* badge */
-    can('black', 0.035, 0.03, ex + eW * 0.38, eTop, ez);                          /* oil filler */
-    box('yellow', 0.028, 0.008, 0.009, ex + eW * 0.38, eTop + 0.018, ez);
-    [-1, 1].forEach(function (k) {
-      [-1, 1].forEach(function (m) { bolt(ex + k * eW * 0.41, eTop - 0.016, ez + m * eD * 0.31); });
-    });
-    for (var n = 0; n < 7; n++) {
-      bolt(ex - eW * 0.45 + n * eW * 0.15, eTop - 0.072, ez + eD * 0.44);
-    }
+    var eng = { ex: ex, ez: ez, eTop: eTop, eW: eW, eD: eD };
+    var ky = under(0.76, 0.11), qy = under(0.58, 0.12), hy = under(0.07, 0.085);
+
+    D.radiator(k, { W: W, floor: floor, rTop: rTop, rH: rH, rY: rY, rz: rz,
+      fanX: x(0.1), fanY: rY, fanZ: z(0.79), fanR: Math.min(0.15, rH * 0.42),
+      engine: eng, bay: bay, x: x, z: z, under: under });
+    anchors.cooling = new THREE.Vector3(0, rTop, rz);
+
+    D.engine(k, { floor: floor, ex: ex, ez: ez, eTop: eTop, eW: eW, eD: eD });
     anchors.engine = new THREE.Vector3(ex, eTop, ez);
 
-    /* coolant hoses, top and bottom */
-    hose(0.028, [[x(0.35), rTop - 0.03, rz + 0.03], [x(0.3), under(0.72, 0.07), z(0.72)],
-      [ex + eW * 0.25, eTop - 0.1, ez - eD * 0.52]]);
-    hose(0.028, [[x(-0.35), floor + 0.1, rz + 0.04], [x(-0.38), floor + 0.14, z(0.7)],
-      [ex - eW * 0.35, floor + 0.17, ez - eD * 0.52]]);
+    D.belt(k, { bx: ex + eW * 0.5 + 0.035, ex: ex, eW: eW,
+      wheels: [[eTop - 0.17, ez + eD * 0.27, 0.06], [eTop - 0.06, ez - eD * 0.2, 0.045],
+        [eTop - 0.2, ez - eD * 0.38, 0.07]] });
 
-    /* accessory belt on the end of the engine, over its pulleys */
-    var bx = ex + eW * 0.5 + 0.035;
-    var wheels = [[eTop - 0.17, ez + eD * 0.27, 0.06], [eTop - 0.06, ez - eD * 0.2, 0.045],
-      [eTop - 0.2, ez - eD * 0.38, 0.07]];
-    wheels.forEach(function (p) {
-      can('steel', p[2], 0.032, bx, p[0], p[1], 0, Math.PI / 2, 28);
-      can('black', p[2] * 0.62, 0.04, bx, p[0], p[1], 0, Math.PI / 2, 24);
-      can('steel', 0.012, 0.05, bx, p[0], p[1], 0, Math.PI / 2, 6);
-    });
-    pipe('rubber', 0.011, [
-      [bx + 0.012, wheels[0][0] + 0.07, wheels[0][1]], [bx + 0.012, wheels[1][0] + 0.056, wheels[1][1]],
-      [bx + 0.012, wheels[2][0] + 0.04, wheels[2][1] - 0.075], [bx + 0.012, wheels[2][0] - 0.08, wheels[2][1]],
-      [bx + 0.012, wheels[0][0] - 0.07, wheels[0][1] + 0.01], [bx + 0.012, wheels[0][0], wheels[0][1] + 0.07]
-    ], true);
-    can('alloy', 0.065, 0.11, bx - 0.085, wheels[1][0] - 0.02, wheels[1][1], 0, Math.PI / 2);   /* alternator */
-    for (var c = 0; c < 6; c++) {
-      can('black', 0.067, 0.006, bx - 0.125 + c * 0.015, wheels[1][0] - 0.02, wheels[1][1], 0, Math.PI / 2);
-    }
+    D.battery(k, { qx: x(0.72), qy: qy, qz: z(0.58), W: W, L: L, floor: floor,
+      bay: bay, x: x, z: z, under: under });
+    anchors.battery = new THREE.Vector3(x(0.72), qy, z(0.58));
 
-    /* battery, strapped down, with both leads */
-    var qx = x(0.72), qy = under(0.58, 0.12), qz = z(0.58);
-    box('black', 0.34 * W, 0.18, 0.28 * L, qx, qy - 0.09, qz);
-    box('plastic', 0.35 * W, 0.025, 0.29 * L, qx, qy + 0.01, qz);
-    box('steel', 0.37 * W, 0.012, 0.03, qx, qy + 0.027, qz);
-    [[-1, 'red'], [1, 'black']].forEach(function (t) {
-      var tz = qz + t[0] * 0.08 * L;
-      can('brass', 0.017, 0.035, qx - 0.09 * W, qy + 0.035, tz);
-      box(t[1], 0.055, 0.028, 0.045, qx - 0.09 * W, qy + 0.055, tz);
-    });
-    pipe('red', 0.012, [[qx - 0.09 * W, qy + 0.055, qz - 0.08 * L], [x(0.5), qy + 0.04, z(0.5)],
-      [x(0.53), under(0.36, 0.1), z(0.36)], [x(0.66), under(0.36, 0.1), z(0.36)]]);
-    box('plastic', 0.22 * W, 0.07, 0.15 * L, x(0.74), under(0.38, 0.14), z(0.38));   /* fuses */
-    box('black', 0.2 * W, 0.012, 0.13 * L, x(0.74), under(0.38, 0.1), z(0.38));
-    pipe('black', 0.012, [[qx - 0.09 * W, qy + 0.055, qz + 0.08 * L], [x(0.86), qy - 0.03, z(0.72)],
-      [x(0.94), floor + 0.1, z(0.74)]]);
-    anchors.battery = new THREE.Vector3(qx, qy, qz);
+    D.fluids(k, { ky: ky, wy: under(0.82, 0.15), my: under(0.1, 0.11), mx: x(-0.5),
+      hy: hy, floor: floor, W: W, L: L, bay: bay, rTop: rTop, rz: rz,
+      x: x, z: z, under: under });
+    anchors.fluids = new THREE.Vector3(x(0.72), ky, z(0.79));
 
-    /* coolant, washer and brake fluid */
-    var ky = under(0.76, 0.11);
-    can('bottle', 0.07, 0.09, x(0.72), ky - 0.025, z(0.77));
-    can('coolant', 0.072, 0.05, x(0.72), ky - 0.055, z(0.77));
-    can('black', 0.032, 0.025, x(0.72), ky + 0.033, z(0.77), 0, 0, 12);
-    hose(0.009, [[x(0.72), ky + 0.02, z(0.77) + 0.065], [x(0.5), under(0.85, 0.08), z(0.85)],
-      [x(0.3), rTop + 0.01, rz]]);
-    var wy = under(0.82, 0.15);
-    can('bottle', 0.035, 0.2, x(-0.84), wy - 0.09, z(0.83));
-    can('blue', 0.04, 0.028, x(-0.84), wy + 0.02, z(0.83));
-    var my = under(0.1, 0.11), mx = x(-0.5);
-    can('black', 0.09, 0.05, mx, my - 0.04, z(0.08), Math.PI / 2);                  /* servo */
-    can('alloy', 0.026, 0.14, mx, my - 0.04, z(0.15), Math.PI / 2);
-    box('bottle', 0.09, 0.045, 0.07, mx, my, z(0.14));
-    can('yellow', 0.028, 0.022, mx, my + 0.033, z(0.14), 0, 0, 12);
-    [0, 1].forEach(function (k) {
-      pipe('steel', 0.005, [[mx + 0.03, my - 0.04, z(0.16 + k * 0.04)], [x(-0.62), my - 0.07, z(0.1 + k * 0.03)],
-        [x(-0.96), floor + 0.12, z(0.12 + k * 0.03)]]);
-    });
-    anchors.fluids = new THREE.Vector3(x(0.72), ky, z(0.77));
-
-    /* the harness along the scuttle, clipped, with its branches */
-    var hy = under(0.07, 0.085);
-    pipe('black', 0.018, [[x(-0.95), hy - 0.08, z(0.12)], [x(-0.6), hy, z(0.04)], [x(0), hy, z(0.06)],
-      [x(0.6), hy, z(0.04)], [x(0.93), hy - 0.07, z(0.14)]]);
-    [-0.6, -0.2, 0.2, 0.6].forEach(function (u) { box('steel', 0.012, 0.045, 0.045, x(u), hy, z(0.052)); });
-    [-0.22, 0.0, 0.18].forEach(function (u) {
-      pipe('black', 0.008, [[x(u), hy, z(0.06)], [x(u) + 0.03, under(0.28, 0.05), z(0.28)],
-        [x(u) + 0.02, eTop - 0.02, ez + eD * 0.34]]);
-      box('plastic', 0.03, 0.022, 0.04, x(u) + 0.02, eTop - 0.018, ez + eD * 0.34);
-    });
-    hose(0.013, [[ex + eW * 0.2, eTop - 0.03, ez], [x(0.34), under(0.25, 0.09), z(0.22)],
-      [x(0.46), floor + 0.2, z(0.03)]]);
+    D.harness(k, { hy: hy, eTop: eTop, ex: ex, ez: ez, eW: eW, eD: eD, floor: floor,
+      x: x, z: z, under: under });
 
     var group = new THREE.Group();
     group.name = 'engine-bay';
@@ -270,6 +213,7 @@ RC.models.workshopEngine = (function () {
     group.userData.cutaway = upgrades.userData.cutaway;
     group.userData.outline = upgrades.userData.outline;
     group.userData.anchors = anchors;
+    group.userData.selection = upgrades.userData.selection;
     return group;
   }
 

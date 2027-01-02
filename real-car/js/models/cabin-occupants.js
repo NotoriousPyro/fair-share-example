@@ -21,9 +21,9 @@
  *   side(seat)            the door to board by: -1 left, +1 right
  *   dispose(root)         give the fitted cabin back when the car goes
  * }
- * Seats without a drawn cushion of their own (the ambulance's box, the fire
- * engine's back) have no anchor: callers fall back to the old offsets from
- * the driver's seat, so a host can still seat three passengers anywhere.
+ * Emergency rear seats come from emergency-seats.js. Any other seat without
+ * a drawn cushion has no anchor: callers keep the old offsets from the
+ * driver's seat, so a host can still seat three passengers anywhere.
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -46,6 +46,7 @@ RC.models.cabinOccupants = (function () {
 
   function wrap(root, kind, model, cabin, fitted) {
     var rec = { kind: kind, root: root, model: model, cabin: cabin, fitted: fitted,
+      emergency: kind === 'firetruck' ? cabin.emergency : fitted && fitted.emergency,
       gauges: kind === 'firetruck' ? cabin.gauges : fitted && fitted.gauges };
     records.set(root, rec);
     return rec;
@@ -164,6 +165,7 @@ RC.models.cabinOccupants = (function () {
    * car draws no cushion for that seat */
   function anchors(rec, seat) {
     var M = RC.models, a;
+    if (rec.emergency && seat > 1) return rec.emergency.anchors(rec.model, seat);
     if (rec.kind === 'firetruck') {
       if (seat > 1) return null;                     /* the cab seats two */
       var at = M.firetruckCabin.point(rec.root, rec.model, seat === 1 ? 1 : -1);
@@ -198,8 +200,9 @@ RC.models.cabinOccupants = (function () {
     if (!rec) return null;
     var a = anchors(rec, seat);
     if (!a) return null;
-    var e = toRoot(root, rec.model, a.eye);
-    return { x: e.x, y: e.y, z: e.z };
+    var e = toRoot(root, rec.model, a.eye), out = { x: e.x, y: e.y, z: e.z };
+    if (a.yaw) out.yaw = -a.yaw;       /* camera yaw turns opposite Object3D yaw */
+    return out;
   }
 
   /* the cushion and wheel of `seat` for posing a figure in it; point and rim
@@ -212,7 +215,13 @@ RC.models.cabinOccupants = (function () {
     if (seat === 0 && rec.kind === 'firetruck') return M.firetruckCabin.place(root);
     var a = anchors(rec, seat);
     if (!a) return null;
-    return { point: a.at, frame: rec.model, rim: a.rim, pedals: footwell(rec, seat, a.at) };
+    return { point: a.at, frame: a.frame || rec.model, rim: a.rim,
+      pedals: a.pedals || footwell(rec, seat, a.at) };
+  }
+
+  function access(root, seat) {
+    var rec = of(root) || fit(root);
+    return rec && rec.emergency && seat > 1 ? rec.emergency.access(root, rec.model, seat) : null;
   }
 
   function side(seat) { return seat === 2 ? -1 : 1; }
@@ -227,5 +236,5 @@ RC.models.cabinOccupants = (function () {
     else if (rec.kind === 'fitted' && RC.fittedCabin) RC.fittedCabin.dispose(rec.model);
   }
 
-  return { fit: fit, of: of, eye: eye, place: place, side: side, dispose: dispose };
+  return { fit: fit, of: of, eye: eye, place: place, access: access, side: side, dispose: dispose };
 })();

@@ -3091,8 +3091,8 @@ RC.car = (function () {
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (driverPose) driverPose(1, false, false);
     if (updateLights) updateLights();
-    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
-    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer, state.boost);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     sync();
     syncLights();
     updateShadow();
@@ -3737,9 +3737,10 @@ RC.car = (function () {
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
     var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
-    var boxId = tuneId && RC.tuningParts.fitted(tuneId).transmission;
+    var tuneParts = tuneId ? RC.tuningParts.fitted(tuneId) : {};
+    var boxId = tuneParts.transmission;
     var box = RC.transmission.of(mesh === root ? null : mesh, boxId,
-      boxId && RC.tuningParts.gearing(tuneId, boxId));
+      boxId && RC.tuningParts.gearing(tuneId, boxId), tuneParts);
     var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
@@ -3750,6 +3751,9 @@ RC.car = (function () {
       radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime) : 1;
+    /* for the cabin's boost dial: nothing where no turbo is fitted */
+    var engine = RC.tuningEngine && RC.tuningEngine.state;
+    state.boost = engine && engine.turbo ? engine.bar : null;
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) {
@@ -3804,11 +3808,13 @@ RC.car = (function () {
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
       /* never below the ground speed: the road may always turn a wheel */
       rimMax: Math.max(Math.abs(v), RC.transmission.reach(box, gearbox, dt, tyreRadius)),
-      frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
+      frontBias: clamp(kind.bias + (tune ? tune.biasShift : 0), 0.55, 0.9),
+      drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
       brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * ground.tyreGrip *
-        (hurt ? hurt.brake : 1)
+        (hurt ? hurt.brake : 1),
+      fade: tune ? tune.fade : 1
     });
     if (hurt) {
       var resist = RC.models.wheelDamage.resistance(hurt, motion.speed,
@@ -3993,8 +3999,8 @@ RC.car = (function () {
     lightBrakes(braking);
     if (signals) signals(reversing);
     if (updateLights) updateLights();
-    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
-    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer, state.boost);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     syncLights();
     skidUpdate(dt, driving);
     updateParts(dt);

@@ -14,10 +14,10 @@ function game() {
   const window = { RC: { models: {}, core: { weak: false } }, console, atob, Image: function () {},
     setTimeout: () => 0, document: { createElement: () => ({ getContext: () => ctx }) } };
   const context = vm.createContext(Object.assign(window, { window }));
-  for (const name of ['vendor/three.min', 'assets/models', 'models/starter-body', 'models/starter-detail', 'models/sedan', 'models/cockpit',
+  for (const name of ['vendor/three.min', 'assets/models', 'models/starter-body', 'models/starter-detail', 'models/sedan', 'models/boost-dial', 'models/cockpit',
     'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin', 'models/road-cars',
     'models/street-variants', 'models/vehicle-access', 'models/sedan-parts', 'models/vehicles',
-    'models/fleet-cabins']) {
+    'models/emergency-seats', 'models/fleet-cabins']) {
     loadScript.run((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }

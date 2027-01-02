@@ -9,7 +9,8 @@ const loadScript = require('./helpers/load-script.js');
 function game() {
   const window = { RC: {} };
   const context = vm.createContext(Object.assign(window, { window, console }));
-  for (const file of ['js/vendor/three.min', 'js/models/workshop-engine', 'js/models/workshop-upgrades', 'js/models/workshop-hood']) {
+  for (const file of ['js/vendor/three.min', 'js/models/workshop-engine-detail', 'js/models/workshop-engine',
+    'js/models/workshop-cooling', 'js/models/workshop-upgrades', 'js/models/workshop-hood']) {
     loadScript.run(fs.readFileSync(path.join(__dirname, '..', file + '.js'), 'utf8')
       .replace(/^/, file.includes('vendor') ? 'var module, exports, define;\n' : ''), context);
   }
@@ -36,7 +37,7 @@ test('the bonnet lifts over its engine and shuts again, leaving the car as it wa
   assert.ok(pivot.rotation.x > 0.8, 'open');
   const bay = model.getObjectByName('engine-bay');
   assert.ok(RC.workshopHood.anchor('turbo') && RC.workshopHood.anchor('cooling'));
-  assert.ok(!RC.workshopHood.anchor('intercooler'), 'only what is fitted');
+  assert.ok(RC.workshopHood.anchor('intercooler'), 'the empty mounts have a place to look at');
   const box = new THREE.Box3().setFromObject(bay);
   assert.ok(box.max.y < 0.21 && box.min.z > -2.02 && box.max.x < 0.66, 'it fits under the shut bonnet');
   RC.workshopHood.update(2, model, false, {});

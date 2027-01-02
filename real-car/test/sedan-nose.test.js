@@ -114,3 +114,34 @@ test('the grille stands clear above the front plate and its mount', () => {
   const box = name => new THREE.Box3().setFromObject(group.getObjectByName(name));
   assert.ok(box('grille').min.y > box('plate-mount').max.y, 'the grille covers the plate');
 });
+
+test('draping tests only the shell near a piece, and gives the same shape', () => {
+  /* a body of many triangles, once as the named paint shell and once not */
+  const pieces = name => {
+    const group = new THREE.Group();
+    const model = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.45, 4.4, 30, 30, 4),
+      new THREE.MeshStandardMaterial());
+    model.name = name;
+    model.position.y = 0.725;
+    group.add(model);
+    let most = 0;
+    const cast = THREE.Mesh.prototype.raycast;
+    THREE.Mesh.prototype.raycast = function (ray, hits) {
+      if (ray.far === 1.2) most = Math.max(most, this.geometry.index.count);
+      return cast.call(this, ray, hits);
+    };
+    /* its own size, so that nothing draped before is reused */
+    const size = { x: 1.8, z: 4.4, height: name ? 1.46 : 1.47 };
+    try {
+      window.RC.models.sedan.buildNose(group, model, { plateY: 0.52, plateFrontZ: -2.18,
+        lampL: { x: -0.4, y: 0.62, z: -2.15, nx: -0.25, nz: -0.97 },
+        lampR: { x: 0.4, y: 0.62, z: -2.15, nx: 0.25, nz: -0.97 } }, size, {});
+    } finally { THREE.Mesh.prototype.raycast = cast; }
+    const corners = group.children.filter(o => o !== model)
+      .map(o => Array.from(o.geometry.attributes.position.array));
+    return { corners, most, whole: model.geometry.index.count };
+  };
+  const shell = pieces('body-paint'), plain = pieces('');
+  assert.deepStrictEqual(shell.corners, plain.corners);
+  assert.ok(shell.most < shell.whole / 4, shell.most + ' of ' + shell.whole);
+});

@@ -58,6 +58,10 @@ RC.models.civicFittings = (function () {
   var FIELDS = ['id', 'kind', 'x', 'y', 'z', 'nx', 'nz', 'w', 'h',
     'level', 'floor', 'supports', 'shape'];
   var byBody = new WeakMap();    /* hospital shell -> its flights and landings */
+  /* a window as js/models/civic-detail.js windowUnit builds it, in metres:
+     the glass stands SET proud of the wall, and its frame, sill and lintel
+     reach this far beside, below, above and out from the glass */
+  var SET = 0.05, FRAME = 0.14, BESIDE = 0.2, BELOW = 0.25, ABOVE = 0.28, PROUD = 0.3;
 
   function frameOf(shell) {
     return RC.models.civicStructure && RC.models.civicStructure.frame(shell.name);
@@ -196,6 +200,50 @@ RC.models.civicFittings = (function () {
     return !!RC.buildingDamage.flightGone(body, left ? 2 * k2 : 2 * k2 + 1);
   }
 
+  /* whether most of the masonry a window is fixed to has been cut away:
+     the corners and the middles of the edges of its frame, on the wall */
+  function unsupported(p, cuts) {
+    var s = p.shape, side = Math.abs(p.nx) > 0.5;
+    var at = (side ? p.x : p.z) - (side ? p.nx : p.nz) * SET;
+    var us = [(side ? s[4] : s[0]) - FRAME / 2, (side ? p.z : p.x), (side ? s[5] : s[1]) + FRAME / 2];
+    var ys = [s[2] - FRAME / 2, p.y, s[3] + FRAME / 2];
+    var gone = 0;
+    us.forEach(function (u, i) {
+      ys.forEach(function (y, j) {
+        if (i === 1 && j === 1) return;
+        var x = side ? at : u, z = side ? u : at;
+        if (cuts.some(function (b) {
+          return x > b[0] && x < b[1] && y > b[2] && y < b[3] && z > b[4] && z < b[5];
+        })) gone++;
+      });
+    });
+    return gone >= 4;
+  }
+
+  /* what stands proud of the wall of one window, to be cut off with it */
+  function unit(p) {
+    var s = p.shape, side = Math.abs(p.nx) > 0.5, out = side ? p.nx : p.nz;
+    var wall = (side ? p.x : p.z) - out * SET;
+    /* from just outside the wall's face, which stays or goes by itself */
+    var deep = [wall + out * 0.005, wall + out * PROUD].sort(function (a, b) { return a - b; });
+    var wide = side ? [s[4] - BESIDE, s[5] + BESIDE] : [s[0] - BESIDE, s[1] + BESIDE];
+    var box = (side ? deep : wide).concat(s[2] - BELOW, s[3] + ABOVE, side ? wide : deep);
+    box.debris = true;
+    box.out = { x: p.nx, z: p.nz };
+    return box;
+  }
+
+  /* The windows that `cuts`, boxes in the building's frame, have left with
+     too little to hang on, each once: a box round what of it still stands,
+     so that frame, sill and glass come away together. */
+  function unseated(body, cuts) {
+    return fit.panes(body).filter(function (p) {
+      if (p.fallen || !unsupported(p, cuts)) return false;
+      p.fallen = p.gone = true;
+      return true;
+    }).map(unit);
+  }
+
   /* wrap the factories: every shell built carries its panes */
   var buildings = RC.models.buildings;
   ['hospital', 'clinic', 'station'].forEach(function (name) {
@@ -208,7 +256,7 @@ RC.models.civicFittings = (function () {
     };
   });
 
-  return { panes: fit.panes, struck: fit.struck, clear: fit.clear, owns: owns,
+  return { panes: fit.panes, struck: fit.struck, clear: fit.clear, owns: owns, unseated: unseated,
     bears: fit.bears, giveWay: giveWay, fallen: fallen, surfaceGone: surfaceGone,
     register: register };
 })();

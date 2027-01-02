@@ -3,6 +3,7 @@
 const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const THREE = require('../js/vendor/three.min.js');
 
 test('the camera key switches the passenger\'s own view, and the driver\'s for a driver', () => {
   const app = fs.readFileSync(__dirname + '/../js/app.js', 'utf8');
@@ -53,4 +54,26 @@ test('a passenger\'s eyes come from the car\'s own cabin, and its outside is nev
   assert.strictEqual(car.children.length, 2, 'no stretched cabin is added');
   assert.strictEqual(car.fitted, 1, 'the cabin is fitted once');
   assert.strictEqual(fitted.speed, 4, 'the dials follow the car');
+});
+
+test('a seat yaw turns the look direction without moving the eye around the car', () => {
+  const source = fs.readFileSync(__dirname + '/../js/camera.js', 'utf8');
+  const target = source.match(/function cockpitTarget\([\s\S]*?\n  }\n/)[0];
+  const run = new Function('RC', 'fittedMesh', 'fittedCabinApi', 'tuning', 'lookYaw', 'lookPitch',
+    'camera', 'THREE', 'carState', 'outPos', 'outLook', target + '\ncockpitTarget(carState, outPos, outLook);');
+  const RC = { vehicleRoll: { state: null } }, camera = { up: new THREE.Vector3() };
+  function view(eyeYaw) {
+    const carState = { eye: { x: 1, y: 1.2, z: 2 }, pos: new THREE.Vector3(10, 0, 20),
+      heading: 0.3, bodyPitch: 0, bodyRoll: 0, eyeYaw };
+    const outPos = new THREE.Vector3(), outLook = new THREE.Vector3();
+    run(RC, () => null, () => null, { cockpitEye: {} }, 0, 0, camera, THREE, carState, outPos, outLook);
+    return { pos: outPos, look: outLook };
+  }
+  const straight = view(0), turned = view(-Math.PI / 2);
+  assert.ok(straight.pos.distanceTo(turned.pos) < 1e-9, 'the eye stays in the same world place');
+  const direction = turned.look.clone().sub(turned.pos).normalize();
+  const expected = new THREE.Vector3(Math.sin(-Math.PI / 2), 0, -Math.cos(-Math.PI / 2))
+    .applyEuler(new THREE.Euler(0, 0.3, 0, 'YXZ'));
+  assert.ok(direction.distanceTo(expected) < 1e-6, 'only the look direction takes the seat yaw: ' +
+    direction.toArray() + ' vs ' + expected.toArray());
 });

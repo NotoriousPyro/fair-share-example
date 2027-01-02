@@ -734,8 +734,10 @@ RC.minimap3d = (function () {
   }
 
   /* The places, their names, the mission's ring and the friends, on the
-     trip planner's map. -> what can be tapped: { x, y, place, label } */
-  function streetPlaces(ctx, view) {
+     trip planner's map. `symbols` { x, y } are the caller's to draw: each is
+     moved off the places' badges, and the names keep off it.
+     -> what can be tapped: { x, y, place, label } */
+  function streetPlaces(ctx, view, symbols) {
     var t = RC.satnav.state.target, hits = [];
     var mission = missionMarker();
     if (markerIsActive(mission)) {
@@ -773,6 +775,17 @@ RC.minimap3d = (function () {
       p.w = p.h = 11;
       boxes.push(p);
       hits.push(p);
+    });
+    (symbols || []).forEach(function (s) {
+      /* where it is, else right beside what is already there */
+      [[0, 0], [0, -25], [25, 0], [-25, 0], [0, 25]].some(function (offset) {
+        var x = s.x + offset[0], y = s.y + offset[1];
+        if (!free(x, y, 12, 12)) return false;
+        s.x = x;
+        s.y = y;
+        return true;
+      });
+      boxes.push({ x: s.x, y: s.y, w: 12, h: 12 });
     });
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';

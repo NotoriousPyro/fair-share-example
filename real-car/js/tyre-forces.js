@@ -10,6 +10,8 @@
  * frontBias, drag (a factor) and recovery (of a rear slide) the car's kind.
  * stiffness (a factor) is how soon the fitted tyres build cornering force.
  * rimMax (m/s) is the fastest the engine can turn a driven wheel.
+ * fade (a factor, 1 = stock) is how well the fitted pads and kits resist
+ * brake fade on repeated stops (js/tuning-chassis.js).
  *
  * Returned speed, lateral and yawRate are ready for the next step. Move
  * heading by yaw radians. ax, ay are body accelerations from forces, not
@@ -47,7 +49,7 @@ RC.tyreForces = (function () {
       rear = axle();
       transfer = 0;
       fresh = true;
-      out = { front: front, rear: rear, pressure: 0 };
+      out = { front: front, rear: rear, pressure: 0, heat: 0 };
     }
     reset();
 
@@ -156,10 +158,16 @@ RC.tyreForces = (function () {
       }
 
       var a = length * (1 - share), b = length * share;
+      /* Brake heat: the energy a stop puts in raises it, airflow carries
+         it away. Only past a threshold do the pads fade, and the fitted
+         parts' resistance (input.fade) divides the loss, so ordinary
+         stops are untouched and back-to-back ones tell the parts apart. */
+      var fade = input.fade == null ? 1 : input.fade;
       for (var i = 0; i < count; i++) {
         var change = h / brakes.applyLagS;
         out.pressure += clamp(service - out.pressure, -2 * change, change);
-        var braking = stopForce * pedal(brakes.pedalCurve, out.pressure);
+        var fading = 0.3 * clamp((out.heat - 0.4) / 0.6, 0, 1) / fade;
+        var braking = stopForce * pedal(brakes.pedalCurve, out.pressure) * (1 - fading);
         var load = clamp(weight * share + transfer, weight * 0.05, weight * 0.95);
         contact(front, a, load, input.frontMu == null ? mu : input.frontMu,
           c, s, drive, braking * bias, 0);
@@ -172,6 +180,9 @@ RC.tyreForces = (function () {
         drag += (+input.grass || 0) * (0.55 + 0.025 * Math.abs(speed));
         var v = resist(speed + x * h, drag * h);
         if (!drive && v * speed < 0) v = 0;
+        out.heat = clamp(out.heat +
+          h * (braking > 0 ? braking / mass * Math.abs(v) / 1600 : 0) -
+          h * (0.03 + 0.002 * Math.abs(v)) * out.heat, 0, 1);
         var accel = h ? (v - speed) / h : 0;
         transfer += (-accel * transferGain - transfer) * (1 - Math.exp(-h / 0.095));
         ax += accel / count;
