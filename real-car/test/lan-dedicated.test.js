@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const THREE = require('../js/vendor/three.min.js');
 const web = require('../lan-host/server.js');
 const dedicated = require('../lan-host/dedicated/index.js');
 const rules = require('../lan-host/dedicated/rules.js');
@@ -361,19 +362,23 @@ test('each browser mends the same building, whatever order its town stands in', 
   async function town(order) {
     const a = await join(h), done = [];
     const at = { [HOUSE]: HOUSE_AT, [next.id]: next };
-    const houses = [HOUSE, next.id].map(id => ({ name: 'house', userData: {},
-      getWorldPosition: v => Object.assign(v, { x: at[id].x, y: 0, z: at[id].z }), id }));
+    const houses = [HOUSE, next.id].map(id => {
+      const house = Object.assign(new THREE.Group(), { name: 'house' });
+      house.position.set(at[id].x, 0, at[id].z);
+      house.userData.size = { x: 8, z: 8 };
+      house.updateMatrixWorld();
+      return Object.assign(house, { number: id });
+    });
     if (order < 0) houses.reverse();
     const RC = { lan: a.lan,
       save: { held: () => false, hold() {}, release() {} },
       core: { scene: { updateMatrixWorld() {}, traverse: fn => houses.forEach(fn) } },
       player: { standBack() {} },
-      furnitureImpact: { blast() {}, clear() {}, restore: body => done.push(['furniture back', body.id]) },
+      furnitureImpact: { blast() {}, clear() {}, restore: body => done.push(['furniture back', body.number]) },
       buildingDamage: { covers: () => true, bodyOf: o => o, clear() {},
-        hit: body => done.push(['hit', body.id]) },
+        hit: body => done.push(['hit', body.number]) },
       /* nothing of the second one's walls was broken, say */
-      buildingRestoration: { restore: body => { done.push(['restore', body.id]); return body.id !== next.id; } } };
-    const THREE = { Vector3: function () {} };
+      buildingRestoration: { restore: body => { done.push(['restore', body.number]); return body.number !== next.id; } } };
     const context = vm.createContext({ RC, THREE, performance });
     context.window = Object.assign(context, { addEventListener() {} });
     vm.runInContext(source('js/world/building-registry.js'), context);

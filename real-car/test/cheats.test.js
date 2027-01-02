@@ -88,6 +88,12 @@ test('vehicle damage off spares what a player drives, a friend\'s copy and nothi
   const craft = { userData: {} };
   g.RC.flight = { active: () => true, craft: { mesh: craft } };
   assert.ok(g.cheats.protectsVehicle(craft));
+  g.RC.flight.active = () => false;
+  const tank = { userData: {} };
+  g.RC.player.state.mode = 'tank';
+  g.RC.player.state.car = { kind: 'tank', mesh: tank };
+  assert.ok(g.cheats.protectsVehicle(tank), 'the tank its driver is aboard');
+  assert.strictEqual(g.cheats.protectsVehicle(other), false, 'a tank somebody else drives');
 });
 
 test('a guest takes the damage switch from the host, and an old message leaves damage on', () => {

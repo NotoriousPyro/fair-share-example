@@ -1168,6 +1168,8 @@
   }
 
   /* [middle x, middle z, whole x, whole z] of what stops a car */
+  var WALLS = 7;        /* the first of walls() are walls and piers */
+
   function walls() {
     var f = FRONT - T / 2;
     return [
@@ -1211,9 +1213,10 @@
 
     var stops = new THREE.Group();
     stops.name = 'garage-walls';
-    walls().forEach(function (w) {
+    walls().forEach(function (w, i) {
       var o = new THREE.Group();
       o.name = 'garage-wall';
+      o.userData.fitting = i >= WALLS;           /* benches, posts, the sign */
       o.position.set(w[0], 0, w[1]);
       o.userData.size = { x: w[2], z: w[3], height: CEIL };
       o.levels = [{ object: near }];      /* what a crash leaves its mark on */

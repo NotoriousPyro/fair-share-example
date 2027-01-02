@@ -1,0 +1,89 @@
+/* node --test real-car/test/*.test.js — a blast looks at the buildings about
+ * it and no others, and every part of a building is the building. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function town() {
+  const context = { console, performance };
+  context.window = context.self = context;
+  vm.createContext(context);
+  ['js/vendor/three.min.js', 'js/world/building-registry.js', 'js/building-damage.js'].forEach(file =>
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context));
+  const { RC, THREE } = context;
+  const scene = new THREE.Scene();
+  RC.core = { scene };
+  RC.models = { fracturedWall: { pieces: () => null, strike: () => null, clear() {} } };
+  function solid(name, x, size, parent = scene) {
+    const o = new THREE.Group();
+    o.name = name;
+    o.position.x = x;
+    o.userData.size = size;
+    parent.add(o);
+    return o;
+  }
+  return { RC, THREE, scene, solid };
+}
+
+const HOUSE = { x: 8, z: 8, height: 6 };
+
+test('only the buildings about a point are looked at, and the town is walked once', () => {
+  const { RC, THREE, scene, solid } = town();
+  const beside = solid('house', 10, HOUSE);
+  solid('house', 400, HOUSE);
+  let walks = 0;
+  const walk = scene.traverse.bind(scene);
+  scene.traverse = visit => { walks++; walk(visit); };
+  const near = () => RC.buildingRegistry.near(new THREE.Vector3(0, 1, 0), 7).map(e => e.body);
+  assert.deepStrictEqual([...near()], [beside]);
+  assert.deepStrictEqual([...near()], [beside]);
+  assert.strictEqual(walks, 1);
+  const built = solid('house', -6, HOUSE);
+  RC.models.fracturedWall.register = () => {};
+  RC.buildingDamage.prepare(built);               /* streamed in later */
+  assert.strictEqual(near().length, 2);
+});
+
+test('a post of the garage is the garage, as far out as it stands', () => {
+  const { RC, THREE, scene, solid } = town();
+  const garage = new THREE.Group(), walls = new THREE.Group();
+  garage.add(walls);
+  scene.add(garage);
+  garage.position.x = 50;
+  const wall = solid('garage-wall', 0, { x: 20, z: 0.2, height: 4 }, walls);
+  const post = solid('garage-wall', 30, { x: 0.35, z: 0.4, height: 4 }, walls);
+  assert.ok(RC.buildingDamage.covers(post));
+  const number = RC.buildingRegistry.id(50, 0);
+  for (const o of [wall, post, garage]) assert.strictEqual(RC.buildingRegistry.idOf(o), number);
+  const [found, ...more] = RC.buildingRegistry.near(new THREE.Vector3(81, 1, 0), 2);
+  assert.strictEqual(found.body, garage);
+  assert.strictEqual(more.length, 0);
+});
+
+test('a burst upstairs opens a hole in that floor\'s wall', () => {
+  const { RC, THREE, solid } = town();
+  const house = solid('house', 0, { x: 10, z: 8, height: 9 });
+  house.userData.storeys = 3;
+  house.userData.wallHeight = 9;
+  house.userData.floorY = 0;
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(10, 9), new THREE.MeshBasicMaterial());
+  front.position.set(0, 4.5, 4);
+  house.add(front);
+  RC.car = { groundHeight: () => 0 };
+  RC.rotorStrike = { update() {} };
+  RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
+  RC.models.fracturedWall = { pieces: () => null, strike: () => null, update() {}, changed: () => false };
+  const ray = y => {
+    house.updateMatrixWorld(true);
+    return new THREE.Raycaster(new THREE.Vector3(0.1, y, 20), new THREE.Vector3(0, 0, -1))
+      .intersectObject(house, true).length;
+  };
+  assert.ok(ray(7.5));
+  RC.buildingDamage.blast(new THREE.Vector3(0, 7.5, 5), 4, 500000);     /* one length of wall */
+  for (let i = 0; i < 100; i++) RC.buildingDamage.update(0.05);
+  assert.strictEqual(ray(7.5), 0, 'through');
+  assert.ok(ray(1.5), 'the ground floor stands');
+});

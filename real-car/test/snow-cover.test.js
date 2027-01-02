@@ -22,7 +22,7 @@ window.RC = { core: { scene: { getObjectByName: () => world } }, weather: { stat
 require('../js/snow-cover.js');
 RC.snowCover.update(0.1);
 
-const taken = key => mats[key].onBeforeCompile === mats[key].userData.snow;
+const taken = key => RC.snowCover.carries(mats[key], '|snow');
 assert(taken('roof') && taken('turf'), 'roofs and lawns take snow');
 assert(taken('field'), 'crop fields take snow');
 assert(!taken('floor') && !taken('road') && !taken('glass'), 'rooms, roads and windows do not');
@@ -35,6 +35,12 @@ assert.notStrictEqual(mats.turf.customProgramCacheKey(), mats.roof.customProgram
 const key = mats.roof.customProgramCacheKey();
 RC.snowCover.update(5);
 assert.strictEqual(mats.roof.customProgramCacheKey(), key, 'patched once');
+/* another effect wraps the material, as the Ultra reflections do */
+const snowed = mats.roof.onBeforeCompile, outer = s => snowed.call(mats.roof, s);
+mats.roof.onBeforeCompile = outer;
+mats.roof.customProgramCacheKey = () => 'city|' + key;
+RC.snowCover.patch(mats.roof);
+assert.strictEqual(mats.roof.onBeforeCompile, outer, 'snow is not declared twice in one shader');
 assert.strictEqual(RC.snowCover.at(0, 1, 0), 0, 'none under cover');
 assert.strictEqual(RC.snowCover.at(0, 5, 0), 0.7);
 console.log('snow cover ok');

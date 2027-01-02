@@ -329,6 +329,7 @@
       outline: [[x0, z1], [x1, z1], [x1, -D / 2], [x0, -D / 2]]
     };
     var trade = TRADES[kind][(v >>> 2) % 3];
+    g.userData.storeys = f.storeys;
     g.userData.premises = {
       trade: trade, plan: plan, jambs: jambs,
       upper: { kind: kind, variant: v, w: W, d: D, windows: openings },

@@ -71,6 +71,7 @@ RC.flight = (function () {
     c.air = null;
     c.grounded = true;
     c.seen = null;
+    c.contact = c.scrape = c.struck = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
     c.keyYaw = c.slideX = c.slideZ = 0;
     animate(c, 0);
@@ -276,6 +277,7 @@ RC.flight = (function () {
     c.guided = false;
     c.power = c.speed = c.climb = c.keyTurn = 0;
     c.air = null;
+    c.contact = c.scrape = null;
     c.flaps = c.buffet = c.stallTime = 0;
     c.warned = c.stalled = false;
     animate(c, 0);
@@ -393,7 +395,7 @@ RC.flight = (function () {
      it moves and meets what is there. */
   function fly(c, dt) {
     var p = c.mesh.position, k = edge(c, held(), dt), floor = ground(p);
-    c.was = { at: p.clone(), yaw: c.yaw };
+    c.struck = c.scrape = null;
     var vy = c.kind === 'plane' ? RC.flightDynamics.fly(c, k, dt, floor) :
       RC.helicopterControls.fly(c, k, dt, hurt);
     p.x += (c.kind === 'plane' ? c.air.x : -Math.sin(c.yaw) * c.speed) * dt;
@@ -405,7 +407,7 @@ RC.flight = (function () {
     p.z += (c.slideZ || 0) * dt;
     /* on, or against, a car (js/aircraft-contact.js) */
     var on = RC.aircraftContact && RC.aircraftContact.press(c, k, dt);
-    if (on && on.crash) return crash(c);
+    if (on && on.crash && crash(c, 'car')) return;
     floor = ground(p);
     if (c.grounded) p.y = floor;
     else if (p.y <= floor && vy >= 0) p.y = floor;       /* just lifting off */
@@ -414,14 +416,16 @@ RC.flight = (function () {
       var hard = vy < (c.kind === 'plane' ? wing(c).hard : -4.5) || Math.abs(c.roll) > 0.35 || c.pitch < -0.18 ||
         (c.kind === 'heli' && Math.abs(c.speed) > 10);
       p.y = floor;
-      if (hard) return crash(c);
+      if (hard && crash(c, 'ground')) return;
       c.grounded = true;
       c.yawRate = c.driftX = c.driftZ = 0;
       c.pitch = c.roll = c.climb = 0;
     }
     var shake = shaking(c);
     lie(c, shake);
-    if (scrapes(c) || strikes(c)) crash(c);
+    if (scrapes(c)) crash(c, 'scrape');
+    else if (strikes(c)) crash(c, 'solid');
+    else c.contact = null;
   }
 
   /* turned as it now flies: in the air a wing rolls about its body, not its wheels */
@@ -439,10 +443,13 @@ RC.flight = (function () {
   function scrapes(c) {
     if (c.kind !== 'plane' || c.grounded || Math.cos(c.roll) > 0.8) return false;
     c.mesh.updateMatrixWorld();
-    return c.points.concat(v3(0, 2.6, 0)).some(function (point) {
-      var at = c.mesh.localToWorld(point.clone());
-      return at.y < ground(at);
+    var hit = null;
+    c.points.concat(v3(0, 2.6, 0)).forEach(function (point) {
+      var at = c.mesh.localToWorld(point.clone()), depth = ground(at) - at.y;
+      if (depth > 0 && (!hit || depth > hit.depth)) hit = { depth: depth };
     });
+    c.scrape = hit;
+    return !!hit;
   }
 
   /* unequal blades beat the whole airframe */
@@ -503,30 +510,77 @@ RC.flight = (function () {
     return body;
   }
 
-  /* Protected: what he flew into stops him and does him no harm. It still
-     breaks where a wing meets it. A hard landing just ends up level. */
-  function bump(c) {
-    var p = c.mesh.position, floor = ground(p), struck = !!c.struck;
-    gash(c, c.speed);
-    c.pitch = c.roll = c.climb = c.yawRate = c.driftX = c.driftZ = 0;
-    if (!struck && p.y <= floor) {
-      p.y = floor;
-      c.grounded = true;
-      return;
+  /* The nearest face of the solid at the point that struck it. */
+  function contactNormal(hit) {
+    var s = hit.solid, at = hit.at, dx = at.x - s.x, dz = at.z - s.z;
+    var x = dx * s.cos - dz * s.sin, z = dx * s.sin + dz * s.cos;
+    var px = s.hx - Math.abs(x), pz = s.hz - Math.abs(z), depth, nx, ny = 0, nz;
+    if (px < pz) {
+      depth = px; nx = x < 0 ? -s.cos : s.cos; nz = x < 0 ? s.sin : -s.sin;
+    } else {
+      depth = pz; nx = z < 0 ? -s.sin : s.sin; nz = z < 0 ? -s.cos : s.cos;
     }
-    if (c.was) {
-      p.copy(c.was.at);
-      c.yaw = c.was.yaw;
+    var size = s.obj && s.obj.userData && s.obj.userData.size;
+    var top = size && size.height ? size.height : s.obj ? 4 : 0;
+    if (!s.aircraft && top) {
+      var up = top - (at.y - ground(at));
+      if (up >= 0 && up < depth) { depth = up; nx = nz = 0; ny = 1; }
     }
-    c.speed = 0;
-    c.air = null;
+    return { x: nx || 0, y: ny, z: nz || 0, depth: Math.max(0, depth) };
   }
 
-  function crash(c) {
+  function resolveAir(c, n) {
+    var air = c.air || { x: 0, y: 0, z: 0 }, slideX = c.slideX || 0, slideZ = c.slideZ || 0;
+    var vx = air.x + c.driftX + slideX, vz = air.z + c.driftZ + slideZ;
+    var into = vx * n.x + vz * n.z;
+    if (into < 0) c.air = { x: air.x - into * n.x, y: air.y, z: air.z - into * n.z };
+  }
+
+  function resolveRotor(c, n) {
+    var fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw), slideX = c.slideX || 0, slideZ = c.slideZ || 0;
+    var vx = fx * c.speed + c.driftX + slideX, vz = fz * c.speed + c.driftZ + slideZ;
+    var into = vx * n.x + vz * n.z;
+    if (into >= 0) return;
+    vx -= into * n.x; vz -= into * n.z;
+    c.speed = vx * fx + vz * fz;
+    c.driftX = vx - fx * c.speed - slideX;
+    c.driftZ = vz - fz * c.speed - slideZ;
+  }
+
+  function separate(c, hit) {
+    var n = contactNormal(hit), p = c.mesh.position, out = n.depth + 0.001;
+    p.x += n.x * out; p.y += n.y * out; p.z += n.z * out;
+    if (n.y) {
+      if (n.y > 0 && c.climb < 0 || n.y < 0 && c.climb > 0) c.climb = 0;
+      if (c.air && (n.y > 0 && c.air.y < 0 || n.y < 0 && c.air.y > 0)) c.air.y = 0;
+    } else if (c.kind === 'plane') resolveAir(c, n);
+    else resolveRotor(c, n);
+  }
+
+  function separateGround(c) {
+    if (!c.scrape) return;
+    c.mesh.position.y += c.scrape.depth + 0.001;
+    if (c.climb < 0) c.climb = 0;
+    if (c.air && c.air.y < 0) c.air.y = 0;
+  }
+
+  /* Protected: separate the contact and remove only velocity into it. The
+     pilot keeps tangential motion, attitude and control. Ground and vehicle
+     contacts continue through the ordinary settling code in fly(). */
+  function spare(c, cause) {
+    if (cause === 'solid' && c.struck) {
+      var hit = c.struck;
+      /* one prolonged contact breaks the wall once, not once a frame */
+      if (c.contact !== hit.solid) { c.contact = hit.solid; gash(c, c.speed); }
+      separate(c, hit);
+    } else if (cause === 'scrape') separateGround(c);
+    return false;
+  }
+
+  function crash(c, cause) {
     if (!c || c !== flying || RC.app.getState() !== 'play') return false;
     if (RC.cheats && RC.cheats.protectsVehicle(c.mesh)) {
-      bump(c);
-      return false;
+      return spare(c, cause || (c.struck ? 'solid' : 'ground'));
     }
     var at = c.mesh.position, d = c.mesh.userData.rotorDamage;
     wrecked = c;

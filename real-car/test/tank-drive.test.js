@@ -8,8 +8,8 @@ const vm = require('node:vm');
 const harm = [], shoves = [], traffic = { vehicles: [], wrecks: [] };
 
 test('a captured tank stops at walls, lets its driver out on a free side and shrugs off harm', () => {
-  const calls = [];
-  let wall = [], mode = 'foot';
+  const calls = [], listeners = {};
+  let wall = [], mode = 'foot', protectedTank = false;
   const vec = (x = 0, z = 0) => ({ x, y: 0, z, copy(o) { this.x = o.x; this.z = o.z; return this; } });
   const state = { pos: vec(), heading: 0, speed: 0 };
   const tank = { state, group: { position: state.pos, userData: {} }, bounds: { halfWidth: 1.8, halfLength: 3.5 },
@@ -21,6 +21,7 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
     car: { solidsNear: () => wall, groundHeight: () => 0, health: { state: () => 'ok', damage: (m, n) => harm.push(n) },
       shoveVehicle: (v, dx, dz) => { shoves.push([dx, dz]); return !v.jammed; },
       shoveStanding: () => false },
+    cheats: { protectsVehicle: () => protectedTank },
     knockdown: { hit() {}, update() {}, reset() {}, inHull: () => false },
     traffic, police: { roadblocks: [] },
     player: { state: { get mode() { return mode; }, pos: vec() }, touch: () => false,
@@ -30,7 +31,7 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
     hud: { flash() {} }, app: { getState: () => 'play' }
   };
   const any = () => ({ style: {}, addEventListener() {} });
-  const context = { window: { RC, addEventListener() {} }, RC,
+  const context = { window: { RC, addEventListener(type, fn) { listeners[type] = fn; } }, RC,
     document: { createElement: any, body: { appendChild() {}, classList: { toggle() {} } } },
     THREE: { Mesh: function () {}, RingGeometry: function () {}, MeshBasicMaterial: function () {} } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/tank-drive.js'), 'utf8'), context);
@@ -67,6 +68,14 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
   assert.ok(drive.leave());
   assert.ok(calls[0].x > 0);
   assert.strictEqual(drive.reach({ x: 30, z: 0 }), null);
+
+  assert.ok(drive.take(tank));
+  protectedTank = true;
+  listeners['rc:vehicle-destroyed']({ detail: { mesh: tank.group } });
+  assert.ok(drive.active(), 'protection prevents a forced destruction from ejecting the driver');
+  protectedTank = false;
+  listeners['rc:vehicle-destroyed']({ detail: { mesh: tank.group } });
+  assert.strictEqual(drive.active(), false, 'a real wreck still ejects him');
 });
 
 test('a tank knocks over what stands in its way and breaks timber walls', () => {

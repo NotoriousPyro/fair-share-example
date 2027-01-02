@@ -3,18 +3,25 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const THREE = require('../js/vendor/three.min.js');
 
 /* One machine: the real lan/state.js over a town of two houses that only
    writes down what is done to it. */
 function machine(role, id, wire) {
   const types = {}, on = {};
   const done = [];
-  const house = (name, x) => ({ name, getWorldPosition: (v) => Object.assign(v, { x, y: 0, z: 0 }) });
+  const house = (name, x) => {
+    const h = Object.assign(new THREE.Group(), { name });
+    h.position.x = x;
+    h.userData.size = { x: 8, z: 8 };
+    h.updateMatrixWorld();
+    return h;
+  };
   const houses = [house('home', 20), house('home', 10)];
-  const game = { done, houses, held: false, time: 0, taken: [0, 0], guns: [0, 0, 0] };
+  const game = { done, houses, role, held: false, time: 0, taken: [0, 0], guns: [0, 0, 0] };
   game.window = game;
   game.addEventListener = (t, fn) => { game.on = game.on || {}; game.on[t] = fn; };
-  game.THREE = { Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } } };
+  game.THREE = THREE;
   game.RC = {
     core: { scene: { updateMatrixWorld() {}, traverse: (fn) => houses.forEach(fn) } },
     warheadWave: { start: () => {}, reset: () => {} },
@@ -31,10 +38,15 @@ function machine(role, id, wire) {
       send: (t, d, to) => wire.push({ from: game, to, t, d: JSON.stringify(d) })
     },
     buildingDamage: {
-      covers: (o) => !!o.getWorldPosition,    /* a body of several walls is not one */
+      covers: (o) => houses.includes(o),    /* a body of several walls is not one */
       bodyOf: (o) => o.body || o,
       clear: () => { done.length = 0; game.RC.vehicleBreach.clear(); },   /* as the real one does */
-      blast: (p, r, j, sees) => { game.sees = sees; done.push('blast ' + p.x + ' ' + r); },
+      blast: (p, r, j, sees, among) => {
+        game.sees = sees;
+        game.among = among;
+        done.push('blast ' + p.x + ' ' + r);
+        if (game.role === 'host' && sees) sees(houses[1]);     /* what it reaches */
+      },
       hit: (o, c, speed) => done.push('hit ' + o.name + ' ' + houses.indexOf(o) + ' ' + speed),
       porch: () => done.push('porch'),
       post: (h, i) => { done.push('post ' + i); return 5; },
@@ -318,7 +330,8 @@ test('a mended house is not broken and mended again for one who comes later', ()
 test('a mended building of several walls is forgotten whichever wall was hit', () => {
   const { host, guest, run, join } = pair();
   for (const g of [host, guest]) vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
-  const body = { userData: { size: { x: 1, z: 1 } }, worldToLocal: (v) => v };
+  const body = new THREE.Group();
+  body.userData.size = { x: 1, z: 1 };
   host.houses.concat(guest.houses).forEach((h) => { h.body = body; });   /* two walls of it */
   host.RC.buildingDamage.hit(host.houses[1], wall, 12);
   host.RC.buildingRestoration.restore(body);
@@ -345,4 +358,13 @@ test('a guest jet\'s own burst spares the building it flew into, on the host too
   guest.RC.buildingDamage.blast({ x: 1, y: 2, z: 3 }, 7, 100, sees);
   run(0.2);
   assert.deepStrictEqual(host.houses.map(h => host.sees(h, h)), [false, true]);
+});
+
+test('a burst goes to a guest with the buildings the host reached, and no others', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  host.RC.buildingDamage.blast({ x: 7, y: 1, z: 0 }, 9, 320000, undefined, undefined);
+  run();
+  assert.deepStrictEqual([...guest.among], [guest.houses[1]]);
 });
