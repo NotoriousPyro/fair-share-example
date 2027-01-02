@@ -235,10 +235,14 @@ function rammed(x0, x1, sheets, extra) {
   const face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
   const gone = { detached: true, face, row: 2, col: 3, damage: 1, lo: [x0, 0.5, 3.86], hi: [x1, 0.9, 4],
     center: new THREE.Vector3((x0 + x1) / 2, 0.7, 3.93), size: new THREE.Vector3(x1 - x0, 0.4, 0.14) };
+  const pieces = new Map([['a', gone]]);
+  if (extra && extra.hurt) pieces.set('b', { face, row: 3, col: 4, damage: 0.8,
+    lo: [2.7, 0.5, 3.86], hi: [3, 0.9, 4], center: new THREE.Vector3(2.85, 0.7, 3.93),
+    size: new THREE.Vector3(0.3, 0.4, 0.14) });
   RC.models.interiorDamage.clear();
   RC.homes = { list: [{ shell: body, inside, upper: [] }] };
   RC.buildingDamage = { straight: (b, work) => work(), indoors: () => null, timber: () => false, unbent: (b, m) => m.geometry, carve };
-  RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
+  RC.models.fracturedWall = { pieces: () => pieces };
   RC.models.interiorDamage.struck(body);
   for (let i = 0; i < 400; i++) RC.models.interiorDamage.update();
   /* is there still something of the sheet at (x, y)? */
@@ -349,4 +353,26 @@ test('beside the front door the wall is cut too, the doorway itself is left', fu
   const hit = rammed(-0.1, 1.1, [0.2]);
   assert.strictEqual(hit.there(0, 0.81, 0.71), false, 'wall beside the door');
   assert.strictEqual(hit.there(0, 0.21, 0.71), true, 'in the doorway');
+});
+
+test('timber cut edges keep paint and wood colours while masonry keeps its broken tint', function () {
+  function colours(hit) {
+    const marks = hit.body.parent.children.find(o => o.name === 'interior-damage');
+    return marks.geometry.attributes.color;
+  }
+  function hasColour(hit, css) {
+    const attribute = colours(hit), expected = new THREE.Color(css);
+    for (let i = 0; i < attribute.count; i++) {
+      if (Math.abs(attribute.getX(i) - expected.r) < 1e-6 && Math.abs(attribute.getY(i) - expected.g) < 1e-6 &&
+          Math.abs(attribute.getZ(i) - expected.b) < 1e-6) return true;
+    }
+    return false;
+  }
+  function usesBrickRed(hit) {
+    return ['#8a4632', '#9b5a41', '#7c3d2c'].some(css => hasColour(hit, css));
+  }
+  const timber = rammed(1.5, 2.6, [0.2], { wallFinish: 'lap', wallColour: '#e9e1cd', hurt: true });
+  assert.strictEqual(usesBrickRed(timber), false, 'no generic brick-red slivers on a painted timber wall');
+  assert.ok(hasColour(timber, '#e9e1cd'), 'the damaged boards keep their paint');
+  assert.ok(usesBrickRed(rammed(1.5, 2.6, [0.2], { hurt: true })), 'the masonry control keeps its broken tint');
 });

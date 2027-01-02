@@ -191,16 +191,25 @@ RC.models.interiorDamage = (function () {
     return '#' + colour.getHexString();
   }
 
+  function timber(body) {
+    var data = body.userData, finish = data.wallFinish;
+    if (finish) return finish === 'lap' || finish === 'batten';
+    if (data.construction) return data.construction.walls === 'timber';
+    return RC.buildingDamage && RC.buildingDamage.timber && RC.buildingDamage.timber(body);
+  }
+
   /* Cracks and fallen plaster on the wall that is left; round the holes the
      torn lining of breach-lining.js. */
   function* marks(body, pieces, hurt, gone, rooms) {
     var pos = [], col = [], c = new THREE.Color(), ask = asker(body, rooms);
+    var data = body.userData, wood = timber(body), paint = data.wallColour || '#c9bba5';
+    var broken = wood ? ['#b08a58', '#c4a372'] : ['#8a4632', '#9b5a41'];
     /* a shop's walls are bare paint behind its shelving, and have no paper */
-    var shop = !!body.userData.premises;
+    var shop = !!data.premises;
     yield* RC.models.breachLining.add({
       gather: ask.gather,
       pieces: pieces, gone: gone, rooms: rooms, floors: floorsOf(body),
-      timber: RC.buildingDamage.timber(body),
+      timber: wood,
       inset: function (f) { return inset(f, rooms); },
       paper: function (f, u, y) { return shop ? null : ask.at(f, u, y) || null; },
       opening: function (f, u, y) { return !shop && ask.at(f, u, y) === null; },
@@ -228,7 +237,7 @@ RC.models.interiorDamage = (function () {
         c.set(css);
         col.push(c.r, c.g, c.b);
       }
-      /* a ragged patch where the plaster has come off the bricks */
+      /* a ragged patch where the plaster has come off the wall */
       function patch(rx, ry, lift, css) {
         var ring = [];
         for (var i = 0; i < 9; i++) {
@@ -241,8 +250,8 @@ RC.models.interiorDamage = (function () {
         });
       }
       if (p.damage > 0.55) {
-        patch(w * 1.05, h * 1.6, 0, '#c9bba5');
-        patch(w * 0.8, h * 1.05, 0.002, rnd() < 0.5 ? '#8a4632' : '#9b5a41');
+        patch(w * 1.05, h * 1.6, 0, wood ? paint : '#c9bba5');
+        patch(w * 0.8, h * 1.05, 0.002, broken[Math.floor(rnd() * 2)]);
       }
       var reach = Math.min(1.3, 0.8 + p.damage * 0.6);
       for (var k = 0; k < 3; k++) {
