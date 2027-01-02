@@ -720,7 +720,7 @@ RC.weapons = (function () {
     var light = new THREE.PointLight(0xffd9a0, 0, 6);
     scene.add(mesh);
     scene.add(light);
-    flash = { mesh: mesh, light: light, t: 0 };
+    flash = { mesh: mesh, light: light, t: 0, unseen: false };
     return flash;
   }
 
@@ -728,6 +728,14 @@ RC.weapons = (function () {
     var f = ensureFlash();
     if (!f) return;
     var held = RC.driveBy && RC.driveBy.gun() || RC.player && RC.player.heldPistol;
+    if (f.held !== held) {
+      /* a put-away gun must not keep a sprite ready to reappear */
+      if (f.held && f.held.userData.flash) {
+        f.held.userData.flash.visible = false;
+        f.held.userData.flash.material.opacity = 0;
+      }
+      f.unseen = false;
+    }
     f.held = held;
     f.mesh.visible = !held;
     if (held) {
@@ -743,6 +751,7 @@ RC.weapons = (function () {
       f.light.position.copy(p);
     }
     f.light.intensity = 2.2;
+    f.unseen = true;
     f.t = FLASH_TIME;
   }
 
@@ -2239,6 +2248,7 @@ RC.weapons = (function () {
        before triggerFlash reads its world position. */
     if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
+    if (drive) RC.driveBy.kick();
     if (rounds && !(RC.cheats && RC.cheats.infiniteAmmo)) rounds.mag--;
 
     camera.updateMatrixWorld();
@@ -2513,10 +2523,16 @@ RC.weapons = (function () {
     updateHeavy(dt);
 
     if (flash && flash.t > 0) {
-      flash.t -= dt;
+      /* a slow frame must not use up the flash before it was drawn once */
+      flash.t -= flash.unseen ? 0 : dt;
+      flash.unseen = false;
       var k = Math.max(0, flash.t / FLASH_TIME);
       if (flash.held) {
-        if (flash.held !== RC.player.heldPistol) flash.t = k = 0;
+        /* put away, swapped or let go of: no light stays behind */
+        if (flash.held !== (RC.driveBy && RC.driveBy.gun() || RC.player.heldPistol)) {
+          flash.t = k = 0;
+          flash.unseen = false;
+        }
         flash.held.userData.muzzle.getWorldPosition(flash.light.position);
         flash.held.userData.flash.material.opacity = k;
       } else {
@@ -2526,6 +2542,7 @@ RC.weapons = (function () {
       if (flash.t <= 0) {
         if (flash.held) flash.held.userData.flash.visible = false;
         flash.held = null;
+        flash.unseen = false;
         flash.mesh.visible = false;
         flash.light.intensity = 0;
       }
@@ -2619,6 +2636,7 @@ RC.weapons = (function () {
   }
 
   return {
+    flashTexture: flashTexture,   /* a soft round flame, for a sprite */
     equip: equip,
     preloadLamp: preloadLamp,
     update: update,
