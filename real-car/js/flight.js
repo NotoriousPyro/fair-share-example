@@ -30,6 +30,9 @@ RC.flight = (function () {
   var AREA = 700, HOME = 640, FAR = 950, GRACE = 10;
   /* how far the chase view may rise to see over a building, m */
   var RISE = 20;
+  var TAIL = 6;                       /* how far a helicopter reaches back */
+  var SWINGS = [0.45, -0.45];         /* the side steps the view tries */
+  var roofs = new WeakMap();
   var list = [], flying = null, ready = false, sky = [], skyTime = 0;
   var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
@@ -443,9 +446,9 @@ RC.flight = (function () {
 
   /* Is this point inside the solid? An aircraft's hull has had its own
      height check. */
-  function within(s, at) {
+  function within(s, at, roof) {
     var size = s.obj && s.obj.userData && s.obj.userData.size;
-    var top = size && size.height ? size.height : s.obj ? 4 : 0;
+    var top = roof || (size && size.height ? size.height : s.obj ? 4 : 0);
     if (!s.aircraft && at.y - ground(at) > top) return false;
     var dx = at.x - s.x, dz = at.z - s.z;
     return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
@@ -642,23 +645,52 @@ RC.flight = (function () {
   }
 
   /* Where a building stands between the helicopter and the view (the apron
-     hangar behind the pads), the view goes up until it looks over it. */
+     hangar beside the pads), the view steps round to one side of it, and
+     failing that goes up until it looks over it. */
   function overlook(from, want) {
     if (!RC.car.solidsNear) return;
     var buildings = RC.car.solidsNear(from.x, from.z, from.distanceTo(want)).filter(function (s) {
       return RC.rotorStrike.handles(s.obj);
     });
-    var steps = Math.ceil(from.distanceTo(want) / 0.5), at = v3(), eye = want.clone();
-    function hidden() {
-      for (var i = 1; i <= steps; i++) {
-        at.lerpVectors(from, eye, i / steps);
-        if (buildings.some(function (s) { return within(s, at); })) return true;
-      }
-      return false;
+    var back = v3(want.x - from.x, 0, want.z - from.z).normalize();
+    var tail = from.clone().addScaledVector(back, TAIL), at = v3();
+    function hidden(eye, points) {
+      return points.some(function (point) {
+        var steps = Math.ceil(point.distanceTo(eye) / 0.5);
+        for (var i = 1; i <= steps; i++) {
+          at.lerpVectors(point, eye, i / steps);
+          if (buildings.some(function (s) { return within(s, at, roofOf(s.obj)); })) return true;
+        }
+        return false;
+      });
     }
-    while (eye.y - want.y < RISE && hidden()) eye.y += 1;
-    /* inside a building no height helps: leave it where it was */
-    if (!hidden()) want.copy(eye);
+    var whole = [from, tail], eye = v3();
+    if (!hidden(want, whole)) return;
+    for (var i = 0; i < SWINGS.length; i++) {
+      eye.copy(want).sub(from).applyAxisAngle(v3(0, 1, 0), SWINGS[i]).add(from);
+      if (!hidden(eye, whole)) { want.copy(eye); return; }
+    }
+    /* over the roof, for all of it or at least the cabin; inside a building
+       no height helps: leave it where it was */
+    [whole, [from]].some(function (points) {
+      eye.copy(want);
+      while (eye.y - want.y < RISE && hidden(eye, points)) eye.y += 1;
+      if (hidden(eye, points)) return false;
+      want.copy(eye);
+      return true;
+    });
+  }
+
+  /* How high a building really stands: a curved or pitched roof goes well
+     over the walls its size tells of. */
+  function roofOf(obj) {
+    var top = roofs.get(obj);
+    if (top === undefined) {
+      var box = new THREE.Box3().setFromObject(obj);
+      top = box.isEmpty() ? null : box.max.y - box.min.y;
+      roofs.set(obj, top);
+    }
+    return top;
   }
 
   /* a screen without a mouse has the pads, so name those */
