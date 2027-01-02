@@ -931,6 +931,8 @@ RC.app = (function () {
     toggleCamera: toggleCamera,
     toggleMute: toggleMute,
     warmNewcomers: warmNewcomers,
+    /* what is not yet seen gets its shaders from the same frames' spare time */
+    warm: function (root) { queueUnseen(root, lateQueue); },
     getState: function () {
       return state;
     }
