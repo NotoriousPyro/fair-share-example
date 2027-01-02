@@ -729,6 +729,31 @@ test('the warhead reaches each building as its front does, also when two go off'
   assert.ok(waves().every(([x, , z, id]) => Math.hypot(catalogue.get(id).x - x, catalogue.get(id).z - z) < 520 + 40));
 });
 
+test('the warhead and an unseen blast reach a shed nobody has struck, once the town has told of it', () => {
+  let now = 0;
+  const game = rules.load(read);
+  const city = require('../lan-host/dedicated/city.js').create(game, () => now);
+  const session = { players: new Map(), send() {}, broadcast() {} };
+  const lot = game.cityLots.parcels[0].bounds;
+  const at = (x, z) => [game.buildingRegistry.id(x, z), { x, z, half: 4 }];
+  const garage = at(lot.x0 + 1, lot.z0 + 1), far = at(lot.x0 + 2000, lot.z0);
+  city.built([garage, far]);
+  city.blow({ id: 2 }, ['blast', [lot.x0 + 1, 1, lot.z0 + 1, 12, 500000]]);
+  assert.strictEqual(city.log.length, 1);
+  const cradle = { x: -440, y: 0, z: 419, h: 0 }, spot = { x: lot.x0, y: 0, z: lot.z0, h: 0 };
+  city.bunker(session, { id: 2 }, ['take', 0], cradle);
+  city.bunker(session, { id: 2 }, ['press'], spot);
+  now += 1000;
+  city.bunker(session, { id: 2 }, ['arm'], spot);
+  for (let i = 0; i < 2; i++) {
+    now += 60000;
+    city.tick(session, []);
+  }
+  const waves = city.log.filter(e => e[0] === 'wave').map(e => e[1][3]);
+  assert.strictEqual(waves.filter(id => id === garage[0]).length, 1, 'the front gets to it, once');
+  assert.ok(!waves.includes(far[0]), 'not to one out of reach');
+});
+
 test('a blow the city passes on names only what is in sight of it', () => {
   const asked = [], heard = [];
   const city = require('../lan-host/dedicated/city.js').create(GAME, () => 0,
