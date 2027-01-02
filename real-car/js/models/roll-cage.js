@@ -78,6 +78,23 @@ RC.models.rollCage = (function () {
     function toRoot(frame, p) {
       return p.clone().applyMatrix4(frame.matrixWorld).applyMatrix4(rootInv);
     }
+    /* a door's box as it stands shut, in the root's frame: a box taken in the
+     * world swells with the way the car is parked, and an open door swings */
+    function shut(door) {
+      var swung = door.rotation.y;
+      door.rotation.y = 0;
+      door.updateWorldMatrix(true, true);
+      var box = new THREE.Box3();
+      door.traverse(function (o) {
+        if (!o.isMesh) return;
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        box.union(o.geometry.boundingBox.clone().applyMatrix4(
+          new THREE.Matrix4().multiplyMatrices(rootInv, o.matrixWorld)));
+      });
+      door.rotation.y = swung;
+      door.updateWorldMatrix(true, true);
+      return box;
+    }
     /* the fixed shell's own vertices, in the root's frame; opening panels
      * (doors, bonnet, boot, bumpers) are not structure to weld to */
     var vx = [], vy = [], vz = [];
@@ -158,7 +175,7 @@ RC.models.rollCage = (function () {
         head: toRoot(model, new V(wp.ends[1][0], wp.ends[1][1], wp.ends[1][2])) };
       var door = model.getObjectByName('doorLeft') || root.getObjectByName('doorLeft');
       if (!door) return null;
-      var box = new THREE.Box3().setFromObject(door).applyMatrix4(rootInv);
+      var box = shut(door);
       aperture = { front: box.min.z + 0.03, back: box.max.z - 0.03,
         sill: box.min.y + 0.04, header: box.max.y - 0.06 };
     } else {
@@ -175,7 +192,7 @@ RC.models.rollCage = (function () {
       var panels = root.userData.panels || (mdl && mdl.userData.panels);
       beltY = panels ? toRoot(frame, new V(0, panels.belt, 0)).y : post.foot.y;
       var door = frame.getObjectByName('doorLeft');
-      var box = door ? new THREE.Box3().setFromObject(door).applyMatrix4(rootInv) : null;
+      var box = door ? shut(door) : null;
       if (!panels && !box) return null;
       aperture = { front: panels ? toRoot(frame, new V(0, 0, panels.front)).z : box.min.z + 0.03,
         back: panels ? toRoot(frame, new V(0, 0, panels.back)).z : box.max.z - 0.03,
@@ -516,7 +533,9 @@ RC.models.rollCage = (function () {
     farGroup.name = 'roll-cage-far';
     var key = (full ? 'full' : 'hoop');
     layout.bars.forEach(function (b) {
-      key += '|' + [b.a.x, b.a.y, b.a.z, b.b.x, b.b.y, b.b.z].map(function (n) {
+      /* as the geometry is built: in the model's frame */
+      var a = tm(b.a), z = tm(b.b);
+      key += '|' + [a.x, a.y, a.z, z.x, z.y, z.z].map(function (n) {
         return n.toFixed(2);
       }).join(',');
     });

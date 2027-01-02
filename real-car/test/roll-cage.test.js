@@ -264,3 +264,25 @@ test('stock cars never grow a cage on their own', () => {
   RC.models.cabinOccupants.fit(friend);
   assert.strictEqual(RC.models.rollCage.of(friend), null, 'the starter stays stock too');
 });
+
+test('a car parked at an angle with its door open gets the same cage as one stood straight', () => {
+  const { RC } = game();
+  const cage = RC.models.rollCage;
+  for (const make of [() => roadCar(RC, 'coupe'), () => RC.models.sedan({})]) {
+    const straight = cage.fit(make(), { full: true });
+    const parked = make();
+    parked.position.set(40, 0, -12);
+    parked.rotation.y = 0.8;
+    const door = parked.getObjectByName('doorLeft');
+    if (door) door.rotation.y = 1;
+    const rec = cage.fit(parked, { full: true });
+    if (door) assert.strictEqual(door.rotation.y, 1, 'the door is left as it was');
+    assert.strictEqual(rec.bars.length, straight.bars.length);
+    rec.bars.forEach((bar, i) => {
+      for (const end of ['a', 'b']) {
+        assert.ok(bar[end].distanceTo(straight.bars[i][end]) < 0.01,
+          bar.part + ' moved by ' + bar[end].distanceTo(straight.bars[i][end]).toFixed(3));
+      }
+    });
+  }
+});
