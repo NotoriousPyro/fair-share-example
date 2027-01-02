@@ -96,7 +96,7 @@
       var open = want.intake ? 1.6 : 1;
       exhaust.tune(want.load, muffle, want.exhaust);
       /* with no fuel burning a diesel's full pumping would ring the pipes */
-      var pumping = 1 - 0.5 * want.cut;
+      var pumping = spec.diesel ? 1 - 0.5 * want.cut : 1;
       for (var s = 0; s < n; s++) {
         rpm += glide * (want.rpm - rpm);
         load += pedal * (want.load - load);

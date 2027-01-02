@@ -108,6 +108,14 @@ test('load makes it louder, fuel cut quieter, and it keeps turning', () => {
   }
 });
 
+test('a petrol engine coasting at speed is still heard about as much as idling', () => {
+  for (const name of ['everyday', 'light']) {
+    const motor = FAMILIES[name].motor;
+    const coast = run(motor, { rpm: 3000, cut: 1 }), idle = run(motor, { rpm: 800 });
+    assert.ok(rms(coast.outlet) > 0.4 * rms(idle.outlet), name);
+  }
+});
+
 test('without a worklet blocks follow each other without a gap, over slow frames too', () => {
   const starts = [], made = [];
   const ac = { currentTime: 1, sampleRate: 8000,
