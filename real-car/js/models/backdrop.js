@@ -49,6 +49,14 @@
  * (position/rotation on the returned object) works as with a plain group.
  * The crest is not sampled more coarsely far away: that re-shades the flat
  * facets and shows as a pop.
+ *
+ * The outer country: country() is one coarse mesh beyond the range's last
+ * row, low rolling ground under a painted field pattern — meandering field
+ * cells with hedgerows on their borders and wooded groups — that dissolves
+ * into the horizon colour far out. Its first row is the range's last row
+ * vertex for vertex, so the join is seamless. countryHeight(x, z) gives
+ * the same rows and roll to the shared ground query, and is 0 inside the
+ * boundary and beyond the last row.
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -347,5 +355,194 @@ RC.models.backdrop = (function () {
     return THREE.MathUtils.lerp(A.y, B.y, f);
   }
 
-  return { hillRidge: hillRidge, range: range, rangeHeight: rangeHeight };
+  /* The outer country beyond the range: one coarse mesh from the range's
+     last row out past the ground plane's far corner. Each row is
+     [distance, lift, roll]: the height is lift + roll * (0.5 + 0.5 * noise),
+     so the first row lies exactly on the range's last row and every later
+     row stays clear above the flat ground plane beneath it. */
+  var COUNTRY_ROWS = [
+    [1090, 0, 0], [1115, 2.2, 1.2], [1160, 3.0, 2.0], [1240, 3.4, 3.0],
+    [1330, 3.5, 4.0], [1430, 3.5, 4.6], [1540, 3.5, 5.0], [1660, 3.5, 5.0],
+    [1790, 3.5, 4.6], [1930, 3.5, 4.2], [2080, 3.5, 3.6], [2240, 3.5, 3.0],
+    [2420, 3.5, 2.4], [2620, 3.5, 1.8], [2900, 3.5, 1.4]
+  ];
+
+  /* the mesh's point at angle a on a country row: the same superellipse
+     stretch and angle steps as the range, and a low roll off the row's
+     lift, so the first row is the range's last row vertex for vertex */
+  function countryPoint(row, a) {
+    var out = row[0] * stretch(a), x = Math.cos(a) * out, z = Math.sin(a) * out;
+    var noise = 0.62 * roll(x, z, 360, 2.2) + 0.38 * roll(x, z, 160, 5.7);
+    return { x: x, y: row[1] + row[2] * (0.5 + 0.5 * noise), z: z, out: out };
+  }
+
+  /* The field pattern for the outer country, painted once on a canvas:
+     meandering field cells with hedgerows on their borders, wooded
+     groups, and the far distance dissolved into the horizon colour.
+     World x,z map linearly onto the canvas, so the mesh's UVs are
+     (x + COUNTRY_HALF) / (2 * COUNTRY_HALF). Deterministic: fixed-phase
+     noise and integer hashes, no Math.random. */
+  var COUNTRY_HALF = 2900;       /* m, half the painted square */
+  var COUNTRY_TEX = 2048;        /* px, about 2.8 m per texel */
+  var FIELD_RGB = [
+    [111, 132, 64], [124, 148, 72], [143, 163, 80], [159, 174, 98],
+    [176, 168, 106], [138, 122, 82], [95, 122, 56]
+  ];
+  var FIELD_CELL = 150;          /* m, a field's side before the warp */
+  var FIELD_WARP = 24;           /* m, how far the cell grid meanders */
+
+  function countryTexture() {
+    var S = COUNTRY_TEX, HALF = COUNTRY_HALF;
+    var canvas = document.createElement('canvas');
+    canvas.width = S; canvas.height = S;
+    var ctx = canvas.getContext('2d');
+    function px(x) { return (x + HALF) / (2 * HALF) * S; }
+    function py(z) { return (z + HALF) / (2 * HALF) * S; }
+    function pr(r) { return r / (2 * HALF) * S; }
+    function rgb(c, f) {
+      return 'rgb(' + Math.min(255, Math.round(c[0] * f)) + ',' +
+        Math.min(255, Math.round(c[1] * f)) + ',' +
+        Math.min(255, Math.round(c[2] * f)) + ')';
+    }
+    ctx.fillStyle = rgb(FIELD_RGB[0], 1);
+    ctx.fillRect(0, 0, S, S);
+    /* fields: a meandering grid of cells, each its own crop, hedgerows
+       stroked along the cell borders (the middle of the map is never
+       sampled by the mesh, so it is left unpainted) */
+    var n = Math.ceil(2 * HALF / FIELD_CELL);
+    for (var i = -n; i <= n; i++) {
+      for (var j = -n; j <= n; j++) {
+        var x0 = i * FIELD_CELL, z0 = j * FIELD_CELL;
+        var mx = x0 + FIELD_CELL / 2, mz = z0 + FIELD_CELL / 2;
+        if (Math.sqrt(mx * mx + mz * mz) < 1050) continue;
+        var h = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0;
+        ctx.fillStyle = rgb(FIELD_RGB[h % FIELD_RGB.length], 0.92 + 0.16 * ((h >>> 8) % 100) / 100);
+        ctx.beginPath();
+        for (var c = 0; c < 4; c++) {
+          var cx = x0 + (c === 1 || c === 2 ? FIELD_CELL : 0);
+          var cz = z0 + (c >= 2 ? FIELD_CELL : 0);
+          var wx = cx + FIELD_WARP * roll(cx, cz, 520, 1.1);
+          var wz = cz + FIELD_WARP * roll(cx, cz, 520, 4.3);
+          if (c === 0) ctx.moveTo(px(wx), py(wz)); else ctx.lineTo(px(wx), py(wz));
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgb(58,77,38)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+    }
+    /* wooded groups, placed by the same noise that woods the range */
+    var WCELL = 260, wn = Math.ceil(2 * HALF / WCELL);
+    for (var wi = -wn; wi <= wn; wi++) {
+      for (var wj = -wn; wj <= wn; wj++) {
+        var gx = wi * WCELL + WCELL / 2, gz = wj * WCELL + WCELL / 2;
+        if (Math.sqrt(gx * gx + gz * gz) < 1050) continue;
+        var w = THREE.MathUtils.smoothstep(
+          roll(gx, gz, 230, 5.1) + 0.7 * roll(gx, gz, 85, 0.4) + 0.5 * roll(gx, gz, 40, 3.3), -0.15, 0.2);
+        if (w < 0.35) continue;
+        var wh = (Math.imul(wi, 2654435761) ^ Math.imul(wj, 40503)) >>> 0;
+        /* a mass of overlapping crowns, not one disc: a couple of broad
+           blobs for the body, then many small ones for a ragged edge */
+        var blobs = [[0, 0, 45 + wh % 20], [((wh >>> 5) % 60) - 30, ((wh >>> 11) % 60) - 30, 35 + (wh >>> 17) % 25]];
+        var count = 6 + wh % 7;
+        for (var k = 0; k < count + blobs.length; k++) {
+          var ch = (wh + Math.imul(k + 1, 2246822519)) >>> 0;
+          var ox, oz, rad;
+          if (k < blobs.length) {
+            ox = blobs[k][0]; oz = blobs[k][1]; rad = blobs[k][2];
+          } else {
+            ox = (ch % 260) - 130;
+            oz = ((ch >>> 8) % 260) - 130;
+            rad = 12 + (ch >>> 16) % 30;
+          }
+          ctx.fillStyle = ch % 3 === 0 ? 'rgb(58,82,44)' : (ch % 3 === 1 ? 'rgb(44,65,36)' : 'rgb(38,56,32)');
+          ctx.beginPath();
+          ctx.arc(px(gx + ox), py(gz + oz), pr(rad), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    /* aerial perspective: the far distance dissolves into the horizon
+       colour, so the mesh's outer edge joins the sky dome cleanly */
+    var grad = ctx.createRadialGradient(S / 2, S / 2, pr(1500), S / 2, S / 2, pr(COUNTRY_HALF));
+    grad.addColorStop(0, 'rgba(158,196,228,0)');
+    grad.addColorStop(1, 'rgba(158,196,228,0.8)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, S, S);
+    var texture = new THREE.CanvasTexture(canvas);
+    texture.name = 'outer-country';
+    texture.flipY = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    var maxAniso = 1;
+    if (RC.core && RC.core.renderer && RC.core.renderer.capabilities &&
+        typeof RC.core.renderer.capabilities.getMaxAnisotropy === 'function') {
+      maxAniso = RC.core.renderer.capabilities.getMaxAnisotropy();
+    }
+    if (maxAniso > 1) texture.anisotropy = maxAniso;
+    return texture;
+  }
+
+  /* One coarse mesh for the land beyond the range: low rolling ground
+     with fields, hedgerows and woods as far as the view reaches, under
+     one painted texture. The first row is the range's last row vertex
+     for vertex (same stretch, same angle steps), so the two meshes join
+     without a seam. */
+  function country() {
+    var steps = RANGE_STEPS, rows = COUNTRY_ROWS.length;
+    var positions = [], uvs = [], index = [];
+    for (var r = 0; r < rows; r++) {
+      for (var i = 0; i < steps; i++) {
+        var p = countryPoint(COUNTRY_ROWS[r], 2 * Math.PI * i / steps);
+        positions.push(p.x, p.y, p.z);
+        uvs.push((p.x + COUNTRY_HALF) / (2 * COUNTRY_HALF), (p.z + COUNTRY_HALF) / (2 * COUNTRY_HALF));
+      }
+    }
+    for (var r2 = 1; r2 < rows; r2++) {
+      for (var i2 = 0; i2 < steps; i2++) {
+        var here = r2 * steps + i2, next = r2 * steps + (i2 + 1) % steps;
+        var inner = here - steps, innerNext = next - steps;
+        index.push(inner, next, here, inner, innerNext, next);
+      }
+    }
+    var geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    var material = new THREE.MeshLambertMaterial({
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4
+    });
+    /* the pattern is presentation: headless builds have no canvas */
+    if (typeof document !== 'undefined' && document.createElement) {
+      material.map = countryTexture();
+    }
+    var mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'outer-country';
+    return mesh;
+  }
+
+  /* Height of the outer country mesh at (x, z): the same rows, stretch
+     and roll the mesh is built from, so the shared ground query stands a
+     foot on the ground that is drawn. Inside the shared boundary and
+     beyond the last row it is the flat ground, so the height is 0. */
+  function countryHeight(x, z) {
+    var ax = Math.abs(x), az = Math.abs(z);
+    var r = Math.pow(ax * ax * ax * ax + az * az * az * az, 1 / SQUARENESS);
+    var last = COUNTRY_ROWS.length - 1;
+    if (!(r > COUNTRY_ROWS[0][0]) || r >= COUNTRY_ROWS[last][0]) return 0;
+    var i = 0;
+    while (i < last - 1 && COUNTRY_ROWS[i + 1][0] <= r) i++;
+    var a = Math.atan2(z, x);
+    var A = countryPoint(COUNTRY_ROWS[i], a), B = countryPoint(COUNTRY_ROWS[i + 1], a);
+    var f = THREE.MathUtils.clamp(
+      (r - COUNTRY_ROWS[i][0]) / (COUNTRY_ROWS[i + 1][0] - COUNTRY_ROWS[i][0]), 0, 1);
+    return THREE.MathUtils.lerp(A.y, B.y, f);
+  }
+
+  return { hillRidge: hillRidge, range: range, rangeHeight: rangeHeight,
+    country: country, countryHeight: countryHeight };
 })();
