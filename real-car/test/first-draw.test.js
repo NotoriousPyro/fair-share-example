@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
+const scissor = { setScissor() {}, setScissorTest() {} };
+
 test('each thing is drawn once, a few at a time, and then left as it was', () => {
   const window = { RC: {} };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/first-draw.js', 'utf8'),
@@ -19,10 +21,10 @@ test('each thing is drawn once, a few at a time, and then left as it was', () =>
   const hidden = add();
   hidden.visible = false;
   const drawn = [];
-  const renderer = { render() {
+  const renderer = { ...scissor, render() {
     const now = scene.children.filter(o => o.isMesh && o.layers.test(cam.layers));
     assert.ok(sun.layers.test(cam.layers), 'lit as the town is');
-    assert.ok(now.length <= 32);
+    assert.ok(now.length <= 256);
     drawn.push(...now);
   } };
   const step = window.RC.firstDraw.create();
@@ -47,7 +49,7 @@ test('a scene that keeps gaining things does not keep the caller waiting', () =>
   const sun = new THREE.DirectionalLight();
   scene.add(new THREE.Mesh());
   const step = window.RC.firstDraw.create();
-  const renderer = { render() { scene.add(new THREE.Mesh()); } };
+  const renderer = { ...scissor, render() { scene.add(new THREE.Mesh()); } };
   let calls = 0;
   while (!step(renderer, scene, sun, cam)) assert.ok(++calls < 100, 'still not done');
 });
@@ -63,7 +65,7 @@ test('shadow stand-ins are drawn once for each number of emergency lamps, over m
   let count = null;
   const lamps = { count: 2, withCount(n, work) { count = n; work(); count = null; } };
   const drawn = [[], [], []];
-  const renderer = { render() {
+  const renderer = { ...scissor, render() {
     assert.ok(sun.layers.test(cam.layers), 'lit as the town is');
     drawn[count].push(...scene.children.filter(o => o.isMesh && o.layers.test(cam.layers)));
   } };
@@ -80,4 +82,28 @@ test('shadow stand-ins are drawn once for each number of emergency lamps, over m
   assert.strictEqual(scene.children.length, 2);
   assert.strictEqual(cam.layers.mask, 1);
   assert.ok(sun.shadow.needsUpdate, 'the next frame draws the town\'s shadows');
+});
+
+test('where one render already takes long, more things still go in each, into one pixel', () => {
+  const window = { RC: {} };
+  let now = 0;
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/first-draw.js', 'utf8'),
+    { window, RC: window.RC, performance: { now: () => now } });
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera();
+  const sun = new THREE.DirectionalLight();
+  for (let i = 0; i < 300; i++) scene.add(new THREE.Mesh());
+  let clipped = false, box = null;
+  const renderer = {
+    setScissor(...a) { box = a; }, setScissorTest(on) { clipped = on; },
+    /* going through the scene costs 40 ms, each thing next to nothing */
+    render() {
+      assert.ok(clipped && box[2] === 1 && box[3] === 1, 'one pixel');
+      now += 40 + scene.children.filter(o => o.layers.test(cam.layers)).length * 0.1;
+    }
+  };
+  const step = window.RC.firstDraw.create();
+  let calls = 0;
+  while (!step(renderer, scene, sun, cam)) calls++;
+  assert.ok(calls < 20, 'not one by one: ' + calls);
+  assert.strictEqual(clipped, false, 'and the picture is whole again');
 });
