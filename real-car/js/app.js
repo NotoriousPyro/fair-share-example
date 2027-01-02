@@ -21,7 +21,7 @@ RC.app = (function () {
   var introActive = false;   /* intro.js is running; survives the pause detour */
   var playViewWarmed = false; /* one warm-up render done while the menu is up */
   var arrestWarmed = false;   /* and the arrest's, a frame later */
-  var playViewWarmedIntro = false; /* and one on the first intro frame */
+  var playViewWarmedIntro = false; /* and what the intro's frames draw */
   var holdScene = true;       /* nothing is drawn until the menu has built the shaders */
   var waiting = null;         /* what New game or Continue will do once they are built */
   var warmCam = null;
@@ -29,6 +29,7 @@ RC.app = (function () {
   var beside = null;         /* the card's way of building them beside the page */
   var asked = 0, allBuilt = false;
   var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
+  var PAINT_WAIT = 8000, paintAsked = 0;   /* ms for the car's paint to decode */
   var shaderSeen = {};       /* materials and ways of drawing them already queued */
   var lateQueue = [], lateWait = 0;   /* added to the town since */
   var chaseParts = null;     /* a police car and smoke, never drawn, see below */
@@ -59,7 +60,10 @@ RC.app = (function () {
       ready = !!img && img.complete !== false;
     });
     /* primitive fallback car: no body-paint mesh, nothing async to wait for */
-    return found ? ready : true;
+    if (!found || ready) return true;
+    /* a picture that never arrives must not hold the menu for ever */
+    paintAsked = paintAsked || performance.now();
+    return performance.now() - paintAsked > PAINT_WAIT;
   }
 
   /* One warm-up render from the play view; draw(cam) does the drawing. */
@@ -165,8 +169,8 @@ RC.app = (function () {
   }
 
   /* one mesh for each material and way of drawing it */
-  function queueUnseen(root, queue) {
-    root.traverse(function (o) {
+  function queueUnseen(root, queue, shownOnly) {
+    root[shownOnly ? 'traverseVisible' : 'traverse'](function (o) {
       [].concat(o.material || []).forEach(function (m) {
         var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
           !!o.isSkinnedMesh].join();
@@ -211,6 +215,8 @@ RC.app = (function () {
      the game has, and only then draws the town. A graphics card that can
      build beside the page is handed them as fast as the frames allow;
      without that they go one a frame. */
+  /* Only what the menu and the first drive show: the rest of the town is
+     warmNewcomers' to build in play, a little each frame. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
     if (shaderQueue && !shaderQueue.length && lampCounts.length) {
@@ -222,7 +228,8 @@ RC.app = (function () {
       /* one mesh for each material and way of drawing it */
       shaderQueue = [];
       makeChaseParts();
-      queueUnseen(scene, shaderQueue);
+      queueUnseen(scene, shaderQueue, true);
+      warmUpPlayView(function () { queueUnseen(scene, shaderQueue, true); });
       queueUnseen(chaseParts, shaderQueue);
       shaderList = shaderQueue.slice();
       var gl = renderer.getContext && renderer.getContext();
@@ -245,16 +252,16 @@ RC.app = (function () {
     RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
   }
 
-  /* Second warm-up pass, on the first intro frame: startRound has just
-     respawned traffic and built the round's props, so this render covers
-     what the skip frame will see that the menu pass could not. The intro
-     has hidden the world, so unhide it for this one render (the vignette
-     group stays hidden) and cull from this pose; the vignette render
-     later in the same frame overwrites the buffer, so nothing shows. */
-  function warmUpIntroFrame() {
+  /* During the intro: startRound has just respawned traffic and built the
+     round's props, so draw what the skip frame will see that the menu could
+     not, a few things each frame until all of it has been. The intro has
+     hidden the world, so unhide it for the drawing (the vignette group stays
+     hidden) and cull from this pose; the vignette render later in the same
+     frame overwrites the buffer, so nothing shows. True once done. */
+  function warmIntroSlice() {
     var renderer = RC.core && RC.core.renderer;
     var scene = RC.core && RC.core.scene;
-    if (!renderer || !scene || !RC.car || !RC.car.state || !RC.car.state.pos) return;
+    if (!renderer || !scene || !RC.car || !RC.car.state || !RC.car.state.pos) return true;
     if (!warmCam) warmCam = new THREE.PerspectiveCamera(70, 1, 0.1, 2000);
     var st = RC.car.state;
     var h = st.heading || 0;
@@ -275,12 +282,10 @@ RC.app = (function () {
     if (RC.world && typeof RC.world.cullDistantProps === 'function') {
       RC.world.cullDistantProps();
     }
-    /* what the menu had no time for, or what has been added since */
-    renderer.compile(scene, warmCam);
-    RC.emergencyLighting.eachCount(function () { renderer.compile(scene, warmCam); });
-    renderer.render(scene, warmCam);
+    var done = drawSlice(warmCam);
     if (RC.camera) RC.camera.camera = prevCam;
     vis.forEach(function (p) { p[0].visible = p[1]; });
+    return done;
   }
 
   /* The start in parts, so the loading screen can say what it is doing. */
@@ -341,16 +346,19 @@ RC.app = (function () {
     }
   }
 
-  function loaded(stage, done, total) {
-    if (RC.loading) RC.loading.progress(stage, done, total);
+  function loaded(stage, done, total, note) {
+    if (RC.loading) RC.loading.progress(stage, done, total, note);
   }
+
+  /* what the loading screen says the work is for */
+  var STREETS = 'Preparing the streets around you';
 
   function shaderProgress() {
     var all = shaderList.length * (RC.emergencyLighting.count + 1);
     if (shaderQueue.length || lampCounts.length) {
-      loaded('shaders', lampCount * shaderList.length + shaderList.length - shaderQueue.length, all);
+      loaded('shaders', lampCount * shaderList.length + shaderList.length - shaderQueue.length, all, STREETS);
     } else if (beside) {
-      loaded('link', asked, RC.core.renderer.info.programs.length);
+      loaded('link', asked, RC.core.renderer.info.programs.length, STREETS);
     }
   }
 
@@ -792,10 +800,8 @@ RC.app = (function () {
       if (RC.woundPoses) RC.woundPoses.apply(dt, walker.mode === 'foot' ? walker.pos : RC.car.state.pos);
       warmNewcomers();
     } else if (state === 'intro') {
-      if (!playViewWarmedIntro) {
-        playViewWarmedIntro = true;
-        warmUpIntroFrame();
-      }
+      if (!playViewWarmedIntro) playViewWarmedIntro = warmIntroSlice();
+      warmNewcomers();
       if (RC.intro && typeof RC.intro.update === 'function') RC.intro.update(dt);
     } else if (state === 'menu') {
       menuAngle += dt * 0.06;
@@ -845,11 +851,11 @@ RC.app = (function () {
          Do them before the town shows, not while it is already turning. */
       if (holdScene && shadersBuilt()) {
         if (!carPaintDecoded()) {
-          loaded('textures', 0, 1);
+          loaded('textures', 0, 1, 'Painting your car');
         } else if (!drawSlice(cam)) {
-          loaded('draw', firstDraw.drawn(), firstDraw.drawn() + firstDraw.left());
+          loaded('draw', firstDraw.drawn(), firstDraw.drawn() + firstDraw.left(), STREETS);
         } else if (!waiting && !warmPlayViews()) {
-          loaded('views', playParts ? 7 - playParts.length : 0, 7);
+          loaded('views', playParts ? 7 - playParts.length : 0, 7, 'Preparing your view from the road');
         } else {
           if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
           menuEl.classList.remove('preparing');
