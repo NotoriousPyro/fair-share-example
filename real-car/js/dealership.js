@@ -489,6 +489,7 @@ RC.dealership = (function () {
   return {
     init: init,
     clearStart: clearStart,
+    build: build,
     update: update,
     hint: hint,
     parked: parked,
