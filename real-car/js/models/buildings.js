@@ -2223,7 +2223,14 @@
     part(0.012, 0.022, 0.014, brass, dw + 0.004, 1.0, 0);               /* latch bolt */
     if (near) part(dw - 0.08, 0.2, 0.004, steel, dw / 2, 0.035, 0.0245); /* kick plate */
     mergeStaticParts(hinge, 'door|' + [fx, fz, F, paint.trim, paint.door, !!paint.plain].join('|'));
+    shades(hinge, false);
     return hinge;
+  }
+
+  /* A shut leaf stands back in its doorway and its shadow shows nowhere: it
+     is left out of the shadow map, which draws each thing once more. */
+  function shades(hinge, open) {
+    hinge.traverse(function (o) { if (o.isMesh) o.castShadow = open; });
   }
 
   /* What homes.js needs of the door, in the house's own coordinates.
@@ -2240,7 +2247,7 @@
       get angle() { return hinges[0].rotation.y; },
       set angle(a) {
         a = Math.max(0, Math.min(door.maxAngle, a));
-        hinges.forEach(function (h) { h.rotation.y = a; h.updateMatrixWorld(true); });
+        hinges.forEach(function (h) { h.rotation.y = a; h.updateMatrixWorld(true); shades(h, a > 0); });
       },
       bounds: function () {
         var h = hinges[0], c = Math.cos(h.rotation.y), s = Math.sin(h.rotation.y);
