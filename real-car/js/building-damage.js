@@ -1140,6 +1140,7 @@ RC.buildingDamage = (function () {
       f.spring = 0;
       f.kept.forEach(function (rec) { rec.moving = false; });
     }
+    sag = f.sag;        /* its table is worked out already */
     f.bent = [];
     var body = f.body, later = [];
     body.updateWorldMatrix(true, true);
@@ -1839,11 +1840,6 @@ RC.buildingDamage = (function () {
     var record = { f: f, walls: walls };
     /* All that takes frames comes first, while the building still stands as
        it was drawn: the break below is made in one. */
-    if (f.bent) {
-      for (var part of walls.children) {
-        part.geometry = (yield* fine(part.geometry)).clone();
-      }
-    }
     walls.updateMatrixWorld(true);
     if (deformation) yield* deformation.prepareCrumple(record);
     var bentRoofs, bentWalls, bentKept, sagged;
@@ -1871,9 +1867,10 @@ RC.buildingDamage = (function () {
         bentKept.push(held);
       }
     } while (sagged !== f.sag);
-    bentRoofs.forEach(function (t) { shape(t, sprung(f)); });
+    var at = f.spring == null ? 1 : f.spring;        /* shape() eases it */
+    bentRoofs.forEach(function (t) { shape(t, at); });
     bentWalls.forEach(function (t) {
-      shape(t, sprung(f));
+      shape(t, at);
       t.rec.base.set(t.geo.attributes.position.array);
     });
     replacements.forEach(function (r) {
@@ -2356,7 +2353,9 @@ RC.buildingDamage = (function () {
           var shift = p.along.clone().multiplyScalar(halves[0] * p.w / 4);
           p.mesh.scale.x = 0.5;
           p.mesh.position.add(shift);
-          if (p.sagFrom) p.sagFrom.add(shift);
+          /* every end of the pane's spring is the half's from now on */
+          [p.sagFrom, p.sagTo, p.sagWas && p.sagWas.position].forEach(function (v) { if (v) v.add(shift); });
+          [p.sagScale, p.sagScaleTo, p.sagWas && p.sagWas.scale].forEach(function (v) { if (v) v.x *= 0.5; });
         }
         return true;
       }
