@@ -148,3 +148,33 @@ test('glass never stretches: a pane whose frame splits falls out as shards', () 
   assert.ok(panes.some(pane => !pane.visible), 'the glass of a split frame is gone');
   assert.ok(shards > 0, 'and falls as shards');
 });
+
+test('a floor falls with the wall under it, is not walked on, and comes back', () => {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
+  game.window = game.self = game;
+  vm.createContext(game);
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
+    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/support-motion', 'models/residential-parts', 'models/residential-spans',
+    'models/residential-stairs', 'models/house-structure', 'models/exposed-room', 'models/house-stairs',
+    'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']
+    .forEach(name => vm.runInContext(read(name + '.js'), game));
+  const { THREE: T, RC } = game;
+  RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
+  RC.buildingRestoration = { touch() {}, update() {} };
+  const scene = new T.Scene(), house = RC.models.buildings.house(0, 6);
+  scene.add(house);
+  RC.core = { scene };
+  RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
+  house.userData.plan = RC.models.interiors.streetPlan(0, house.userData.size.x, house.userData.size.z, 6);
+  const stairs = house.userData.plan.stairs, side = -stairs.side;       /* away from the stairs */
+  const x = side * house.userData.size.x / 2, z = house.userData.plan.front.z;
+  for (let along = -z + 0.8; along < z; along += 1.6) {
+    RC.buildingDamage.rotor(house, new T.Vector3(x, 1.2, along), new T.Vector3(side, 0, 0), 600000);
+  }
+  for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
+  assert.ok(RC.buildingDamage.floorGone(house, 1, x / 2, 0), 'nothing to stand on by the broken wall');
+  assert.ok(!RC.buildingDamage.floorGone(house, 1, -x / 2, 0), 'the other side holds');
+  assert.ok(!RC.buildingDamage.flightGone(house, 0), 'and the stairs on it');
+  RC.buildingDamage.restore(house);
+  assert.ok(!RC.buildingDamage.floorGone(house, 1, x / 2, 0), 'repaired');
+});

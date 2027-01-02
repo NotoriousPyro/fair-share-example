@@ -1495,9 +1495,10 @@ RC.buildingDamage = (function () {
     var loose = result.broke.map(function (m) { return { m: m, v: push }; })
       .concat(result.fell.map(function (m) { return { m: m, v: null }; }))
       .filter(function (l) { return standing(f, l.m); });
+    floorsGiveWay(f);
     /* the heavy members before the boards, when there are too many */
     loose.sort(function (a, b) { return (a.m.kind === 'board') - (b.m.kind === 'board'); });
-    loose.slice(0, LOOSE).forEach(function (l, i) { cutLoose(f, s, l.m, l.v, i); });
+    loose.slice(0, LOOSE).forEach(function (l, i) { cutLoose(f, s, [l.m], l.v, i); });
     /* and the skin goes from what fell, side by side of the house */
     var fallen = {};
     result.fell.forEach(function (m) {
@@ -1514,6 +1515,61 @@ RC.buildingDamage = (function () {
     });
   }
 
+  /* The upper floors and flights of a house that have lost their wall. */
+  function floorsGiveWay(f) {
+    var body = f.body, data = body.userData, plan = data.plan;
+    var spans = RC.models.residentialSpans, stairs = RC.models.residentialStairs;
+    if (!spans || !stairs || body.name !== 'house' || !plan.stairs || !plan.stairs.flights.length) return;
+    var floor = data.floorY || plan.floorY || STREET_FLOOR;
+    if (!f.spans) {
+      var well = plan.stairs.openings[0];
+      f.spans = spans.register({ outline: plan.outline, floor: floor, levels: plan.stairs.levels,
+        well: [well.x0, well.x1, well.z0, well.z1] });
+      f.flights = stairs.register({ outline: plan.outline, floor: floor, stairs: plan.stairs });
+    }
+    var lost = stairs.fallen(f.flights, f.spans, function (wall, z0, z1, y) {
+      return spans.bears(f.structure, wall, z0, z1, y);
+    });
+    /* one cut to strips that lie together, not one to each; what stands
+       between two that do not is left whole */
+    var cuts = [];
+    lost.forEach(function (part, i) {
+      /* clear of the outer walls, which are cut by what fell of them */
+      var x0 = Math.max(part.box[0], -data.size.x / 2 + WALL), x1 = Math.min(part.box[1], data.size.x / 2 - WALL);
+      var flight = !!part.ends;
+      /* with what stood on it */
+      var box = [x0, x1, flight ? part.y - f.storey : part.y - 0.35, part.y + 1.1, part.box[2], part.box[3]];
+      var key = (flight ? part.id : part.level) + '/' + part.wall;
+      var cut = cuts.find(function (c) {
+        return c.key === key && box[4] <= c.box[5] + 0.01 && box[5] >= c.box[4] - 0.01;
+      });
+      if (!cut) cuts.push({ key: key, box: box });
+      else for (var k = 0; k < 6; k++) cut.box[k] = (k % 2 ? Math.max : Math.min)(cut.box[k], box[k]);
+      cutLoose(f, f.structure, part.parts, null, i);
+    });
+    cuts.forEach(function (cut) {
+      f.notches.push(cut.box);
+      f.exposed.push(cut.box);
+    });
+    if (lost.length) {
+      changes++;
+      body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
+    }
+  }
+
+  /* is the floor at (x, z), in the building's frame, gone from that storey? */
+  function floorGone(body, level, x, z) {
+    var f = frames.get(body);
+    var section = f && f.spans && RC.models.residentialSpans.at(f.spans, level, x, z);
+    return !!section && section.gone;
+  }
+
+  /* the flight that climbs from that storey */
+  function flightGone(body, level) {
+    var f = frames.get(body);
+    return !!(f && f.flights && f.flights[level] && f.flights[level].gone);
+  }
+
   /* the floor or ground under (x, z) for what falls from height y */
   function floorUnder(f, x, z, y) {
     var body = f.body, at = body.worldToLocal(new THREE.Vector3(x, y, z)), size = body.userData.size;
@@ -1524,16 +1580,17 @@ RC.buildingDamage = (function () {
     return Math.max(ground, body.position.y + floor + level * f.storey);
   }
 
-  /* one member breaks free and falls */
-  function cutLoose(f, s, m, push, i) {
-    var body = f.body, geo = RC.models.houseStructure.draw(s, [m]);
-    var at = new THREE.Vector3((m.box[0] + m.box[1]) / 2, (m.box[2] + m.box[3]) / 2, (m.box[4] + m.box[5]) / 2);
+  /* one member, or the parts of one span, breaks free and falls */
+  function cutLoose(f, s, parts, push, i) {
+    var body = f.body, geo = RC.models.houseStructure.draw(s, parts);
+    geo.computeBoundingBox();
+    var at = geo.boundingBox.getCenter(new THREE.Vector3());
     geo.translate(-at.x, -at.y, -at.z);
     var mesh = new THREE.Mesh(geo, RC.models.houseStructure.material()), piece = new THREE.Group();
     mesh.castShadow = true;
     piece.add(mesh);
     piece.name = 'member';
-    piece.userData.id = m.id;
+    piece.userData.id = parts[0].id;
     piece.userData.high = true;        /* nothing to stand on while it flies */
     piece.position.copy(body.localToWorld(at));
     body.getWorldQuaternion(piece.quaternion);
@@ -3378,6 +3435,6 @@ RC.buildingDamage = (function () {
 
   return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, exposed: exposed, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
-    openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
+    openings: openings, follow: follow, floorGone: floorGone, flightGone: flightGone, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();
