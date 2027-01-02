@@ -29,7 +29,8 @@ RC.shopAccess = (function () {
     data.plan = premises.plan;
     data.floorY = premises.plan.floorY;
     data.jambs = premises.jambs;
-    data.frontDoor = RC.models.buildings.kit.doorControl(shell, premises.plan);
+    data.frontDoor = premises.control ? premises.control(shell) :
+      RC.models.buildings.kit.doorControl(shell, premises.plan);
     /* what shows through the windows until he is near enough for the room */
     var stand = premises.stand ? premises.stand() : RC.shopInteriors.stand(premises);
     shell.levels[0].object.add(stand);   /* near only: far glass is dark */

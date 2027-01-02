@@ -30,7 +30,8 @@ RC.models.landmarkDamage = (function () {
         for (var n = 0; n < 3; n++) list.push(pane(s * (4.74 + n * 1.6), 1.85, 24.9, 0, 1, 1.5, 2.2));
       });
     } else if (name === 'airport-terminal') {
-      [-5, 5].forEach(function (z) { list.push(pane(-10.21, 2, z, -1, 0, 2.4, 1.6)); });
+      /* the west windows, on the shell's front (airport-rooms.js) */
+      [-5, 5].forEach(function (x) { list.push(pane(x, 2, 10.21, 0, 1, 2.4, 1.6)); });
     } else if (name === 'control-tower') {
       for (i = 0; i < 8; i++) {
         var a = (i + 0.5) / 8 * Math.PI * 2, x = Math.cos(a), z = Math.sin(a);
