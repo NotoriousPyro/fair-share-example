@@ -2399,7 +2399,9 @@ RC.car = (function () {
     }
   }
 
-  function dropPanel(p, car, heading, speed, nx, nz, impact, cx, cz) {
+  /* Takes the panel off its car as a loose copy in the scene, where it was,
+     and returns that for addPart to send on its way. */
+  function detachPanel(p, car) {
     var scene = root.parent;
     freshChain(p.pivot);
     var at = p.pivot.localToWorld(p.center.clone());
@@ -2422,6 +2424,11 @@ RC.car = (function () {
     p.hangs = false;
     lostPivots.push(p.pivot);
     scene.add(g);
+    return g;
+  }
+
+  function dropPanel(p, car, heading, speed, nx, nz, impact, cx, cz) {
+    var g = detachPanel(p, car);
     /* off to one side along the obstacle, clear of the car */
     var toss = (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 1.2);
     var carry = speed * 0.35;
@@ -2441,28 +2448,8 @@ RC.car = (function () {
      no wall to stay clear of. The panel keeps most of the car's motion;
      lift and drag let the car draw ahead — up and over the roof. */
   function tearOff(p, car, heading, speed) {
-    var scene = root.parent;
-    freshChain(p.pivot);
-    var at = p.pivot.localToWorld(p.center.clone());
-    dents = dents.filter(function (d) {
-      if (d.parent !== p.pivot && (d.parent !== (car === root ? bodyTilt : car) ||
-          d.getWorldPosition(new THREE.Vector3()).distanceTo(at) > 1.1)) return true;
-      d.parent.remove(d);
-      return false;
-    });
-    var g = new THREE.Group(), skin = p.pivot.clone();
-    g.name = 'loosePanel';
-    skin.position.copy(p.center).negate();
-    skin.rotation.set(0, 0, 0);
-    g.add(skin);
-    g.position.copy(at);
-    p.pivot.getWorldQuaternion(g.quaternion);
-    p.pivot.getWorldScale(g.scale);
-    p.pivot.visible = false;
-    p.hangs = false;
+    var g = detachPanel(p, car);
     p.airwork = 0;
-    lostPivots.push(p.pivot);
-    scene.add(g);
     var sinH = Math.sin(heading), cosH = Math.cos(heading);
     var carry = speed * 0.6;
     addPart({
