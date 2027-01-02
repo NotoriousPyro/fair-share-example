@@ -862,7 +862,7 @@ RC.garage = (function () {
   function frame() {
     if (!RC.workshopCamera) return;
     var state = RC.workshop.state(), d = drivenCar(), extra = RC.workshop.category(state.system);
-    RC.workshopCamera.update(d && d.mesh, poi.building, extra && extra.camera && extra.camera(state));
+    RC.workshopCamera.update(d && d.mesh, poi.building, extra && extra.camera && extra.camera(state), state);
   }
 
   /* his car, all of it, in the open bay with him at the wheel */
