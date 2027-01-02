@@ -69,4 +69,15 @@ assert.deepEqual([RC.warhead.state, vault.action], ['spent', null]);
 RC.warhead.reset();
 wait(0.1);
 assert.equal(RC.warhead.state, 'vault');
+/* a friend's clock only counts down: the host says when the bomb is gone. He
+   also tells a dedicated city of the first press, which it times itself */
+const said = [];
+RC.lanPopulation = { guest: () => true };
+RC.warhead.net = msg => said.push(msg[0]);
+RC.warhead.heard(['state', [0, 0, [[7, 1, 0, 2, 0, 0.2]], [], 0]], 1);
+RC.warhead.tick(0.3);
+assert.equal(RC.warhead.bombs.length, 1, 'still there');
+RC.warhead.heard(['yours', 'case'], 1);
+RC.warhead.use(); wait(1); RC.warhead.use();
+assert.deepEqual(said, ['press', 'arm']);
 console.log('Warhead: taken once, armed on purpose, recovered if caught, one blast.');

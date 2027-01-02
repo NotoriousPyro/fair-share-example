@@ -10,6 +10,7 @@ const web = require('../lan-host/server.js');
 const dedicated = require('../lan-host/dedicated/index.js');
 const rules = require('../lan-host/dedicated/rules.js');
 const pack = require('../lan-host/package.js');
+const places = require('../lan-host/dedicated/places.js');
 
 const root = path.join(__dirname, '..');
 const read = web.fromFolder(root);
@@ -20,8 +21,9 @@ async function until(check) {
   assert.fail('waited in vain for ' + check);
 }
 
-async function host(t, capacity) {
-  const city = dedicated.create({ read, name: 'Test town', capacity });
+/* town: its traffic and police too, which take a while to start */
+async function host(t, capacity, town = false) {
+  const city = dedicated.create({ read, name: 'Test town', capacity, town });
   let port;
   const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -87,7 +89,8 @@ test('the city goes on when everybody has left', async t => {
   const seed = a.lan.seed;
   b.lan.leave();
   await until(() => a.seen.leaves.length === 1 && h.city.info().players === 1);
-  a.lan.send('leaf', ['home-1', 0, -1, 100]);
+  a.lan.send('at', [-15000, -45000]);              /* driven to the blue house */
+  a.lan.send('leaf', ['buildings.blueHouse -150,-450', 0, -1, 100]);
   await until(() => h.city.info().players === 1);
   await pause(50);
   a.lan.leave();
@@ -222,8 +225,14 @@ test('the city keeps fences, gates and railings for all, and mends what nobody i
   const heard = b => { const got = []; b.lan.define('garden', { valid: d => d });
     b.lan.on('garden', d => got.push([...d])); return got; };
   const a = await join(h), b = await join(h), toB = heard(b);
+  const game = rules.load(read), { pieces, gates } = game.gardenBoundaries.layout;
+  const drive = p => a.lan.send('at', [Math.round(p.x * 100), Math.round(p.z * 100)]);
+  a.lan.send('garden', [1, 7, 1]);          /* from the start: nowhere near */
+  drive(pieces[7]);
   a.lan.send('garden', [1, 7, 1]);
+  drive(gates[2]);
   a.lan.send('garden', [0, 2, 1]);
+  drive(places.out(game.outerSuburb.homes[2], -3, 7));
   a.lan.send('garden', [3, 4, 0]);
   a.lan.send('garden', [2, 7, 0]);          /* only the city mends */
   await until(() => toB.length === 3);
@@ -237,12 +246,13 @@ test('the city keeps fences, gates and railings for all, and mends what nobody i
   assert.strictEqual(told.length, 0, 'not at once');
   let now = 0;
   const world = require('../lan-host/dedicated/world.js').create(rules.load(read), () => now);
-  world.actions.garden(session, {}, [1, 7, 1], { x: 100, z: 100 });
+  const { x, z } = pieces[7];
+  world.actions.garden(session, {}, [1, 7, 1], { x, z });
   told.length = 0;
   now = 121000;
-  world.mend(session, [{ x: 110, z: 100 }]);
+  world.mend(session, [{ x: x + 10, z }]);
   assert.strictEqual(told.length, 0, 'someone is looking');
-  world.mend(session, [{ x: 400, z: 100 }]);
+  world.mend(session, [{ x: x + 300, z }]);
   assert.deepStrictEqual(told, [[2, 7, 0]]);
 });
 
@@ -297,7 +307,18 @@ test('an empty city mends its buildings and runs the warhead down', () => {
   city.bunker(session, player, ['take', 0], at);
   assert.strictEqual(said.length, 0, 'the cradle is 500 m off');
   city.bunker(session, player, ['take', 0], cradle);
+  city.bunker(session, player, ['arm'], at);          /* never pressed */
+  city.bunker(session, player, ['press'], at);
+  now += 60;
+  city.bunker(session, player, ['arm'], at);          /* too soon */
+  now += 7000;
+  city.bunker(session, player, ['arm'], at);          /* too late */
+  pass(31);
+  assert.strictEqual(city.log.length, 2, 'not armed yet');
+  city.bunker(session, player, ['press'], at);
+  pass(1);
   city.bunker(session, player, ['arm'], at);
+  city.bunker(session, player, ['arm'], at);          /* once is enough */
   city.leave(session, { id: 9 });
   pass(29);
   assert.strictEqual(city.log.length, 2);
@@ -345,17 +366,25 @@ test('the city decides who gets loot, and a fresh neighbour stays broken', () =>
   world.actions.cachetake(session, { id: 9 }, can.id, can);
   world.actions.cachetake(session, { id: 2 }, can.id, can);
   assert.deepStrictEqual(last(), [[0, 'cachegone', [can.id, 9]]]);
-  world.actions.heist(session, { id: 9 }, [1, 0], bank);
-  world.actions.heist(session, { id: 2 }, [1, 0], bank);
-  assert.deepStrictEqual(last(), [[0, 'heist', [1, 9]], [2, 'heist', [1, 0]]]);
-  world.actions.guns(session, { id: 2 }, [0, 90]);
-  world.actions.alarm(session, { id: 2 }, ['10,20', 0], { x: 10, z: 20 });
+  const where = place => places.out(place, ...places.BANK[1]);
+  const drawer = where(game.data.placements.find(p => p.poi === 'bank'));
+  const blue = 'buildings.blueHouse -150,-450', house = { x: -150, z: -450 };
+  const gun = { x: places.GUNS[1][0], z: places.GUNS[1][1] };
+  world.actions.heist(session, { id: 9 }, [1, 0], drawer);
+  world.actions.heist(session, { id: 12 }, [1, 0], drawer);
+  assert.deepStrictEqual(last(), [[0, 'heist', [1, 9]], [12, 'heist', [1, 0]]]);
+  world.actions.guns(session, { id: 9 }, [0, 3000, 0], bank);   /* from afar */
+  assert.deepStrictEqual(last(), []);
+  world.actions.guns(session, { id: 9 }, [0, 3000, 0], gun);
+  world.actions.guns(session, { id: 12 }, [0, 3000, 0], gun);
+  assert.deepStrictEqual(last(), [[0, 'guns', [0, 60, 0]]]);
+  world.actions.alarm(session, { id: 2 }, [blue, 0], house);
   last();
   now = 30000;                                  /* the timer runs with nobody there */
   world.welcome(session, { id: 3 });
   const heard = last().filter(m => /cachegone|heist|alarm|guns/.test(m[1]));
   assert.deepStrictEqual(heard, [[3, 'cachegone', [can.id, 0]], [3, 'heist', [1, 0]],
-    [3, 'alarm', ['10,20', 30]], [3, 'guns', [0, 60]]]);
+    [3, 'alarm', [blue, 30]], [3, 'guns', [0, 30, 0]]]);
 
   world.city.blow({ id: 2 }, ['hit', [4, 10, 20, 1, 0, 9, 0]]);
   now += 299000;
@@ -364,4 +393,103 @@ test('the city decides who gets loot, and a fresh neighbour stays broken', () =>
   world.city.tick(session, []);
   assert.deepStrictEqual(world.city.log.map(e => [e[0], e[1][0]]),
     [['skip', undefined], ['hit', 5], ['restore', 4]]);
+});
+
+test('traffic and passers-by live round players far apart, the police know who did what, and all goes on without the first', async t => {
+  const h = await host(t, 4, true);
+  const seen = new Map();
+  async function player() {
+    const b = await join(h), got = { cars: 0, people: 0, stars: 0, parts: [] };
+    b.lan.define('town', { valid: d => d });
+    /* a picture comes in parts, each [tick, i, of, stars, kind, rows] */
+    b.lan.on('town', d => {
+      if (d[1] === 0) got.parts = [];
+      got.parts.push(d);
+      if (got.parts.length !== d[2]) return;
+      const count = kind => got.parts.reduce((n, p) => n + (p[4] === kind ? p[5].length : 0), 0);
+      Object.assign(got, { cars: count(0), people: count(2), stars: d[3] });
+    });
+    seen.set(b, got);
+    return b;
+  }
+  const long = async check => {
+    for (let i = 0; i < 3000; i++) { if (check()) return; await pause(10); }
+    assert.fail('waited in vain for ' + check);
+  };
+  const a = await player(), b = await player();
+  b.lan.send('at', [-30000, -30000]);
+  await long(() => seen.get(a).cars && seen.get(a).people && seen.get(b).cars);
+  b.lan.send('crime', ['personHarm', { victim: 'pedestrian', impactKmh: 40, witnessCount: 3 }]);
+  await long(() => seen.get(b).stars > 0);
+  assert.strictEqual(seen.get(a).stars, 0);
+  a.lan.leave();
+  await until(() => b.lan.peers.length === 0);
+  const got = seen.get(b);
+  got.cars = 0;
+  await long(() => got.cars);
+  assert.ok(got.stars > 0, 'still wanted');
+});
+
+/* one city, its messages, and a walker to put where a check wants him */
+function town() {
+  let now = 0;
+  const game = rules.load(read);
+  const world = require('../lan-host/dedicated/world.js').create(game, () => now);
+  const said = [], session = { players: new Map(), send: (p, type, d) => said.push([p.id, type, d]),
+    broadcast: (type, d) => said.push([0, type, d]) };
+  const at = poi => game.data.placements.find(p => p.poi === poi);
+  return { game, world, session, bank: at('bank'), shop: at('shop'),
+    pass: ms => { now += ms; }, heard: () => JSON.parse(JSON.stringify(said.splice(0))) };
+}
+
+test('each thing of a robbery is taken where it is, and the vault takes time', () => {
+  const { world, session, bank, shop, pass: wait, heard } = town();
+  const p = { id: 7 }, till = places.out(shop, ...places.TILL), door = places.out(bank, ...places.DOOR);
+  const take = (n, at) => world.actions.heist(session, p, [n, 0], at);
+  take(6, bank);                              /* the till is not in the bank */
+  take(3, places.out(bank, ...places.BANK[3]));       /* behind a shut door */
+  take(7, door);
+  world.watch(new Map([[7, door]]));
+  wait(3000);
+  take(7, door);                              /* three seconds is no crack */
+  world.watch(new Map([[7, bank]]));          /* walked off: from the start */
+  world.watch(new Map([[7, door]]));
+  wait(5000);
+  take(7, door);
+  assert.deepStrictEqual(heard(), []);
+  wait(4000);
+  take(7, door);
+  take(3, places.out(bank, ...places.BANK[3]));
+  take(6, till);
+  assert.deepStrictEqual(heard().map(m => m[2]), [[7, 7], [3, 7], [6, 7]]);
+});
+
+test('doors and pickups open only to one who is there', () => {
+  const { world, session, heard } = town();
+  const id = 'buildings.blueHouse -150,-450', here = { x: -150, y: 0, z: -453 };
+  const leaf = (d, at) => world.actions.leaf(session, { id: 5 }, d, at);
+  leaf([id, 0, -1, 100], { x: -497, y: 0, z: -150 });
+  leaf([id, 1, 0, 100], here);                /* upstairs, from the ground */
+  leaf(['made up -1,-1', 0, -1, 100], { x: -1, y: 0, z: -1 });
+  assert.deepStrictEqual(heard(), []);
+  leaf([id, 0, -1, 100], here);
+  leaf([id, 1, 0, 100], { x: -150, y: 3.2, z: -453 });
+  assert.strictEqual(heard().length, 2);
+  /* the shotgun's place, asked for from the start */
+  world.actions.spots(session, { id: 5 }, [90, 0, 0, 0, 0, 0, 0], { x: -497, z: -150 });
+  assert.deepStrictEqual(heard(), []);
+});
+
+test('an alarm heard of while it rings is heard ringing', () => {
+  const calls = [], home = { id: 'h', shell: { position: { x: 0, z: 0 } } };
+  const window = { RC: { homes: { list: [home], active: null },
+    player: { state: { pos: { x: 3, y: 0, z: 4 } }, touch: () => false },
+    synth: { houseAlarm: away => { calls.push(away); return { stop() {}, setDistance() {} }; } } },
+    addEventListener() {} };
+  vm.runInNewContext(source('js/burglary.js'), Object.assign(window, { window, RC: window.RC,
+    document: { body: { classList: { contains: () => false } } } }));
+  window.RC.burglary.remote('h', 30);
+  window.RC.burglary.update(1);
+  window.RC.burglary.update(1);
+  assert.deepStrictEqual(calls, [5]);
 });

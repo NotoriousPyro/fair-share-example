@@ -4,23 +4,18 @@
 'use strict';
 const crypto = require('node:crypto');
 const cities = require('./city.js');
+const places = require('./places.js');
 
 const CLOCK = 2000;           /* ms between times of day */
 const LYING = 20, REACH = 4.3; /* as js/host-spawn.js: most at once, m to take one */
 const ROOM = 0.8;             /* m, closer than this two figures overlap */
 const MEND = 120000, UNSEEN = 70; /* as js/world/garden-boundaries.js: ms, m */
-const DOORSTEP = 60;          /* m: a house named by its place is this near */
-const CAN = 4.2, COUNTER = 60; /* m: to a can (js/ammo-caches.js), into the bank */
-const OPEN = 7;               /* the last thing of the bank (js/bank-robbery.js) */
+const CAN = 4.2;              /* m to a can (js/ammo-caches.js) */
+const TILL = 6, OPEN = 7;     /* of js/bank-robbery.js: the till, the vault door */
+const CRACK = 8000;           /* ms at the vault door; the game takes 9 s */
 const ALARM = 65;             /* s: a house alarm's delay and ringing (js/burglary.js) */
-const SPOTS = 60;             /* as js/lan/state.js: pickup places at most */
 
 const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
-/* many places are named by where they are, "x,z": one is not used from afar */
-function beside(id, at) {
-  const p = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/.exec(id);
-  return !p || !at || Math.hypot(at.x - p[1], at.z - p[2]) <= DOORSTEP;
-}
 function door(d) {
   return Array.isArray(d) && d.length === 4 && typeof d[0] === 'string' && d[0].length <= 48 &&
     whole(d[1], 0, 12) && whole(d[2], -1, 32) && whole(d[3], 0, 100);
@@ -35,6 +30,7 @@ function create(rules, now = Date.now) {
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
   let cheats = null, number = 0;
   const city = cities.create(rules, now);
+  const where = places.create(rules);
   const cans = rules.ammoCaches ? rules.ammoCaches.layout(seed) : [];
   const emptied = new Set(), robbed = new Set(), alarms = new Map();
   /* s until each pickup is back, as the browsers know them */
@@ -45,18 +41,30 @@ function create(rules, now = Date.now) {
     counted = now();
     Object.values(timers).forEach(list => list.forEach((s, i) => { list[i] = Math.max(0, s - dt); }));
   }
-  function pickup(type, session, player, d) {
-    if (!Array.isArray(d) || d.length > SPOTS || !d.every(s => whole(s, 0, 3600))) return;
+  /* a browser lists every pickup; the city takes only one he stands by, and
+     says itself when it is back */
+  function pickup(type, session, player, d, at) {
+    const all = where.pickups[type];
+    if (!Array.isArray(d) || d.length !== all.length || !d.every(s => whole(s, 0, 3600))) return;
     count();
     const list = timers[type];
     let changed = false;
-    d.forEach((s, i) => {
-      if (s && !list[i]) {
-        list[i] = s;
-        changed = true;
-      } else if (!list[i]) list[i] = 0;
+    all.forEach((p, i) => {
+      if (!list[i]) list[i] = 0;
+      if (!d[i] || list[i] || !where.near(at, p, p.reach)) return;
+      list[i] = p.wait;
+      changed = true;
     });
     if (changed) session.broadcast(type, list.map(Math.ceil), player);
+  }
+  /* since when each player has stood at the vault door */
+  const cracking = new Map();
+  function watch(walkers) {
+    walkers.forEach((w, id) => {
+      if (!where.atVault(w)) cracking.delete(id);
+      else if (!cracking.has(id)) cracking.set(id, now());
+    });
+    cracking.forEach((since, id) => { if (!walkers.has(id)) cracking.delete(id); });
   }
   /* gates standing open, fence pieces down, suburb railings laid over */
   const gates = new Map(), pieces = new Map(), rails = new Map();
@@ -133,23 +141,26 @@ function create(rules, now = Date.now) {
       session.broadcast('cachegone', [id, player.id]);
     },
     heist(session, player, d, at) {
-      if (!Array.isArray(d) || !whole(d[0], 0, OPEN)) return;
-      const bank = rules.data.pois.bank;
-      if (!bank || !at || Math.hypot(at.x - bank.x, at.z - bank.z) > COUNTER) return;
-      if (robbed.has(d[0])) return session.send(player, 'heist', [d[0], 0]);
-      robbed.add(d[0]);
-      session.broadcast('heist', [d[0], player.id]);
+      if (!Array.isArray(d) || !whole(d[0], 0, OPEN) || !at) return;
+      const n = d[0];
+      if (n === OPEN) {
+        if (!where.atVault(at) || !(now() - cracking.get(player.id) >= CRACK)) return;
+      } else if (!where.loot(n, at) || n > 2 && n < TILL && !robbed.has(OPEN)) return;
+      if (robbed.has(n)) return session.send(player, 'heist', [n, 0]);
+      robbed.add(n);
+      session.broadcast('heist', [n, player.id]);
     },
     alarm(session, player, d, at) {
-      if (!Array.isArray(d) || typeof d[0] !== 'string' || d[0].length > 48 || !beside(d[0], at)) return;
+      if (!Array.isArray(d) || typeof d[0] !== 'string' || d[0].length > 48 ||
+          !where.indoors(d[0], at)) return;
       if (alarms.has(d[0]) && now() - alarms.get(d[0]) < ALARM * 1000 || alarms.size >= 500) return;
       alarms.set(d[0], now());
       session.broadcast('alarm', [d[0], 0], player);
     },
-    spots(session, player, d) { pickup('spots', session, player, d); },
-    guns(session, player, d) { pickup('guns', session, player, d); },
+    spots(session, player, d, at) { pickup('spots', session, player, d, at); },
+    guns(session, player, d, at) { pickup('guns', session, player, d, at); },
     claim(session, player, d, at) {
-      if (!thing(d) || !beside(d[0], at)) return;
+      if (!thing(d) || !where.indoors(d[0], at)) return;
       const key = d.join(':');
       if (looted.has(key)) return session.send(player, 'looted', d);
       if (looted.size >= 2000) return;
@@ -158,7 +169,7 @@ function create(rules, now = Date.now) {
       session.broadcast('looted', d, player);
     },
     leaf(session, player, d, at) {
-      if (!door(d) || !beside(d[0], at)) return;
+      if (!door(d) || !where.door(d[0], d[1], d[2], at)) return;
       const key = d.slice(0, 3).join(':');
       if (!doors.has(key) && doors.size >= 500) return;
       doors.set(key, d);
@@ -166,7 +177,7 @@ function create(rules, now = Date.now) {
     },
     garden(session, player, d, at) {
       if (!Array.isArray(d) || d.length !== 3 || !whole(d[0], 0, 3) || d[0] === 2 ||
-          !whole(d[1], 0, 19999) || !whole(d[2], 0, 1)) return;
+          !whole(d[1], 0, 19999) || !whole(d[2], 0, 1) || !where.garden(d[0], d[1], at)) return;
       const [kind, i, value] = d;
       if (kind === 0) {
         if (value) gates.set(i, d);
@@ -212,7 +223,7 @@ function create(rules, now = Date.now) {
     }
   };
 
-  return { seed, time, place, welcome, mend, actions, city, CLOCK };
+  return { seed, time, place, welcome, mend, watch, actions, city, CLOCK };
 }
 
 module.exports = { create };

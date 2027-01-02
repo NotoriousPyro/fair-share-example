@@ -197,6 +197,8 @@ RC.burglary = (function () {
           RC.hud.flash('The alarm called the police!');
         }
       } else if (a.sound) a.sound.setDistance(away);
+      /* heard of while it was already ringing, or before there was sound */
+      else if (a.ringing && a.late) a.sound = sound('houseAlarm', away);
     });
   }
 
@@ -205,7 +207,7 @@ RC.burglary = (function () {
     var home = RC.homes.list.filter(function (h) { return h.id === id; })[0];
     if (!home || alarms[id] || !(since < DELAY + RINGS)) return;
     alarms[id] = { home: home, left: since < DELAY ? DELAY - since : DELAY + RINGS - since,
-      ringing: since >= DELAY, sound: null };
+      ringing: since >= DELAY, sound: null, late: since >= DELAY };
   }
 
   function clear() {

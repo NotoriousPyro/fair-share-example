@@ -7,8 +7,9 @@ const sessions = require('./session.js');
 const worlds = require('./world.js');
 const permissions = require('./permissions.js');
 const snapshots = require('./snapshot.js');
+const populations = require('./population.js');
 
-function create({ read, name, capacity, password, log = () => {} }) {
+function create({ read, name, capacity, password, log = () => {}, town = true }) {
   const game = rules.load(read);
   const world = worlds.create(game), snapshot = snapshots.create(game);
   const left = new Map();     /* a browser's key -> where its player stood */
@@ -28,7 +29,8 @@ function create({ read, name, capacity, password, log = () => {} }) {
       if (left.size > 200) left.delete(left.keys().next().value);
     },
     message(player, type, data, number) {
-      if (type === 'm') snapshot.input(player, data, number);
+      if (type === 'crime') population.message(player.id, type, data);
+      else if (type === 'm') snapshot.input(player, data, number);
       else if (type === 'at') snapshot.at(player, data);
       else if (type === 'up') snapshot.up(player, data);
       else if (Object.prototype.hasOwnProperty.call(world.actions, type)) {
@@ -37,11 +39,20 @@ function create({ read, name, capacity, password, log = () => {} }) {
     }
   }, log, capacity, permissions.create(password));
 
+  /* traffic, passers-by and police round every player */
+  const population = populations.create({ read, log, walkers: snapshot.walkers,
+    send(type, data, id) {
+      const p = session.players.get(id);
+      if (p) p.link.send(JSON.stringify({ t: type, id: 1, d: data }), type !== 'busted');
+    } });
+
   const timers = [
     setInterval(() => {
       snapshot.tick(session);
       world.city.tick(session, snapshot.walkers.values());
+      world.watch(snapshot.walkers);
     }, snapshot.PERIOD),
+    setInterval(() => { if (town) population.tick(); }, population.STEP),
     setInterval(() => {
       session.broadcast('clock', world.time());
       world.mend(session, snapshot.walkers.values());
@@ -59,6 +70,7 @@ function create({ read, name, capacity, password, log = () => {} }) {
       locked: session.access.locked }),
     stop() {
       timers.forEach(clearInterval);
+      population.stop();
       session.players.forEach(p => {
         p.link.send(JSON.stringify({ t: 'stopped' }));
         p.link.close();

@@ -9,6 +9,8 @@ const EPOCH = 1, BATCH = 4;      /* blows a tick to each, as a browser host */
 const MOST = 4000;
 const QUIET = 300000, FRIEND = 80; /* ms and m, as js/building-restoration.js */
 const FUSE = 30, RESTOCK = 300;  /* s, as js/warhead.js */
+/* ms between the two presses, as js/warhead.js, give or take the wire */
+const SOONEST = 500, LATEST = 6500;
 const NEAR = 5;                  /* m: this close to a case or the cradle */
 const SITE = { x: -440, z: 430 }; /* the bunker, as js/models/army-bunker.js */
 const CRADLE = { x: -440, z: 419 };
@@ -26,6 +28,7 @@ function create(rules, now = Date.now) {
   let blows = [];                /* not yet mended: { n, x, z, r, when } */
   let stocked = true, due = 0, number = 0, last = now();
   const carriers = new Map();    /* seat -> 'cradle' or 'case' */
+  const pressed = new Map();     /* seat -> when he first pressed to arm */
   let bombs = [], cases = [];    /* { id, at: [x, y, z, h], seat, from, left } */
   let looked = now();
 
@@ -101,6 +104,7 @@ function create(rules, now = Date.now) {
   function reclaim(seat) {
     const from = carriers.get(seat);
     carriers.delete(seat);
+    pressed.delete(seat);
     bombs.filter(b => b.seat === seat).forEach(b => giveBack(b.from));
     bombs = bombs.filter(b => b.seat !== seat);
     giveBack(from);
@@ -129,7 +133,13 @@ function create(rules, now = Date.now) {
       }
       carriers.set(seat, from);
       session.send(player, 'bunker', ['yours', from]);
+    } else if (what === 'press' && carriers.has(seat)) {
+      pressed.set(seat, now());
+      return;
     } else if (what === 'arm' && carriers.has(seat) && at) {
+      const since = now() - pressed.get(seat);
+      if (!(since >= SOONEST && since <= LATEST)) return;
+      pressed.delete(seat);
       bombs.push({ id: ++number, seat, from: carriers.get(seat), left: FUSE,
         at: [at.x - Math.sin(at.h) * 0.8, (at.y || 0) + 0.2, at.z - Math.cos(at.h) * 0.8, at.h + Math.PI / 2] });
       carriers.delete(seat);

@@ -83,12 +83,17 @@ test('a guest takes only what the host grants, and keeps no record of the others
 });
 
 test('a city gives a thing to the first who asks and tells who comes later', () => {
-  const world = require('../lan-host/dedicated/world.js').create({ data: { pois: {
-    start: { x: 0, z: 0, headingVector: { x: 0, z: -1 } } } } });
+  const root = require('node:path').join(__dirname, '..');
+  const world = require('../lan-host/dedicated/world.js').create(
+    require('../lan-host/dedicated/rules.js').load(require('../lan-host/server.js').fromFolder(root)));
   const sent = [];
   const session = { send: (p, type, d) => sent.push([p.id, type]), broadcast: (type, d, but) => sent.push([-but.id, type]) };
-  world.actions.claim(session, { id: 2 }, ['10,20/1', 0]);
-  world.actions.claim(session, { id: 3 }, ['10,20/1', 0]);
+  /* upstairs in the blue house, asked from afar and then from inside */
+  const thing = ['buildings.blueHouse -150,-450/1', 0], inside = { x: -150, z: -452 };
+  world.actions.claim(session, { id: 2 }, thing, { x: -497, z: -150 });
+  assert.deepStrictEqual(sent, []);
+  world.actions.claim(session, { id: 2 }, thing, inside);
+  world.actions.claim(session, { id: 3 }, thing, inside);
   assert.deepStrictEqual(sent, [[2, 'claim'], [-2, 'looted'], [3, 'looted']]);
   sent.length = 0;
   world.welcome(session, { id: 4 });
