@@ -225,7 +225,12 @@ function create(rules, now = Date.now, sight, detonated) {
       city.again(player);
     },
     from(session, player, n) { city.from(player, n); },
-    blow(session, player, d) { city.blow(player, d); },
+    blow(session, player, d) {
+      /* what falling rubble broke is for one browser to say (lan/collapse-contacts.js) */
+      if (Array.isArray(d) && d[0] === 'contact' &&
+          [...session.players.values()].some(p => p.id < player.id)) return;
+      city.blow(player, d);
+    },
     bunker: city.bunker,
     /* the owner's switches, for everybody: invincible, endless ammo, all weapons
        and, optionally, no vehicle damage */

@@ -269,10 +269,23 @@ RC.world = (function () {
     W.lawnSurvey = function () { return survey || (survey = lawnMap()); };
     /* Lush to dry, worn to earth by the road, darker where paved over: one
        colouring for the ground and the blades that stand on it. Needs the
-       survey's texel in `turf`. */
+       survey's texel in `turf` and the world place in `lawnAt`, in metres. */
+    W.lawnNoise = [
+      'float lawnHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
+      'float lawnNoise(vec2 p) {',
+      '  vec2 i = floor(p), f = fract(p);',
+      '  f = f * f * (3.0 - 2.0 * f);',
+      '  return mix(mix(lawnHash(i), lawnHash(i + vec2(1.0, 0.0)), f.x),',
+      '    mix(lawnHash(i + vec2(0.0, 1.0)), lawnHash(i + vec2(1.0, 1.0)), f.x), f.y);',
+      '}'
+    ].join('\n');
     W.lawnTint = [
       'float dry = smoothstep(0.26, 0.75, turf.g);',
       'float wear = turf.r * (0.28 + 0.55 * dry);',
+      /* Dry and lush patches at district, block and lot scales, stable
+         over the whole ground; no wavelength is a multiple of the 8 m tile. */
+      'float variation = lawnNoise(lawnAt / 131.0) * 0.55 + lawnNoise(lawnAt / 43.0 + 17.3) * 0.30 + lawnNoise(lawnAt / 14.3 + 41.7) * 0.15;',
+      'dry = clamp(dry + (variation - 0.5) * 1.2, 0.0, 1.0);',
       'vec3 tint = mix(vec3(0.62,0.50,0.72), vec3(1.25,0.70,0.90), dry);',
       'diffuseColor.rgb *= mix(tint, vec3(1.80,0.45,0.66), wear) * (1.0 - 0.52 * turf.b);'
     ].join('\n');
@@ -290,13 +303,14 @@ RC.world = (function () {
       shader.uniforms.lawn = { value: W.lawnSurvey() };
       shader.vertexShader = 'varying vec2 lawnUV;\n' + shader.vertexShader.replace(
         '#include <uv_vertex>', '#include <uv_vertex>\nlawnUV = (uv - 0.5) * 3.75 + 0.5;');
-      shader.fragmentShader = 'varying vec2 lawnUV; uniform sampler2D lawn;\n' +
+      shader.fragmentShader = W.lawnNoise + '\nvarying vec2 lawnUV; uniform sampler2D lawn;\n' +
         shader.fragmentShader.replace('#include <map_fragment>', [
           '#include <map_fragment>',
           'vec3 turf = texture2D(lawn, lawnUV).rgb;',
           /* Don't stretch the outermost texels across the backdrop. */
           'vec2 border = abs(lawnUV - 0.5);',
           'turf = mix(turf, vec3(0.0, 0.5, 0.0), smoothstep(0.46, 0.5, max(border.x, border.y)));',
+          'vec2 lawnAt = (lawnUV - 0.5) * vec2(1280.0, -1280.0);',
           W.lawnTint
         ].join('\n'));
     };

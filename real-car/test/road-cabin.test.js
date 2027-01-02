@@ -53,3 +53,15 @@ test('an unentered road car shows seats and door cards, once', () => {
     assert.equal(car.getObjectByName('engine-block').visible, true, kind);
   }
 });
+
+test('the cabin fittings keep their own kind\'s scale', () => {
+  const { RC } = game();
+  for (const kind of ['sedan', 'hatch', 'coupe', 'estate', 'van']) {
+    const car = RC.models.vehicles[kind](0x8c3a3a);
+    const cabin = car.getObjectByName('sedan-interior');
+    const want = (RC.models.streetVariants || {})[kind] || {};
+    assert.ok(cabin, kind + ': furnished as it is made');
+    assert.strictEqual(cabin.scale.z, want.cabinZ || 1.06, kind + ': cabin length');
+    assert.strictEqual(cabin.scale.y, want.roof || 1, kind + ': cabin height');
+  }
+});
