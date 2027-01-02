@@ -6,8 +6,11 @@
  *   userData.construction = { walls: material, windows: material,
  *                             doors: material }
  * (windows and doors default to the walls') next to the userData.plan it
- * already has (outline, windows [x, z, w, h, sill], front door). Materials:
- * timber, shopfront, masonry. userData.wallHeight is floor to ceiling.
+ * already has (outline, windows [x, z, w, h, sill], front door, further doors
+ * [x, z, w, h, material?], openings [x, z, w, h] bays that stay open).
+ * Materials: timber, shopfront, masonry, steel. userData.wallHeight is floor
+ * to ceiling. A collision child tied to its shell with userData.shell is
+ * registered, hit and mended as the shell itself.
  *
  * RC.buildingParts.register(shell) -> { floor, top, faces, parts } or null if
  * it did not opt in
@@ -35,7 +38,10 @@ RC.buildingParts = (function () {
   var MATERIALS = {
     timber: { holds: 35000, density: 450, debris: 'timber' },
     shopfront: { holds: 20000, density: 250, debris: 'glass' },
-    masonry: { density: 1800, debris: 'masonry' }
+    masonry: { density: 1800, debris: 'masonry' },
+    /* the piers, mullions and roller doors of the shops and workshops:
+       stouter than timber, and they come down as masonry-colored debris */
+    steel: { holds: 60000, density: 7800, debris: 'masonry' }
   };
   var DOOR = { w: 0.96, h: 2.16 };
   var WALL_HEIGHT = 3;           /* m, where the generator does not say */
@@ -50,6 +56,14 @@ RC.buildingParts = (function () {
 
   var made = new WeakMap();
   var damage = new Map();        /* shell -> { cuts: id -> [[u0, u1]], gone: Set } */
+
+  /* a collision child (a garage wall, a shop solid) stands for its shell:
+     a hit on one lands on the visible part of the whole */
+  function rootOf(shell) {
+    var seen = shell, guard = 0;
+    while (seen && seen.userData && seen.userData.shell && guard++ < 8) seen = seen.userData.shell;
+    return seen || shell;
+  }
 
   function sides(outline) {
     return outline.map(function (a, i) {
@@ -109,6 +123,12 @@ RC.buildingParts = (function () {
       var u0 = Math.max(at, o.u0);
       if (o.u1 - u0 < 0.001) return;
       wall(u0);
+      if (o.kind === 'open') {
+        /* a drive-in bay: no fitting in it, only the header over it */
+        carry(add('lintel', u0, o.u1, o.top, Math.max(o.top + HEAD, body.top), walls, false));
+        at = o.u1;
+        return;
+      }
       var fitting = add(o.kind, u0, o.u1, body.floor, o.top, o.material, true);
       face.parts.push(fitting);
       var lintel = add('lintel', u0, o.u1, o.top, Math.max(o.top + HEAD, body.top), walls, false);
@@ -121,19 +141,30 @@ RC.buildingParts = (function () {
   }
 
   function register(shell) {
+    shell = rootOf(shell);
     var known = made.get(shell);
     if (known) return known;
     var data = shell.userData, how = data.construction, plan = data.plan;
     if (!how || !plan) return null;
     var floor = data.floorY || plan.floorY || 0, door = data.doorSize || DOOR;
     var openings = (plan.windows || []).map(function (w) {
-      return { kind: 'window', x: w[0], z: w[1], w: w[2], top: floor + w[4] + w[3],
-        material: how.windows || how.walls };
+      return { kind: 'window', x: w[0], z: w[1], w: w[2], top: floor + (w[4] || 0) + w[3],
+        material: w[5] || how.windows || how.walls };
     });
     if (plan.front) {
       openings.push({ kind: 'door', x: plan.front.x, z: plan.front.z, w: door.w, top: floor + door.h,
         material: how.doors || how.walls });
     }
+    /* further doors: [x, z, width, height, material?] */
+    (plan.doors || []).forEach(function (d) {
+      openings.push({ kind: 'door', x: d[0], z: d[1], w: d[2], top: floor + (d[3] || door.h),
+        material: d[4] || how.doors || how.walls });
+    });
+    /* bays that stay open: [x, z, width, height], under a header */
+    (plan.openings || []).forEach(function (o) {
+      openings.push({ kind: 'open', x: o[0], z: o[1], w: o[2], top: floor + o[3],
+        material: how.walls });
+    });
     var body = { floor: floor, top: floor + (data.wallHeight || WALL_HEIGHT),
       faces: sides(plan.outline), parts: [] };
     var xs = plan.outline.map(function (p) { return p[0]; });
@@ -198,6 +229,7 @@ RC.buildingParts = (function () {
   }
 
   function hit(shell, rect) {
+    shell = rootOf(shell);
     var body = register(shell), boxes = [], debris = new Set();
     if (!body) return { boxes: boxes, debris: [] };
     var state = damage.get(shell) || { cuts: new Map(), gone: new Set() };
@@ -232,12 +264,13 @@ RC.buildingParts = (function () {
   }
 
   function supported(shell) {
+    shell = rootOf(shell);
     var body = register(shell), state = damage.get(shell);
     return body ? reached(body, state ? state.gone : new Set()) : new Set();
   }
 
   function mend(shell) {
-    if (shell) damage.delete(shell);
+    if (shell) damage.delete(rootOf(shell));
     else damage.clear();
   }
 
