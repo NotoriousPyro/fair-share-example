@@ -303,5 +303,6 @@ RC.workshopCamera = (function () {
 
   /* outside: it has the camera, whatever view he drives with */
   return { update: update, release: release, turn: turn, zoom: zoom, refocus: refocus,
+    cutaway: function () { return !!(saved && now && now.inside); },
     outside: function () { return !!saved; } };
 })();

@@ -235,6 +235,7 @@ test('suspension and transmission focus use the actual hardware bounds', () => {
 
 test('the transmission camera moves inside the cutaway to the measured housing', () => {
   const t = shop(), mesh = t.root;
+  assert.strictEqual(t.RC.workshopCamera.cutaway(), false, 'no cutaway before the workshop opens');
   mesh.position.set(0, 0, -2.9);
   mesh.rotation.y = 0;
   mesh.userData.size = { x: 1.8, z: 4.5, height: 1.45 };
@@ -247,12 +248,14 @@ test('the transmission camera moves inside the cutaway to the measured housing',
   for (let i = 0; i <= 60; i++) {
     t.RC.workshopCamera.update(mesh, { x: 0, z: 0 }, null, { slot: 'transmission' }, i / 30);
   }
+  assert.strictEqual(t.RC.workshopCamera.cutaway(), true, 'the internal view reports its cutaway');
   const target = new THREE.Vector3(0, 0.25, -3.26);
   const distance = t.camera.position.distanceTo(target);
   assert.ok(distance < 1.6, 'close enough to read the gears: ' + distance);
   const ahead = t.camera.getWorldDirection(new THREE.Vector3());
   assert.ok(ahead.angleTo(target.clone().sub(t.camera.position)) < 0.02, 'the housing stays centred');
   t.close();
+  assert.strictEqual(t.RC.workshopCamera.cutaway(), false, 'leaving clears the cutaway');
 });
 
 test('leaving an internal view eases back outside without a camera jump', () => {

@@ -25,7 +25,7 @@ function boot() {
   const RC = {
     core: { scene, input: { keys: {}, touch: { stick: null },
       state: () => ({ steer: 0, throttle: 0, brake: 0 }) } },
-    car: { mesh: own, state: carState, groundHeight: () => 0,
+    car: { mesh: own, state: carState, groundHeight: () => 0, exposedCabin: () => own,
       health: { state: () => 'ok' }, refreshObstacles() {}, reset() {}, sliding: () => false },
     camera,
     models: {
@@ -106,4 +106,19 @@ test('an ordinary taken van keeps the existing starter-cockpit substitution', ()
   assert.strictEqual(b.van.visible, false);
   assert.strictEqual(b.own.visible, true);
   assert.strictEqual(b.RC.player.body.figure.visible, false);
+});
+
+test('the driver is hidden only while the workshop cutaway needs the view', () => {
+  const b = boot();
+  let cutaway = false;
+  b.RC.workshopCamera = { outside: () => true, cutaway: () => cutaway };
+  b.RC.player.state.car = { kind: 'own', mesh: b.own };
+  b.RC.player.update(0.05);
+  assert.strictEqual(b.RC.player.body.figure.visible, true, 'the ordinary workshop view keeps him');
+  cutaway = true;
+  b.RC.player.update(0.05);
+  assert.strictEqual(b.RC.player.body.figure.visible, false, 'his legs do not cover the part');
+  cutaway = false;
+  b.RC.player.update(0.05);
+  assert.strictEqual(b.RC.player.body.figure.visible, true, 'leaving the cutaway brings him back');
 });

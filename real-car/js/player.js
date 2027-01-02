@@ -2274,8 +2274,11 @@ RC.player = (function () {
       !(RC.workshopCamera && RC.workshopCamera.outside()) &&   /* the workshop looks in */
       !(RC.driveBy && RC.driveBy.blend);                       /* so does an aim */
     var realInside = !!(inside && firetruckCabin(mesh));
+    /* an internal workshop cutaway needs the seat and footwell clear */
+    var cutaway = !!(RC.workshopCamera && typeof RC.workshopCamera.cutaway === 'function' &&
+      RC.workshopCamera.cutaway());
     var arm = RC.models.driveByArm;
-    var shown = !!(mesh && (!inside || realInside) && arm && rig);
+    var shown = !!(mesh && !cutaway && (!inside || realInside) && arm && rig);
     if (shown && !rig.seated) { releaseGrip(); clearCrouch(); }
     showFigure(shown);
     showHead(!!(shown && realInside));

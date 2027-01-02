@@ -179,6 +179,24 @@ test('the cutaway glasses the bodywork with cloned materials and gives it back',
   assert.strictEqual(c.body.castShadow, true);
 });
 
+test('the stock coil reads as bright steel without changing the shared material', () => {
+  const RC = rig(), c = car(RC), rg = RC.models.workshopRunningGear;
+  rg.update(0.016, c.root, state(c, { slot: 'suspension' }));
+  const shared = rg.material('steel');
+  const springs = named(c.root, /^workshop-spring$/);
+  assert.strictEqual(springs.length, 4);
+  springs.forEach(g => {
+    const parts = g.children.filter(o => o.isMesh);
+    const coil = parts.sort((a, b) => b.geometry.attributes.position.count -
+      a.geometry.attributes.position.count)[0];
+    assert.strictEqual(coil.material.color.getHex(), shared.color.getHex(),
+      'the coil, not just its damper rod, is bright steel');
+    assert.notStrictEqual(coil.material, shared, 'the bay material is not changed globally');
+    assert.ok(coil.material.emissiveIntensity > shared.emissiveIntensity, 'local work-light contrast');
+  });
+  rg.close();
+});
+
 test('the exhaust hardware follows the part and hides the stock tips only while shown', () => {
   const RC = rig(), c = car(RC);
   const rg = RC.models.workshopRunningGear;

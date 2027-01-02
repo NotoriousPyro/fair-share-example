@@ -38,7 +38,7 @@ RC.models.workshopRunningGear = (function () {
     /* nearly no tread: a slick with one centre groove */
     race: { rim: 0.76, rows: 0, cols: 0, depth: 0, wide: 1.16 }
   };
-  var SPRING = { stock: 'black', 'suspension-sports': 'yellow', 'suspension-race': 'blue' };
+  var SPRING = { stock: 'steel', 'suspension-sports': 'yellow', 'suspension-race': 'blue' };
   var EXHAUST = {
     stock: { tip: 1.0, tipLen: 0.07, pipe: 0.030, can: 0.055, canLen: 0.22 },
     sports: { tip: 1.3, tipLen: 0.11, pipe: 0.038, can: 0.085, canLen: 0.34 },
