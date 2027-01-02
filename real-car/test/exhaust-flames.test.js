@@ -154,12 +154,28 @@ test('a pulse draws the whole plume, and its bumper glow has no hard edge', () =
   g.drive(1, 1, 1);
   g.drive(0.02, 1, 2);
   const flame = g.RC.car.mesh.getObjectByName('exhaust-flame');
-  assert.deepStrictEqual(flame.children.map(m => m.visible), [true, true, true, true],
-    'both amber tongues, the blue base and the pale centre');
+  assert.ok(flame.visible && flame.geometry.instanceCount > 20, 'many puffs in one draw');
   const bumper = g.RC.car.mesh.getObjectByName('exhaust-outlet').children
-    .find(o => o.isMesh && o.name !== 'exhaust-glow');
+    .find(o => o.isMesh && !/exhaust-(glow|flame)/.test(o.name));
   const p = bumper.geometry.attributes.position, c = bumper.geometry.attributes.color;
   for (let i = 0; i < p.count; i++) {
     if (Math.hypot(p.getX(i), p.getY(i)) > 0.01) assert.strictEqual(c.getW(i), 0, 'the rim fades out');
   }
+});
+
+test('the flame moves on through a pulse, and the next pulse has another shape', () => {
+  const g = game();
+  const pipe = g.flames.on(g.RC.car.mesh);
+  pipe.pop(1);
+  pipe.update(1 / 60);
+  const u = g.RC.car.mesh.getObjectByName('exhaust-flame').material.uniforms;
+  const first = { t: u.uT.value, shape: u.uSeed.value };
+  pipe.update(1 / 60);
+  assert.ok(u.uT.value > first.t, 'moves on');
+  assert.strictEqual(u.uSeed.value, first.shape, 'one shape all through');
+  pipe.update(10);
+  pipe.update(1 / 60);
+  pipe.pop(1);
+  pipe.update(1 / 60);
+  assert.notStrictEqual(u.uSeed.value, first.shape);
 });
