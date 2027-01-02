@@ -1,0 +1,440 @@
+/* Real Car — the running gear the workshop shows on the car while it looks
+ * at the tyres, the suspension or the exhaust: tread and sidewall on each
+ * wheel, a spring and damper behind each wheel, the ride height a kit
+ * stands at, and the exhaust hardware at the tail. Everything is built for
+ * the visit only, on the driven car's own nodes, and taken off when the
+ * visit ends, the slot changes or another car drives in; a rejected pick
+ * or a cancellation therefore restores the original appearance at once.
+ * What is hidden behind bodywork is revealed with a local cutaway: the
+ * panels round it turn to glass, with the car's own materials cloned so
+ * nothing shared is changed.
+ *
+ * RC.models.workshopRunningGear.update(dt, mesh, state)   every frame
+ *   mesh   the driven car, or null
+ *   state  RC.workshop.state(): open, slot, fitted, proposed, settings, car
+ * RC.models.workshopRunningGear.close()
+ * Also shared with js/models/workshop-drivetrain.js: wheels, shell,
+ * outlets, shown, tunes and builder.
+ *
+ * The ride height a candidate kit stands at is laid on top of what the
+ * driving code (js/car.js) already does with the fitted one: the body
+ * drops and the wheels stay on the floor, the same heave car.js applies,
+ * added after its per-frame write so nothing accumulates.
+ */
+window.RC = window.RC || {};
+RC.models = RC.models || {};
+
+RC.models.workshopRunningGear = (function () {
+  'use strict';
+
+  var STOCK = { x: 1.8, z: 4.5, height: 1.45 };
+  /* tread and sidewall per tyre: rim as a share of the radius (a bigger
+     rim is a shorter sidewall), block rows across the tread and columns
+     around it, how deep they stand, and how wide the tyre grows */
+  var TREAD = {
+    stock: { rim: 0.50, rows: 2, cols: 20, depth: 0.008, wide: 1.00 },
+    road: { rim: 0.62, rows: 4, cols: 24, depth: 0.012, wide: 1.04 },
+    sports: { rim: 0.70, rows: 3, cols: 16, depth: 0.018, wide: 1.10 },
+    /* nearly no tread: a slick with one centre groove */
+    race: { rim: 0.76, rows: 0, cols: 0, depth: 0, wide: 1.16 }
+  };
+  var SPRING = { stock: 'black', 'suspension-sports': 'yellow', 'suspension-race': 'blue' };
+  var EXHAUST = {
+    stock: { tip: 1.0, tipLen: 0.07, pipe: 0.030, can: 0.055, canLen: 0.22 },
+    sports: { tip: 1.3, tipLen: 0.11, pipe: 0.038, can: 0.085, canLen: 0.34 },
+    /* a straight pipe: no can, and a heat-blued mouth */
+    race: { tip: 1.5, tipLen: 0.15, pipe: 0.046, can: 0, canLen: 0 }
+  };
+  /* what turns to glass for each slot, to show what is behind it */
+  var CUTAWAY = { suspension: 'body+wheel', transmission: 'body', exhaust: 'body' };
+
+  var now = null;
+
+  function material(name) {
+    return RC.models.workshopEngine.material(name);
+  }
+
+  /* ---- the car's own anatomy, in its own metres (-Z ahead, y up) ---- */
+
+  function localOf(mesh, node) {
+    mesh.updateWorldMatrix(true, true);
+    return mesh.worldToLocal(node.getWorldPosition(new THREE.Vector3()));
+  }
+
+  /* the wheel pivots: userData.spin and userData.radius mark them */
+  function wheels(mesh) {
+    var out = [];
+    if (!mesh || !mesh.traverse) return out;
+    mesh.traverse(function (n) {
+      if (!n.userData || !n.userData.spin || !n.userData.radius) return;
+      var p = localOf(mesh, n);
+      out.push({ node: n, spin: n.userData.spin, radius: n.userData.radius,
+        axle: n.userData.axle, side: n.userData.side, x: p.x, y: p.y, z: p.z });
+    });
+    return out;
+  }
+
+  /* the body node the driving code lowers and tilts: his own car's tilt
+     group, or a taken car's painted shell (the same condition js/car.js
+     uses, so the preview moves exactly what the road moves) */
+  function shell(mesh) {
+    if (!mesh) return null;
+    var ext = mesh.getObjectByName && mesh.getObjectByName('car-exterior');
+    if (ext && ext.parent) return ext.parent;
+    var list = wheels(mesh);
+    if (list.length === 4 && list[0].node.parent && list[0].node.parent.userData.paint) {
+      return list[0].node.parent;
+    }
+    return null;
+  }
+
+  /* the tailpipe mouths the model marks, in the car's metres */
+  function outlets(mesh) {
+    var out = [];
+    if (!mesh || !mesh.traverse) return out;
+    mesh.traverse(function (n) {
+      if (n.name !== 'exhaust-outlet') return;
+      var p = localOf(mesh, n);
+      out.push({ x: p.x, y: p.y, z: p.z, radius: n.userData.radius || 0.045 });
+    });
+    if (!out.length) {
+      var size = mesh.userData && mesh.userData.size || STOCK;
+      [-1, 1].forEach(function (s) {
+        out.push({ x: s * size.x * 0.22, y: 0.26, z: size.z * 0.46, radius: 0.045 });
+      });
+    }
+    return out;
+  }
+
+  /* the parts on trial: the proposed map while a candidate is picked,
+     otherwise what is fitted */
+  function shown(state) {
+    var p = state && state.proposed, f = state && state.fitted || {};
+    return p && Object.keys(p).length ? p : f;
+  }
+
+  /* what the fitted parts and the parts on trial do to the ride height */
+  function tunes(state) {
+    var tc = RC.tuningChassis;
+    if (!tc) return null;
+    var settings = state.settings || {};
+    return { fitted: tc.of(state.fitted, settings), shown: tc.of(shown(state), settings) };
+  }
+
+  /* ---- geometry, binned per material and merged, as the engine bay does ---- */
+
+  function builder(resolve) {
+    var bins = {};
+    function put(name, geometry, x, y, z, rx, ry, rz) {
+      var g = geometry.index ? geometry.toNonIndexed() : geometry;
+      g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x || 0, y || 0, z || 0),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
+        new THREE.Vector3(1, 1, 1)));
+      (bins[name] = bins[name] || []).push(g);
+    }
+    function box(name, w, h, d, x, y, z, rx, ry, rz) {
+      put(name, new THREE.BoxGeometry(w, h, d), x, y, z, rx, ry, rz);
+    }
+    function can(name, r, h, x, y, z, rx, rz, sides, r2) {
+      put(name, new THREE.CylinderGeometry(r2 === undefined ? r : r2, r, h, sides || 18),
+        x, y, z, rx, 0, rz);
+    }
+    function pipe(name, r, points) {
+      var curve = new THREE.CatmullRomCurve3(points.map(function (p) {
+        return new THREE.Vector3(p[0], p[1], p[2]);
+      }));
+      put(name, new THREE.TubeGeometry(curve, points.length * 8, r, 8, false));
+    }
+    function group(name) {
+      var g = new THREE.Group();
+      g.name = name;
+      Object.keys(bins).forEach(function (key) {
+        var positions = [], normals = [];
+        bins[key].forEach(function (geo) {
+          Array.prototype.push.apply(positions, geo.attributes.position.array);
+          Array.prototype.push.apply(normals, geo.attributes.normal.array);
+          geo.dispose();
+        });
+        var merged = new THREE.BufferGeometry();
+        merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        var mesh = new THREE.Mesh(merged, resolve(key));
+        mesh.name = name + '-' + key;
+        mesh.userData.workshopHardware = true;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        g.add(mesh);
+      });
+      return g;
+    }
+    return { put: put, box: box, can: can, pipe: pipe, group: group };
+  }
+
+  /* ---- the hardware itself ---- */
+
+  function tyreLevel(partId) {
+    return { 'tyres-road': 'road', 'tyres-sports': 'sports', 'tyres-race': 'race' }[partId] || 'stock';
+  }
+
+  /* tread band, blocks and a bigger rim on one wheel's spinning part */
+  function tread(w, level) {
+    var t = TREAD[level] || TREAD.stock;
+    var b = builder(material);
+    var R = w.radius, band = R * 0.65 * t.wide, rimR = R * t.rim;
+    var face = R * 0.325;                 /* the tyre's own half width */
+    /* the rim face: an alloy ring from under the hub out to the rim
+       radius, so a bigger rim reads as a shorter sidewall and the
+       wheel's own hub stays visible in the middle */
+    var hubR = R * 0.5;
+    if (rimR > hubR + 0.004) {
+      [-1, 1].forEach(function (s) {
+        b.put('alloy', new THREE.RingGeometry(hubR, rimR, 24, 1),
+          s * (face + 0.004), 0, 0, 0, s * Math.PI / 2, 0);
+      });
+    }
+    if (level === 'race') {
+      /* a slick: two half bands with the centre groove between them */
+      [-1, 1].forEach(function (s) {
+        b.put('rubber', new THREE.CylinderGeometry(R + 0.004, R + 0.004, band * 0.44, 24, 1, true),
+          s * band * 0.27, 0, 0, 0, 0, Math.PI / 2);
+      });
+    } else {
+      b.put('rubber', new THREE.CylinderGeometry(R + 0.004, R + 0.004, band, 24, 1, true),
+        0, 0, 0, 0, 0, Math.PI / 2);
+      var rowW = band / t.rows, circ = 2 * Math.PI * (R + 0.004);
+      for (var r = 0; r < t.rows; r++) {
+        for (var c = 0; c < t.cols; c++) {
+          var a = (c + (r % 2) * 0.5) / t.cols * Math.PI * 2;
+          var out = R + 0.004 + t.depth * 0.25;
+          b.box('rubber', rowW * 0.62, t.depth, circ / t.cols * 0.55,
+            -band / 2 + rowW * (r + 0.5), Math.cos(a) * out, Math.sin(a) * out,
+            a, 0, 0);
+        }
+      }
+    }
+    var g = b.group('workshop-tread');
+    w.spin.add(g);
+    return g;
+  }
+
+  /* a coil-over behind one wheel: spring round the damper, standing on
+     the hub and reaching up under the arch; the group grows upward from
+     its origin so a per-frame scale.y compresses it against the body */
+  function spring(w, tune, level) {
+    var b = builder(material);
+    var L0 = 0.60 - w.radius * 0.92, coilR = 0.05;
+    var wire = 0.010 * Math.sqrt(tune.spring || 1);
+    var coils = Math.max(4, Math.round(6 / (tune.spring || 1)));
+    var pts = [], steps = coils * 12;
+    for (var i = 0; i <= steps; i++) {
+      var t = i / steps, a = t * coils * Math.PI * 2;
+      pts.push([Math.cos(a) * coilR, t * L0, Math.sin(a) * coilR]);
+    }
+    b.pipe(SPRING[level] || SPRING.stock, wire, pts);
+    /* the damper inside the coil */
+    b.can('cast', 0.026 * (tune.damping || 1), L0 * 0.5, 0, L0 * 0.25, 0, 0, 0, 14);
+    b.can('steel', 0.011, L0 * 0.55, 0, L0 * 0.72, 0, 0, 0, 10);
+    b.can('black', 0.034, 0.02, 0, 0.01, 0, 0, 0, 12);
+    var g = b.group('workshop-spring');
+    g.position.set(w.x * 0.62, w.radius * 0.92, w.z);
+    g.userData.workshopHardware = true;
+    g.userData.length = L0;
+    now.mesh.add(g);
+    return g;
+  }
+
+  /* the exhaust from the mouths forward under the floor */
+  function exhaust(level) {
+    var e = EXHAUST[level] || EXHAUST.stock;
+    var b = builder(material);
+    var size = now.mesh.userData && now.mesh.userData.size || STOCK;
+    outlets(now.mesh).forEach(function (o) {
+      var tipR = o.radius * e.tip;
+      b.can('steel', tipR, e.tipLen, o.x, o.y, o.z - e.tipLen / 2 + 0.02, Math.PI / 2, 0, 18);
+      if (level === 'race') {
+        b.put('heat', new THREE.TorusGeometry(tipR, 0.008, 8, 20), o.x, o.y, o.z + 0.015);
+      }
+      b.pipe('cast', e.pipe, [
+        [o.x, o.y - 0.01, o.z - e.tipLen],
+        [o.x * 0.8, 0.24, o.z - e.tipLen - 0.25],
+        [o.x * 0.4, 0.23, size.z * 0.1],
+        [0, 0.23, -size.z * 0.1]
+      ]);
+    });
+    if (e.canLen) {
+      b.can('cast', e.can, e.canLen, 0, 0.22, size.z * 0.2, Math.PI / 2, 0, 16);
+      b.can('steel', e.pipe, 0.06, 0, 0.22, size.z * 0.2 - e.canLen / 2 - 0.03, Math.PI / 2, 0, 10);
+    }
+    var g = b.group('workshop-exhaust');
+    now.mesh.add(g);
+    return g;
+  }
+
+  /* ---- the local cutaway: bodywork to glass, materials cloned ---- */
+
+  function glassify(mesh, opacity) {
+    var entry = { mesh: mesh, material: mesh.material, shadow: mesh.castShadow, clones: [] };
+    var fade = function (m) {
+      var c = m.clone();
+      c.transparent = true;
+      c.opacity = opacity;
+      c.depthWrite = false;
+      entry.clones.push(c);
+      return c;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(fade) : fade(mesh.material);
+    mesh.castShadow = false;
+    return entry;
+  }
+
+  function clearFade() {
+    if (!now || !now.faded) return;
+    now.faded.forEach(function (e) {
+      e.mesh.material = e.material;
+      e.mesh.castShadow = e.shadow;
+      e.clones.forEach(function (c) { c.dispose(); });
+    });
+    now.faded = [];
+    now.fadedWheel = null;
+  }
+
+  /* mode: null, 'body', or 'body+wheel' (the wheel nearest the camera) */
+  function cutaway(mode) {
+    if (!now) return;
+    var want = mode || null;
+    var cam = RC.camera && RC.camera.camera;
+    var near = null;
+    if (want === 'body+wheel' && cam) {
+      var best = Infinity;
+      now.wheels.forEach(function (w) {
+        var p = w.node.getWorldPosition(new THREE.Vector3());
+        var d = p.distanceToSquared(cam.position);
+        if (d < best) { best = d; near = w; }
+      });
+    }
+    if (now.fadeMode === want && now.fadedWheel === near) return;
+    clearFade();
+    now.fadeMode = want;
+    now.fadedWheel = near;
+    if (!want || !now.shell) return;
+    var pivots = now.wheels.map(function (w) { return w.node; });
+    function underWheel(o) {
+      for (var p = o.parent; p; p = p.parent) {
+        if (pivots.indexOf(p) >= 0) return true;
+        if (p === now.shell) return false;
+      }
+      return false;
+    }
+    now.shell.traverse(function (o) {
+      if (!o.isMesh || o.userData.workshopHardware || o.name === 'contact-shadow') return;
+      if (underWheel(o)) return;
+      now.faded.push(glassify(o, 0.30));
+    });
+    if (near) {
+      near.spin.traverse(function (o) {
+        if (o.isMesh && !o.userData.workshopHardware) now.faded.push(glassify(o, 0.22));
+      });
+    }
+  }
+
+  /* ---- the visit ---- */
+
+  function remove(group) {
+    if (!group) return;
+    if (group.parent) group.parent.remove(group);
+    group.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
+  }
+
+  function clearHardware() {
+    if (!now) return;
+    now.groups.forEach(remove);
+    now.groups = [];
+    now.springs = [];
+    now.hidden.forEach(function (o) { o.visible = true; });
+    now.hidden = [];
+    clearFade();
+    now.fadeMode = null;
+    now.key = null;
+  }
+
+  function close() {
+    if (!now) return;
+    clearHardware();
+    now = null;
+  }
+
+  function springKey(state, parts) {
+    var t = tunes(state);
+    if (!t) return '';
+    return (parts.suspension || '') + ':' + t.shown.spring.toFixed(2) + ':' + t.shown.damping.toFixed(2);
+  }
+
+  function rebuild(state, parts, key) {
+    clearHardware();
+    now.key = key;
+    var slot = state.slot;
+    if (slot === 'tyres') {
+      var level = tyreLevel(parts.tyres);
+      now.wheels.forEach(function (w) { now.groups.push(tread(w, level)); });
+    } else if (slot === 'suspension') {
+      var t = tunes(state);
+      var tune = t ? t.shown : { spring: 1, damping: 1 };
+      now.wheels.forEach(function (w) {
+        var g = spring(w, tune, parts.suspension || 'stock');
+        now.groups.push(g);
+        now.springs.push(g);
+      });
+    } else if (slot === 'exhaust') {
+      now.mesh.traverse(function (o) {
+        if (o.name === 'exhaust-tips' && o.visible) { o.visible = false; now.hidden.push(o); }
+      });
+      var exLevel = { 'exhaust-sports': 'sports', 'exhaust-race': 'race' }[parts.exhaust] || 'stock';
+      now.groups.push(exhaust(exLevel));
+    }
+    cutaway(CUTAWAY[slot] || null);
+  }
+
+  /* per frame: the candidate's ride height on top of the fitted one, the
+     springs compressed to it, and the cutaway following the camera */
+  function pose(state) {
+    var t = tunes(state);
+    if (t && now.shell) {
+      /* heave, as js/car.js means it: positive lowers the body */
+      var d = ((t.fitted.front + t.fitted.rear) - (t.shown.front + t.shown.rear)) / 2;
+      if (Math.abs(d) > 0.0005) {
+        now.shell.position.y -= d;
+        var interior = now.mesh.getObjectByName('car-interior');
+        if (interior) interior.position.y -= d;
+        now.wheels.forEach(function (w) { w.node.position.y += d; });
+      }
+      var drop = -(t.shown.front + t.shown.rear) / 2;
+      now.springs.forEach(function (g) {
+        var L0 = g.userData.length;
+        var len = Math.max(L0 * 0.45, Math.min(L0 * 1.15, L0 - drop));
+        g.scale.y = len / L0;
+      });
+    }
+    cutaway(CUTAWAY[state.slot] || null);
+  }
+
+  function update(dt, mesh, state) {
+    var car = state && state.mesh || mesh;
+    if (!state || !state.open || !car || !RC.models.workshopEngine || !RC.tuningChassis) {
+      if (now) close();
+      return;
+    }
+    if (now && now.mesh !== car) close();
+    if (!now) {
+      now = { mesh: car, wheels: wheels(car), shell: shell(car), groups: [], springs: [],
+        hidden: [], faded: [], fadedWheel: null, fadeMode: null, key: null };
+    }
+    var parts = shown(state);
+    var key = state.slot + '|' + (parts.tyres || '') + '|' + springKey(state, parts) + '|' +
+      (parts.exhaust || '');
+    if (key !== now.key) rebuild(state, parts, key);
+    pose(state);
+  }
+
+  return { update: update, close: close, wheels: wheels, shell: shell, outlets: outlets,
+    shown: shown, tunes: tunes, builder: builder, material: material };
+})();

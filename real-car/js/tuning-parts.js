@@ -353,6 +353,8 @@ RC.tuningParts = (function () {
     set: set,
     performance: performance,
     kit: kit,
-    fitKit: fitKit
+    fitKit: fitKit,
+    /* the kind of gearbox a model takes; the rest take the sedan's */
+    takes: function (model) { return TAKES[model] || 'sedan'; }
   };
 })();
