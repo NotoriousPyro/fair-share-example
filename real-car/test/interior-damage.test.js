@@ -205,6 +205,13 @@ test('cutting and mending a room never throws its whole lists away', function ()
   assert.ok(bare.attributes.position);
 });
 
+function joined(parts) {
+  const geo = new THREE.BufferGeometry(), at = [];
+  for (const part of parts) at.push(...part.toNonIndexed().attributes.position.array);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  return geo;
+}
+
 /* a piece gone from the front wall of a family home: its rooms begin 0.2 m in */
 function rammed(x0, x1, sheets, extra) {
   const carve = context.RC.buildingDamage && context.RC.buildingDamage.carve || (function () {
@@ -217,9 +224,10 @@ function rammed(x0, x1, sheets, extra) {
   new THREE.Scene().add(body, inside);
   inside.userData.rooms = [{ x0: -3, x1: 3, z0: 0, z1: 3.8 }];
   inside.add(inner);
-  const meshes = sheets.map(function (depth) {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(6, 2, 120, 40));
-    mesh.position.set(0, 1.3, 4 - depth);
+  const meshes = sheets.map(function (depth, n) {
+    const papered = !n && extra && extra.papered;
+    const mesh = new THREE.Mesh(papered ? joined(papered) : new THREE.PlaneGeometry(6, 2, 120, 40));
+    mesh.position.set(0, papered ? 0 : 1.3, 4 - depth);
     inner.add(mesh);
     return mesh;
   });
@@ -266,6 +274,46 @@ test("a shop's shelving before a gone wall no longer stops anybody", function ()
   const aisles = JSON.parse(JSON.stringify(RC.models.interiorDamage.cleared(hit.body)));
   assert.strictEqual(aisles.length, 1);
   assert.deepStrictEqual([aisles[0].x0, aisles[0].x1, aisles[0].z1], [1.5, 2.6, 3.8]);
+});
+
+test("the room's wall is asked where its windows are, without a single ray", function () {
+  const proto = THREE.Raycaster.prototype, cast = proto.intersectObjects;
+  let casts = 0;
+  proto.intersectObjects = function () { casts++; return cast.apply(this, arguments); };
+  /* a papered wall with a window from x 1.6 to 2.4, over y 1 to 1.6 */
+  const pieces = [[0.3, 1.0, 0, 6], [1.0, 1.6, 0, 1.6], [1.0, 1.6, 2.4, 6], [1.6, 2.3, 0, 6]].map(function (r) {
+    return new THREE.PlaneGeometry(r[3] - r[2], r[1] - r[0]).translate((r[2] + r[3]) / 2, (r[0] + r[1]) / 2, 0);
+  });
+  const hit = rammed(1.0, 1.6, [0.2], { papered: pieces });
+  proto.intersectObjects = cast;
+  assert.strictEqual(casts, 0, 'a ray a spot froze the game for seconds');
+  const p = hit.body.parent.children.find((o) => o.name === 'interior-damage').geometry.attributes.position;
+  let lining = 0;
+  for (let i = 0; i < p.count; i += 3) {
+    const x = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3, y = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3;
+    const z = Math.min(p.getZ(i), p.getZ(i + 1), p.getZ(i + 2));
+    /* on the wall's face, not the cut end through it */
+    if (z < 3.795 || z > 3.81) continue;
+    lining++;
+    assert.ok(!(x > 1.7 && x < 2.3 && y > 1.1 && y < 1.5), 'across the window at ' + x + ', ' + y);
+  }
+  assert.ok(lining > 0);
+});
+
+test('a long wall is lined over several frames', function () {
+  const add = RC.models.breachLining.add;
+  let steps = 0;
+  RC.models.breachLining.add = function* (o) {
+    for (const job = add(o); !job.next().done; steps++) {
+      const from = performance.now();
+      while (performance.now() - from < 1) {}
+      yield;
+    }
+  };
+  const hit = rammed(1.5, 2.6, [0.2]);
+  RC.models.breachLining.add = add;
+  assert.ok(steps > 8, 'in many steps: ' + steps);
+  assert.ok(hit.body.parent.children.some((o) => o.name === 'interior-damage'), 'and finished');
 });
 
 test('beside the front door the wall is cut too, the doorway itself is left', function () {

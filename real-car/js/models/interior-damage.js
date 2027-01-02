@@ -114,51 +114,96 @@ RC.models.interiorDamage = (function () {
     return out;
   }
 
-  /* The room's own wall at a spot beside a hole, asked of its geometry: its
-     colour, null where the room has a window or other opening, undefined
-     while there are no rooms to ask. */
+  /* The room's own wall at a spot beside a hole: its colour, null where the
+     room has a window or other opening, undefined while there are no rooms to
+     ask. Each wall's triangles are gathered once, the first time it is asked
+     about: a ray for every spot would stall the game for seconds. */
   function asker(body, rooms) {
-    var seen = new Map(), list = null, ray = new THREE.Raycaster(), back = 0.25;
-    ray.far = back + 0.05;
-    return function (f, u, y) {
-      var key = f.i + '/' + Math.round(u / GRAIN) + '/' + Math.round(y / GRAIN);
-      if (seen.has(key)) return seen.get(key);
-      var v = [0, y, 0], n = [0, 0, 0], inward = -(f.nx || f.nz);
-      v[f.axis] = u;
-      v[2 - f.axis] = f.plane + inward * (inset(f, rooms) + back);
-      n[2 - f.axis] = -inward;
-      body.updateMatrixWorld(true);
-      ray.ray.origin.fromArray(v).applyMatrix4(body.matrixWorld);
-      ray.ray.direction.fromArray(n).transformDirection(body.matrixWorld);
-      list = list || targets(body);
-      var hit = ray.intersectObjects(list, false).filter(function (h) { return Math.abs(h.distance - back) < 0.03; })[0];
-      var css = hit ? colourAt(hit) : list.length ? null : undefined;
-      seen.set(key, css);
-      return css;
+    var walls = new Map(), list = null;
+    return {
+      gather: function* (f) {
+        list = list || targets(body);
+        if (!walls.has(f.i)) walls.set(f.i, yield* wallGrid(body, list, f, inset(f, rooms)));
+      },
+      at: function (f, u, y) {
+        if (!list.length) return undefined;
+        return walls.get(f.i).get(Math.round(u / GRAIN) + '/' + Math.round(y / GRAIN)) || null;
+      }
     };
   }
 
-  function colourAt(hit) {
-    var material = [].concat(hit.object.material)[hit.face.materialIndex || 0];
-    var colour = material.color.clone(), attribute = hit.object.geometry.attributes.color;
+  /* the spots 'i/j', GRAIN apart, that the room's wall behind facade f covers,
+     each with the colour there */
+  function* wallGrid(body, list, f, depth) {
+    var grid = new Map(), along = f.axis, across = 2 - f.axis, inward = -(f.nx || f.nz);
+    var toBody = new THREE.Matrix4(), point = new THREE.Vector3();
+    var corners = [[0, 0], [0, 0], [0, 0]];
+    body.updateMatrixWorld(true);
+    for (var mesh of list) {
+      yield;
+      var geo = bareOf(body, mesh), position = geo.attributes.position, index = geo.index;
+      toBody.copy(body.matrixWorld).invert().multiply(mesh.matrixWorld);
+      var count = index ? index.count : position.count;
+      for (var i = 0; i < count; i += 3) {
+        var k = 0;
+        for (; k < 3; k++) {
+          point.fromBufferAttribute(position, index ? index.getX(i + k) : i + k).applyMatrix4(toBody);
+          if (Math.abs((point.getComponent(across) - f.plane) * inward - depth) > 0.03) break;
+          corners[k][0] = point.getComponent(along) / GRAIN;
+          corners[k][1] = point.y / GRAIN;
+        }
+        if (k === 3) fill(grid, corners, colourOf(mesh, geo, i));
+      }
+    }
+    return grid;
+  }
+
+  /* a mesh as it was before anything was cut out of it or bent */
+  function bareOf(body, mesh) {
+    var was = RC.buildingDamage.unbent(body, mesh), done = mesh.userData.holed;
+    return done && done.geo === was ? done.bare : was;
+  }
+
+  /* marks the spots inside a triangle given in spots */
+  function fill(grid, t, css) {
+    var a = t[0], b = t[1], c = t[2];
+    var turn = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if (!turn) return;
+    function inside(p, q, i, j) {
+      return ((q[0] - p[0]) * (j - p[1]) - (q[1] - p[1]) * (i - p[0])) * turn >= -1e-6;
+    }
+    var right = Math.max(a[0], b[0], c[0]), top = Math.max(a[1], b[1], c[1]);
+    for (var i = Math.ceil(Math.min(a[0], b[0], c[0])); i <= right; i++) {
+      for (var j = Math.ceil(Math.min(a[1], b[1], c[1])); j <= top; j++) {
+        if (inside(a, b, i, j) && inside(b, c, i, j) && inside(c, a, i, j)) grid.set(i + '/' + j, css);
+      }
+    }
+  }
+
+  /* the colour of the triangle whose corners begin at `at` */
+  function colourOf(mesh, geo, at) {
+    var group = geo.groups.filter(function (g) { return at >= g.start && at < g.start + g.count; })[0];
+    var material = [].concat(mesh.material)[group && group.materialIndex || 0];
+    var colour = material.color.clone(), attribute = geo.attributes.color;
     if (attribute && material.vertexColors) {
-      colour.multiply(new THREE.Color().fromBufferAttribute(attribute, hit.face.a));
+      colour.multiply(new THREE.Color().fromBufferAttribute(attribute, geo.index ? geo.index.getX(at) : at));
     }
     return '#' + colour.getHexString();
   }
 
   /* Cracks and fallen plaster on the wall that is left; round the holes the
      torn lining of breach-lining.js. */
-  function marks(body, pieces, hurt, gone, rooms) {
+  function* marks(body, pieces, hurt, gone, rooms) {
     var pos = [], col = [], c = new THREE.Color(), ask = asker(body, rooms);
     /* a shop's walls are bare paint behind its shelving, and have no paper */
     var shop = !!body.userData.premises;
-    RC.models.breachLining.add({
+    yield* RC.models.breachLining.add({
+      gather: ask.gather,
       pieces: pieces, gone: gone, rooms: rooms, floors: floorsOf(body),
       timber: RC.buildingDamage.timber(body),
       inset: function (f) { return inset(f, rooms); },
-      paper: function (f, u, y) { return shop ? null : ask(f, u, y) || null; },
-      opening: function (f, u, y) { return !shop && ask(f, u, y) === null; },
+      paper: function (f, u, y) { return shop ? null : ask.at(f, u, y) || null; },
+      opening: function (f, u, y) { return !shop && ask.at(f, u, y) === null; },
       skip: function (p) { return doorway(body, p); },
       tri: function (a, b, d, css, shade) {
         c.set(css).multiplyScalar(shade);
@@ -247,14 +292,29 @@ RC.models.interiorDamage = (function () {
       h.key = JSON.stringify(h.boxes);
       h.aisles = aisles(body, h.boxes, rooms);
     }
-    if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
-    h.marks = marks(body, pieces, hurt, Array.from(h.cut), rooms);
-    if (h.marks) {
-      h.marks.position.copy(body.position);
-      h.marks.quaternion.copy(body.quaternion);
-      body.parent.add(h.marks);
-      h.marks.updateMatrixWorld(true);
+    h.found = { pieces: pieces, hurt: hurt, rooms: rooms };
+  }
+
+  /* The wall's face drawn anew, a few ms a frame. The old one hangs until the
+     new is ready; a blow meanwhile is drawn next, so a long push into a wall
+     never starts it over and over. */
+  function line(body, h) {
+    if (!h.lining) {
+      if (!h.found) return;
+      h.lining = marks(body, h.found.pieces, h.found.hurt, Array.from(h.cut), h.found.rooms);
+      h.found = null;
     }
+    var until = performance.now() + SLICE, step;
+    do { step = h.lining.next(); } while (!step.done && performance.now() < until);
+    if (!step.done) return;
+    h.lining = null;
+    if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
+    h.marks = step.value;
+    if (!h.marks) return;
+    h.marks.position.copy(body.position);
+    h.marks.quaternion.copy(body.quaternion);
+    body.parent.add(h.marks);
+    h.marks.updateMatrixWorld(true);
   }
 
   function homeOf(body) {
@@ -388,6 +448,7 @@ RC.models.interiorDamage = (function () {
     var busy = false;
     houses.forEach(function (h, body) {
       read(body, h);
+      line(body, h);
       busy = busy || cut(body, h);
     });
   }

@@ -4,12 +4,13 @@
    curling; what came off lies on the floor of the room, thrown the way the
    blow went.
 
-   RC.models.breachLining = { add(o) } draws into o.tri(a, b, c, css, shade):
+   RC.models.breachLining = { add(o) } is a job to step over several frames.
+   It draws into o.tri(a, b, c, css, shade):
    o.pieces all the wall's pieces, o.gone those broken out, o.inset(face) the
    metres from facade to plaster, o.floors the room floors, o.rooms the ground
    floor's room rectangles, o.timber, o.paper(face, u, y) the wall covering's
    colour or null,
-   o.opening(face, u, y) true over a window of the room, o.skip(piece) for the front doorway.
+   o.opening(face, u, y) true over a window of the room, o.gather(face) a job that readies what those two are asked, o.skip(piece) for the front doorway.
 
    Points are in the building's own coordinates. Everything is seeded by where
    it is, so a second blow leaves what was torn before as it was. */
@@ -92,21 +93,29 @@ RC.models.breachLining = (function () {
     return low + (high - low) * t;
   }
 
-  /* metres from (u, y) to the nearest of the broken pieces, and where that is */
+  /* metres from (u, y) to the nearest of the broken pieces within REACH, and
+     where that is; most pieces are told apart by one side alone */
   function nearest(wall, u, y) {
-    var best = { far: Infinity };
-    wall.out.forEach(function (p) {
-      var a = Math.max(p.lo[wall.axis], Math.min(p.hi[wall.axis], u)), b = Math.max(p.lo[1], Math.min(p.hi[1], y));
-      var far = Math.hypot(u - a, y - b);
-      if (far < best.far) best = { far: far, u: a, y: b };
-    });
-    return best;
+    var far = REACH * REACH, atU = 0, atY = 0, axis = wall.axis, out = wall.out;
+    for (var i = 0; i < out.length; i++) {
+      var lo = out[i].lo, hi = out[i].hi;
+      var du = u < lo[axis] ? lo[axis] - u : u > hi[axis] ? u - hi[axis] : 0;
+      if (du * du >= far) continue;
+      var dy = y < lo[1] ? lo[1] - y : y > hi[1] ? y - hi[1] : 0;
+      var square = du * du + dy * dy;
+      if (square >= far) continue;
+      far = square;
+      atU = u < lo[axis] ? lo[axis] : u > hi[axis] ? hi[axis] : u;
+      atY = y < lo[1] ? lo[1] : y > hi[1] ? hi[1] : y;
+    }
+    return { far: far < REACH * REACH ? Math.sqrt(far) : Infinity, u: atU, y: atY };
   }
 
   /* The face of the wall left round a hole, in small cells with ragged
      corners: bare where the plaster spalled, then plaster where only the
      paper tore away, then the torn edge with its curls and cracks. */
-  function surface(o, wall, face, depth, count) {
+  function* surface(o, wall, face, depth, count) {
+    yield* o.gather(face);
     var lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
     wall.out.forEach(function (p) {
       lo = [Math.min(lo[0], p.lo[wall.axis]), Math.min(lo[1], p.lo[1])];
@@ -119,6 +128,7 @@ RC.models.breachLining = (function () {
         depth + lift);
     }
     for (var j = Math.floor((lo[1] - REACH) / CELL); j * CELL < hi[1] + REACH; j++) {
+      yield;
       var y = (j + 0.5) * CELL;
       if (y < o.floors[0]) continue;
       for (var i = Math.floor((lo[0] - REACH) / CELL); i * CELL < hi[0] + REACH; i++) {
@@ -208,8 +218,7 @@ RC.models.breachLining = (function () {
   /* lumps of what the wall was made of, on the floor under and beyond */
   function debris(o, wall, piece, depth, count) {
     var rnd = random(piece.col, piece.row, piece.face.i);
-    var floor = o.floors.reduce(function (best, f) { return f <= piece.lo[1] + 0.1 ? Math.max(best, f) : best; },
-      o.floors[0]);
+    var floor = floorUnder(o.floors, piece.lo[1] + 0.1);
     for (var n = 0; n < 2 && count.chunks < CHUNKS; n++, count.chunks++) {
       var u = piece.lo[wall.axis] + rnd() * (piece.hi[wall.axis] - piece.lo[wall.axis]);
       var start = wall.at(u, floor, depth + 0.05);
@@ -254,10 +263,12 @@ RC.models.breachLining = (function () {
     return wall.axis ? { x: x, z: slant } : { x: slant, z: z };
   }
 
-  function add(o) {
+  function* add(o) {
     var gone = new Set(o.gone), walls = new Map(), count = { curls: 0, chunks: 0 };
-    o.gone.forEach(function (p) {
-      if (o.skip(p)) return;
+    for (var n = 0; n < o.gone.length; n++) {
+      var p = o.gone[n];
+      if (n % 16 === 15) yield;
+      if (o.skip(p)) continue;
       var face = p.face, wall = walls.get(face.i);
       if (!wall) {
         walls.set(face.i, wall = wallOf(face, o.pieces, gone));
@@ -268,15 +279,25 @@ RC.models.breachLining = (function () {
       var um = (u0 + u1) / 2, ym = (y0 + y1) / 2;
       var depth = o.inset(face);
       var own = Object.assign({}, o, { travel: wall.travel,
-        floor: o.floors.reduce(function (best, f) { return f <= y1 ? Math.max(best, f) : best; }, o.floors[0]) });
-      [[[u0, y1], [u1, y1], 0, 1, um, y1 + 0.03], [[u0, y0], [u1, y0], 0, -1, um, y0 - 0.03],
-        [[u0, y0], [u0, y1], -1, 0, u0 - 0.03, ym], [[u1, y0], [u1, y1], 1, 0, u1 + 0.03, ym]]
-        .forEach(function (e) {
-          if (e[1][1] > own.floor && wall.solid(e[4], e[5])) section(own, wall, p, e[0], e[1], e[2], e[3], depth);
-        });
+        floor: floorUnder(o.floors, y1) });
+      edgesOf(own, wall, p, [[[u0, y1], [u1, y1], 0, 1, um, y1 + 0.03], [[u0, y0], [u1, y0], 0, -1, um, y0 - 0.03],
+        [[u0, y0], [u0, y1], -1, 0, u0 - 0.03, ym], [[u1, y0], [u1, y1], 1, 0, u1 + 0.03, ym]], depth);
       debris(own, wall, p, depth, count);
+    }
+    for (var behind of walls.values()) yield* surface(o, behind, behind.face, o.inset(behind.face), count);
+  }
+
+  /* a section for each side of a piece that still has wall beyond it:
+     [from, to, the way to that wall, a spot in it] */
+  function edgesOf(o, wall, piece, edges, depth) {
+    edges.forEach(function (e) {
+      if (e[1][1] > o.floor && wall.solid(e[4], e[5])) section(o, wall, piece, e[0], e[1], e[2], e[3], depth);
     });
-    walls.forEach(function (wall) { surface(o, wall, wall.face, o.inset(wall.face), count); });
+  }
+
+  /* the highest room floor not above y */
+  function floorUnder(floors, y) {
+    return floors.reduce(function (best, f) { return f <= y ? Math.max(best, f) : best; }, floors[0]);
   }
 
   return { add: add };

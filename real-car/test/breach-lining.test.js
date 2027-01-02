@@ -24,12 +24,13 @@ const block = (c0, c1, r0, r1) => pieces.filter((p) => p.col >= c0 && p.col < c1
 
 function build(gone, options) {
   const out = [];
-  lining.add(Object.assign({
-    pieces, gone, floors: [0.3], timber: false, inset: () => 0.2,
+  const job = lining.add(Object.assign({
+    pieces, gone, gather: function* () {}, floors: [0.3], timber: false, inset: () => 0.2,
     rooms: [{ x0: 0, x1: 2.5, z0: 1, z1: 3.8 }],
     paper: () => '#335533', opening: () => false, skip: () => false,
     tri: (a, b, c, css) => out.push({ v: [a, b, c].map((p) => Array.from(p)), css })
   }, options));
+  while (!job.next().done);
   return out;
 }
 
