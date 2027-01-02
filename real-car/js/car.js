@@ -3967,8 +3967,8 @@ RC.car = (function () {
       sprayTimer -= dt;
       if (sprayTimer <= 0) {
         sprayTimer = 0.08;
-        RC.wetRoads.spray(state.pos.x, mesh ? mesh.position.y : 0, state.pos.z,
-          Math.abs(state.speed), state.heading);
+        RC.wetRoads.spray({ x: state.pos.x, y: mesh ? mesh.position.y : 0, z: state.pos.z,
+          heading: state.heading }, wheelRest, state.speed);
       }
     }
 

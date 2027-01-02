@@ -43,6 +43,21 @@ test('a dipping country road faces up and out, from either end', () => {
   }
 });
 
+test('a piece of a shoulder lies at the height of the road beside it', () => {
+  const P = RC.roadProfile, m = new THREE.MeshBasicMaterial();
+  const s = P.segments.find(seg => seg.cls === 'country' && seg.bumpA !== 0);
+  const along = d => [s.ax + s.ux * d, s.az + s.uz * d];
+  for (const [from, to] of [[0.2, 0.4], [0.4, 0.2], [0.3, 1]]) {
+    const strip = RC.roadMesh.profileStrip(...along(s.len * from), ...along(s.len * to), 1,
+      s.halfW + 0.5, m, ...s.edge, 0);
+    const p = strip.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const d = (p.getX(i) - s.ax) * s.ux + (p.getZ(i) - s.az) * s.uz;
+      assert.ok(Math.abs(p.getY(i) - P.centerHeight(s, d)) < 1e-4, `at ${d.toFixed(1)} m`);
+    }
+  }
+});
+
 test('the ground follows the slopes, and long things on it are cut and bent', () => {
   const P = RC.roadProfile;
   const s = P.segments.find(seg => seg.cls === 'street' && seg.bumpA > 0);

@@ -423,11 +423,14 @@ RC.traffic = (function () {
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
     settle(v);
     /* tyre spray on a wet road, throttled per car */
-    if (RC.wetRoads && v.speed > 3) {
+    var wheels = v.mesh.userData.wheels;
+    if (RC.wetRoads && wheels && v.speed > 3) {
       v.sprayT = (v.sprayT || 0) - 1;
       if (v.sprayT <= 0) {
         v.sprayT = 6;
-        RC.wetRoads.spray(v.x, v.mesh.position.y, v.z, Math.abs(v.speed), v.mesh.rotation.y);
+        v.sprayAt = v.sprayAt || wheels.map(function (w) { return w.position; });
+        RC.wetRoads.spray({ x: v.x, y: v.mesh.position.y, z: v.z, heading: v.mesh.rotation.y },
+          v.sprayAt, v.speed);
       }
     }
     return s;

@@ -4,10 +4,8 @@
  * none over the crown, none outside the paint's plan width, none under the
  * bay floor, and the core ahead of the radiator face. Level 0 builds
  * nothing, so stock cars never see it. When the charge cooler's selection
- * box leaves no room in the pocket, the module builds nothing and offers no
- * 'oilcooler' bounds: on the real cars measured here that is every build
- * with a charge cooler core fitted, which the caller reads as "does not fit
- * with this build". The real-car half rays every fitting vertex at the real
+ * box leaves no room in the pocket, a smaller ducted core stands in the
+ * front corner; with no room there either, nothing is built. The real-car half rays every fitting vertex at the real
  * skin with the game's own workshop-hood.measure, so copied logic cannot
  * hide a protrusion. Geometry is checked by its actual vertices; the look
  * tool is used separately for how it reads from outside. */
@@ -127,7 +125,8 @@ function roadGame() {
     addEventListener() {}, body: { appendChild() {}, classList: { add() {}, remove() {} } } } };
   context.window = context;
   vm.createContext(context);
-  MODELS.concat(['models/workshop-hood.js', 'models/road-cars.js'])
+  MODELS.concat(['models/workshop-hood.js', 'models/road-cars.js', 'models/street-variants.js',
+    'models/vehicles.js'])
     .forEach(file => loadScript.run(fs.readFileSync(path.join(ROOT, 'js', file), 'utf8'), context));
   context.RC.models.sedan = () => new THREE.Group();
   loadScript.run(fs.readFileSync(path.join(ROOT, 'js/models/sedan-parts.js'), 'utf8'), context);
@@ -135,7 +134,7 @@ function roadGame() {
 }
 
 function roadCar(RC, kind) {
-  const car = RC.models.roadCars.build(kind, 0x223344);
+  const car = RC.models.vehicles[kind](0x8c3a3a);
   car.updateWorldMatrix(true, true);
   const size = new THREE.Box3().setFromObject(car).getSize(new THREE.Vector3());
   car.userData.size = { x: size.x, z: size.z, height: size.y };
@@ -205,21 +204,22 @@ const REAL_PARTS = [['turbo', { turbo: 'turbo-conversion', stage: 'turbo-stage-3
   ['sports-ic', { turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-sports' }],
   ['race-ic', { turbo: 'turbo-conversion', stage: 'turbo-stage-3', intercooler: 'intercooler-race' }]];
 
-for (const kind of ['van', 'sedan']) {
-  test('the oil cooler on the real ' + kind + ': fits where there is room, refuses where there is not',
+for (const kind of ['van', 'sedan', 'hatch', 'estate']) {
+  test('the oil cooler on the real ' + kind + ': fits with and without a charge cooler',
     { timeout: 120000 }, () => {
       const { RC } = roadGame();
       for (const [label, parts] of REAL_PARTS) {
         const { car, pivot, bay } = roadCar(RC, kind);
         for (const level of [1, 2]) {
           const { centre, group, target, bayGroup } = fit(RC, bay, parts, level);
-          /* with a charge cooler core fitted its assembly fills the nose
-             pocket on these cars, so the module must refuse; without one
-             it must build and stay inside the real skin */
-          const expectFit = !parts.intercooler;
-          assert.equal(!!target, expectFit,
-            kind + ' ' + label + ' level ' + level + (expectFit ? ' should fit' : ' should refuse'));
-          if (target) {
+          assert.ok(target, kind + ' ' + label + ' level ' + level + ' fits');
+          {
+            const charge = bayGroup.userData.selection.intercooler;
+            if (parts.intercooler) {
+              assert.ok(!target.box.intersectsBox(charge.box), 'clear of the charge cooler');
+              assert.ok(!target.box.intersectsBox(bayGroup.userData.selection.radiator.box),
+                'clear of the radiator');
+            }
             const crossings = skinCrossings(RC, kind, group, bay);
             assert.deepEqual(crossings, [],
               kind + ' ' + label + ' level ' + level + ': ' + crossings.join('; '));
@@ -231,8 +231,7 @@ for (const kind of ['van', 'sedan']) {
               assert.ok(Math.abs(x) <= bay.side(Math.max(z, bay.nose)) + 0.015 + 0.06 + 1e-6,
                 name + ' outside the paint at ' + [x, y, z].join(','));
             }
-            assert.ok(centre.z + 0.05 < bay.radiatorFront,
-              'core at ' + centre.z.toFixed(3) + ' against radiator at ' + bay.radiatorFront.toFixed(3));
+            assert.ok(centre.z < bay.nose + 0.4, 'core in the nose at ' + centre.z.toFixed(3));
           }
           dispose(group); dispose(bayGroup);
         }

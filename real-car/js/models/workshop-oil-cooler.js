@@ -34,6 +34,12 @@ RC.models.workshopOilCooler = (function () {
   var CORES = [null,
     { wide: 0.19, high: 0.06, deep: 0.026, rows: 5, cap: 'alloy' },
     { wide: 0.21, high: 0.075, deep: 0.026, rows: 7, cap: 'red' }];
+  /* where the middle of the nose has no room: a shorter, ducted core that
+     stands in the left front corner */
+  var SIDE_CORES = [null,
+    { wide: 0.1, high: 0.06, deep: 0.026, rows: 5, cap: 'alloy' },
+    { wide: 0.12, high: 0.07, deep: 0.026, rows: 7, cap: 'red' }];
+  var STEP = 0.02;     /* m between the corner spots tried */
   var TANK = 0.018;    /* m, radius of an end tank */
   var CLEAR = 0.004;   /* m kept clear of the skin, the floor and other parts */
 
@@ -106,6 +112,33 @@ RC.models.workshopOilCooler = (function () {
       return null;
     }
 
+    /* the first spot in the left front corner that stays inside the skin and
+       clear of both coolers' parts: as far forward, low and far out as it
+       goes. It may stand beside the radiator, behind that one's face */
+    function corner() {
+      var taken = [avoid, bay.radiatorBox].filter(Boolean);
+      for (var cz = bay.nose + back + TANK; cz <= bay.nose + 0.4; cz += STEP) {
+        for (var cy = floor + 0.006 + core.high / 2; cy <= floor + 0.16; cy += STEP) {
+          for (var cx = -k.side(cz) + outerX; cx <= -0.25; cx += STEP) {
+            if (inside(cx, cy, cz) && !taken.some(function (box) { return box.intersectsBox(
+              new THREE.Box3(new THREE.Vector3(cx - outerX, cy - core.high / 2, cz - back - TANK),
+                new THREE.Vector3(cx + outer, cy + core.high / 2, cz + back + TANK))
+                .expandByScalar(CLEAR)); })) return { cx: cx, cy: cy, cz: cz };
+          }
+        }
+      }
+      return null;
+    }
+    function inside(cx, cy, cz) {
+      return [cy - core.high / 2, cy, cy + core.high / 2].every(function (yy) {
+        return [cx - outerX, cx, cx + outer].every(function (xx) {
+          return front(xx, yy) + CLEAR <= cz - back - TANK && yy <= k.top(cz) - 0.01;
+        }) && [cz - back - TANK, cz + back + TANK].every(function (zz) {
+          return Math.abs(cx) + outerX <= k.sideAt(yy, zz) - CLEAR;
+        });
+      });
+    }
+
     /* candidates, most favourable first: low at three stations, then below
        whatever fills the pocket, then ahead of it */
     var spots = [];
@@ -119,6 +152,12 @@ RC.models.workshopOilCooler = (function () {
     }
     var at = null;
     for (var i = 0; i < spots.length && !at; i++) at = place(spots[i][0], spots[i][1]);
+    var ducted = !at;
+    if (ducted) {
+      core = SIDE_CORES[level];
+      half = core.wide / 2; outer = half + TANK; outerX = outer + 0.026;
+      at = corner();
+    }
     if (!at) return home;
     var cx = at.cx, cy = at.cy, cz = at.cz;
 
@@ -140,6 +179,14 @@ RC.models.workshopOilCooler = (function () {
         k.bolt(cx + s * half, cy + 0.014, cz + back + TANK + stay - 0.01);
       }
     });
+    /* the duct: a short shroud that leads the air from the skin onto the core */
+    if (ducted) {
+      var mid = cz - back - TANK / 2;
+      [-1, 1].forEach(function (s) {
+        k.box('black', core.wide, 0.004, TANK, cx, cy + s * core.high / 2, mid);
+        k.box('black', 0.004, core.high, TANK, cx + s * half, cy, mid);
+      });
+    }
     /* the core: a black centre, alloy face plates, stacked plates with fins
        between, and an end tank at each side */
     k.box('black', half * 2, core.high, core.deep * 0.5, cx, cy, cz);
@@ -180,12 +227,14 @@ RC.models.workshopOilCooler = (function () {
        and each stops at the real skin, so a line never cuts the nose or the
        bonnet; the ends stay on their fittings */
     var r = 0.011;
+    var SLACK = 0.012;   /* m the curve may swing ahead of its waypoints */
     function route(points) {
       return points.map(function (p, i) {
         if (i === 0 || i === points.length - 1) return p;
         var px = Math.max(-k.side(p[2]) + r + 0.02, Math.min(k.side(p[2]) - r - 0.02, p[0]));
         var py = Math.max(floor + r + 0.008, Math.min(k.top(p[2]) - r - 0.01, p[1]));
-        return [px, py, Math.max(p[2], front(px, py) + r + CLEAR)];
+        /* the nose leans back: the top of the hose meets it first */
+        return [px, py, Math.max(p[2], Math.max(front(px, py), front(px, py + r)) + r + SLACK)];
       });
     }
     /* subdivide so the curve hugs the clamped polyline instead of
