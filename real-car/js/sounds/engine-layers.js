@@ -101,7 +101,8 @@ RC.engineLayers = (function () {
     var crank = clamp(now.f0 / FIRING, 0.1, 6);
     return {
       exhaust: { rate: crank,
-        gain: (0.55 + 0.45 * load) * (1 - 0.25 * now.overrun) * (1 + 0.4 * free),
+        /* a free one keeps talking on the overrun, where a stock one settles */
+        gain: (0.55 + 0.45 * load) * (1 - (free ? 0.05 : 0.25) * now.overrun) * (1 + 0.4 * free),
         freq: (420 + 700 * load + 500 * r + 350 * free) * tone },
       block: { rate: crank, gain: 0.05 + 0.1 * r, freq: 2400 },
       thud: { gain: 0.3 + 0.2 * load, freq: 150 * tone },

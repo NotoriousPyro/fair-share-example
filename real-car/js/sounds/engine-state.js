@@ -2,9 +2,9 @@
  * pedal gives a load that moves smoothly on the audio clock, a gear change
  * takes it away for a moment and lets it catch again, and a shut throttle
  * with the car still turning the engine is overrun. The revs are the
- * gearbox's own, standing still too, but they cannot jump: the gearbox
- * takes its clutch in one step, an engine needs a moment. Only sound is
- * concerned.
+ * gearbox's own, standing still too. In one gear they cannot jump: the
+ * clutch bites in one step, an engine needs a moment. Through a gear change
+ * they are the gearbox's at once. Only sound is concerned.
  *
  * RC.engineState = { read(now) -> { rpm, load, overrun, shifted }, reset() }
  * now   { t: audio seconds, rpm, pedal: 0..1, gear, speed: m/s } */
@@ -13,7 +13,8 @@ RC.engineState = (function () {
   'use strict';
 
   var ON = 0.09, OFF = 0.18;        /* s, the load comes and goes */
-  var RISE = 7000, FALL = 4500;     /* rpm/s at the most */
+  var RISE = 7000, FALL = 4500;     /* rpm/s at the most, in one gear */
+  var CHANGE = 0.5;                 /* s a gear change has the revs to itself */
   var CUT = 0.12, CATCH = 0.16;     /* s, a change unloads, then reconnects */
   var last = null;
 
@@ -34,7 +35,8 @@ RC.engineState = (function () {
     last.gear = gear;
     var since = last.shiftAt < 0 ? Infinity : t - last.shiftAt;
     var load = last.load * clamp((since - CUT) / CATCH);
-    var rpm = last.rpm += Math.max(-FALL * dt, Math.min(RISE * dt, wanted - last.rpm));
+    var rpm = last.rpm = since < CHANGE ? wanted :
+      last.rpm + Math.max(-FALL * dt, Math.min(RISE * dt, wanted - last.rpm));
     /* rolling with the revs up and nothing asked of it */
     var overrun = (1 - load) * clamp((rpm - 1000) / 900) * clamp((Math.abs(now.speed || 0) - 0.5) / 2);
     if (rpm < 850 && load < 0.05) rpm = 800 + 15 * Math.sin(2 * Math.PI * 4 * t);

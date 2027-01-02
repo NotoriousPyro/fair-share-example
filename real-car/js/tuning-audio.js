@@ -1,6 +1,7 @@
 /* Real Car — tuning audio: what fitted parts do to the sound of the car.
- * A freer exhaust burbles under the engine, most on the overrun (its pulses
- * and their brightness are engine-layers.js's); a freer intake adds the roar of the air drawn in under load; a
+ * A freer exhaust is all engine-layers.js's, in the pulses themselves. A
+ * freer intake adds the roar of the air drawn in under load, on top of the
+ * plain breathing every engine has there; a
  * turbo whistles as high as its rotor turns, rushes with the air it moves
  * and lets its pressure go in one breath when the throttle shuts on it. A
  * stock car sounds as before. The sounds are js/sounds/induction.js's.
@@ -36,7 +37,6 @@ RC.tuningAudio = (function () {
     }
     return {
       sounds: sounds,
-      exhaust: layer('exhaust', 'lowpass', 900, 0.7),
       intake: layer('intake', 'lowpass', 1800, 0.7),
       spool: layer('spool', 'highpass', 500, 0.7),
       rush: layer('rush', 'bandpass', 2000, 0.8)
@@ -62,7 +62,7 @@ RC.tuningAudio = (function () {
     var parts = engine && engine.parts || {};
     var exhaust = level(parts.exhaust), intake = Math.max(level(parts.intake), level(parts.filter));
     var turbo = !!parts.turbo;
-    var tuned = exhaust || intake || turbo;
+    var tuned = intake || turbo;
     var t = now.ac.currentTime;
     if (!tuned && !v.tuned) { seen = last = null; return; }
 
@@ -77,10 +77,6 @@ RC.tuningAudio = (function () {
       layer.source.playbackRate.setTargetAtTime(Math.max(0.3, Math.min(3, hz / layer.hz)), t, 0.06);
     }
 
-    play(l.exhaust, now.f0 / 2);
-    set(l.exhaust.filter.frequency, 500 + 450 * exhaust, t, 0.06);
-    /* shut, it pops and burbles; pulling, it drones under the engine */
-    set(l.exhaust.gain.gain, exhaust * (0.04 * now.load + (0.02 + 0.06 * r) * (1 - now.load)) * now.fade, t, 0.06);
     play(l.intake, now.f0);
     set(l.intake.filter.frequency, 1100 + 2600 * r, t, 0.06);
     set(l.intake.gain.gain, intake * now.load * (0.018 + 0.03 * r) * now.fade, t, 0.07);
