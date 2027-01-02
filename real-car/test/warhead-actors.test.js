@@ -33,7 +33,7 @@ function load() {
     arrest: { get figure() { return arrestRoot ? { root: arrestRoot } : null; } },
     armyResponse: {
       units: units,
-      struck: u => { calls.units.push(u); u.struck = true; },
+      struck: u => { calls.units.push(u); units.splice(units.indexOf(u), 1); },
     },
     models: {},
   };
@@ -135,8 +135,7 @@ test('an army unit in the zone stops, one beyond it drives on', () => {
   t.units.push(near, far);
   const event = t.game.RC.warheadImpact.strike(at);
   assert.deepEqual(t.calls.units, [near]);
-  assert.equal(near.struck, true);
-  assert.equal(far.struck, false);
+  assert.deepEqual(t.units, [far], 'the crewless one is out of the army');
   assert.ok(event.struck.some(w => w.root === near.tank.group));
 });
 

@@ -115,12 +115,7 @@ RC.armyResponse = (function () {
     if (u.aim) stopAim(u);
     u.tank.state.speed = 0;
     u.tank.update(dt);
-    if (health === 'burnt') {
-      units.splice(units.indexOf(u), 1);
-      wait = Math.max(wait, NEXT);
-      wrecks.push(u.tank);
-      if (wrecks.length > 3) scrap(wrecks.shift());
-    }
+    if (health === 'burnt') retire(u);
     return true;
   }
 
@@ -163,11 +158,15 @@ RC.armyResponse = (function () {
     u.tank.update(dt);
   }
 
-  /* The flash took its crew: the unit stops where it stands — no aim, no
-     gun, no driving after him — and never joins the chase again. */
-  function struck(u) {
+  /* It stands where it is from now on, out of the army: burnt out, or its
+     crew taken by the warhead's flash. Another one may set out for it. */
+  function retire(u) {
     if (u.aim) stopAim(u);
-    u.struck = true;
+    u.tank.state.speed = 0;
+    units.splice(units.indexOf(u), 1);
+    wait = Math.max(wait, NEXT);
+    wrecks.push(u.tank);
+    if (wrecks.length > 3) scrap(wrecks.shift());
   }
 
   function stopAim(u) {
@@ -259,10 +258,7 @@ RC.armyResponse = (function () {
     fly(dt);
     if (!r.military) {
       wait = FIRST;
-      units.slice().forEach(function (u) {
-        if (lost(u, dt) || u.struck) return;
-        withdraw(u, dt, him);
-      });
+      units.slice().forEach(function (u) { if (!lost(u, dt)) withdraw(u, dt, him); });
       return;
     }
     wait -= dt;
@@ -276,7 +272,6 @@ RC.armyResponse = (function () {
     var spare_ = RC.player.down || RC.arrest.active;
     units.slice().forEach(function (u) {
       if (lost(u, dt)) return;
-      if (u.struck) return;        /* his crew is gone: he stands */
       u.gone = 0;
       var gap = flat(u.tank.state.pos, to);
       var clear = gap < RANGE && RC.blast.clear(
@@ -302,7 +297,6 @@ RC.armyResponse = (function () {
   }
 
   function release(u) {
-    if (u.struck) return;          /* a struck crew does not come back */
     u.reload = RELOAD;
     units.push(u);
   }
@@ -327,5 +321,5 @@ RC.armyResponse = (function () {
   }
 
   return { update: update, reset: reset, warmUp: warmUp, units: units,
-    capture: capture, release: release, struck: struck };
+    capture: capture, release: release, struck: retire };
 })();

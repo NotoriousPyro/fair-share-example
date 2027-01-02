@@ -103,7 +103,7 @@ RC.warheadActors = (function () {
     var army = RC.armyResponse;
     if (army && typeof army.struck === 'function') {
       (army.units || []).forEach(function (u) {
-        if (u.struck || !u.tank) return;
+        if (!u.tank) return;
         var pos = u.tank.state.pos, dir = away(pos, at);
         var x = pos.x, y = pos.y + HULL_MID, z = pos.z;
         out.push({ at: { x: x, y: y, z: z }, die: function () {
