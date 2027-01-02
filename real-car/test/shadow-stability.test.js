@@ -131,3 +131,8 @@ test('a light without a target or shadow is left alone', () => {
   alone.position.copy(alone.target.position);   /* zero-length direction */
   assert.strictEqual(RC.shadowStability.snap(alone), false, 'degenerate direction is safe');
 });
+
+test('the world holds the sun on the grid on low, after placing it', () => {
+  const world = require('node:fs').readFileSync(__dirname + '/../js/world.js', 'utf8');
+  assert.match(world, /function followSun\(\)[\s\S]*?sun\.target\.position\.set[\s\S]*?shadows === 'low'\) RC\.shadowStability\.snap\(sun\);\s*\}/);
+});
