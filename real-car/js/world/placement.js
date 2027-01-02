@@ -628,6 +628,7 @@ RC.worldParts.placement = function (W) {
     W.root.add(obj);
     RC.buildingPlacements.register({ model: model, x: x, z: z }, obj);
     if (RC.interiorColumns) RC.interiorColumns.add(obj);
+    if (RC.buildingRegistry) RC.buildingRegistry.clear();
   }
 
   function decal(fn, args, x, z, rotY) {
