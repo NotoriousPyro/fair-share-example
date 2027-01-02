@@ -775,7 +775,8 @@ RC.buildingDamage = (function () {
 
   /* Is that storey of the bay still carried? */
   function held(f, bay, level) {
-    if (f.razed) return false;
+    /* a floor that gave way under what landed on it */
+    if (f.razed || bay.smashed <= level) return false;
     if (f.span) return !!bearers(f, bay, level);
     var walls = wallsAt(bay, level), own = Object.keys(walls);
     /* A floor rests on two columns, whatever the cladding does. Without them
@@ -1962,7 +1963,7 @@ RC.buildingDamage = (function () {
           section.wall.axis === 'z' ? section.wall.out * 2 : 0)
           .applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
         RC.structuralDebris.body(piece, { v: v, w: new THREE.Vector3(1.5, 2.5, 1.5),
-          floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
+          floor: function (x, z, y) { return memberFloor(f, x, z, y); }, site: siteOf(f) });
       }
     });
     changes++;
@@ -1990,8 +1991,43 @@ RC.buildingDamage = (function () {
     if (hangarOf(body) || Math.abs(at.x) > size.x / 2 || Math.abs(at.z) > size.z / 2) return ground;
     var floor = f.structure && body.userData.floorY || 0;
     var level = Math.max(0, Math.floor((at.y - floor - 0.5) / f.storey));
-    while (level > 0 && floorGone(body, level, at.x, at.z)) level--;
+    var bay = f.bays.find(function (b) { return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1; });
+    while (level > 0 && (floorGone(body, level, at.x, at.z) || bay && bay.smashed <= level)) level--;
     return Math.max(ground, body.position.y + floor + level * f.storey);
+  }
+
+  /* what stands about a falling section of frame f, for js/structural-debris.js:
+     its own building and any beside it, as a garage next to its house */
+  function siteOf(f) {
+    var load = RC.models.fallLoad;
+    if (!load) return null;
+    function stands(part) { return part.bays ? upright(part) : live(part); }
+    return f.site || (f.site = {
+      around: function (b) {
+        var reach = b.half.length() + 1, near = RC.buildingRegistry ?
+          RC.buildingRegistry.near(b.at, reach).map(function (e) { return e.body; }) : [];
+        if (near.indexOf(f.body) < 0) near.push(f.body);
+        return [].concat.apply([], near.filter(function (body) {
+          return COVERED[body.name] && body.userData.size;
+        }).map(function (body) { return load.solids(frameOf(body), b.at, reach, stands); }));
+      },
+      bear: function (solid, energy) {
+        load.bear(solid, energy);
+        weigh(solid.f);
+      },
+      floor: function (point, energy, seen) {
+        var gave = load.floor(f, point, energy, seen, stands, framed(f.body));
+        if (gave !== null) weigh(f);
+        return gave === true;
+      }
+    });
+  }
+
+  /* what the blows did is worked out once for all that land close together:
+     update() settles the frame, which bends it anew */
+  function weigh(f) {
+    hurt(f.body);
+    if (!(f.wait > 0)) f.wait = 0.1;
   }
 
   /* one member, or the parts of one span, breaks free and falls */
@@ -2017,7 +2053,7 @@ RC.buildingDamage = (function () {
     v.x += odd(78.233); v.y += push ? 1 + odd(3.17) : 0; v.z += odd(39.42);
     var flight = RC.structuralDebris.body(piece, { v: v,
       w: new THREE.Vector3(odd(5.1) * 6, odd(9.7) * 4, odd(2.3) * 6),
-      floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
+      floor: function (x, z, y) { return memberFloor(f, x, z, y); }, site: siteOf(f) });
     (f.loose || (f.loose = [])).push(flight);
   }
 
@@ -2209,7 +2245,7 @@ RC.buildingDamage = (function () {
     v.x += odd(78.233); v.z += odd(39.42);
     var flight = RC.structuralDebris.body(piece, { v: v,
       w: new THREE.Vector3(odd(5.1) * 6, odd(9.7) * 4, odd(2.3) * 6),
-      floor: function (x, z, y) { return memberFloor(f, x, z, y); } });
+      floor: function (x, z, y) { return memberFloor(f, x, z, y); }, site: siteOf(f) });
     (f.loose || (f.loose = [])).push(flight);
   }
 
@@ -3650,22 +3686,7 @@ RC.buildingDamage = (function () {
 
   function land(p) {
     hurt(p.f.body);
-    p.bays.forEach(function (b) {
-      if (!p.level) b.settled = true;
-      var area = (b.x1 - b.x0) * (b.z1 - b.z0);
-      var energy = area * (b.drop / p.f.storey) * 210 * 9.81 * b.drop;
-      /* the concrete floors of a large building catch what lands on them */
-      function strike(bay, level, fraction) {
-        if (framed(p.f.body)) return;
-        var supports = Object.values(wallsAt(bay, level)).filter(live);
-        supports.forEach(function (w) { w.taken += energy * fraction / supports.length; });
-      }
-      if (p.level) strike(b, p.level - 1, 0.4);
-      SIDES.forEach(function (side) {
-        var neighbour = next(p.f, b, side);
-        if (neighbour && !p.bays.includes(neighbour)) strike(neighbour, p.level, 0.06);
-      });
-    });
+    if (!p.level) p.bays.forEach(function (b) { b.settled = true; });
     shed(p.f);
     changes++;
   }
@@ -3708,29 +3729,6 @@ RC.buildingDamage = (function () {
     });
   }
 
-  /* A floor that lands upstairs or below passes its impact to the joints
-     that actually carry that floor. Framed landmarks share most of the blow
-     with the surviving frame; the old whole-building shortcut stays gone. */
-  function secondary(p, s) {
-    var f = p.f, bay = s.supportBay;
-    if (!framed(f.body) || !bay) return;
-    var level = Math.max(0, p.level - 1);
-    var supports = Object.values(wallsAt(bay, level)).filter(live).concat(columnsAt(bay, level).filter(upright));
-    if (!supports.length) {
-      SIDES.forEach(function (side) {
-        var other = next(f, bay, side);
-        if (other) supports.push.apply(supports, Object.values(wallsAt(other, level)).filter(live));
-      });
-    }
-    if (!supports.length) return;
-    var area = (bay.x1 - bay.x0) * (bay.z1 - bay.z0);
-    var energy = Math.min(55000, area * 135 * 9.81 * s.drop * s.drop * 0.035);
-    supports.forEach(function (w) {
-      w.taken += Math.min(w.holds * 0.2, energy / supports.length);
-    });
-    shed(f);
-  }
-
   /* What a piece of a broken building comes down on at (x, z), y about its
      own height: the ground, a car, or the highest floor still up below it. */
   function floorUnder(f) {
@@ -3743,7 +3741,7 @@ RC.buildingDamage = (function () {
       var root = y - at.y;
       if (bay) {
         height = root + base;
-        for (var n = 1; n < bay.top && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
+        for (var n = 1; n < Math.min(bay.top, bay.smashed || bay.top) && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
       }
       if (height === null) height = RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : root;
       return height;
@@ -3787,7 +3785,7 @@ RC.buildingDamage = (function () {
     if (t < s.delay) return;
     var going = RC.models.supportMotion.release(RC.roofDebris.step, s);
     p.floor = p.floor || floorUnder(p.f);
-    s.body = debris.body(s.g, { v: going.v, w: going.w, floor: p.floor, up: s.normal });
+    s.body = debris.body(s.g, { v: going.v, w: going.w, floor: p.floor, up: s.normal, site: siteOf(p.f) });
   }
 
   function struck(s, before, t) {
@@ -3851,10 +3849,7 @@ RC.buildingDamage = (function () {
       p.slabs.forEach(function (s) {
         letGo(p, s, p.t);
         /* the big ones are heard and seen striking, one after another */
-        if (struck(s, before, p.t)) {
-          if (!s.secondary) { s.secondary = true; secondary(p, s); }
-          thud = s;
-        }
+        if (struck(s, before, p.t)) thud = s;
       });
       if (thud && RC.impactDebris && !(p.thudded > p.t - 0.25)) {
         p.thudded = p.t;
