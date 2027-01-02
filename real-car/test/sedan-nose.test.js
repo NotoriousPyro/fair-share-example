@@ -46,7 +46,7 @@ test('the lenses are meshes the damage rig can break, and nothing else matches',
     assert.equal(lens.material, out.lensMaterial);
   }
   for (const name of ['lamp-housing_L', 'lamp-reflector_L', 'lamp-indicator_L',
-    'grille', 'grille-slat', 'lower-intake', 'bumper-edge_L', 'plate-mount']) {
+    'grille', 'grille-slat', 'lower-intake', 'plate-mount']) {
     const o = group.getObjectByName(name);
     assert.ok(o, name + ' exists');
     assert.ok(!lampName.test(o.name), name + ' is not taken for a lamp');
@@ -106,4 +106,10 @@ test('a dent takes the lamps and grille with it, and repair puts them back', () 
   parts.forEach((mesh, i) => assert.ok(deepest(mesh) > before[i] + 0.02, mesh.name + ' stayed put'));
   window.RC.panelDeformation.repair(group);
   assert.deepEqual(parts.map(deepest), before);
+});
+
+test('the grille stands clear above the front plate and its mount', () => {
+  const { group } = nose();
+  const box = name => new THREE.Box3().setFromObject(group.getObjectByName(name));
+  assert.ok(box('grille').min.y > box('plate-mount').max.y, 'the grille covers the plate');
 });

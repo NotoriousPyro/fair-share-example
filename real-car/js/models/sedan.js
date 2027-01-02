@@ -1283,7 +1283,7 @@
   /* The starter car's nose, seated on the probed body surface so nothing
    * projects like a block: shaped lenses in dark inset housings with
    * reflectors and amber indicators, a grille opening with dark slats, a
-   * lower intake, bumper edges and a recessed plate mount. Every piece is
+   * lower intake and a recessed plate mount. Every piece is
    * conformPlane geometry, hugging the fascia, so the lamps and the plate
    * sit flush from the side. The lens meshes keep the names the damage rig
    * breaks, and the lens material keeps the emissive contract updateLights
@@ -1365,7 +1365,8 @@
     });
 
     /* grille opening between the lamps, with dark slats */
-    var g = at(0, lampY * 0.88);
+    /* clear of the plate's mount, which reaches 0.17 above the plate's middle */
+    var g = at(0, Math.max(lampY * 0.88, probe.plateY + 0.17 + 0.06));
     decal('grille', 0.56, 0.11, 6, 2, black, 'grille', g, 0.002);
     for (var s = -1; s <= 1; s++) {
       var sp = { x: 0, y: g.y + s * 0.032, z: g.z, nx: g.nx, nz: g.nz };
@@ -1374,12 +1375,6 @@
     /* lower intake in the bumper */
     var intake = at(0, size.height * 0.20);
     decal('intake', 0.92, 0.075, 8, 2, black, 'lower-intake', intake, 0.002);
-    /* bumper edges at the front corners */
-    [-1, 1].forEach(function (side) {
-      var e = at(side * size.x * 0.46, size.height * 0.24);
-      decal('edge' + side, 0.05, 0.09, 1, 2, dark,
-        'bumper-edge_' + (side < 0 ? 'L' : 'R'), e, 0.002);
-    });
     /* the recessed mount the front plate sits flush on */
     var mount = { x: 0, y: probe.plateY, z: probe.plateFrontZ, nx: 0, nz: -1 };
     decal('mount', 0.50, 0.34, 4, 3, dark, 'plate-mount', mount, 0.002);
