@@ -3,14 +3,17 @@
  * pedals of an automatic. As in a real one the right foot works both and
  * the left one rests.
  *
- *   var driver = RC.models.cockpitDriver(shirtMaterial);  interior coordinates
+ *   var driver = RC.models.cockpitDriver(shirtMaterial, floor);  interior coordinates;
+ *                              floor: how far his footwell is raised; feet
+ *                              and pedals are as much further ahead, so that
+ *                              his knees stay under his arms
  *   driver.userData.update(dt, gas, brake);               every frame
  *
  * The elbows are taken from the marks "driver-elbow-L" / "-R" that the hands
  * on the wheel carry (cockpit.js), so the arms stay joined while he steers. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
-RC.models.cockpitDriver = function (shirt) {
+RC.models.cockpitDriver = function (shirt, floor) {
   'use strict';
   var X = -0.28;                           /* the driver's side */
   var THIGH = 0.48, SHIN = 0.5;
@@ -81,7 +84,7 @@ RC.models.cockpitDriver = function (shirt) {
 
   function pedal(x, wide, tall) {
     var p = new THREE.Group();
-    p.position.set(x, 0.05, -0.68);
+    p.position.set(x, floor + 0.05, -floor - 0.68);
     g.add(p);
     var pad = part(new THREE.BoxGeometry(wide, tall, 0.018), metal, p);
     pad.position.y = tall / 2;
@@ -116,7 +119,7 @@ RC.models.cockpitDriver = function (shirt) {
     brakeDown = towards(brakeDown, brake && over === 1 ? 1 : 0, dt * 9);
     var press = gasDown + brakeDown;
     var x = gasPedal.position.x + (brakePedal.position.x - gasPedal.position.x) * over;
-    walkLeg(legs[1], v(x, 0.17 - 0.02 * press + 0.04 * Math.sin(Math.PI * over), -0.49 - 0.055 * press));
+    walkLeg(legs[1], v(x, floor + 0.17 - 0.02 * press + 0.04 * Math.sin(Math.PI * over), -floor - 0.49 - 0.055 * press));
     legs[1].foot.rotation.x = 0.25 - 0.3 * press;
     gasPedal.rotation.x = -0.6 - 0.3 * gasDown;
     brakePedal.rotation.x = -0.45 - 0.35 * brakeDown;
@@ -127,7 +130,7 @@ RC.models.cockpitDriver = function (shirt) {
     });
   };
 
-  walkLeg(legs[0], v(X - 0.17, 0.16, -0.54));
+  walkLeg(legs[0], v(X - 0.17, floor + 0.16, -floor - 0.54));
   legs[0].foot.rotation.x = 0.2;
   g.userData.update(0, false, false);
   return g;
