@@ -164,10 +164,13 @@ RC.tuningMenu = (function () {
     tyres: 'M16 3a13 13 0 1 0 .1 0M16 10a6 6 0 1 0 .1 0M16 3v7M16 22v7M3 16h7M22 16h7',
     suspension: 'M16 2v4M9 8l14 4-14 4 14 4-14 4M16 26v4'
   };
-  function icon(parent, slot) {
+  function icon(parent, slot, level, id) {
     var span = add(parent, 'span', 'ws-art');
     if (RC.workshopArt) {
-      span.innerHTML = RC.workshopArt.part(slot);
+      /* the purchase cards show the shaded render of the actual part;
+         the navigation chips keep the compact line drawings */
+      span.innerHTML = RC.workshopArt.render ? RC.workshopArt.render(slot, level || 0, id) :
+        RC.workshopArt.part(slot);
       return;
     }
     span.innerHTML = '<svg viewBox="0 0 32 32" width="30" height="30" fill="none" ' +
@@ -175,9 +178,9 @@ RC.tuningMenu = (function () {
       '<path d="' + (ART[slot] || ART.stage) + '"/></svg>';
   }
 
-  function card(parent, id, slot, name, note, on, run, dim, state) {
+  function card(parent, id, slot, name, note, on, run, dim, state, level, partId) {
     var b = button(parent, id, '', run, 'ws-card' + (on ? ' ws-on' : '') + (dim ? ' ws-dim' : ''));
-    icon(b, slot);
+    icon(b, slot, level, partId);
     add(b, 'span', 'ws-name', name);
     add(b, 'small', 'ws-state' + (state ? ' ws-' + state : ''), note);
     return b;
@@ -300,9 +303,9 @@ RC.tuningMenu = (function () {
         'ws-chip' + (c.id === picked.slot ? ' ws-on' : ''),
         RC.workshopArt ? RC.workshopArt.part(c.id) : null);
     });
-    card(choices, 'tuning-part-stock-' + picked.slot, 'stock', 'Stock',
+    card(choices, 'tuning-part-stock-' + picked.slot, picked.slot, 'Stock',
       parts[picked.slot] ? 'Free' : 'Fitted', picked.id === null, choose(picked.slot, null),
-      false, parts[picked.slot] && picked.id === null ? 'fitted' : '');
+      false, parts[picked.slot] && picked.id === null ? 'fitted' : '', 0);
     var offered = view.filter(function (p) { return p.slot === picked.slot; });
     /* what fits this car comes first */
     offered.sort(function (a, b) { return b.compatible - a.compatible; });
@@ -311,7 +314,7 @@ RC.tuningMenu = (function () {
         p.owned ? 'Owned' : '$' + p.price;
       var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,
-        choose(p.slot, p.id), !p.compatible, state);
+        choose(p.slot, p.id), !p.compatible, state, p.level, p.id);
     });
     share(car, parts);
     detail(car, parts);

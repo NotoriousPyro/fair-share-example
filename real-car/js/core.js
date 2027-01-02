@@ -330,7 +330,8 @@ RC.core = (function () {
     if (draw !== false && renderer && scene && RC.camera && RC.camera.camera) {
       if (RC.graphicsQuality.effective.shadows === 'low' && ++shadowFrame % 3 === 0) sun.shadow.needsUpdate = true;
       if (RC.ultraLighting) RC.ultraLighting.update();
-      renderer.render(scene, RC.camera.camera);
+      if (RC.indoorVisibility) RC.indoorVisibility.render(renderer, scene, RC.camera.camera);
+      else renderer.render(scene, RC.camera.camera);
     }
     if (renderer) keepShaders(renderer.info.programs);
   }
