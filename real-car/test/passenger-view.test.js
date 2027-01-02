@@ -21,23 +21,36 @@ test('the camera key switches the passenger\'s own view, and the driver\'s for a
   assert.deepStrictEqual(set, ['cockpit']);
 });
 
-test('a passenger\'s eyes are in his own seat, and leaving it gives the car its outside back', () => {
+test('a passenger\'s eyes come from the car\'s own cabin, and its outside is never hidden', () => {
   const RC = { models: { vehicleAccess: { get: () => ({ seat: { x: -0.4, y: 0.6, z: -0.1 } }) } } };
   const group = () => ({ children: [], position: { set() {} }, scale: {},
     add(...o) { this.children.push(...o); }, remove(o) { this.children.splice(this.children.indexOf(o), 1); } });
-  const part = () => { const g = group(); g.userData = {}; g.position.z = 0; return g; };
-  RC.models.cockpit = { dashboard: part, wheel: part, seat: part, frame: part };
   new Function('window', 'RC', 'THREE', fs.readFileSync(__dirname + '/../js/lan/passenger-camera.js', 'utf8'))(
     { RC }, RC, { Group: function () { return group(); } });
   const view = RC.lanPassengerCamera;
+  /* with no cabin module the eyes keep the guessed offsets from the driver's seat */
   assert.ok(view.eye({}, 1).x > 0 && view.eye({}, 2).x < 0 && view.eye({}, 3).x > 0);
   assert.ok(view.eye({}, 2).z > view.eye({}, 1).z + 0.5);
+
+  /* with the cabin module the eyes are its real seat anchors */
+  const fitted = { speed: null, gauges(s) { this.speed = s; } };
+  let record = null;
+  RC.models.cabinOccupants = {
+    of: () => record,
+    fit: mesh => { mesh.fitted = (mesh.fitted || 0) + 1; return record = fitted; },
+    eye: (mesh, seat) => ({ x: seat, y: 1.2, z: -0.1 }),
+  };
+  assert.deepStrictEqual(view.eye({}, 2), { x: 2, y: 1.2, z: -0.1 });
+
+  /* the car's own cabin is fitted once, its dials follow, and nothing of the
+     outside is hidden or replaced */
   const car = group(), body = { visible: true }, off = { visible: false };
   car.add(body, off);
-  view.cabin(car);
-  view.cabin(car);
-  assert.strictEqual(body.visible, false);
-  assert.strictEqual(car.children.length, 3);
-  view.cabin(null);
-  assert.deepStrictEqual([body.visible, off.visible, car.children.length], [true, false, 2]);
+  view.cabin(car, 4);
+  view.cabin(car, 4);
+  assert.strictEqual(body.visible, true, 'the outside is never hidden');
+  assert.strictEqual(off.visible, false);
+  assert.strictEqual(car.children.length, 2, 'no stretched cabin is added');
+  assert.strictEqual(car.fitted, 1, 'the cabin is fitted once');
+  assert.strictEqual(fitted.speed, 4, 'the dials follow the car');
 });

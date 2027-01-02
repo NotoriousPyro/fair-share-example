@@ -3,26 +3,34 @@
  * pedals of an automatic. As in a real one the right foot works both and
  * the left one rests.
  *
- *   var driver = RC.models.cockpitDriver(shirtMaterial);  interior coordinates
+ *   var driver = RC.models.cockpitDriver(shirtMaterial, outfit);  interior coordinates
  *   driver.userData.update(dt, gas, brake);               every frame
+ *
+ * outfit — { trunk, sleeve, legs, shoe, sole } colours, so the body wears
+ * what the driver wears outside (js/lan/world.js jackets him by seat);
+ * without it he keeps the plain grey shirt.
  *
  * The elbows are taken from the marks "driver-elbow-L" / "-R" that the hands
  * on the wheel carry (cockpit.js), so the arms stay joined while he steers. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
-RC.models.cockpitDriver = function (shirt) {
+RC.models.cockpitDriver = function (shirt, outfit) {
   'use strict';
   var X = -0.28;                           /* the driver's side */
   var THIGH = 0.48, SHIN = 0.5;
   var g = new THREE.Group();
   g.name = 'cockpit-driver';
+  outfit = outfit || {};
 
   function cloth(color, rough) {
     return new THREE.MeshStandardMaterial({ color: color, roughness: rough || 0.9,
       emissive: color, emissiveIntensity: 0.16 });
   }
-  var sleeve = shirt || cloth(0x8d939c);
-  var jeans = cloth(0x2e3d55), shoe = cloth(0x2a1d15, 0.5), sole = cloth(0x15100c);
+  var sleeve = shirt || cloth(outfit.sleeve === undefined ? 0x8d939c : outfit.sleeve);
+  var trunk = outfit.trunk === undefined ? sleeve : cloth(outfit.trunk);
+  var jeans = cloth(outfit.legs === undefined ? 0x2e3d55 : outfit.legs);
+  var shoe = cloth(outfit.shoe === undefined ? 0x2a1d15 : outfit.shoe, 0.5);
+  var sole = cloth(outfit.sole === undefined ? 0x15100c : outfit.sole);
   var metal = new THREE.MeshStandardMaterial({ color: 0x8a9098, roughness: 0.35, metalness: 0.7 });
   var rubber = cloth(0x17181b);
   var ball = new THREE.SphereGeometry(1, 14, 10), up = new THREE.Vector3(0, 1, 0);
@@ -53,10 +61,10 @@ RC.models.cockpitDriver = function (shirt) {
   }
 
   /* trunk: from the hips on the cushion to the shoulders */
-  var belly = bone(0.125, 0.11, sleeve), chest = bone(0.11, 0.125, sleeve);
+  var belly = bone(0.125, 0.11, trunk), chest = bone(0.11, 0.125, trunk);
   belly(v(X, 0.63, 0.24), v(X, 0.76, 0.24));
   chest(v(X, 0.76, 0.24), v(X, 0.9, 0.25));
-  bone(0.062, 0.062, sleeve)(v(X - 0.33, 0.8, 0.3), v(X + 0.33, 0.8, 0.3));
+  bone(0.062, 0.062, trunk)(v(X - 0.33, 0.8, 0.3), v(X + 0.33, 0.8, 0.3));
   bone(0.105, 0.105, jeans)(v(X - 0.08, 0.61, 0.2), v(X + 0.08, 0.61, 0.2));
   bone(0.129, 0.129, rubber)(v(X, 0.66, 0.24), v(X, 0.672, 0.24));   /* belt */
 

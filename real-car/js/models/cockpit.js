@@ -1120,9 +1120,18 @@ RC.models.cockpit = (function () {
     rounded: rounded,
     upholstery: upholstery,
     weld: weld,
-    /* the rest of him, in the shirt the sleeves are of */
+    /* the rest of him, in the shirt the sleeves are of — and in the clothes
+       he wears outside: the seat's jacket colour in a city, the college
+       maroon on his own (js/lan/world.js dresses the figure outside) */
     driver: function () {
-      return RC.models.cockpitDriver && RC.models.cockpitDriver(upholstery(0x8d939c, 2, false));
+      if (!RC.models.cockpitDriver) return null;
+      var team = null;
+      if (RC.lan && RC.lan.id && RC.lanWorld && RC.lanWorld.colour) {
+        team = new THREE.Color(RC.lanWorld.colour(RC.lan.id)).getHex();
+      }
+      return RC.models.cockpitDriver(upholstery(0x8d939c, 2, false), {
+        trunk: team === null ? 0x7d3a3f : team,
+        sleeve: 0xe8e2d6, legs: 0x1c1c20, shoe: 0xd8d2c4, sole: 0x9a9484 });
     }
   };
 })();
