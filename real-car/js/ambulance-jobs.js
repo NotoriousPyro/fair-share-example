@@ -1,19 +1,20 @@
-/* Real Car — ambulance calls: somebody needs to get to the hospital.
+/* Real Car — ambulance calls: a patient the city holds for him.
  *
- * While he drives an ambulance, a call comes in. He takes it, follows the
- * satnav to the patient and pulls up beside or just past them. The two
- * paramedics lift the patient onto the cot and load it; he drives to the
- * hospital, where they wheel the patient to the entrance. It pays once, more
- * for a longer way and most for a smooth ride. The interact key ends a call
- * at a standstill.
+ * A call runs when a dedicated city holds one for him
+ * (lan-host/dedicated/missions.js): he drives to the patient, the two
+ * paramedics lift them onto the cot and load it; he drives to the
+ * hospital, where they wheel the patient to the entrance. It pays once,
+ * more for a longer way and most for a smooth ride. The interact key
+ * ends a call at a standstill. In free roam no call comes in by itself:
+ * side work is taken up at a giver's card (js/missions.js), and no
+ * notice, marker or route points at it. Where to go is said in words,
+ * on the objective line and the prompt line.
  *
  * Self-registers with RC.jobs; RC.ambulanceJobs.state is there to look at. */
 window.RC = window.RC || {};
 RC.ambulanceJobs = (function () {
   'use strict';
 
-  var FIRST = 4, PAUSE = 20;             /* s before the first call, between two */
-  var NEAR = 120, FAR = 1400;            /* m by road to the patient */
   var BEHIND = 4.4;                      /* m, cot behind the stop */
   var STOPPED = 1.5 / 3.6, ROLLED = 1.5; /* m/s */
   var DOOR_REACH = 30;                   /* m from the entrance */
@@ -22,12 +23,11 @@ RC.ambulanceJobs = (function () {
   var LIFT = 3, LOAD = 3.5;              /* s */
   var GENTLE = 6;                        /* m/s^2 a patient does not mind */
 
-  /* phase: 'none', 'offer', 'going', 'lift', 'toDoors', 'load', 'carrying',
+  /* phase: 'none', 'going', 'lift', 'toDoors', 'load', 'carrying',
      'unload', 'wheel', 'paying' */
   var state = { phase: 'none', call: null, fare: 0, comfort: 1 };
-  var wait = FIRST, t = 0, standing = 0, empty = 0, last = null, health = 0, warned = 0;
-  var heading = null;
-  var amb = null, cot = null, crew = null, way = [], metres = 0, lastId = '', api;
+  var t = 0, standing = 0, empty = 0, last = null, health = 0, warned = 0;
+  var amb = null, cot = null, crew = null, way = [], api;
 
   function car() { return RC.player.state.car && RC.player.state.car.mesh; }
   function driving() { return RC.player.state.mode === 'driving'; }
@@ -193,41 +193,10 @@ RC.ambulanceJobs = (function () {
 
   /* ---- the call ---- */
 
-  function choose() {
-    var list = RC.data.ambulanceCalls, from = RC.car.state.pos;
-    var start = Math.floor(Math.random() * list.length);
-    for (var i = 0; i < list.length; i++) {
-      var call = list[(start + i) % list.length];
-      if (call.id === lastId) continue;
-      var route = RC.satnav.route(from, call.stop);
-      var back = RC.satnav.route(call.stop, 'hospital');
-      if (route.ok && back.ok && route.length >= NEAR && route.length <= FAR) {
-        metres = back.length;
-        return call;
-      }
-    }
-    return null;
-  }
-
-  function offer() {
-    var call = choose();
-    if (!call) { wait = 3; return; }
-    state.phase = 'offer';
-    state.call = call;
-    state.fare = RC.missionRules.ambulanceFare(metres);
-  }
-
-  function accept() {
-    RC.lanMissions.claim(['take', ['ambulance', state.call.id, metres]]);
-    begin();
-    layPatient(state.call);
-  }
-
   function begin() {
     state.phase = 'going';
     state.comfort = 1;
     warned = empty = standing = 0;
-    lastId = state.call.id;
     amb = car();
     RC.jobs.start(api, {
       objective: function () {
@@ -254,19 +223,16 @@ RC.ambulanceJobs = (function () {
     state.phase = 'carrying';
     health = RC.car.health.of(amb);
     last = null;
-    heading = hospital();
-    guide(bay(), 'Hospital');
   }
 
   function over(text, finished) {
-    if (!finished && state.phase !== 'offer') RC.lanMissions.claim(['drop']);
+    if (!finished) RC.lanMissions.claim(['drop']);
     sendCrewAway();
     state.phase = 'none';
     parked = null;
     watch();
     state.call = amb = last = null;
     way = [];
-    wait = PAUSE;
     RC.jobs.finish(api);
     if (text) RC.jobs.say(text);
   }
@@ -322,7 +288,7 @@ RC.ambulanceJobs = (function () {
     standing = driving() && pace() < STOPPED ? standing + dt : 0;
     if (!/^(lift|toDoors|load|unload)$/.test(p)) parked = null;
     if (p === 'going') {
-      if (standing > 0.6 && pulledUp() === null) { unguide(); state.phase = 'lift'; t = 0; }
+      if (standing > 0.6 && pulledUp() === null) { state.phase = 'lift'; t = 0; }
     } else if (p === 'lift' || p === 'toDoors' || p === 'load' || p === 'unload') {
       hold();
       if (p === 'lift') {
@@ -347,11 +313,6 @@ RC.ambulanceJobs = (function () {
         if (t >= 1.1) wheelIn();
       }
     } else if (p === 'carrying') {
-      /* the hospital came down on the way: lead him to the tent */
-      if (hospital().x !== heading.x || hospital().z !== heading.z) {
-        heading = hospital();
-        guide(bay(), 'Hospital');
-      }
       if (!driving()) { last = null; return; }
       feel(dt);
       if (standing > 0.6 && atDoor() && roomBehind()) {
@@ -402,18 +363,8 @@ RC.ambulanceJobs = (function () {
     paid: thank,
     update: function (dt, free) {
       /* on an upright phone its banner stands clear of the ambulance */
-      document.body.classList.toggle('ambulance-call', !/^(none|offer)$/.test(state.phase));
-      if (state.phase === 'none' || state.phase === 'offer') {
-        if (!free || !inAmbulance()) {
-          state.phase = 'none';
-          return;
-        }
-        if (state.phase === 'none') {
-          wait -= dt;
-          if (wait <= 0) offer();
-        }
-        return;
-      }
+      document.body.classList.toggle('ambulance-call', state.phase !== 'none');
+      if (state.phase === 'none') return;
       /* stopping at the hospital must not raise its story card */
       RC.missions.passBy('hospital');
       if (state.phase === 'wheel') {
@@ -427,9 +378,6 @@ RC.ambulanceJobs = (function () {
     },
     prompt: function () {
       var p = state.phase;
-      if (p === 'offer') {
-        return { button: 'Take call', text: 'ambulance call, patient down on ' + state.call.place + ', $' + state.fare };
-      }
       if ((p !== 'going' && p !== 'carrying') || !driving()) return null;
       var hint = p === 'going' ? pulledUp() : '';
       if (p === 'carrying' && pace() < ROLLED && atDoor() && !roomBehind()) {
@@ -439,8 +387,7 @@ RC.ambulanceJobs = (function () {
       return standing > 2 ? { button: 'End call', text: 'hand the call to another crew', quiet: true } : null;
     },
     press: function () {
-      if (state.phase === 'offer') accept();
-      else over('Call ended. Another crew takes it');
+      over('Call ended. Another crew takes it');
     },
     end: function (why) {
       if (why === 'reset') {
@@ -449,7 +396,6 @@ RC.ambulanceJobs = (function () {
         state.call = amb = last = null;
         way = [];
         parked = null;
-        wait = FIRST;
         RC.jobs.finish(api);
       } else if (state.phase !== 'none') over();
     }

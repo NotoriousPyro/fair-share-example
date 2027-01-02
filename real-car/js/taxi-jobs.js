@@ -1,10 +1,11 @@
-/* Real Car — taxi fares: somebody at the kerb wants a ride.
+/* Real Car — taxi fares: a ride the city holds for him.
  *
- * While he drives a car with a free seat, now and then one of the people on
- * the pavement ahead raises an arm, with a blue marker at the feet. He stops
- * beside them and takes them along: they walk to the right-hand door, get in,
- * and the satnav leads to their destination. There they get out, pay once
- * and walk on.
+ * A fare runs when a dedicated city holds one for him
+ * (lan-host/dedicated/missions.js): the passenger is aboard and he
+ * drives them to their place. There they get out, pay once and walk
+ * on. In free roam nobody calls out for a ride: side work is taken up
+ * at a giver's card (js/missions.js), and no beacon, notice or route
+ * points at it.
  *
  * The fare grows with the distance by road. Hard braking, fast bends and
  * above all crashes make it smaller, down to half; a smooth ride earns a tip.
@@ -16,24 +17,14 @@ window.RC = window.RC || {};
 RC.taxi = (function () {
   'use strict';
 
-  var FIRST = 12, PAUSE = 30;            /* s before the first offer, between two */
-  var NEAR = 45, FAR = 190, LOST = 230;  /* m from him to the one who waits */
-  var KERB = 12;                        /* m to his right at most: his side of the street */
   var CLOSE = 60;                       /* m from the goal, where he only needs to stop better */
-  var BEAM = 25, AHEAD = 5;            /* m */
-  var REACH = 11;                       /* m, near enough to get in */
   var STOPPED = 5 / 3.6;                 /* m/s */
   var ARRIVE = 14;                       /* m from the end of the road */
-  var MIN_TRIP = 250, MAX_TRIP = 1500;   /* m by road */
   var GENTLE = 6.5;                      /* m/s^2 a passenger does not mind */
-  /* Places without a story mission, and homes. */
-  var PLACES = ['garage', 'dealership', 'clinic', 'airport', 'blueHouse'];
-  var NAMES = ['Robin', 'Alex', 'Sam', 'Kim', 'Jo', 'Charlie', 'Noor', 'Max', 'Eli', 'Sasha'];
-  var BLUE = 0x1458ff;
 
-  /* phase: 'none', 'offer', 'boarding', 'riding', 'leaving' */
+  /* phase: 'none', 'riding', 'leaving' */
   var state = { phase: 'none', person: null, name: '', place: null, fare: 0, comfort: 1 };
-  var wait = FIRST, marker = null, trips = 0, look = null, t = 0;
+  var trips = 0, look = null, t = 0;
   var carMesh = null, health = 0, last = null, warned = 0, empty = 0, standing = 0;
   var stood = null;                      /* where the passenger waits in an empty car */
   var arrived = false;                   /* there, and the city has yet to pay */
@@ -69,21 +60,6 @@ RC.taxi = (function () {
   /* where a right front door is, one step out */
   function atDoor() { return beside(halfSize().x + 0.55, 0.25); }
 
-  /* The way to it: from the left side, round the back. */
-  function wayToDoor(from) {
-    var c = RC.car.state, half = halfSize();
-    var right = (from.x - c.pos.x) * Math.cos(c.heading) - (from.z - c.pos.z) * Math.sin(c.heading);
-    var ahead = -(from.x - c.pos.x) * Math.sin(c.heading) - (from.z - c.pos.z) * Math.cos(c.heading);
-    var way = [];
-    if (right < half.x) {
-      var end = ahead > half.z ? half.z + 0.7 : -half.z - 0.7;
-      if (Math.abs(ahead) < half.z) way.push(beside(-half.x - 0.7, end));
-      way.push(beside(half.x + 0.7, end));
-    }
-    way.push(atDoor());
-    return way;
-  }
-
   /* The own car's door swings; other cars are one piece. */
   function swingDoor(open) {
     if (open) {
@@ -104,105 +80,18 @@ RC.taxi = (function () {
     if (!door.to && door.at < 0.001) { door.pivot.rotation.y = 0; door = null; }
   }
 
-  /* ---- the offer ---- */
-
-  function choosePlace(from) {
-    var list = RC.minimap3d.destinations().filter(function (d) {
-      return d.kind === 'home' || PLACES.indexOf(d.id) >= 0;
-    });
-    for (var i = 0; i < list.length; i++) {
-      var place = list[(trips * 5 + i * 4 + Math.floor(Math.random() * list.length)) % list.length];
-      var route = RC.satnav.route(from, place.id);
-      if (route.ok && route.length >= MIN_TRIP && route.length <= MAX_TRIP) {
-        return { id: place.id, x: place.approach.x, z: place.approach.z, door: place, length: route.length,
-          name: 'the ' + place.name.charAt(0).toLowerCase() + place.name.slice(1) };
-      }
-    }
-    return null;
-  }
-
-  function showOffer(on) {
-    if (on && !marker) {
-      marker = RC.missions.makeMarker(BLUE);
-      marker.name = 'taxi-marker';
-      RC.core.scene.add(marker);
-    }
-    if (marker) marker.visible = on;
-  }
-
-  function offer() {
-    var c = RC.car.state, fx = -Math.sin(c.heading), fz = -Math.cos(c.heading);
-    var person = RC.pedestrians.hail(function (x, z) {
-      var dx = x - c.pos.x, dz = z - c.pos.z, d = Math.hypot(dx, dz);
-      var right = dz * fx - dx * fz;
-      /* ahead at his own kerb, and away from places where a story mission starts */
-      return d > NEAR && d < FAR && dx * fx + dz * fz > d * 0.88 && right > 0 && right < KERB &&
-        ['shop', 'station', 'hospital'].every(function (id) {
-          var p = RC.data.pois[id];
-          return Math.hypot(p.x - x, p.z - z) > 30;
-        }) && RC.world.nearestRoad({ x: x, z: z }).dist < 12;
-    });
-    if (!person) { wait = 0.5; return; }
-    var place = choosePlace({ x: person.x, z: person.z });
-    if (!place) { RC.pedestrians.release(person); wait = 10; return; }
-    state.phase = 'offer';
-    state.stepped = false;
-    state.person = person;
-    state.name = NAMES[trips++ % NAMES.length];
-    state.place = place;
-    state.fare = RC.missionRules.taxiFare(place.length);
-    RC.jobs.say('Somebody ahead wants a ride');
-  }
-
-  function gap() {
-    return Math.hypot(state.person.x - RC.car.state.pos.x, state.person.z - RC.car.state.pos.z);
-  }
-
-  /* Beside the car, a phone's buttons would cover whoever waits: once he
-     has stopped there, they walk on a little ahead of the car. */
-  function stepUp() {
-    if (state.stepped || pace() >= STOPPED || gap() > REACH) return;
-    var c = RC.car.state, dx = state.person.x - c.pos.x, dz = state.person.z - c.pos.z;
-    var right = dx * Math.cos(c.heading) - dz * Math.sin(c.heading);
-    var ahead = -dx * Math.sin(c.heading) - dz * Math.cos(c.heading);
-    if (right < halfSize().x + 0.8 || ahead > AHEAD - 1) return;
-    state.stepped = true;
-    RC.pedestrians.walkTo(state.person, [beside(right, AHEAD)], true);
-  }
-
   /* ---- the ride ---- */
 
   function payout() { return RC.missionRules.taxiPay(state.fare, state.comfort); }
 
-  function accept() {
-    var place = state.place;
-    RC.lanMissions.claim(['take',
-      ['taxi', [place.x, place.z], Math.round(place.length), state.name, place.name]]);
-    state.phase = 'boarding';
-    state.comfort = 1;
-    warned = t = 0;
-    carMesh = mesh();
-    RC.pedestrians.walkTo(state.person, wayToDoor(state.person));
-    RC.jobs.say('');
-    start();
-  }
-
   function start() {
     RC.jobs.start(api, {
       objective: function () {
-        return state.phase === 'boarding' ? 'Wait for ' + state.name + ' to get in' :
-          state.phase === 'riding' ? 'Take ' + state.name + ' to ' + state.place.name + ' \u00b7 fare $' +
-            Math.round(state.fare * (0.5 + 0.5 * state.comfort)) : '';
+        return state.phase === 'riding' ? 'Take ' + state.name + ' to ' + state.place.name + ' \u00b7 fare $' +
+          Math.round(state.fare * (0.5 + 0.5 * state.comfort)) : '';
       },
       target: function () { return state.phase === 'riding' ? state.place : null; }
     });
-  }
-
-  function seated() {
-    look = RC.pedestrians.board(state.person);
-    state.person = null;
-    swingDoor(false);
-    aboard();
   }
 
   /* the passenger is aboard */
@@ -216,10 +105,10 @@ RC.taxi = (function () {
     moved = false;
   }
 
-  /* No ride and no offer any more. The passenger inside gets out. */
+  /* No ride any more. The passenger inside gets out. */
   function over(text, finished) {
     var ride = state.phase === 'riding';
-    if (!finished && state.phase !== 'offer') RC.lanMissions.claim(['drop']);
+    if (!finished) RC.lanMissions.claim(['drop']);
     if (ride) {
       var c = stood || RC.car.state, spot = atDoor();
       swingDoor(true);
@@ -232,10 +121,8 @@ RC.taxi = (function () {
       state.person = null;
       state.phase = 'none';
     }
-    wait = PAUSE;
     stood = null;
     arrived = false;
-    showOffer(false);
     RC.jobs.finish(api);
     if (text) RC.jobs.say(text);
   }
@@ -309,7 +196,7 @@ RC.taxi = (function () {
     state: state,
     errand: function () {
       var riding = state.phase === 'riding';
-      return { comfort: state.comfort, working: state.phase === 'boarding' && standing > 0 || arrived,
+      return { comfort: state.comfort, working: arrived,
         level: arrived ? 2 : riding ? 1 : 0 };
     },
     restore: function (job) {
@@ -331,47 +218,15 @@ RC.taxi = (function () {
     update: function (dt, free) {
       t += dt;
       moveDoor(dt);
-      if (state.phase === 'none') {
-        if (free && carFits()) {
-          wait -= dt;
-          if (wait <= 0) offer();
-        }
-      } else if (state.phase === 'offer') {
-        if (!free || !carFits() || !RC.pedestrians.waiting(state.person) || gap() > LOST) return over();
-        showOffer(true);
-        marker.position.set(state.person.x, state.person.groundY + 0.12, state.person.z);
-        /* close by, only the ring: the beam would stand across the person */
-        marker.getObjectByName('marker-beam').visible = gap() > BEAM;
-        stepUp();
-      } else if (state.phase === 'boarding') {
-        showOffer(false);
-        if (!RC.pedestrians.waiting(state.person)) return over(state.name + ' changed plans');
-        if (!driving() || pace() > 2 * STOPPED || gap() > REACH * 2) return over(state.name + ': \u201cHey! I wanted a ride!\u201d');
-        if (!RC.pedestrians.there(state.person)) {
-          if (t > 20) over();
-          else { standing = 0; }
-          return;
-        }
-        if (!standing) swingDoor(true);
-        standing += dt;
-        if (standing > 0.7) seated();
-      } else if (state.phase === 'riding') ride(dt);
-      else if (t > 0.9) {               /* out: shut the door, walk on */
+      if (state.phase === 'riding') ride(dt);
+      else if (state.phase === 'leaving' && t > 0.9) {   /* out: shut the door, walk on */
         if (door) swingDoor(false); else sound('doorClose');
         if (state.person) RC.pedestrians.release(state.person);
         state.person = null;
         state.phase = 'none';
       }
     },
-    pickup: function () {
-      var p = state.phase === 'offer' && state.person;
-      return p ? { x: p.x, z: p.z, name: state.name } : null;
-    },
     prompt: function () {
-      if (state.phase === 'offer' && gap() < REACH * 2) {
-        if (pace() >= STOPPED || gap() > REACH) return { text: 'Stop beside ' + state.name + ' to give a ride' };
-        return { button: 'Pick up', text: 'take ' + state.name + ' to ' + state.place.name + ', $' + state.fare };
-      }
       if (state.phase === 'riding' && driving() && moved && standing > 2 && state.comfort > 0) {
         var c = RC.car.state.pos;
         if (Math.hypot(c.x - state.place.x, c.z - state.place.z) < CLOSE) return { text: 'Stop at the green light' };
@@ -381,8 +236,7 @@ RC.taxi = (function () {
       return null;
     },
     press: function () {
-      if (state.phase === 'offer') accept();
-      else if (state.phase === 'riding') over('Ride ended. ' + state.name + ' walks');
+      if (state.phase === 'riding') over('Ride ended. ' + state.name + ' walks');
     },
     end: function (why) {
       if (why === 'reset') {        /* a new round: the street is new as well */
@@ -390,9 +244,7 @@ RC.taxi = (function () {
         state.phase = 'none';
         state.person = null;
         arrived = false;
-        showOffer(false);
         RC.jobs.finish(api);
-        wait = FIRST;
       } else if (state.phase !== 'none' && state.phase !== 'leaving') {
         over(state.phase === 'riding' ? state.name + ' got out' : '');
       }
