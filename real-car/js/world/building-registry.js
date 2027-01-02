@@ -104,13 +104,15 @@ RC.buildingRegistry = (function () {
     return entry ? entry.id : -1;
   }
 
+  /* what is not in the index is no building: whoever builds one says clear(),
+     so a car that hits a tree never has the whole town walked again */
   function of(body) {
-    if (!index || !index.bodies.has(body)) scan();
+    if (!index) scan();
     return index.bodies.get(body) || null;
   }
 
   function find(n) {
-    if (!index || !index.ids.has(n)) scan();
+    if (!index) scan();
     var entry = index.ids.get(n);
     return entry ? entry.solids[0] : null;
   }

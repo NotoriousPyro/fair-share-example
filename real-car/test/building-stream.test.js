@@ -91,3 +91,18 @@ test('rooms of a repaired house are let go again', () => {
   at(0);
   assert.strictEqual(rooms(b).length, 0);
 });
+
+test('walls are jointed anew when detail takes their place, and a blow puts it on first', () => {
+  const remade = [];
+  RC.models.fracturedWall = { restore: b => remade.push(b) };
+  const shop = house(14000), home = house(17000);
+  let worn = false;
+  RC.buildingStream.defer(shop, { reshapes: true, build: function* () { yield; return 'front'; },
+    attach() { worn = true; }, detach() { worn = false; }, dispose() {} });
+  RC.buildingStream.finish(shop);
+  assert.ok(worn);
+  assert.deepStrictEqual(remade, [shop]);
+  RC.buildingStream.finish(home);
+  assert.strictEqual(rooms(home).length, 0, 'rooms behind the walls wait their turn');
+  delete RC.models.fracturedWall;
+});

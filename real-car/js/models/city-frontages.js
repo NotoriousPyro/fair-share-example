@@ -428,6 +428,7 @@
     });
     var near = lod.levels.slice(0, 2).map(function (l) { return l.object; });
     root.RC.buildingStream.defer(lod, {
+      reshapes: true,
       build: function* () {
         var full = lookOf(kit.atBand('full', build));
         if (near.length < 2) return [full];

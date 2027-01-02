@@ -413,10 +413,17 @@ RC.models.fracturedWall = (function () {
     wall.moving.push(p);
   }
 
-  function strike(body, contact, speed, timber) {
+  /* ready to be broken: whole in the shape it will keep, and jointed */
+  function jointed(body, timber) {
     register(body, timber);
+    if (RC.buildingStream) RC.buildingStream.finish(body);
     var wall = walls.get(body);
     if (!wall.ready) advance(wall, Infinity);
+    return wall;
+  }
+
+  function strike(body, contact, speed, timber) {
+    var wall = jointed(body, timber);
     timber = wall.timber;
     var inv = body.matrixWorld.clone().invert();
     var y = typeof contact.y === 'number' ? contact.y : RC.car.groundHeight(contact.x, contact.z) + 0.55;
@@ -490,9 +497,7 @@ RC.models.fracturedWall = (function () {
   /* All of the wall within rect (the house's frame) goes, up to the header,
      thrown the way velocity (world) points. */
   function punch(body, rect, velocity, speed) {
-    register(body, true);
-    var wall = walls.get(body), count = 0;
-    if (!wall.ready) advance(wall, Infinity);
+    var wall = jointed(body, true), count = 0;
     var dir = new THREE.Vector3(velocity.x, 0, velocity.z).normalize()
       .transformDirection(body.matrixWorld.clone().invert());
     var data = body.userData, floor = data.floorY || data.plan && data.plan.floorY || 0;

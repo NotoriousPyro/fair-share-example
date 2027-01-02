@@ -7,12 +7,15 @@
  * its turn like any other.
  *
  * RC.buildingStream = { add(building, kind, plan, lofts, panes),
- *                       defer(building, detail), steps(building) }
+ *                       defer(building, detail), steps(building), finish(building) }
  * add     a placed house (models/buildings.js); its userData.rooms works at once
  * defer   any other building's detail (the shopfronts of models/city-frontages.js):
  *         detail = { build() -> generator of it, attach(it), detach(), dispose(it),
+ *         reshapes  true if it takes the place of what is drawn of the walls;
  *         far(shown) optional }
- * steps   a generator that puts the detail on, for a collapse that cuts it */
+ * steps   a generator that puts the detail on, for a collapse that cuts it
+ * finish  puts it on at once where it reshapes the walls, for a blow that
+ *         breaks them: what is broken must be what stays */
 window.RC = window.RC || {};
 RC.buildingStream = (function () {
   'use strict';
@@ -40,21 +43,29 @@ RC.buildingStream = (function () {
     return !!damage && (damage.harmed(building) || damage.fallen(building));
   }
 
+  /* the broken-wall pieces are made from the meshes drawn: make them anew */
+  function reshaped(building, detail) {
+    var walls = RC.models.fracturedWall;
+    if (detail.reshapes && walls) walls.restore(building);
+  }
+
   function defer(building, detail) {
     var worn = null;
     function* make() { return worn || (yield* detail.build()); }
     function attach(made) {
       if (worn) return;
       worn = made;
+      reshaped(building, detail);
       detail.attach(made);
     }
-    records.set(building, function* () {
+    function* put() {
       var work = detail.build(), step;
       /* the camera may have had it put on meanwhile */
       while (!worn && !(step = work.next()).done) yield;
       if (worn) work.return();
       else attach(step.value);
-    });
+    }
+    records.set(building, { steps: put, reshapes: !!detail.reshapes });
     RC.streaming.add({
       /* it is set down after it is made */
       get x() { return building.position.x; },
@@ -63,6 +74,7 @@ RC.buildingStream = (function () {
       attach: attach,
       detach: function () {
         if (!worn || harmed(building)) return;
+        reshaped(building, detail);
         detail.detach();
         worn = null;
       },
@@ -106,9 +118,16 @@ RC.buildingStream = (function () {
   }
 
   function* steps(building) {
-    var detail = records.get(building);
-    if (detail) yield* detail();
+    var record = records.get(building);
+    if (record) yield* record.steps();
   }
 
-  return { add: add, defer: defer, steps: steps };
+  function finish(building) {
+    var record = records.get(building);
+    if (!record || !record.reshapes) return;
+    var work = record.steps();
+    while (!work.next().done);
+  }
+
+  return { add: add, defer: defer, steps: steps, finish: finish };
 })();
