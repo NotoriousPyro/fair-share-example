@@ -120,13 +120,14 @@ RC.app = (function () {
         function () {
           if (RC.dealership && typeof RC.dealership.build === 'function') RC.dealership.build();
         },
-        /* a few things a call until the view has been sent */
+        /* a few things a call until the view has been sent; the menu
+           frames behind the loading screen already render the scene at
+           full resolution every frame, so no extra full render here */
         function () {
           var sent = false;
           warmUpPlayView(function (cam) { sent = drawSlice(cam); });
           return !sent;
         },
-        view(function (cam) { RC.core.renderer.render(RC.core.scene, cam); }),
         /* the map's first render compiles its shaders here too */
         function () {
           if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(RC.car.state, true);
