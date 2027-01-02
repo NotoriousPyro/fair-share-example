@@ -385,6 +385,8 @@ RC.buildingDamage = (function () {
       /* near, only teeth stay in the frame; far off, a hole */
       pane.gone = pane.mesh.userData.hit(center, 20,
         Math.min(win.w, win.h) * (d < radius * 0.6 ? 0.55 : 1 - d / radius));
+      /* the airfield glass loses the very section that was struck */
+      if (RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
     });
   }
 
@@ -409,6 +411,8 @@ RC.buildingDamage = (function () {
       var point = body.localToWorld(new THREE.Vector3(win.x + win.nz * u,
         Math.max(low + 0.2, 0.85), win.z - win.nx * u));
       pane.gone = pane.mesh.userData.hit(point, speed);
+      /* the airfield glass loses the very section that was struck */
+      if (RC.models.airfieldFittings) RC.models.airfieldFittings.struck(body, win);
       struck = { point: point, normal: new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn),
         gone: pane.gone, below: null };
       if (body.name === 'home' && low > 0.8) {
@@ -1699,7 +1703,16 @@ RC.buildingDamage = (function () {
      `push` (world, m/s). */
   function wreck(f, box, joules, push) {
     var s = structureOf(f);
-    if (!s) return;
+    if (!s) {
+      /* the control tower has no members of its own: its landings and
+         flights hang on the shaft wall and come down with it */
+      if (RC.models.airfieldFittings && RC.models.airfieldFittings.owns(f.body)) {
+        f.notches = f.notches || [];
+        f.exposed = f.exposed || [];
+        floorsGiveWay(f);
+      }
+      return;
+    }
     var hangar = hangarOf(f.body);
     var result = (hangar || RC.models.residentialParts).strike(s, box, joules);
     (f.exposed || (f.exposed = [])).push(box);
@@ -1751,7 +1764,12 @@ RC.buildingDamage = (function () {
   function floorsGiveWay(f) {
     var body = f.body, data = body.userData, plan = data.plan;
     var spans = RC.models.residentialSpans, stairs = RC.models.residentialStairs;
-    if (!spans || !stairs || body.name !== 'house' || !plan.stairs || !plan.stairs.flights.length) return;
+    var fittings = RC.models.airfieldFittings;
+    /* a house's upper floors, or the control tower's, whose flights hang on
+       the shaft wall the airfield fittings read */
+    var tower = !!(fittings && fittings.owns(body));
+    if (!spans || !stairs || !plan || (!tower && body.name !== 'house') ||
+        !plan.stairs || !plan.stairs.flights.length) return;
     var floor = data.floorY || plan.floorY || STREET_FLOOR;
     if (!f.spans) {
       var well = plan.stairs.openings[0];
@@ -1760,7 +1778,7 @@ RC.buildingDamage = (function () {
       f.flights = stairs.register({ outline: plan.outline, floor: floor, stairs: plan.stairs });
     }
     var lost = stairs.fallen(f.flights, f.spans, function (wall, z0, z1, y) {
-      return spans.bears(f.structure, wall, z0, z1, y);
+      return tower ? fittings.bears(f, wall, z0, z1, y) : spans.bears(f.structure, wall, z0, z1, y);
     });
     /* one cut to strips that lie together, not one to each; what stands
        between two that do not is left whole */
@@ -2193,6 +2211,13 @@ RC.buildingDamage = (function () {
     /* a wide blast brings walls down whole (CLOSE): no roof in pieces, house
        after house */
     if (radius <= CLOSE) roofsGiveWay(f, null);
+    /* the control tower's landings and flights hang on the shaft wall and
+       come down with it: it has no members of its own to wreck */
+    if (broke && RC.models.airfieldFittings && RC.models.airfieldFittings.owns(f.body)) {
+      f.notches = f.notches || [];
+      f.exposed = f.exposed || [];
+      floorsGiveWay(f);
+    }
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {
@@ -3863,6 +3888,7 @@ RC.buildingDamage = (function () {
     if (RC.structuralParts) RC.structuralParts.clear();
     if (RC.residentialExtensions) RC.residentialExtensions.clear();
     if (RC.models.canopyParts) RC.models.canopyParts.clear();
+    if (RC.models.airfieldFittings) RC.models.airfieldFittings.clear();
     RC.models.fracturedWall.clear();
     if (RC.vehicleBreach) RC.vehicleBreach.clear();
     if (RC.buildingParts) RC.buildingParts.mend();
@@ -3908,6 +3934,7 @@ RC.buildingDamage = (function () {
     if (RC.structuralParts) RC.structuralParts.clear(body);
     if (RC.residentialExtensions) RC.residentialExtensions.clear(body);
     if (RC.models.canopyParts) RC.models.canopyParts.clear(body);
+    if (RC.models.airfieldFittings) RC.models.airfieldFittings.clear(body);
     RC.models.fracturedWall.restore(body);
     if (RC.vehicleBreach) RC.vehicleBreach.clear(body);
     if (RC.buildingParts) RC.buildingParts.mend(body);

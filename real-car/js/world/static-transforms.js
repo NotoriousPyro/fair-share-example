@@ -7,12 +7,48 @@
  *        be told: a door swung or a wall knocked down is seen by itself, and
  *        what is added later is taken in at the next frame.
  *
- * The engine visits every object as before; only the sums are left out. */
+ * The engine visits every object as before, with one exception: a level of
+ * detail that is not shown rests, all that is in it unvisited, and is brought
+ * up to date as soon as it is shown. It does not rest while its building is
+ * damaged, and wakes for a move of the building or a child added to it. Who
+ * moves something deeper in a level at rest and asks where it is at once,
+ * asks updateWorldMatrix(), as Box3.setFromObject does. */
 window.RC = window.RC || {};
 RC.staticTransforms = (function () {
   'use strict';
 
   var compose = THREE.Object3D.prototype.updateMatrix;
+  var descend = THREE.Object3D.prototype.updateMatrixWorld;
+
+  /* what is broken is hit and measured in every level, shown or not */
+  function broken(building) {
+    return !!(RC.buildingDamage && RC.buildingDamage.harmed(building) ||
+      RC.vehicleBreach && RC.vehicleBreach.breached(building));
+  }
+
+  function rest(force) {
+    this.updateMatrix();
+    if (force || this.matrixWorldNeedsUpdate || this.children.length !== this.restedWith ||
+        broken(this.parent)) {
+      this.restedWith = this.children.length;
+      descend.call(this, force);
+    }
+  }
+
+  /* THREE.LOD picks its level here, while the frame is drawn */
+  function pick(camera) {
+    THREE.LOD.prototype.update.call(this, camera);
+    this.levels.forEach(function (level) {
+      var shown = level.object.visible, resting = level.object.updateMatrixWorld === rest;
+      if (!shown && !resting) {
+        level.object.restedWith = level.object.children.length;
+        level.object.updateMatrixWorld = rest;
+      } else if (shown && resting) {
+        delete level.object.updateMatrixWorld;
+        level.object.updateMatrixWorld();
+      }
+    });
+  }
 
   /* Put under another parent (or back): where it stood last says nothing. */
   function forget() { this.poseKnown.fill(NaN); }
@@ -37,6 +73,7 @@ RC.staticTransforms = (function () {
     if (object.poseKnown !== undefined) return;
     /* one with sums of its own (the cockpit's hands) keeps them */
     object.poseKnown = null;
+    if (object.isLOD) object.update = pick;
     if (object.updateMatrix === compose) {
       object.poseKnown = new Float64Array(10).fill(NaN);
       object.updateMatrix = updateMatrix;

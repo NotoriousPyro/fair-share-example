@@ -102,6 +102,7 @@ RC.armyBunker = (function () {
     site = M.build();
     site.position.set(X, 0, Z);
     parts = site.userData;
+    parts.mend = restore;
     root.add(site);
     structure = RC.models.bunkerStructure.create(parts.structure, function (x, z, x2, z2) {
       return !parts.walls.some(function (w) { return M.crosses(x, z, x2, z2, w); });
@@ -231,7 +232,19 @@ RC.armyBunker = (function () {
     mesh.geometry.dispose();
   }
 
-  function shatter(piece) {
+  /* the player, or a friend in a LAN game, is in or beside this box */
+  function stoodUnder(box) {
+    var friends = RC.lan && RC.lan.id && RC.lanMotion ? RC.lan.peers.map(function (id) { return RC.lanMotion.player(id); }) : [];
+    return [RC.player.state.pos].concat(friends).some(function (at) {
+      if (!at) return false;
+      var p = local(at);
+      return Math.abs(p.x - box.x) <= box.hx + 0.4 && Math.abs(p.z - box.z) <= box.hz + 0.4;
+    });
+  }
+
+  /* open: the roofs that leave no rubble, by their places in parts.structure,
+     where a host has said; else those somebody stands under. Adds to `left`. */
+  function shatter(piece, open, left) {
     var T = 0.32;      /* m either side of a face: what hangs on it, pipes and coping too */
     var SLOPED = 1.5;  /* m: how much higher than its lowest end a trench wall may reach */
     if (piece.kind === 'door') {
@@ -253,19 +266,23 @@ RC.armyBunker = (function () {
       sink(piece);
       var box = { x: (piece.x0 + piece.x1) / 2, z: (piece.z0 + piece.z1) / 2,
         hx: (piece.x1 - piece.x0) / 2, hz: (piece.z1 - piece.z0) / 2 };
-      var p = local(RC.player.state.pos);
-      /* never shut in where he stands */
-      if (Math.abs(p.x - box.x) > box.hx + 0.4 || Math.abs(p.z - box.z) > box.hz + 0.4) rubble.push(box);
+      var i = parts.structure.indexOf(piece);
+      /* never shut in where somebody stands */
+      if (open ? open.indexOf(i) >= 0 : stoodUnder(box)) left.push(i);
+      else rubble.push(box);
     }
     wreck.push({ piece: piece });
   }
 
-  function blast(point, radius, joules) {
-    if (!structure) return false;
+  /* returns the roofs it left open, for shatter() on another screen */
+  function blast(point, radius, joules, open) {
+    var left = [];
+    if (!structure) return left;
     var p = local(point);
     var broke = structure.strike({ x: p.x, y: point.y, z: p.z }, radius, joules);
+    if (broke.wore && RC.buildingRestoration) RC.buildingRestoration.touch(site);
     broke.forEach(function (piece) {
-      shatter(piece);
+      shatter(piece, open, left);
       if (!RC.impactDebris) return;
       var at = piece.kind === 'wall' ? world((piece.a[0] + piece.b[0]) / 2, (piece.a[1] + piece.b[1]) / 2) :
         world(piece.kind === 'door' ? piece.x : (piece.x0 + piece.x1) / 2,
@@ -278,7 +295,19 @@ RC.armyBunker = (function () {
       redraw();
       block();
     }
-    return broke.length > 0;
+    return left;
+  }
+
+  /* left alone long enough (building-restoration.js): whole, its doors shut.
+     False when nothing of it was worn or broken. */
+  function restore() {
+    if (!structure.worn()) return false;
+    openDoors().forEach(function (name) {
+      doors[name].open = false;
+      if (api.onDoor) api.onDoor(name, false);
+    });
+    mend();
+    return true;
   }
 
   function mend() {
@@ -668,6 +697,7 @@ RC.armyBunker = (function () {
     setDoor: setDoor, openDoors: openDoors, onDoor: null,
     init: init, update: update, reset: reset, action: action, inside: inside, shelter: shelter, lampsAt: lampsAt,
     blast: blast, mend: mend, place: place, raiseAlarm: raiseAlarm, vault: vault,
+    get site() { return site; },
     get found() { return !!saved().bunkerFound; },
     get alarm() { return alarm; },
     get hits() { return hits; },
