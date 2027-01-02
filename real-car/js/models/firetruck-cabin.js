@@ -14,6 +14,29 @@ RC.models.firetruckCabin = (function () {
 
   var cabins = new WeakMap();
 
+  /* The compact rear row needs the front cushions and their occupants a
+     little nearer the windscreen. The wheel and cluster move with the eye so
+     the driver keeps the same reach and instrument sight line. Returns where
+     the crew stood before. */
+  var FORWARD = 0.35;
+  function makeRoomBehind(root, cabin) {
+    var parent = cabin.group;
+    parent.children.forEach(function (o) { if (o.name === 'cockpit-seat') o.position.z -= FORWARD; });
+    cabin.eye.position.z -= FORWARD;
+    cabin.point.z -= FORWARD;
+    var wheel = parent.getObjectByName('cockpit-wheel');
+    if (wheel) wheel.position.z -= FORWARD;
+    var cluster = parent.getObjectByName('cockpit-cluster');
+    if (cluster) { cluster.position.z -= FORWARD / 2; cluster.position.y += 0.10; }
+    var bulkhead = parent.getObjectByName('rear-bulkhead');
+    if (bulkhead) bulkhead.position.z = 0.93;
+    return (root.crew || []).map(function (one) {
+      var was = one.position.clone();
+      one.position.z -= FORWARD;
+      return { one: one, position: was };
+    });
+  }
+
   function fit(root) {
     if (!root || root.name !== 'fire-truck') return null;
     if (cabins.has(root)) return cabins.get(root);
@@ -102,7 +125,8 @@ RC.models.firetruckCabin = (function () {
       point: new THREE.Vector3(-0.55, 0.52, 0.18).add(group.position),
       wheel: wheel.userData.wheel || null, gauges: dash.userData.updateGauges || null };
     if (RC.models.emergencySeats) {
-      cabin.emergency = RC.models.emergencySeats.fit(root, model, group, 'firetruck', cabin);
+      cabin.emergency = RC.models.emergencySeats.fit(root, model, 'firetruck');
+      cabin.crew = makeRoomBehind(root, cabin);
     }
     cabins.set(root, cabin);
     return cabin;
@@ -153,6 +177,7 @@ RC.models.firetruckCabin = (function () {
     var cabin = of(root);
     if (!cabin) return;
     if (cabin.emergency) cabin.emergency.dispose();
+    (cabin.crew || []).forEach(function (state) { state.one.position.copy(state.position); });
     var geometries = [], materials = [], maps = [];
     cabin.group.traverse(function (o) {
       if (o.geometry && geometries.indexOf(o.geometry) < 0) {

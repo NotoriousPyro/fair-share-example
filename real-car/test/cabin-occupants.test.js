@@ -132,6 +132,10 @@ test('emergency rear passengers use the seats and exits their compartments draw'
     if (kind === 'ambulance') {
       assert.ok(left.x === right.x && left.x < -0.5, 'attendants share the left bench, clear of the cot');
       assert.ok(left.z < right.z && left.z > 0.1 && right.z < 2.3, 'both places fit the bench');
+      const behind = new THREE.Box3().setFromObject(rec.model.getObjectByName('ambulance-bulkhead')).max.z;
+      const half = 0.23;   /* of a cushion, along the van */
+      assert.ok(rec.model.getObjectByName('emergency-seat-2').position.z - half > behind,
+        'the front attendant sits behind the cab bulkhead, not in it: ' + behind);
       assert.ok(Math.abs(left.yaw - Math.PI / 2) < 1e-6 && left.yaw === right.yaw &&
         Math.abs(placed.frame.rotation.y + Math.PI / 2) < 1e-6,
       'attendant bodies and cameras face across the compartment');

@@ -2,7 +2,7 @@
  * compartments. Named objects on the drawn cushions are the single source of
  * the body, eye, foot and exit anchors used by cabin-occupants.js.
  *
- * RC.models.emergencySeats = { fit(root, model, cabinGroup, kind, cabin), of(root) }
+ * RC.models.emergencySeats = { fit(root, model, kind), of(root) }
  * A fit record has anchors(model, seat), access(root, model, seat) and dispose().
  */
 window.RC = window.RC || {};
@@ -48,10 +48,10 @@ RC.models.emergencySeats = (function () {
         step: [side, 0.42, -1.58], handhold: [side * 1.10, 1.45, -1.68] } };
     /* The same left bench, center cot and right equipment bay as
        patient-stretcher.js; these two places leave that center clear. */
-    return { side: -1, x: -0.62, y: 0.98, z: seat === 2 ? 0.55 : 1.35, yaw: -Math.PI / 2,
+    return { side: -1, x: -0.62, y: 0.98, z: seat === 2 ? 1.08 : 1.58, yaw: -Math.PI / 2,
       eyeUp: 0.68, cushion: [0.46, 0.12, 0.42], back: [0.46, 0.58, 0.10, 0, 0.30, 0.25],
       head: [0.28, 0.14, 0.09, 0, 0.68, 0.25], base: [0.40, 0.40, 0.34, 0, -0.20, 0],
-      pedals: { x: -0.32, y: 0.70, z: seat === 2 ? 0.55 : 1.35 },
+      pedals: { x: -0.32, y: 0.70, z: seat === 2 ? 1.08 : 1.58 },
       exit: { sill: [-0.55, 0.50, 2.50], approach: [-0.65, 0, 3.05],
         step: [-0.55, 0.40, 2.56], handhold: [-0.075, 1.18, 2.52] } };
   }
@@ -102,7 +102,7 @@ RC.models.emergencySeats = (function () {
     return out;
   }
 
-  function fit(root, model, parent, kind, cabin) {
+  function fit(root, model, kind) {
     if (records.has(root)) return records.get(root);
     if (!root || !model || kind !== 'ambulance' && kind !== 'firetruck') return null;
     var group = new THREE.Group();
@@ -119,24 +119,8 @@ RC.models.emergencySeats = (function () {
     model.add(group);
     var shared = kind === 'ambulance' && model.getObjectByName('patient-doorway'), seats = {};
     [2, 3].forEach(function (number) { seats[number] = seat(group, kind, number, materials, !shared); });
-    var crew = [], equipment = null;
+    var equipment = null;
     if (kind === 'firetruck') {
-      /* The compact rear row needs the front cushions and their occupants a
-         little nearer the windscreen. The wheel and cluster move with the eye
-         so the driver keeps the same reach and instrument sight line. */
-      parent.children.forEach(function (o) { if (o.name === 'cockpit-seat') o.position.z -= 0.35; });
-      cabin.eye.position.z -= 0.35;
-      cabin.point.z -= 0.35;
-      var wheel = parent.getObjectByName('cockpit-wheel');
-      if (wheel) wheel.position.z -= 0.35;
-      var cluster = parent.getObjectByName('cockpit-cluster');
-      if (cluster) { cluster.position.z -= 0.175; cluster.position.y += 0.10; }
-      (root.crew || []).forEach(function (one) {
-        crew.push({ one: one, position: one.position.clone() });
-        one.position.z -= 0.35;
-      });
-      var bulkhead = parent.getObjectByName('rear-bulkhead');
-      if (bulkhead) bulkhead.position.z = 0.93;
       box(group, 'crew-floor', [1.90, 0.04, 0.30], materials.plastic, 0, 0.76, -1.45);
     } else if (!shared) {
       /* The plinth meets the mission floor without overlapping it. This is
@@ -173,7 +157,7 @@ RC.models.emergencySeats = (function () {
       o.raycast = function () {};
       o.userData.noDent = true;
     });
-    var record = { root: root, model: model, group: group, seats: seats, crew: crew,
+    var record = { root: root, model: model, group: group, seats: seats,
       drawsCompartment: kind === 'ambulance' && !shared, disposed: false };
     record.anchors = function (frame, number) {
       var s = seats[number];
@@ -196,7 +180,6 @@ RC.models.emergencySeats = (function () {
     record.dispose = function () {
       if (record.disposed) return;
       record.disposed = true;
-      crew.forEach(function (state) { state.one.position.copy(state.position); });
       if (group.parent) group.parent.remove(group);
       var geometries = [];
       group.traverse(function (o) {

@@ -216,7 +216,7 @@ RC.models.fleetCabins = (function () {
     var fitted = RC.fittedCabin.fit(model, profile(kind, screen));
     if (!fitted) return null;
     if (kind === 'ambulance' && RC.models.emergencySeats) {
-      fitted.emergency = RC.models.emergencySeats.fit(root, model, fitted.group, kind, fitted);
+      fitted.emergency = RC.models.emergencySeats.fit(root, model, kind);
     }
     fitted.group.userData.family = kind;
     ['doorLeft', 'doorRight'].forEach(function (name) {
