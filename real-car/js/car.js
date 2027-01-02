@@ -170,7 +170,6 @@ RC.car = (function () {
   var sedanSize = null;
   var interior = null;
   var wheelSpin = null;
-  var exteriorWheel = null;
   var wheels = [];
   var updateLights = null;
   var tailLamp = null, tailBase = 1;
@@ -178,6 +177,7 @@ RC.car = (function () {
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var driverPose = null;        /* cockpit driver: feet on the pedals, arms */
   var cockpit = false;
+  var fitted = null;            /* the cockpit in his own car's body */
   var wheelAngle = 0;           /* road wheel, degrees right */
   var tyres = RC.tyreForces.create();
   var chassisTune = null;
@@ -2794,13 +2794,8 @@ RC.car = (function () {
     sedanRest = wheelRest;
     skidInit(scene);
     buildDamageAssets();
+    fitCabin();         /* needs the panels, cut just above */
 
-    if (panels && wheelSpin) {
-      exteriorWheel = RC.models.cockpit.wheel();
-      exteriorWheel.position.set(-0.12, 0.07, -0.12);
-      exteriorWheel.visible = false;
-      exterior.add(exteriorWheel);
-    }
   }
 
   /* The wheels on the side he slides towards may meet a kerb. */
@@ -2994,15 +2989,37 @@ RC.car = (function () {
     if (tailLamp) tailLamp.material.emissiveIntensity = tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
     sync();
     syncLights();
     updateShadow();
   }
 
+  /* His own car carries its cockpit in its body; another's, which he sits
+     in, is shown from inside by the set built round the eye. */
+  function fitCabin() {
+    if (!panels || !RC.fittedCabin) return;
+    var model = panels.doorLeft && panels.doorLeft.pivot.parent;
+    fitted = model ? RC.fittedCabin.fit(model) : null;
+  }
+
   function setCockpitView(on) {
     cockpit = !!on;
-    if (exterior) exterior.visible = !cockpit;
-    if (interior) interior.visible = cockpit;
+    var own = !!fitted && drivenRoot() === root;
+    if (exterior) exterior.visible = !cockpit || own;
+    if (interior) interior.visible = cockpit && !own;
+    if (fitted) RC.fittedCabin.view(fitted, cockpit && own);
+    state.seatEye = own ? seatEye() : null;
+  }
+
+  /* where his eyes are, from the middle of the car on the road */
+  function seatEye() {
+    var a = RC.fittedCabin.anchors.eye, at = new THREE.Vector3(a.x, a.y, a.z);
+    for (var node = fitted.group.parent; node && node !== root; node = node.parent) {
+      node.updateMatrix();
+      at.applyMatrix4(node === bodyTilt ? new THREE.Matrix4().makeTranslation(node.position.x, 0, node.position.z) : node.matrix);
+    }
+    return { x: at.x, y: at.y, z: at.z };
   }
 
   /* ---- car health: damage accumulates, fire at zero, then explosion ----
@@ -3748,9 +3765,9 @@ RC.car = (function () {
        towards the left). Left steer gives a negative steerVis, hence
        the minus sign; the road wheels above use -steerVis in Y. */
     if (wheelSpin) wheelSpin.rotation.z = -steerVis * rack.ratio;
-    if (exteriorWheel) {
-      exteriorWheel.visible = !panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible;
-      exteriorWheel.userData.wheel.rotation.z = wheelSpin.rotation.z;
+    if (fitted) {
+      if (fitted.wheel && wheelSpin) fitted.wheel.rotation.z = wheelSpin.rotation.z;
+      if (fitted.pose && cockpit) fitted.pose(dt, !braking && !!(throttle || brake), braking);
     }
     /* backing up, the "brake" key is the accelerator */
     if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
@@ -3758,6 +3775,7 @@ RC.car = (function () {
     if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
     syncLights();
     skidUpdate(dt, driving);
     updateParts(dt);
@@ -3788,7 +3806,7 @@ RC.car = (function () {
     },
     /* The seated driver follows the sprung body through glass or an open door. */
     exposedCabin: function () {
-      return panels && exterior.visible && root.visible ? exterior : null;
+      return panels && !cockpit && exterior.visible && root.visible ? exterior : null;
     },
     setCockpitView: setCockpitView,
     /* a walker run down: the felt half of the hit (pedestrians.js) */
