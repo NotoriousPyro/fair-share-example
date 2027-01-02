@@ -215,6 +215,9 @@ RC.models.fleetCabins = (function () {
     if (!model || !screen) return null;
     var fitted = RC.fittedCabin.fit(model, profile(kind, screen));
     if (!fitted) return null;
+    if (kind === 'ambulance' && RC.models.emergencySeats) {
+      fitted.emergency = RC.models.emergencySeats.fit(root, model, kind);
+    }
     fitted.group.userData.family = kind;
     ['doorLeft', 'doorRight'].forEach(function (name) {
       var door = model.getObjectByName(name);
@@ -283,7 +286,7 @@ RC.models.fleetCabins = (function () {
     if (!cabin || !state) return;
     var fitted = cabin.fitted;
     if (fitted.wheel) fitted.wheel.rotation.z = angle;
-    if (fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
     RC.fittedCabin.view(fitted, inside);
     var side = inside ? viewSide() : cabin.mirrorSide;
@@ -295,6 +298,7 @@ RC.models.fleetCabins = (function () {
     if (!cabin) return;
     cabin.crew.forEach(function (state) { state.one.position.copy(state.position); });
     if (cabin.eye.parent) cabin.eye.parent.remove(cabin.eye);
+    if (cabin.fitted.emergency) cabin.fitted.emergency.dispose();
     RC.fittedCabin.dispose(cabin.model);
     if (RC.models.driveByArm && RC.models.driveByArm.forget) RC.models.driveByArm.forget(root);
     cabins.delete(root);

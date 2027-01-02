@@ -428,6 +428,31 @@ test('the city mends the bunker once it is left alone, and later comers see it w
   assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunker', far], ['skip', []], ['restore', [-1]]]);
 });
 
+test('the city mends the bunker after a car has hit it, and later comers see it whole', () => {
+  let now = 0;
+  const city = require('../lan-host/dedicated/city.js').create(rules.load(read), () => now);
+  const heard = [], player = { id: 2 }, told = [];
+  const session = { players: new Set(), broadcast: (type, m) => told.push(m), send: (p, type, m) => heard.push(m) };
+  const pass = (s, walkers = []) => { now += s * 1000; city.tick(session, walkers); };
+  const at = [-440, 0.6, 450, -1, 0, 50000], far = [0, 0.6, 0, -1, 0, 50000];
+
+  city.blow(player, ['bunkerHit', far]);
+  city.blow(player, ['bunkerHit', at]);
+  city.blow(player, ['bunkerHit', [-440, 0.6, 450, -1, 0, 900000]]);   /* too hard: refused */
+  assert.strictEqual(city.log.length, 2, 'the far one is not the bunker\'s');
+  pass(301, [{ x: -440, z: 430 }]);
+  assert.strictEqual(city.log.length, 2, 'not while somebody stands there');
+  pass(1);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['bunkerHit', 'skip', 'restore']);
+  assert.deepStrictEqual(told.filter(m => m[0] === 'door').slice(-3),
+    [['door', 'front', false], ['door', 'vault', false], ['door', 'back', false]]);
+  city.welcome(session, player);
+  heard.splice(0);
+  session.players.add(player);
+  pass(1);
+  assert.deepStrictEqual(heard.map(m => m.slice(2)), [['bunkerHit', far], ['skip', []], ['restore', [-1]]]);
+});
+
 test('each browser mends the same building, whatever order its town stands in', async t => {
   const h = await host(t);
   const next = BESIDE;                          /* the house next door */
@@ -578,54 +603,98 @@ test('traffic and passers-by live round players far apart, the police know who d
   assert.ok(got.stars > 0, 'still wanted');
 });
 
-test('a player takes a vehicle of the town from its driver', { timeout: 60000 }, async t => {
+/* walk to a vehicle of the town that has come to a halt and claim it: its
+   traffic id. `cars()` gives the newest picture's rows, [id, type, colour,
+   x, z, ...], and `said` what the town has answered so far. */
+async function claimStanding(who, cars, said, long) {
+  let before = new Map(), id = 0;
+  await long(() => {
+    const won = said.find(d => d[1] === 1);
+    if (won) return (id = won[0]);
+    const now = cars();
+    const row = [...now.values()].find(r => {
+      const was = before.get(r[0]);
+      return r[1] !== 4 && was && was !== r && was[3] === r[3] && was[4] === r[4];
+    });
+    if (row) {
+      who.lan.send('at', [row[3] * 10, row[4] * 10]);
+      /* the town hears where players are a step after the server does */
+      setTimeout(() => who.lan.send('hijack', [row[0], 0]), 150);
+    }
+    before = new Map(now);
+    return false;
+  }, 300);
+  return id;
+}
+
+test('a town vehicle is taken from its driver: one claim at a time, one theft, no second copy', { timeout: 60000 }, async t => {
   const h = await host(t, 4, true);
-  const a = await join(h), cars = new Map();
-  const said = [];
-  a.lan.define('town', { valid: d => d });
-  a.lan.define('hijack', { valid: d => d });
-  a.lan.define('pull', { valid: d => d });
-  a.lan.on('town', d => { if (d[4] === 0) d[5].forEach(r => cars.set(r[0], r)); });
-  a.lan.on('hijack', d => said.push(d));
-  const long = async check => {
-    for (let i = 0; i < 3000; i++) { if (check()) return; await pause(10); }
+  const long = async (check, every = 10) => {
+    for (let i = 0; i * every < 60000; i++) { if (check()) return; await pause(every); }
     assert.fail('waited in vain for ' + check);
   };
-  await long(() => cars.size);
-  /* walk to one after another until one of them is standing; ten words a
-     second, for the server drops a browser that says 200 */
-  let id, asked = 0;
-  await long(() => {
-    if (said.some(d => d[1] === 1)) return true;
-    if (Date.now() - asked < 100) return false;
-    asked = Date.now();
-    const list = [...cars.values()].filter(r => r[1] !== 4);
-    const row = list[Math.floor(Date.now() / 500) % list.length];
-    id = row[0];
-    a.lan.send('at', [row[3] * 10, row[4] * 10]);
-    a.lan.send('hijack', [id, 0]);
-    return false;
-  });
-  id = said.find(d => d[1] === 1)[0];
-  a.lan.send('hijack', [id, -1]);
-  await long(() => cars.get(id)[6] & 256);
-  /* they drive it off and knock it: whoever joins afterwards is told */
-  const row = cars.get(id);
+  async function player() {
+    const b = await join(h), got = { cars: new Map(), said: [], pulls: 0, wear: [] };
+    for (const type of ['town', 'hijack', 'pull', 'wear']) b.lan.define(type, { valid: d => d });
+    /* a picture comes in parts, each [tick, i, of, stars, kind, rows] */
+    let parts = [];
+    b.lan.on('town', d => {
+      if (d[1] === 0) parts = [];
+      parts.push(d);
+      if (parts.length === d[2]) got.cars = new Map(parts.filter(p => p[4] === 0).flatMap(p => p[5]).map(r => [r[0], r]));
+    });
+    b.lan.on('hijack', d => got.said.push(d));
+    b.lan.on('pull', () => got.pulls++);
+    b.lan.on('wear', d => got.wear.push(String(d)));
+    return Object.assign(b, { got });
+  }
+  const a = await player(), b = await player();
+  await long(() => a.got.cars.size);
+  let rows = a.got.cars;
+  const ask = async (who, id) => {
+    const before = who.got.said.length, row = who.got.cars.get(id) || rows.get(id);
+    rows = new Map([...rows, ...who.got.cars]);
+    who.lan.send('at', [row[3] * 10, row[4] * 10]);
+    await pause(150);
+    who.lan.send('hijack', [id, 0]);
+    await long(() => who.got.said.length > before);
+    return who.got.said[who.got.said.length - 1][1];
+  };
+  const id = await claimStanding(a, () => a.got.cars, a.got.said, long);
+  assert.strictEqual(await ask(b, id), 0, 'one at a time');
+  /* the first is cut off at the door: it is the other's to take */
+  a.lan.leave();
+  await until(() => b.lan.peers.length === 0);
+  await long(() => b.got.cars.has(id));
+  assert.strictEqual(await ask(b, id), 1);
+  const c = await player();
+  await long(() => c.got.cars.has(id));
+  b.lan.send('hijack', [id, -1]);
+  await long(() => c.got.cars.get(id)[6] & 256 && c.got.pulls);
+  /* cut off with the driver out: they are not pulled out a second time */
+  b.lan.leave();
+  await until(() => c.lan.peers.length === 0);
+  assert.strictEqual(await ask(c, id), 2, 'already emptied');
+  const row = c.got.cars.get(id);
   const drive = [row[1], row[2], row[3] * 10, 0, row[4] * 10, row[5], 1, id, row[3] * 10, row[4] * 10, 0, 0, 0];
-  const b = await join(h), heard = [];
-  b.lan.define('wear', { valid: d => d });
-  b.lan.on('wear', d => heard.push(d));
   await long(() => {
-    if (heard.length) return true;
-    a.lan.send('car', drive);
-    a.lan.send('wear', [id, '{"health":60}']);
+    if (!c.got.cars.has(id)) return true;
+    c.lan.send('car', drive);
     return false;
-  });
-  assert.strictEqual(String(heard[0]), id + ',{"health":60}');
-  const c = await join(h), late = [];
-  c.lan.define('wear', { valid: d => d });
-  c.lan.on('wear', d => late.push(d));
-  await long(() => late.length);
+  }, 100);
+  /* whoever joins afterwards hears of the knocks, also a second time */
+  const d = await player();
+  await long(() => {
+    if (d.got.cars.size && d.got.wear.length) return true;
+    c.lan.send('car', drive);
+    c.lan.send('wear', [id, '{"health":60}']);
+    return false;
+  }, 100);
+  assert.strictEqual(d.got.wear[0], id + ',{"health":60}');
+  const e = await player();
+  await long(() => e.got.wear.length);
+  assert.ok(!d.got.cars.has(id), 'no copy left in the town');
+  assert.strictEqual(await ask(d, id), 0, 'and no second one to take');
 });
 
 /* one city, its messages, and a walker to put where a check wants him */
@@ -678,7 +747,9 @@ test('the vault opens only to a drill started, kept up and finished', () => {
   assert.deepStrictEqual(heard().map(m => m[2]), [[7, 7], [3, 7]]);
 });
 
-test('a door opens only to one at it, on its floor', async () => {
+/* the first test in the file to await the blue house survey, which runs the
+   town in real time; the later ones reuse what it surveyed */
+test('a door opens only to one at it, on its floor', { timeout: 60000 }, async () => {
   const { world, session, heard } = town();
   const home = await blueHouse();
   world.surveyed(home);

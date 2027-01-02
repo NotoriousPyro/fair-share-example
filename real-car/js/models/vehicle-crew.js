@@ -132,6 +132,20 @@ RC.models.vehicleCrew = (function () {
     return place;
   }
 
+  /* somebody seated, singly and as car-lod.js batches them: for the shaders */
+  function sample() {
+    var place = seat('civilian', 0, true), group = new THREE.Group();
+    show(place, true);
+    group.add(place);
+    place.traverse(function (o) {
+      if (!o.isMesh) return;
+      var batch = new THREE.InstancedMesh(o.geometry, o.material, 1);
+      batch.receiveShadow = o.receiveShadow;
+      group.add(batch);
+    });
+    return group;
+  }
+
   function fill(place) {
     var who = place.userData;
     if (place.children.length) return;
@@ -177,5 +191,5 @@ RC.models.vehicleCrew = (function () {
     return out;
   }
 
-  return { seat: seat, show: show, figure: figure, release: release, vacate: vacate };
+  return { seat: seat, show: show, figure: figure, release: release, vacate: vacate, sample: sample };
 })();

@@ -18,7 +18,8 @@ RC.workshopFocus = (function () {
     cams: 'engine', pistons: 'engine', balancing: 'engine', Engine: 'engine',
     exhaust: 'exhaust', turbo: 'turbo', stage: 'turbo', intercooler: 'turbo', Turbo: 'turbo',
     tyres: 'tyres', wheels: 'tyres', Chassis: 'tyres', suspension: 'suspension',
-    transmission: 'transmission', gearbox: 'transmission', paint: 'body', body: 'body' };
+    transmission: 'transmission', flywheel: 'bellhousing',
+    clutch: 'bellhousing', gearbox: 'transmission', paint: 'body', body: 'body' };
 
   function find(mesh, test) {
     var out = [];
@@ -71,6 +72,12 @@ RC.workshopFocus = (function () {
       var gearBox = measure(housings, frame, 0.16);
       return gearBox ? view(gearBox, 88, 8, 38, true) :
         view(box(-0.08, 0.24, -0.3, 0.5, 0, 0.35), 88, 5, 40, true);
+    }
+    if (what === 'bellhousing') {
+      var bells = measure(find(mesh, function (n) { return n.name === 'workshop-bellhousing'; }),
+        frame, 0.1);
+      /* a little ahead of the side, to see the faces of the discs */
+      return view(bells || box(-0.02, 0.18, -0.2, 0.3, 0, 0.35), 70, 8, 34, true);
     }
     if (what === 'body') return view(box(-0.5, 0.5, -0.5, 0.5, 0, 1), 64, 12, 42);
     if (what === 'exhaust') {

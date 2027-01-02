@@ -45,21 +45,7 @@ RC.tuningMenu = (function () {
     if (partId) out[slot] = partId;
     else delete out[slot];
     /* what stood on the part that went comes off with it */
-    var again = true;
-    while (again) {
-      again = false;
-      Object.keys(out).forEach(function (s) {
-        var needs = RC.tuningParts.part(out[s]).needs;
-        var held = Object.keys(needs).every(function (n) {
-          var have = out[n] && RC.tuningParts.part(out[n]);
-          return have && have.level >= needs[n];
-        });
-        if (!held) {
-          delete out[s];
-          again = true;
-        }
-      });
-    }
+    RC.tuningParts.settle(out);
     return out;
   }
 
@@ -93,7 +79,7 @@ RC.tuningMenu = (function () {
     var mesh = car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') };
     var radius = RC.transmission.wheelRadius(car.mesh);
     var box = RC.transmission.of(mesh, parts.transmission,
-      car.id && parts.transmission && RC.tuningParts.gearing(car.id, parts.transmission));
+      car.id && parts.transmission && RC.tuningParts.gearing(car.id, parts.transmission), parts);
     var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
     while (v < cap && t < 120) {
@@ -310,7 +296,7 @@ RC.tuningMenu = (function () {
     /* what fits this car comes first */
     offered.sort(function (a, b) { return b.compatible - a.compatible; });
     offered.forEach(function (p) {
-      var note = p.fitted ? 'Fitted' : !p.compatible ? (p.slot === 'transmission' ? p.reason : 'Needs other parts') :
+      var note = p.fitted ? 'Fitted' : !p.compatible ? (system === 'Transmission' ? p.reason : 'Needs other parts') :
         p.owned ? 'Owned' : '$' + p.price;
       var state = p.fitted ? 'fitted' : !p.compatible ? 'warn' : p.owned ? 'owned' : 'price';
       card(choices, 'tuning-part-' + p.id, p.slot, p.name, note, picked.id === p.id,

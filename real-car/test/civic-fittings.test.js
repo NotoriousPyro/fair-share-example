@@ -33,7 +33,7 @@ function damage() {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/civic-structure', 'models/pane-fittings', 'models/civic-fittings', 'models/structural-parts',
+    'models/civic-detail', 'models/civic-structure', 'models/pane-fittings', 'models/civic-fittings', 'models/structural-parts',
     'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
     'models/roof-debris', 'models/house-structure', 'models/residential-spans',
     'models/residential-stairs', 'rotor-strike', 'world/building-registry',
@@ -102,6 +102,59 @@ test('a struck pane comes out of the visible glass, and clear puts it back', () 
   fittings.clear(clinic);
   assert.strictEqual(triangles(mesh.geometry), before, 'clear puts the glass back');
   assert.strictEqual(pane.gone, false);
+});
+
+test('a window left with too little wall comes away whole, its neighbour stays', () => {
+  const g = damage(), RC = g.RC, THREE = g.THREE;
+  const body = RC.models.buildings.station();
+  const scene = new THREE.Scene();
+  scene.add(body);
+  scene.updateMatrixWorld(true);
+  RC.core = { scene };
+  RC.homes = { list: [] };
+  const fittings = RC.models.civicFittings;
+  const [window, next] = fittings.panes(body).filter(p => p.nx === 1 && p.y < 3)
+    .sort((a, b) => a.z - b.z);
+  const [glass, , bottom, top, z0, z1] = window.shape;
+  const wall = glass - 0.05;
+  /* the wall behind it up to just under the top of its frame, as a ram leaves it */
+  const hole = (from, to) => [wall - 0.5, wall + 0.001, 0.3, top - 0.05, from, to];
+  assert.deepStrictEqual(fittings.unseated(body, [hole(z0 - 0.5, z0)]).length, 0,
+    'one side gone: it still hangs on the rest');
+  /* corners of its glass, frame and lintel still standing proud of the wall */
+  const standing = () => {
+    let n = 0;
+    body.levels[0].object.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const at = mesh.geometry.attributes.position, index = mesh.geometry.index;
+      for (let i = 0; i < (index || at).count; i++) {
+        const v = new THREE.Vector3().fromBufferAttribute(at, index ? index.getX(i) : i)
+          .applyMatrix4(mesh.matrixWorld);
+        if (v.x > wall + 0.01 && v.x < wall + 0.29 && v.y > bottom - 0.2 && v.y < top + 0.25 &&
+            v.z > z0 - 0.15 && v.z < z1 + 0.15) n++;
+      }
+    });
+    return n;
+  };
+  assert.ok(standing() > 0);
+  const f = RC.buildingDamage.frameOf(body);
+  f.notches = [hole(z0 - 0.5, z1 + 0.5)];
+  for (let i = 0; i < 240; i++) RC.buildingDamage.update(1 / 30);
+  assert.strictEqual(window.gone, true);
+  assert.strictEqual(standing(), 0, 'nothing of it is left in the gap');
+  const fell = f.pieces.filter(p => p.name === 'cladding');
+  assert.ok(fell.length > 0, 'the frame comes down as debris');
+  /* the wall itself falls by its own rules: no second copy of it */
+  for (const piece of fell) {
+    const size = new THREE.Box3().setFromObject(piece.children[0]).getSize(new THREE.Vector3());
+    assert.ok(size.x < 0.4, 'only what stood proud of the wall: ' + size.x.toFixed(2));
+    assert.ok(size.z < z1 - z0 + 0.5, 'only this window: ' + size.z.toFixed(2));
+  }
+  assert.strictEqual(next.gone, false, 'the next one stays');
+  assert.strictEqual(fittings.unseated(body, f.cuts).length, 0, 'it falls once');
+  fittings.clear(body);
+  assert.strictEqual(window.gone, false, 'repaired');
+  assert.strictEqual(fittings.unseated(body, f.cuts).length, 1, 'and can fall again');
 });
 
 test('the clinic flights fall through the shared path when their wall gives way', () => {

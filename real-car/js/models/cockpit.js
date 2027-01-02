@@ -310,6 +310,7 @@ RC.models.cockpit = (function () {
     g.add(ring);
     g.userData.ring = ring.material;
     g.userData.face = face;
+    g.userData.radius = radius;
     var pivot = new THREE.Group();
     pivot.add(
       box(radius * 0.065, radius * 0.9, 0.004, new THREE.MeshBasicMaterial({ color: 0xff682f }), 0, radius * 0.42, 0.004)
@@ -451,6 +452,15 @@ RC.models.cockpit = (function () {
       dialFace(DIAL_R, 7, 1, 2, 'x1000', 6));
     tach.position.set(0.116, 0.946, -0.674);
     cluster.add(tach);
+    /* a turbo's gauge, right of the hood where the rim does not hide it */
+    var boost = null, boostGauge = null;
+    if (RC.models.boostDial) {
+      boostGauge = gauge(DIAL_R * 0.7, 2.3, 0x3fa9ff,
+        dialFace(DIAL_R * 0.7, RC.models.boostDial.MAX, 0.5, 5, 'bar'));
+      boost = RC.models.boostDial.create(boostGauge, lambert(0x14171c, 0x0a0d12));
+      boost.position.set(0.275, 1.045, -0.70);
+      cluster.add(boost);
+    }
 
     /* Instrument light that falls on the panel and the dash around the
        dials. It fades out below the top of the hood. */
@@ -520,7 +530,7 @@ RC.models.cockpit = (function () {
       if (dark === lit) return;
       lit = dark;
       if (display) display.color.setScalar(1 - 0.24 * dark);
-      [speedo, tach].forEach(function (dial) {
+      [speedo, tach, boostGauge].filter(Boolean).forEach(function (dial) {
         dial.userData.face.color.setScalar(1 - 0.2 * dark);
         dial.userData.ring.emissiveIntensity = 0.65 - 0.17 * dark;
       });
@@ -599,7 +609,8 @@ RC.models.cockpit = (function () {
        RPM bounds mirror car.js IDLE_RPM/REDLINE_RPM (not exported). */
     var speedoNeedle = speedo.userData.needle;
     var tachNeedle = tach.userData.needle;
-    g.userData.updateGauges = function (speedMps, rpm, odometerM) {
+    g.userData.updateGauges = function (speedMps, rpm, odometerM, boostBar) {
+      if (boost) boost.userData.show(boostBar);
       if (brakeLamp) {
         var engaged = RC.car && RC.car.state && RC.car.state.handbrake;
         brakeLamp.color.setHex(engaged ? 0xff392e : 0x34383c);
@@ -904,6 +915,21 @@ RC.models.cockpit = (function () {
     return glass;
   }
 
+  function mirrorMaterial(tex) {
+    return new THREE.ShaderMaterial({
+      uniforms: { view: { value: tex } },
+      vertexShader: 'varying vec2 vUv; void main() {' +
+        ' vUv = vec2(1.0 - uv.x, uv.y);' +
+        ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D view; varying vec2 vUv; void main() {' +
+        /* the dark edge of the rear window, wider at the top */
+        ' vec2 p = abs(vec2((vUv.x - 0.5) * (2.0 + 0.18 * vUv.y), (vUv.y - 0.47) * 2.0));' +
+        ' vec2 q = max(p - vec2(0.84, 0.56), 0.0) * vec2(3.5, 1.0);' +
+        ' float edge = smoothstep(0.27, 0.31, length(q));' +
+        ' gl_FragColor = vec4(mix(texture2D(view, vUv).rgb * 0.88, vec3(0.03), edge), 1.0); }'
+      });
+  }
+
   /* Draws into a corner of the canvas and copies it from there, just
      before the frame itself is drawn over it: a render target would need
      a second build of every shader in view. */
@@ -924,18 +950,7 @@ RC.models.cockpit = (function () {
       mirrorTex.minFilter = mirrorTex.magFilter = THREE.LinearFilter;
       /* the copy holds finished screen colors: show them as they are,
          left and right swapped */
-      mirrorMat = new THREE.ShaderMaterial({
-        uniforms: { view: { value: mirrorTex } },
-        vertexShader: 'varying vec2 vUv; void main() {' +
-          ' vUv = vec2(1.0 - uv.x, uv.y);' +
-          ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform sampler2D view; varying vec2 vUv; void main() {' +
-          /* the dark edge of the rear window, wider at the top */
-          ' vec2 p = abs(vec2((vUv.x - 0.5) * (2.0 + 0.18 * vUv.y), (vUv.y - 0.47) * 2.0));' +
-          ' vec2 q = max(p - vec2(0.84, 0.56), 0.0) * vec2(3.5, 1.0);' +
-          ' float edge = smoothstep(0.27, 0.31, length(q));' +
-          ' gl_FragColor = vec4(mix(texture2D(view, vUv).rgb * 0.88, vec3(0.03), edge), 1.0); }'
-      });
+      mirrorMat = mirrorMaterial(mirrorTex);
     }
     /* from the rear window, looking back */
     mirrorCam.position.set(0, 1.35, 1.05);
@@ -1124,6 +1139,7 @@ RC.models.cockpit = (function () {
     wheel: wheel,
     seat: seat,
     frame: frame,
+    mirrorMaterial: mirrorMaterial,
     footwell: FOOTWELL,
     /* for other cabins (plane-cabin.js) */
     rounded: rounded,

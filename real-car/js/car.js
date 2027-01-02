@@ -1732,6 +1732,11 @@ RC.car = (function () {
       } else if (damage && wall.porch && wall.porch.name !== 'hospital') {
         damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
           1 / me.invMass);
+      } else if (wall.door && wall.door.bunker && RC.armyBunker && RC.armyBunker.carHit) {
+        /* the army bunker takes its own bounded damage at the contact */
+        RC.armyBunker.carHit({ x: best.x + best.nx * (best.pen + 0.06),
+          y: groundHeight(best.x, best.z) + 0.6, z: best.z + best.nz * (best.pen + 0.06) },
+          { x: best.nx, z: best.nz }, crash.energy);
       } else scatterImpact(best, impact, column ? column.body : wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
@@ -3086,8 +3091,8 @@ RC.car = (function () {
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (driverPose) driverPose(1, false, false);
     if (updateLights) updateLights();
-    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
-    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer, state.boost);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     sync();
     syncLights();
     updateShadow();
@@ -3732,9 +3737,10 @@ RC.car = (function () {
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
     var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
-    var boxId = tuneId && RC.tuningParts.fitted(tuneId).transmission;
+    var tuneParts = tuneId ? RC.tuningParts.fitted(tuneId) : {};
+    var boxId = tuneParts.transmission;
     var box = RC.transmission.of(mesh === root ? null : mesh, boxId,
-      boxId && RC.tuningParts.gearing(tuneId, boxId));
+      boxId && RC.tuningParts.gearing(tuneId, boxId), tuneParts);
     var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
@@ -3745,6 +3751,9 @@ RC.car = (function () {
       radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime) : 1;
+    /* for the cabin's boost dial: nothing where no turbo is fitted */
+    var engine = RC.tuningEngine && RC.tuningEngine.state;
+    state.boost = engine && engine.turbo ? engine.bar : null;
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) {
@@ -3988,8 +3997,8 @@ RC.car = (function () {
     lightBrakes(braking);
     if (signals) signals(reversing);
     if (updateLights) updateLights();
-    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
-    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer, state.boost);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer, state.boost);
     syncLights();
     skidUpdate(dt, driving);
     updateParts(dt);
