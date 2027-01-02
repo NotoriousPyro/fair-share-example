@@ -70,13 +70,17 @@ RC.roofDebris = (function () {
     return Math.abs(n.x) >= Math.abs(n.z) ? 1 : 2;
   }
 
+  var SLENDER = 0.5;            /* m: narrower two ways, it is a board or a bar */
+
   /* A panel with a gable and the slope over it cannot lie down as one: give
-     each way it faces a sheet of its own. Small things stay whole.
+     each way it faces a sheet of its own. Small things, boards and bars stay
+     whole: their faces apart are slivers with no thickness.
      place: the geometry in the building's own coordinates */
   function sheets(geo, place) {
     geo.computeBoundingBox();
     var size = geo.boundingBox.getSize(new THREE.Vector3());
-    if (Math.max(size.x, size.y, size.z) < 1.2) return [geo];
+    var dims = [size.x, size.y, size.z].sort(function (a, b) { return a - b; });
+    if (dims[2] < 1.2 || dims[1] < SLENDER) return [geo];
     var count = geo.attributes.position.count, sets = [[], [], []];
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: count, materialIndex: 0 }];
     groups.forEach(function (g) {
