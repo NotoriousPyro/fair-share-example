@@ -1078,6 +1078,7 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.overhang = { awning: 1.9 };
+    g.userData.construction = { walls: 'masonry', windows: 'shopfront', doors: 'timber' };
     g.userData.premises = {
       trade: 'CORNER SHOP',
       plan: plan,
@@ -2572,6 +2573,7 @@
     g.userData.wallHeight = HOME_WALL;
     g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
     g.userData.wallColour = paint.brick || paint.wall;
+    g.userData.construction = { walls: brickWall ? 'masonry' : 'timber' };
     g.userData.trimColour = paint.trim;
     g.userData.roofColour = paint.roof;
     g.userData.chimneys = chimneys;
