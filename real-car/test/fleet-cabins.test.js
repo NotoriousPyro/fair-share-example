@@ -58,16 +58,27 @@ test('each family fits its own shell once and releases it cleanly', () => {
     eyes[kind] = cabin.fitted.anchors.eye.y;
     const mirror = model.getObjectByName('cockpit-mirror');
     assert.ok(mirror, kind + ' keeps a live mirror');
-    const mirrorAt = model.worldToLocal(mirror.getWorldPosition(new THREE.Vector3()));
     const eye = cabin.fitted.anchors.eye, screen = model.userData.screen;
-    assert.ok(Math.abs(mirrorAt.y - Math.min(eye.y + 0.22, screen.post[1][1] - 0.08)) < 1e-6);
-    assert.ok(Math.abs(mirrorAt.z - (eye.z - 0.70)) < 1e-6);
-    assert.strictEqual(mirror.scale.x, 0.75);
     const stalk = model.getObjectByName('cockpit-mirror-stalk');
     assert.ok(stalk, kind + ' keeps its mirror stalk');
     assert.strictEqual(stalk.parent, mirror.parent);
-    assert.ok(Math.abs((stalk.position.y - mirror.position.y) - 0.065) < 1e-6);
-    assert.ok(Math.abs((stalk.position.z - mirror.position.z) + 0.015) < 1e-6);
+    const [foot, head] = screen.post;
+    const glass = y => foot[2] + (y - foot[1]) * (head[2] - foot[2]) / (head[1] - foot[1]);
+    const local = p => model.worldToLocal(mirror.parent.localToWorld(p.clone()));
+    const at = local(mirror.position);
+    assert.ok(Math.abs(at.z - glass(at.y) - 0.04) < 0.03, kind + ' mirror is just inside the windscreen');
+    assert.ok(Math.abs((at.x - eye.x) / (eye.z - at.z) + eye.x / 0.70) < 1e-6, kind + ' looks mid-car');
+    const top = local(new THREE.Vector3(0, 0.045, 0).applyMatrix4(
+      (stalk.updateMatrix(), stalk.matrix)));
+    assert.ok(Math.abs(top.z - glass(top.y)) < 1e-6, kind + ' stalk ends on the glass');
+
+    /* an upright phone: 390 x 844, the view widened to 0.8 rad across */
+    RC.camera = { camera: { aspect: 390 / 844, fov: 2 * Math.atan(Math.tan(0.4) * 844 / 390) * 180 / Math.PI },
+      getMode: () => 'cockpit' };
+    RC.models.fleetCabins.update(root, 0, { speed: 0, rpm: 800, odometer: 0 });
+    const narrow = local(mirror.position), half = 0.285 / 2 * mirror.scale.x;
+    assert.ok((narrow.x + half - eye.x) / (eye.z - narrow.z) < Math.tan(0.4), kind + ' mirror on screen');
+    delete RC.camera;
 
     const state = { speed: 12, rpm: 1800, odometer: 345 };
     RC.models.fleetCabins.update(root, -0.4, state);

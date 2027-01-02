@@ -182,3 +182,39 @@ test('the tower flights fall when their wall gives way, and walking cannot use t
   assert.strictEqual(RC.buildingDamage.floorGone(body, 3, -1.4, 1.5), false,
     'the top landing, whose wall still stands, stays');
 });
+
+test('a light scrape cracks terminal glass in its frame; a hard hit opens it', () => {
+  const g = damage(), RC = g.RC, THREE = g.THREE;
+  const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
+    apply: () => ink, set: () => true });
+  g.document = { createElement: () => ({ getContext: () => ink }) };
+  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), g);
+  ['models/broken-pane.js', 'models/airport.js', 'models/airport-rooms.js',
+    'models/airfield-fittings.js'].forEach(load);
+  RC.glassCrack = { texture: () => new THREE.Texture() };
+  RC.homes = { list: [] };         /* the hard hit holes the wall as well */
+  const scene = new THREE.Scene();
+  RC.core = { scene };
+  const terminal = RC.models.airport.terminal();
+  scene.add(terminal);
+  const west = RC.models.airfieldFittings.panes(terminal).filter(p => p.nz > 0.5)[0];
+  const shell = () => west.mesh.geometry.attributes.position.count;
+  const whole = shell();
+  terminal.updateMatrixWorld(true);
+  const at = terminal.localToWorld(new THREE.Vector3(west.x, 0, west.z + 0.1));
+  const out = new THREE.Vector3(0, 0, 1).transformDirection(terminal.matrixWorld);
+  const drive = speed => RC.buildingDamage.hit(terminal,
+    { x: at.x, z: at.z, nx: out.x, nz: out.z }, speed);
+
+  drive(2);
+  const broken = scene.getObjectByName('broken-pane');
+  assert.ok(broken, 'the scrape cracks the pane');
+  assert.strictEqual(shell(), whole, 'the glass stays in its frame');
+
+  drive(12);
+  assert.strictEqual(shell(), whole - 6, 'the struck section comes out of the shell');
+  const standing = broken.children.find(m => m.material.opacity === 0.22);
+  assert.ok(standing && standing.visible, 'the rest of the pane still hangs in the frame');
+  drive(2);
+  assert.strictEqual(shell(), whole - 6, 'another scrape takes no second section');
+});

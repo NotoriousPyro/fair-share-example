@@ -57,6 +57,21 @@ for (const [name, make] of [
   });
 }
 
+test('no broken pane hangs in the hole rammed through the station', () => {
+  const t = town(), body = t.RC.models.buildings.station(), D = t.RC.buildingDamage;
+  t.scene.add(body);
+  const x = body.userData.size.x / 2;
+  for (let z = -10; z <= 10; z += 2) D.hit(body, { x, z, nx: 1, nz: 0 }, 30);   /* cracks the windows */
+  D.blast({ x: x + 1, y: 1, z: 2 }, 6, 900000);                                  /* and the wall gives */
+  const holes = D.openings(body).holes;
+  const inHole = t.scene.children.filter(o => o.userData.pane).filter(o => {
+    const at = o.userData.pane.center;
+    return at.y < 3 && holes.some(h => at.x > h.x0 && at.x < h.x1 && at.z > h.z0 && at.z < h.z1);
+  });
+  assert.ok(inHole.length, 'a window stood where the wall gave');
+  assert.strictEqual(inHole.filter(o => o.visible).length, 0);
+});
+
 test('nothing of a fallen hospital is left hanging over it', () => {
   const t = town(), body = t.RC.models.buildings.hospital(), D = t.RC.buildingDamage;
   const { THREE } = t;
