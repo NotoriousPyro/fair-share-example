@@ -528,10 +528,10 @@ RC.world = (function () {
         street.buildBarriers();
         street.buildStreetlights();
       })],
-      ['Parking cars', roads(function () { placement.buildParkedCars(); })],
+      ['Parking cars', roads(function () { return placement.buildParkedCars(); })],
       ['Raising the hills', function () { hills.buildBackdrop(); }],
-      ['Building houses, shops and gardens', function () { placement.buildPlacements(); }],
-      ['Building the airport and landmarks', function () { placement.buildGuardedExtras(); }],
+      ['Building houses, shops and gardens', function () { return placement.buildPlacements(); }],
+      ['Building the airport and landmarks', function () { return placement.buildGuardedExtras(); }],
       ['Settling the town onto the land', function () {
         if (RC.roadMesh) return RC.roadMesh.drapeWork(W.root, roadsGroup);
       }],
