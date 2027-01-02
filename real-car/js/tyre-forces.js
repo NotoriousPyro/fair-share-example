@@ -10,6 +10,10 @@
  * frontBias, drag (a factor) and recovery (of a rear slide) the car's kind.
  * stiffness (a factor) is how soon the fitted tyres build cornering force.
  * rimMax (m/s) is the fastest the engine can turn a driven wheel.
+ * driven is the axle the engine turns, 'front' (default) or 'rear'. diff is
+ * its locking unit (js/parts/differential.js), none for an open one. sides
+ * is each driven tyre's grip over their mean, [left, right], and trackM the
+ * distance between them.
  * fade (a factor, 1 = stock) is how well the fitted pads and kits resist
  * brake fade on repeated stops (js/tuning-chassis.js).
  *
@@ -27,6 +31,12 @@ RC.tyreForces = (function () {
      seconds and longer; past that the excess dies away over SPIN_EASE */
   var SPIN_MPS = 1.5, SPIN_SHARE = 0.08, SPIN_FREE = 0.4, SPIN_EASE = 0.25, SPIN_FLARE = 12;
 
+  /* the pull a lifting engine can put through a locking unit, m/s² */
+  var OVERRUN = 1.2;
+  /* rad/s of yaw at which a locking unit resists with all it has */
+  var LOCKED_YAW = 0.15;
+  var EVEN = [1, 1];
+
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
   function resist(v, loss) { return Math.sign(v) * Math.max(0, Math.abs(v) - loss); }
 
@@ -43,11 +53,12 @@ RC.tyreForces = (function () {
   }
 
   function create() {
-    var out, front, rear, transfer, fresh;
+    var out, front, rear, transfer, side2side, fresh;
     function reset() {
       front = axle();
       rear = axle();
       transfer = 0;
+      side2side = 0;
       fresh = true;
       out = { front: front, rear: rear, pressure: 0, heat: 0 };
     }
@@ -72,9 +83,26 @@ RC.tyreForces = (function () {
       var stopForce = car.massKg * brakes.maxDecelMps2 *
         (input.brakeScale == null ? 1 : input.brakeScale);
       var bias = input.frontBias || brakes.frontBias;
+      var rearDrive = input.driven === 'rear';
+      var diff = input.diff, sides = input.sides || EVEN;
+      var track = input.trackM || 1.5;
+      var cg = input.cgHeightM || car.cgHeightM;
       var count = Math.max(1, Math.ceil(dt * 120)), h = dt / count;
       var yaw = 0, ax = 0, ay = 0;
       front.angle = rear.angle = 0;
+      out.driven = rearDrive ? rear : front;
+
+      /* The drive force a pair of wheels can put down. An open unit gives
+         both the torque of the one that grips less; a locking one moves
+         some of it to the other, never past what the two tyres hold.
+         Cornering takes weight off the inner wheel. */
+      function traction(normal, friction, motor) {
+        var moved = mass * side2side * cg / track * normal / weight;
+        var left = friction * sides[0] * Math.max(0, normal / 2 + moved);
+        var right = friction * sides[1] * Math.max(0, normal / 2 - moved);
+        var across = diff ? diff.preload / radius + diff.power * Math.abs(motor) : 0;
+        return Math.min(left + right, 2 * Math.min(left, right) + across);
+      }
 
       function contact(w, arm, normal, friction, cos, sin, motor, brake, lock) {
         var side = lateral - yawRate * arm;
@@ -95,7 +123,8 @@ RC.tyreForces = (function () {
           var locked = -stiffness * along / (1 + h * stiffness / mass);
           x = along >= 0 ? Math.max(locked, x) : Math.min(locked, x);
         }
-        x = clamp(x, -limit, limit);
+        var hold = motor && motor * x > 0 ? Math.min(limit, traction(normal, friction, motor)) : limit;
+        x = clamp(x, -hold, hold);
         w.slipAngle = Math.atan2(cross, reference);
 
         // Lateral compliance includes rotation about the mass centre.
@@ -170,9 +199,9 @@ RC.tyreForces = (function () {
         var braking = stopForce * pedal(brakes.pedalCurve, out.pressure) * (1 - fading);
         var load = clamp(weight * share + transfer, weight * 0.05, weight * 0.95);
         contact(front, a, load, input.frontMu == null ? mu : input.frontMu,
-          c, s, drive, braking * bias, 0);
+          c, s, rearDrive ? 0 : drive, braking * bias, 0);
         contact(rear, -b, weight - load, input.rearMu == null ? mu : input.rearMu,
-          1, 0, 0, braking * (1 - bias), hand);
+          1, 0, rearDrive ? drive : 0, braking * (1 - bias), hand);
         fresh = false;
 
         var x = (front.fx + rear.fx) / mass, y = (front.fy + rear.fy) / mass;
@@ -189,8 +218,18 @@ RC.tyreForces = (function () {
         ay += y / count;
 
         var turn = (rear.fy * b - front.fy * a) / inertia * h;
+        /* A locking unit holds its two wheels to one speed, which a turn
+           does not allow: it resists the yaw, and can only take from it. */
+        if (diff) {
+          var across = diff.preload / radius + (drive ? diff.power * Math.abs(drive) :
+            diff.coast * mass * OVERRUN);
+          var resisting = across * track / 2 / inertia * h *
+            Math.min(1, Math.abs(yawRate + turn) / LOCKED_YAW);
+          turn = resist(yawRate + turn, resisting) - yawRate;
+        }
         var angle = (yawRate + turn * 0.5) * h;
         yawRate += turn;
+        side2side += (y - side2side) * (1 - Math.exp(-h / 0.095));
         yaw += angle;
         var side = lateral + y * h, cs = Math.cos(angle), sn = Math.sin(angle);
         var rotated = v * cs - side * sn;
