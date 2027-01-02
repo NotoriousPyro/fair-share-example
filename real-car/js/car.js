@@ -319,7 +319,7 @@ RC.car = (function () {
   var BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
     'airport-terminal': 1, 'control-tower': 1, airportHangar: 1, clinic: 1, house: 1, home: 1, 'cash-and-carry': 1,
-    'garage-wall': 1
+    'garage-wall': 1, outbuilding: 1
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,

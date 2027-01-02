@@ -89,8 +89,8 @@ RC.ultraLighting = (function () {
 
   /* a home with a wall gone: fallen, shot open or rammed */
   function damaged(h) {
-    var d = RC.buildingDamage, host = h.shell && h.shell.userData.host;
-    if (d && (d.fallen(host || h.shell) || d.openings(h.shell))) return true;
+    var d = RC.buildingDamage;
+    if (d && (d.fallen(h.shell) || d.openings(h.shell))) return true;
     return !!(RC.vehicleBreach && RC.vehicleBreach.gaps(h).length);
   }
 
