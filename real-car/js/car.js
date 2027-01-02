@@ -212,7 +212,7 @@ RC.car = (function () {
       if (dynamicStatics[i].mesh === mesh) dynamicStatics.splice(i, 1);
     }
   }
-  var KERB_CELL = 16;           /* metres per sidewalk lookup cell */
+  var KERB_CELL = 8;            /* metres per sidewalk lookup cell */
   var kerbGrid = null, ridgeGrid = null;
   var kerbRamps = [], rampHits = [];
   var groundRidge = false;      /* last groundHeight winner came from a hill ridge */
