@@ -1504,7 +1504,7 @@
      what stands on the roof and how the entrance is sheltered. */
   var houseStyles = [
     ['#c8bca1', '#4b5054', '#f5ebd3', '#36524d', 'lap', 'sash', 'hip', 0.43, 'dormers', 'portico'],
-    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'brick', 'casement', 'front', 0.57, '', 'deep'],
+    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'lap', 'casement', 'front', 0.57, '', 'deep'],
     ['#85999b', '#3f454b', '#f2efe1', '#8d4130', 'lap', 'shutters', 'side', 0.53, 'gable', 'veranda'],
     ['#e0ceac', '#854a37', '#685045', '#643326', 'stucco', 'sill', 'gambrel', 0.62, '', 'canopy'],
     ['#a1a895', '#554841', '#ebe6d6', '#3a4441', 'lap', 'casement', 'hip', 0.55, 'gable', 'veranda'],
@@ -1513,7 +1513,7 @@
     ['#a2aeb8', '#424550', '#efe6d3', '#633b30', 'lap', 'shutters', 'side', 0.67, 'dormers', 'canopy'],
     ['#98a99e', '#49494a', '#faf1dc', '#435649', 'lap', 'casement', 'mansard', 0, 'dormers', 'deep'],
     ['#d7b584', '#794536', '#593f33', '#70412b', 'stucco', 'sill', 'hip', 0.61, '', 'veranda'],
-    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'brick', 'sash', 'side', 0.46, 'dormers', 'deep'],
+    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'lap', 'sash', 'side', 0.46, 'dormers', 'deep'],
     ['#e5d6b6', '#88513d', '#fff5da', '#315050', 'stucco', 'shutters', 'gambrel', 0.58, '', 'portico']
   ];
 
