@@ -145,6 +145,10 @@ RC.models.sedanParts = (function () {
     return meshes;
   }
 
+  /* The back seat's two places, in the model's metres: how far to each side
+     of the middle, the cushion's top and centre, and the floor before it. */
+  var REAR = { x: 0.33, y: -0.22, z: 0.9, floor: -0.41 };
+
   /* One shared draw behind the openings. Keep the fittings recessed so
      they cannot poke through an intact car's skin. */
   function interior(under) {
@@ -159,7 +163,7 @@ RC.models.sedanParts = (function () {
         colors.push(color.r, color.g, color.b);
       }
     }
-    var dark = 0x191e24, fabric = 0x343942, metal = 0x798089;
+    var dark = 0x191e24, fabric = 0x343942, metal = 0x798089, cloth = 0x59606b;
     /* what a fitted cockpit (models/fitted-cabin.js) takes the place of */
     var shell = { positions: positions, colors: colors }, front = { positions: [], colors: [] };
     function into(list) { positions = list.positions; colors = list.colors; }
@@ -194,12 +198,16 @@ RC.models.sedanParts = (function () {
     box(0, 0.015, -0.759, 1.31, 0.012, 0.024, metal);
     box(0, -0.30, -0.04, 0.22, 0.24, 1.2, dark);
     into(shell);
-    box(0, -0.02, 0.84, 1.42, 0.48, 0.16, fabric);
+    /* the back seat, narrow enough to sit between the wheel arches */
+    var wide = REAR.x * 2 + 0.4;
+    box(0, REAR.y - 0.06, REAR.z, wide, 0.12, 0.42, cloth);
+    box(0, (REAR.y - 0.12 + REAR.floor) / 2, REAR.z + 0.02, wide - 0.04, REAR.y - 0.12 - REAR.floor, 0.36, dark);
+    box(0, REAR.y + 0.24, REAR.z + 0.27, wide, 0.5, 0.12, fabric, 0.18);
+    [-REAR.x, REAR.x].forEach(function (x) { box(x, REAR.y + 0.54, REAR.z + 0.31, 0.24, 0.12, 0.09, cloth, 0.13); });
     into(front);
     [-0.4, 0.4].forEach(function (x) {
       // Recessed rails, cushion and bolsters. The centre of the
       // cushion stays at the original seated height.
-      var cloth = 0x59606b;
       box(x, -0.345, -0.16, 0.36, 0.14, 0.39, dark);
       box(x, -0.235, -0.18, 0.46, 0.10, 0.48, cloth);
       box(x, -0.225, -0.415, 0.43, 0.07, 0.06, fabric, -0.32);
@@ -416,5 +424,5 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
-  return { attach: attach, attachRoad: attachRoad, cabin: roadCabin, window: roadWindow };
+  return { rear: REAR, attach: attach, attachRoad: attachRoad, cabin: roadCabin, window: roadWindow };
 })();

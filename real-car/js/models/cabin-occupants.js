@@ -21,7 +21,7 @@
  *   side(seat)            the door to board by: -1 left, +1 right
  *   dispose(root)         give the fitted cabin back when the car goes
  * }
- * Seats without a drawn cushion of their own (a van's load bed, the fire
+ * Seats without a drawn cushion of their own (the ambulance's box, the fire
  * engine's back) have no anchor: callers fall back to the old offsets from
  * the driver's seat, so a host can still seat three passengers anywhere.
  */
@@ -32,6 +32,7 @@ RC.models.cabinOccupants = (function () {
 
   var V = THREE.Vector3;
   var records = new WeakMap();
+  var HEELS_AHEAD = 0.6;   /* of a back seat's cushion, to its footwell anchor */
 
   /* model frame -> car root frame, through whatever packs the model */
   function toRoot(root, model, v) {
@@ -75,15 +76,18 @@ RC.models.cabinOccupants = (function () {
       var fleet = M.fleetCabins.fit(root);
       if (fleet) return wrap(root, 'fleet', fleet.model, fleet, fleet.fitted);
     }
-    /* another player's own car: the same cockpit, without his first-person
-     * body — he himself is drawn in the seat */
-    if (M.fittedCabin && root.name === 'player_sedan') {
-      if (root.userData.unmerge) root.userData.unmerge();
-      if (M.sedanParts) M.sedanParts.attach(root);
+    /* the starter car. One's own already carries the cockpit car.js fitted;
+     * another player's gets the same one, without his first-person body —
+     * he himself is drawn in the seat */
+    if (RC.fittedCabin && (root.name === 'player_sedan' || root.name === 'player-car')) {
+      if (root.name === 'player_sedan') {
+        if (root.userData.unmerge) root.userData.unmerge();
+        if (M.sedanParts) M.sedanParts.attach(root);
+      }
       var door = root.getObjectByName('doorLeft');
       var model = door && door.parent;
       if (model) {
-        var fitted = M.fittedCabin.fit(model, { driver: false });
+        var fitted = RC.fittedCabin.fit(model, { driver: false });
         if (fitted) return wrap(root, 'fitted', model, null, fitted);
       }
     }
@@ -130,6 +134,32 @@ RC.models.cabinOccupants = (function () {
     return rec.seats = found;
   }
 
+  /* a back seat's cushion: the packed starter car's own, or the one drawn
+   * in a family cabin */
+  function rear(rec, seat) {
+    if (rec.kind === 'fitted') {
+      var own = RC.models.sedanParts.rear;
+      return new V(side(seat) * own.x, own.y, own.z);
+    }
+    var bench = benches(rec);
+    if (bench.length > 1) return bench[seat === 2 ? 0 : 1].clone();
+    if (!bench.length) return null;
+    var c = bench[0].clone();
+    c.x += side(seat) * 0.33;
+    return c;
+  }
+
+  /* where the heels go, as drive-by-arm.js takes its pedals: a back seat has
+   * its own footwell just before it, the front seats the driver's */
+  function footwell(rec, seat, at) {
+    var p = rec.fitted && rec.fitted.anchors.pedals;
+    if (seat > 1) {
+      var floor = rec.kind === 'fitted' ? RC.models.sedanParts.rear.floor + 0.08 : p.y;
+      return new V(at.x + 0.07, floor, at.z - HEELS_AHEAD);
+    }
+    return rec.kind === 'fleet' && p ? new V(p.x, p.y, p.z) : null;
+  }
+
   /* the seat's cushion, eye and rim, all in the model's frame; null when the
    * car draws no cushion for that seat */
   function anchors(rec, seat) {
@@ -155,12 +185,9 @@ RC.models.cabinOccupants = (function () {
       return { at: new V(drawn.x, a.seat.y, drawn.z),
         eye: new V(a.eye.x + dx, a.eye.y, a.eye.z + dz), rim: null };
     }
-    if (rec.kind !== 'fleet') return null;           /* the packed cockpit seats two */
-    var bench = benches(rec);
-    if (!bench.length) return null;
+    var c = rear(rec, seat);
+    if (!c) return null;
     var up = a.eye.y - a.seat.y;                     /* eye above the cushion */
-    var c = bench.length > 1 ? bench[seat === 2 ? 0 : 1] : bench[0].clone();
-    if (bench.length === 1) c.x += seat === 2 ? -0.33 : 0.33;
     return { at: c.clone(), eye: new V(c.x, c.y + up, c.z), rim: null };
   }
 
@@ -185,12 +212,7 @@ RC.models.cabinOccupants = (function () {
     if (seat === 0 && rec.kind === 'firetruck') return M.firetruckCabin.place(root);
     var a = anchors(rec, seat);
     if (!a) return null;
-    var out = { point: a.at, frame: rec.model, rim: a.rim, pedals: null };
-    if (rec.kind === 'fleet' && rec.fitted.anchors.pedals) {
-      var p = rec.fitted.anchors.pedals;
-      out.pedals = new V(p.x, p.y, p.z);
-    }
-    return out;
+    return { point: a.at, frame: rec.model, rim: a.rim, pedals: footwell(rec, seat, a.at) };
   }
 
   function side(seat) { return seat === 2 ? -1 : 1; }
@@ -202,7 +224,7 @@ RC.models.cabinOccupants = (function () {
     var M = RC.models;
     if (rec.kind === 'firetruck' && M.firetruckCabin) M.firetruckCabin.dispose(root);
     else if (rec.kind === 'fleet' && M.fleetCabins) M.fleetCabins.dispose(root);
-    else if (rec.kind === 'fitted' && M.fittedCabin) M.fittedCabin.dispose(rec.model);
+    else if (rec.kind === 'fitted' && RC.fittedCabin) RC.fittedCabin.dispose(rec.model);
   }
 
   return { fit: fit, of: of, eye: eye, place: place, side: side, dispose: dispose };
