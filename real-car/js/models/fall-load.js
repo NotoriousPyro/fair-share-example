@@ -7,6 +7,8 @@
  *                             points }] the walls and
  *                             columns of frame f within reach of `at` that
  *                             stands(part) still holds for, as boxes
+ *   site(f, game)             what js/structural-debris.js asks of a section
+ *                             that came off frame f
  *   bear(solid, energy)       the blow goes into the one that was touched
  *   floor(f, point, energy, seen, stands, framed) -> true when the floor at
  *                             `point` gives way, false when it holds and its
@@ -103,5 +105,27 @@ RC.models.fallLoad = (function () {
     return false;
   }
 
-  return { solids: solids, bear: bear, floor: floor };
+  /* What a falling section of frame f meets: its own building and any beside
+     it, as a garage next to its house. game: { near(at, reach) -> frames,
+     stands(part), framed(), weigh(f) once a frame is loaded } */
+  function site(f, game) {
+    return {
+      around: function (b) {
+        var reach = b.half.length() + 1, frames = game.near(b.at, reach);
+        if (frames.indexOf(f) < 0) frames.push(f);
+        return [].concat.apply([], frames.map(function (n) { return solids(n, b.at, reach, game.stands); }));
+      },
+      bear: function (solid, energy) {
+        bear(solid, energy);
+        game.weigh(solid.f);
+      },
+      floor: function (point, energy, seen) {
+        var gave = floor(f, point, energy, seen, game.stands, game.framed());
+        if (gave !== null) game.weigh(f);
+        return gave === true;
+      }
+    };
+  }
+
+  return { solids: solids, bear: bear, floor: floor, site: site };
 })();

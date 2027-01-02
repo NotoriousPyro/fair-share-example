@@ -1996,31 +1996,18 @@ RC.buildingDamage = (function () {
     return Math.max(ground, body.position.y + floor + level * f.storey);
   }
 
-  /* what stands about a falling section of frame f, for js/structural-debris.js:
-     its own building and any beside it, as a garage next to its house */
+  /* what stands about a falling section of frame f, for js/structural-debris.js */
   function siteOf(f) {
-    var load = RC.models.fallLoad;
-    if (!load) return null;
-    function stands(part) { return part.bays ? upright(part) : live(part); }
-    return f.site || (f.site = {
-      around: function (b) {
-        var reach = b.half.length() + 1, near = RC.buildingRegistry ?
-          RC.buildingRegistry.near(b.at, reach).map(function (e) { return e.body; }) : [];
-        if (near.indexOf(f.body) < 0) near.push(f.body);
-        return [].concat.apply([], near.filter(function (body) {
-          return COVERED[body.name] && body.userData.size;
-        }).map(function (body) { return load.solids(frameOf(body), b.at, reach, stands); }));
+    if (!RC.models.fallLoad) return null;
+    return f.site || (f.site = RC.models.fallLoad.site(f, {
+      near: function (at, reach) {
+        return RC.buildingRegistry ? RC.buildingRegistry.near(at, reach).map(function (e) { return e.body; })
+          .filter(function (body) { return COVERED[body.name] && body.userData.size; }).map(frameOf) : [];
       },
-      bear: function (solid, energy) {
-        load.bear(solid, energy);
-        weigh(solid.f);
-      },
-      floor: function (point, energy, seen) {
-        var gave = load.floor(f, point, energy, seen, stands, framed(f.body));
-        if (gave !== null) weigh(f);
-        return gave === true;
-      }
-    });
+      stands: function (part) { return part.bays ? upright(part) : live(part); },
+      framed: function () { return framed(f.body); },
+      weigh: weigh
+    }));
   }
 
   /* what the blows did is worked out once for all that land close together:

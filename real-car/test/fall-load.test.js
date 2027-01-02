@@ -66,6 +66,19 @@ test('a section thrown at a standing wall stays outside it and loads it once', (
   assert.ok(h.bay.walls.x1.taken > 0 && h.bay.walls.x1.taken <= 100000);
 });
 
+test('a beam from the house loads the garage wall it reaches, and no other', () => {
+  const { THREE, RC } = load(), h = house(THREE, RC), garage = house(THREE, RC);
+  garage.f.body.position.x = 7;
+  garage.f.body.updateMatrixWorld(true);
+  const weighed = [];
+  h.site = RC.models.fallLoad.site(h.f, { near: () => [garage.f], stands: STANDS,
+    framed: () => false, weigh: f => weighed.push(f) });
+  drop(THREE, RC, [3, 1.6, 0], { v: new THREE.Vector3(8, 2, 0) }, h, [0.3, 0.3, 2]);
+  assert.deepStrictEqual(weighed, [garage.f]);
+  assert.deepStrictEqual(garage.f.walls.filter(w => w.taken), [garage.bay.walls.x0]);
+  assert.ok(h.f.walls.every(w => !w.taken), 'clear of its own house');
+});
+
 test('a floor carried all round catches a slab and passes the load down', () => {
   const { THREE, RC } = load(), h = house(THREE, RC, { column: true });
   const mesh = drop(THREE, RC, [0, 5, 0], {}, h);
