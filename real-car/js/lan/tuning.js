@@ -8,17 +8,19 @@
  * RC.lanTuning = {
  *   fields(mesh, driven)   his own car's eight numbers
  *   heights(carId)         [front mm, rear mm] of a car of his, [0, 0] stock
- *   valid(eight)           whether a guest's can be
+ *   valid(numbers)         whether a guest's can be
  *   pose(mesh, front, rear)  set a copy's body at that height
  *   update(car, dt)        a friend's drawn car: stance and exhaust flames
  *   heard(car)             what a passenger in it hears, for js/audio.js:
- *                          { rpm, speed, throttle, gear, engine } or null
+ *                          { rpm, speed, throttle, gear, surface,
+ *                            grassFraction, engine } or null
+ * An older friend sends seven, without the turbo rotor.
  * } */
 window.RC = window.RC || {};
 RC.lanTuning = (function () {
   'use strict';
 
-  var COUNT = 8;
+  var COUNT = 8, OLD = 7;     /* OLD: before the rotor was sent */
   var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100]];
   var seen = null;          /* what the passenger heard last */
 
@@ -66,7 +68,7 @@ RC.lanTuning = (function () {
   }
 
   function valid(a) {
-    return a.length === COUNT && a.every(function (v, i) {
+    return (a.length === COUNT || a.length === OLD) && a.every(function (v, i) {
       return Number.isInteger(v) && v >= LIMITS[i][0] && v <= LIMITS[i][1];
     });
   }
@@ -113,7 +115,7 @@ RC.lanTuning = (function () {
 
   function update(c, dt) {
     var r = c.row, mesh = c.mesh;
-    if (r.length < 13 + COUNT || c.burnt) {
+    if (r.length < 13 + OLD || c.burnt) {
       if (c.flames) c.flames.clear();
       return;
     }
@@ -129,9 +131,20 @@ RC.lanTuning = (function () {
     if (c.flames) c.flames.update(dt);
   }
 
+  /* what the car stands on, as js/car.js tells it for the driver's own */
+  function ground(mesh) {
+    var wheels = mesh.userData.wheels || [], surfaceAt = RC.car.surfaceAt;
+    var sin = Math.sin(mesh.rotation.y), cos = Math.cos(mesh.rotation.y);
+    var grass = wheels.filter(function (w) {
+      return surfaceAt({ x: mesh.position.x + w.position.x * cos + w.position.z * sin,
+        z: mesh.position.z - w.position.x * sin + w.position.z * cos }) === 'grass';
+    }).length;
+    return { surface: surfaceAt(mesh.position), grassFraction: wheels.length ? grass / wheels.length : undefined };
+  }
+
   function heard(c) {
     var r = c && c.row;
-    if (!r || r.length < 13 + COUNT || !r[6]) { seen = null; return null; }
+    if (!r || r.length < 13 + OLD || !r[6]) { seen = null; return null; }
     var parts = unpack(r[15]), gear = r[18] >> 1, load = r[18] & 1, boost = r[17] / 100, valve;
     if (!seen || seen.car !== c) {
       seen = { car: c, gear: gear, load: load, boost: boost, shifts: 0, shift: null, releases: 0 };
@@ -142,8 +155,11 @@ RC.lanTuning = (function () {
     seen.gear = gear;
     seen.load = load;
     seen.boost = boost;
+    /* without the rotor's own speed it is taken to spin as the pressure says */
+    var rotor = r.length < 13 + COUNT ? boost : r[20] / 100, under = ground(c.mesh);
     return { rpm: r[16], speed: c.speed || 0, throttle: load, gear: gear,
-      engine: { parts: parts, boost: boost, rotor: r[20] / 100, valve: valve, shifts: seen.shifts, shift: seen.shift,
+      surface: under.surface, grassFraction: under.grassFraction,
+      engine: { parts: parts, boost: boost, rotor: rotor, valve: valve, shifts: seen.shifts, shift: seen.shift,
         releases: seen.releases } };
   }
 

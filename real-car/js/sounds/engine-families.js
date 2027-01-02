@@ -35,7 +35,8 @@ RC.engineFamilies = (function () {
   var OIL = { exhaust: [138, 368], inlet: [355, 565], burn: 28, diesel: true };
 
   function motor(layout, timing, own) {
-    return Object.assign({}, layout, timing, own);
+    /* as stock: js/sounds/engine-parts.js changes these */
+    return Object.assign({ draw: 1, loud: 1, leak: 0.08, lope: 1 }, layout, timing, own);
   }
 
   var FAMILIES = {
@@ -75,10 +76,8 @@ RC.engineFamilies = (function () {
       var profile = handling.of(mesh);
       for (var k in handling.PROFILES) if (handling.PROFILES[k] === profile) kind = k;
     }
-    /* Fitted cams or a turbo change how the engine pulls, not which
-       engine it is: the car keeps its own voice, and the extra air and
-       fuel show in the revs, the load and the induction layer. Swapping in
-       another car's whole engine would change the engine's identity. */
+    /* Fitted parts change this engine (js/sounds/engine-parts.js), not which
+       engine it is: swapping in another car's would change its identity. */
     return BY_KIND[kind] || 'everyday';
   }
 

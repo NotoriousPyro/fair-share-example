@@ -1329,6 +1329,10 @@
     var floors = Math.max(1, Math.round(h / 3)), storey = (h - base) / floors;
     var points = [], uv = [], faces = [], glass = g.userData.glass = { at: [], uv: [] },
       trim = mat(style.frameCss, 0.74), shutter = mat(style.shutter || style.door, 0.7);
+    /* the openings drawn on each floor, as a plan lists windows: its walls
+       are built of members round them (residential-parts.js) */
+    var levels = g.userData.windowLevels = [];
+    for (var l = 0; l < floors; l++) levels.push([]);
     function face(nx, nz, width, depth) {
       function bayWindow(col, row, x, bay, projects) {
         var bottom = base + row * storey;
@@ -1356,6 +1360,9 @@
         ring(12, 12, 56, 0);
         ring(13, 13, 55, 0.055);
         ring(15, 15, 53, 0.055);
+        var centre = x + bay / 2;
+        levels[row].push([nx * depth / 2 + nz * centre, nz * depth / 2 - nx * centre,
+          bay / 2, storey * 36 / 64, storey * 16 / 64]);
         if (projects) {                  /* a bay is built round the opening */
           bayOn(g, { x: x + bay / 2, z: depth / 2, nx: 0, nz: 1 }, bay / 2,
             bottom + storey * 16 / 64, bottom + storey * 52 / 64,
@@ -1805,6 +1812,7 @@
     });
     g.add(box(1.48, 0.15, 0.26, trim, 0, head, front + 0.1));
     if (fan) {
+      g.userData.windowLevels[0].push([0, front, HOME_DOOR.w, fan, 2.52 - base]);
       pane(g.userData.glass, HOME_DOOR.w, fan, { x: 0, z: front, nx: 0, nz: 1 }, 2.52, 0.05);
       g.add(box(1.28, 0.07, 0.14, trim, 0, 2.52 + fan, front + 0.07));
       [-1, 1].forEach(function (s) {

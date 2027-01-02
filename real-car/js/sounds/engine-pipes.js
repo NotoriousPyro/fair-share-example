@@ -10,7 +10,7 @@
  *
  * RC.enginePipes = { exhaust(rate, lengths), intake(rate), delay(rate, most) }
  * lengths  m, each bank's runner (the engine's spec.runner)
- * exhaust  -> { tune(load, muffle, free), run(flows) -> the sample outside }
+ * exhaust  -> { tune(load, muffle, leak), run(flows) -> the sample outside }
  *             flows: the pressure each bank's open valves push in
  * intake   -> { run(flow) -> the sample at the mouth }
  * delay    -> { read(samples) (a fraction counts), write(x) } */
@@ -60,11 +60,11 @@
     var target = COLD;
 
     return {
-      tune: function (load, muffle, free) {
+      tune: function (load, muffle, past) {
         target = COLD + (HOT - COLD) * load;
         if (!speed) speed = target;
         if (muffle !== hz) { hz = muffle; share = pole(hz, rate); }
-        leak = free ? 0.35 : 0.08;  /* what gets past the silencer */
+        leak = past;                /* what gets past the silencer */
       },
       run: function (flows) {
         var i, mean = 0, sum = 0;

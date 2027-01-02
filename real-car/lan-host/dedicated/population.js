@@ -144,8 +144,18 @@ function town() {
     measure();
   }
 
+  /* the buildings a blast gets at, by the game's own cover */
+  function sight({ id, at, radius }) {
+    const point = new THREE.Vector3(at.x, at.y, at.z);
+    const ids = RC.buildingRegistry.near(point, radius).filter(entry =>
+      RC.buildingDamage.exposed(entry, point, radius,
+        (body, near) => RC.blast.clear(point, near, body))).map(entry => entry.id);
+    parentPort.postMessage([['sight', { id, ids }]]);
+  }
+
   parentPort.on('message', ([type, data, from]) => {
     if (type === 'players') return players(data);
+    if (type === 'sight') return sight(data);
     /* a player has got into that car: it is the town's no longer */
     if (type === 'taken') {
       const list = RC.traffic.vehicles;
@@ -188,13 +198,18 @@ function gameFiles(read) {
 
 /* walkers: id -> where each player is; send(type, data, id) to one of them;
    surveyed(home) for each home near a player, once (js/homes.js survey).
+   sight(at, radius, done): done(ids) of the buildings a blast there gets at,
+   or done() with no thread to ask.
    The thread starts with the first player. */
 function create({ read, walkers, send, surveyed = () => {}, log = () => {} }) {
-  let thread = null, over = false, empty = true;
+  let thread = null, over = false, empty = true, asked = 0;
+  const asking = new Map();      /* number -> done, not yet answered */
 
   function stopped(e) {
     if (over) return;
     over = true;
+    asking.forEach(done => done());
+    asking.clear();
     /* the players keep their city; it only stops being lived in */
     log('The town\'s traffic and police have stopped: ' + (e && e.message || e));
   }
@@ -206,7 +221,12 @@ function create({ read, walkers, send, surveyed = () => {}, log = () => {} }) {
     } catch (e) { return stopped(e); }
     thread.on('message', batch => {
       if (over) return;
-      batch.forEach(([type, data, to]) => type === 'home' ? surveyed(data) : send(type, data, to));
+      batch.forEach(([type, data, to]) => {
+        if (type === 'home') return surveyed(data);
+        if (type !== 'sight') return send(type, data, to);
+        asking.get(data.id)(data.ids);
+        asking.delete(data.id);
+      });
     });
     thread.on('error', stopped);
     thread.on('exit', () => stopped('its thread ended'));
@@ -227,6 +247,12 @@ function create({ read, walkers, send, surveyed = () => {}, log = () => {} }) {
     if (thread && !over) thread.postMessage([type, data, id]);
   }
 
+  function sight(at, radius, done) {
+    if (!thread || over) return done();
+    asking.set(++asked, done);
+    thread.postMessage(['sight', { id: asked, at, radius }]);
+  }
+
   function taken(net) {
     if (thread && !over) thread.postMessage(['taken', net]);
   }
@@ -236,7 +262,7 @@ function create({ read, walkers, send, surveyed = () => {}, log = () => {} }) {
     if (thread) thread.terminate();
   }
 
-  return { tick, message, taken, stop, STEP };
+  return { tick, message, sight, taken, stop, STEP };
 }
 
 module.exports = { create, gameFiles };

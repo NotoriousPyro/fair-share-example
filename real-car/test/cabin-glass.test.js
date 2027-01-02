@@ -59,3 +59,23 @@ test('no part of the dash comes out through the windscreen', () => {
   assert.ok(tried > 100, 'looked at ' + tried);
   assert.deepEqual(outside.slice(0, 5), [], outside.length + ' of ' + tried + ' points are out in the open');
 });
+
+test('the dashboard screen says D for a CVT and counts the gears otherwise', () => {
+  const { RC, THREE } = game();
+  const dash = RC.models.cockpit.dashboard(), said = [];
+  new THREE.Group().add(dash);
+  /* the screen's own canvas: note what is written on it */
+  RC.car = { state: { gear: 1 } };
+  dash.userData.updateGauges(5, 2000, 0);
+  dash.traverse(o => {
+    const map = o.material && o.material.map;
+    if (map && map.image && map.image.getContext) map.image.getContext().fillText = t => said.push(t);
+  });
+  RC.car.state.cvt = true;
+  dash.userData.updateGauges(6, 2000, 0);
+  assert.ok(said.includes('D'), said.join());
+  RC.car.state.cvt = false;
+  RC.car.state.gear = 3;
+  dash.userData.updateGauges(8, 2000, 0);
+  assert.ok(said.includes(3), said.join());
+});

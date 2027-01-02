@@ -3,13 +3,14 @@
    stopped the flight update and hung the helicopter in the air. */
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 const game = { console: { log: console.log, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-  'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage', 'data/transmissions', 'transmission', 'car']
-  .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+  'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'models/support-motion', 'building-damage', 'data/transmissions', 'transmission', 'car']
+  .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
 const { THREE, RC } = game;
 
 const scene = new THREE.Scene(), world = new THREE.Group(), hangar = RC.models.buildings.airportHangar();

@@ -422,7 +422,7 @@
     model.updateMatrixWorld(true);
     var frontZ = -size.z / 2, rearZ = size.z / 2;
     function lamp(side) {
-      var fractions = [0.22, 0.17, 0.12];
+      var fractions = [0.38, 0.30, 0.22];
       for (var i = 0; i < fractions.length; i++) {
         var x = side * size.x * fractions[i];
         var hit = surfaceProbe(model, x, lampY, frontZ - 0.6, 1);
@@ -872,7 +872,7 @@
         /* Fade heater wires before they alias in chase view. */
         'float detail = 1.0 - smoothstep(0.01, 0.034, fwidth(curve));',
         'pane *= 1.0 - 0.32 * rear * seal * detail * (1.0 - smoothstep(0.03, 0.13, wire));',
-        'float pillar = 1.0 - smoothstep(0.042, 0.055, abs(vBodyPos.z - 0.13));',
+        'float pillar = 1.0 - smoothstep(0.042, 0.055, abs(vBodyPos.z - ' + PILLAR_Z.toFixed(3) + '));',
         'float rearPost = abs(vBodyPos.z + 0.97 * vBodyPos.y - 1.23);',
         'pillar = max(pillar, (1.0 - smoothstep(0.06, 0.085, rearPost)) * (1.0 - seal));',
         'pane *= 1.0 - 0.88 * pillar;',
@@ -1239,6 +1239,169 @@
     return pool;
   }
 
+  /* Geometry that hugs the body: a plane whose vertices are projected onto
+   * the scanned shell with rays along its normal, so lamps, grille and
+   * plate follow the curved fascia instead of floating off it like boards.
+   * Rays that miss (the element reaches past the body) tuck the vertex
+   * behind the surface, where the body hides it. The shell is identical for
+   * every instance, so the projected geometry is cached per size. */
+  var decalCache = {};
+  function conformPlane(key, w, h, segW, segH, cx, cy, cz, nx, nz, out, model, sig) {
+    var cacheKey = sig + '|' + key;
+    var cached = decalCache[cacheKey];
+    if (cached) return cached.clone();
+    var n = new THREE.Vector3(nx, 0, nz).normalize();
+    var up = new THREE.Vector3(0, 1, 0);
+    var right = new THREE.Vector3().crossVectors(up, n).normalize();
+    var geo = new THREE.PlaneGeometry(w, h, segW, segH);
+    var pos = geo.attributes.position;
+    var ray = new THREE.Raycaster();
+    var v = new THREE.Vector3(), dir = n.clone().negate();
+    var target = null;
+    model.traverse(function (o) {
+      if (!target && o.isMesh && o.name === 'body-paint') target = o;
+    });
+    for (var i = 0; i < pos.count; i++) {
+      v.set(cx, cy, cz)
+        .addScaledVector(right, pos.getX(i))
+        .addScaledVector(up, pos.getY(i));
+      ray.set(v.clone().addScaledVector(n, 0.6), dir);
+      ray.far = 1.2;
+      var hits = ray.intersectObject(target || model, true);
+      if (hits.length) {
+        v.copy(hits[0].point).addScaledVector(n, out);
+      } else {
+        v.addScaledVector(n, -0.04);
+      }
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    geo.computeVertexNormals();
+    decalCache[cacheKey] = geo;
+    return geo.clone();
+  }
+
+  /* The starter car's nose, seated on the probed body surface so nothing
+   * projects like a block: shaped lenses in dark inset housings with
+   * reflectors and amber indicators, a grille opening with dark slats, a
+   * lower intake and a recessed plate mount. Every piece is
+   * conformPlane geometry, hugging the fascia, so the lamps and the plate
+   * sit flush from the side. The lens meshes keep the names the damage rig
+   * breaks, and the lens material keeps the emissive contract updateLights
+   * drives. Returns the lenses, their material and the lamp anchors with
+   * the nose contour, which the full body redesign that follows starts
+   * from (also left on group.userData.nose). */
+  function buildNose(group, model, probe, size, hp) {
+    hp = hp || {};
+    var frontZ = -size.z / 2;
+    var lampY = size.height * 0.42;
+    var sig = size.x.toFixed(2) + 'x' + size.z.toFixed(2) + 'x' + size.height.toFixed(2);
+    function decal(key, w, h, segW, segH, material, name, p, out) {
+      var mesh = new THREE.Mesh(
+        conformPlane(key, w, h, segW, segH, p.x, p.y, p.z, p.nx, p.nz, out, model, sig),
+        material);
+      mesh.name = name;
+      mesh.userData.onBody = true;     /* dents with the paint under it */
+      material.polygonOffset = true;
+      material.polygonOffsetFactor = -2;
+      material.polygonOffsetUnits = -2;
+      group.add(mesh);
+      return mesh;
+    }
+    function at(x, y) {
+      var hit = surfaceProbe(model, x, y, frontZ - 0.6, 1);
+      return hit ? { x: x, y: y, z: hit.z, nx: hit.nx, nz: hit.nz }
+        : { x: x, y: y, z: frontZ, nx: 0, nz: -1 };
+    }
+    var dark = standard({ color: 0x101214, roughness: 0.5, metalness: 0.4 });
+    var black = standard({ color: 0x0b0c0e, roughness: 0.7, metalness: 0.2 });
+    var slat = standard({ color: 0x24272b, roughness: 0.4, metalness: 0.6 });
+    var silver = standard({ color: 0xcfd4d8, roughness: 0.25, metalness: 0.9 });
+
+    /* the lens face: a rounded rectangle with a reflector band, drawn once;
+       dark glass by day, warmed by its emissive at night */
+    var lensCanvas = document.createElement('canvas');
+    lensCanvas.width = 128;
+    lensCanvas.height = 64;
+    var lc = lensCanvas.getContext('2d');
+    lc.clearRect(0, 0, 128, 64);
+    var grad = lc.createLinearGradient(0, 0, 0, 64);
+    grad.addColorStop(0, '#cdd8de');
+    grad.addColorStop(0.55, '#9fb0ba');
+    grad.addColorStop(1, '#5f6f7a');
+    lc.fillStyle = grad;
+    lc.beginPath();
+    if (lc.roundRect) lc.roundRect(2, 2, 124, 60, 16);
+    else lc.rect(2, 2, 124, 60);
+    lc.fill();
+    /* the bowl's top lip shadows the glass: the lamp reads recessed */
+    lc.fillStyle = 'rgba(16,22,26,0.6)';
+    lc.fillRect(6, 4, 116, 11);
+    lc.fillStyle = '#dfe8ee';
+    lc.fillRect(10, 28, 108, 6);
+    lc.fillStyle = '#7d8f9a';
+    lc.fillRect(10, 40, 108, 3);
+    var lensTexture = new THREE.CanvasTexture(lensCanvas);
+    lensTexture.colorSpace = THREE.SRGBColorSpace;
+    var lensMaterial = standard({
+      map: lensTexture, transparent: true,
+      emissive: hp.emissiveColor === undefined ? 0xfff6dd : hp.emissiveColor,
+      emissiveMap: lensTexture, emissiveIntensity: 1.2,
+      roughness: 0.12, metalness: 0.3, depthWrite: false
+    });
+    var amber = standard({ color: 0xffa030, emissive: 0xff8c1a,
+      emissiveIntensity: 0.35, roughness: 0.3 });
+
+    var lamps = [-1, 1].map(function (side) {
+      var p = side < 0 ? probe.lampL : probe.lampR;
+      var tag = side < 0 ? 'L' : 'R';
+      /* dark housing a little larger than the lens reads as the inset bowl */
+      decal('housing' + tag, 0.36, 0.19, 4, 2, dark, 'lamp-housing_' + tag, p, 0.001);
+      decal('reflector' + tag, 0.30, 0.14, 4, 2, silver, 'lamp-reflector_' + tag, p, 0.0015);
+      var lens = decal('lens' + tag, 0.30, 0.13, 4, 2, lensMaterial, 'headlight_' + tag, p, 0.002);
+      /* the amber indicator at the outer edge of the housing */
+      var edge = { x: p.x + side * 0.13, y: p.y, z: p.z, nx: p.nx, nz: p.nz };
+      decal('indicator' + tag, 0.05, 0.10, 1, 2, amber, 'lamp-indicator_' + tag, edge, 0.0015);
+      return lens;
+    });
+
+    /* grille opening between the lamps, with dark slats */
+    /* clear of the plate's mount, which reaches 0.17 above the plate's middle */
+    var g = at(0, Math.max(lampY * 0.88, probe.plateY + 0.17 + 0.06));
+    decal('grille', 0.56, 0.11, 6, 2, black, 'grille', g, 0.002);
+    for (var s = -1; s <= 1; s++) {
+      var sp = { x: 0, y: g.y + s * 0.032, z: g.z, nx: g.nx, nz: g.nz };
+      decal('slat' + s, 0.50, 0.013, 4, 1, slat, 'grille-slat', sp, 0.003);
+    }
+    /* lower intake in the bumper */
+    var intake = at(0, size.height * 0.20);
+    decal('intake', 0.92, 0.075, 8, 2, black, 'lower-intake', intake, 0.002);
+    /* the recessed mount the front plate sits flush on */
+    var mount = { x: 0, y: probe.plateY, z: probe.plateFrontZ, nx: 0, nz: -1 };
+    decal('mount', 0.50, 0.34, 4, 3, dark, 'plate-mount', mount, 0.002);
+
+    /* anchors and contour for the full body redesign that follows */
+    var contour = [];
+    [-0.42, -0.30, -0.15, 0, 0.15, 0.30, 0.42].forEach(function (f) {
+      [lampY, size.height * 0.24].forEach(function (y) {
+        var p = at(f * size.x, y);
+        contour.push({ x: p.x, y: p.y, z: p.z });
+      });
+    });
+    var anchors = {
+      lamps: [-1, 1].map(function (side) {
+        var p = side < 0 ? probe.lampL : probe.lampR;
+        return { side: side,
+          point: new THREE.Vector3(p.x, p.y, p.z),
+          normal: new THREE.Vector3(p.nx, 0, p.nz) };
+      }),
+      plate: { y: probe.plateY, z: probe.plateFrontZ },
+      grille: { y: g.y, z: g.z },
+      contour: contour
+    };
+    group.userData.nose = anchors;
+    return { lamps: lamps, lensMaterial: lensMaterial, anchors: anchors };
+  }
+
   /* Trace the packed shell once. The seams sit on the fixed panel edges
    * just outside the detachable lid. Keep the surround out of the plate
    * group so garage lettering only replaces the two plate faces. */
@@ -1323,6 +1486,7 @@
    * stand a straight painted post beside the windscreen. In the skin's
    * coordinates: */
   var BELT = 0.237;                /* foot of the windows */
+  var PILLAR_Z = 0.13;             /* the B-pillar, painted in playerGlass */
   var POST = [                     /* a windscreen post, foot and head */
     [0.65, 0.23, -0.9], [0.48, 0.61, -0.255]
   ];
@@ -1549,20 +1713,9 @@
      * is narrow and aimed down the road so the beam pools on the asphalt
      * instead of washing the signal heads hanging over it. */
     var hp = (RC.data && RC.data.atmosphere && RC.data.atmosphere.headlights) || {};
-    var lampMaterial = standard({
-      color: 0xfff4d6,
-      emissive: hp.emissiveColor === undefined ? 0xfff6dd : hp.emissiveColor,
-      emissiveIntensity: 1.2,
-      roughness: 0.2
-    });
-    var headlights = [-1, 1].map(function (side) {
-      var p = side < 0 ? probe.lampL : probe.lampR;
-      var lamp = box(group, 0.30, 0.13, 0.05, lampMaterial,
-        p.x + p.nx * 0.02, p.y, p.z + p.nz * 0.02,
-        side < 0 ? 'headlight_L' : 'headlight_R');
-      lamp.rotation.y = Math.atan2(p.nx, p.nz);
-      return lamp;
-    });
+    var nose = buildNose(group, model, probe, size, hp);
+    var lampMaterial = nose.lensMaterial;
+    var headlights = nose.lamps;
     var spots = [-1, 1].map(function (side) {
       var p = side < 0 ? probe.lampL : probe.lampR;
       var spot = new THREE.SpotLight(
@@ -1643,10 +1796,16 @@
     var plates = new THREE.Group();
     plates.name = 'license_plates';
     var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.28);
-    var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
+    /* flush on its recessed mount, offset in depth so it never flickers */
+    plateMaterialForCar.polygonOffset = true;
+    plateMaterialForCar.polygonOffsetFactor = -4;
+    plateMaterialForCar.polygonOffsetUnits = -4;
+    var frontPlate = new THREE.Mesh(conformPlane('plate', 0.44, 0.28, 4, 3,
+      0, probe.plateY, probe.plateFrontZ, 0, -1, 0.004, model,
+      size.x.toFixed(2) + 'x' + size.z.toFixed(2) + 'x' + size.height.toFixed(2)),
+      plateMaterialForCar);
     frontPlate.name = 'license_plate_front';
-    frontPlate.position.set(0, probe.plateY, probe.plateFrontZ - 0.01);
-    frontPlate.rotation.y = Math.PI;
+    frontPlate.userData.onBody = true;
     plates.add(frontPlate);
     var trim = new THREE.Mesh(rearTrim(model), standard({ color: 0x30282a, roughness: 0.55 }));
     trim.name = 'rear-panel-trim';
@@ -1679,5 +1838,12 @@
   sedan.refineSharedLamps = refineSharedLamps;
   /* the painted windscreen post of each side, foot and head at +x */
   sedan.windscreenPost = { ends: POST, radius: POST_RADIUS };
+  /* where the side windows sit, for rolling one down (vehicle-glass.js):
+     the belt line under them, the B-pillar behind the front pane and the
+     windscreen post's foot ahead of it */
+  sedan.glassLine = { belt: BELT, pillar: PILLAR_Z, screen: POST[0][2] };
   sedan.fairFlanks = fairFlanks;
+  /* the shaped nose: lenses, housings, grille, intake and plate mount */
+  sedan.buildNose = buildNose;
+  sedan.conformPlane = conformPlane;
 }());

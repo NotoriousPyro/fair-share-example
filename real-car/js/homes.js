@@ -506,10 +506,22 @@ RC.homes = (function () {
     if (!(nx > f.x0 - BODY && nx < f.x1 + BODY && nz > f.zTop && nz < f.zBottom)) return true;
     var up = z >= f.zBottom && storey < st.flights.length, down = z <= f.zTop && storey > 0;
     if ((!up && !down) || !ends(f, x) || !ends(f, nx) || !home.inside) return false;
+    if (gone('flightGone', home, up ? storey : storey - 1)) return false;
     flight = up ? storey : storey - 1;
     walking = home;
     climbZ = nz;
     return true;
+  }
+
+  /* asks what of a house has come down (building-damage.js) */
+  function gone(what, home, level, x, z) {
+    return !!(RC.buildingDamage && RC.buildingDamage[what] && RC.buildingDamage[what](home.shell, level, x, z));
+  }
+
+  /* what he stood on has fallen: he is on the ground floor */
+  function dropped(home, at) {
+    return walking === home && (flight >= 0 ? gone('flightGone', home, flight) :
+      storey > 0 && gone('floorGone', home, storey, at.x, at.z));
   }
 
   /* Walks him along the flight he is on, between its wall and its rail. */
@@ -560,7 +572,26 @@ RC.homes = (function () {
     var dx = Math.abs(eye.x) - x, dz = Math.abs(eye.z) - z;
     home.upper.forEach(function (floor) {
       if (!floor || !floor.visible) return;
-      var data = floor.userData, sill = data.windows[0][4] - 0.1;
+      var data = floor.userData, windows = data.windows;
+      /* No window data was generated for this floor — still streaming, or a
+         builder that never made any: leave it as it is and go on to the
+         other storeys. */
+      if (!windows || !floor.fittings) return;
+      if (!windows.length) {
+        /* Generated with no windows: a solid wall. From the street only
+           what stands in the wall plane itself shows; everything inside
+           waits until the viewer is inside, so no view opens through the
+           solid wall. */
+        var inside = home === active || (dx <= 0 && dz <= 0);
+        floor.fittings.forEach(function (entry) {
+          var b = entry.box;
+          entry.item.visible = inside ||
+            b.max.x >= x - 0.015 || b.min.x <= -x + 0.015 ||
+            b.max.z >= z - 0.015 || b.min.z <= -z + 0.015;
+        });
+        return;
+      }
+      var sill = windows[0][4] - 0.1;
       var below = data.floorY + sill - eye.y;
       var clear = home === active || below <= 0 || (dx <= 0 && dz <= 0);
       floor.fittings.forEach(function (entry) {
@@ -750,14 +781,16 @@ RC.homes = (function () {
     function solids() {
       return obstacles(home).filter(function (c) { return !standing || !c.stairs; });
     }
-    var boxes = solids();
     var a = toHome(home, from.x, from.z), b = toHome(home, pos.x, pos.z);
+    if (dropped(home, a)) reset();
+    var boxes = solids();
     var n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STEP));
     var dx = (b.x - a.x) / n, dz = (b.z - a.z) / n, x = a.x, z = a.z;
     var angle = door(home).angle;
     beds(home);
     function free(nx, nz) {
       if (blocked(boxes, nx, nz)) return false;
+      if (home === walking && flight < 0 && storey > 0 && gone('floorGone', home, storey, nx, nz)) return false;
       if (!home.inside || upstairs(home)) return true;
       var near = leafDistance(home, angle, nx, nz);
       return near >= BODY || near >= leafDistance(home, angle, x, z);

@@ -314,8 +314,9 @@ RC.player = (function () {
     buildings.forEach(function (b) {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
       var damage = RC.buildingDamage;
-      /* a whole house with a floor plan is RC.homes' business: it has a way in */
-      if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
+      /* a whole house with a floor plan is RC.homes' business: it has a way
+         in. The bank keeps its own blocks, plan or no plan. */
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan && !b.mesh.userData.blocks) &&
           (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
@@ -2242,7 +2243,9 @@ RC.player = (function () {
     showFigure(shown);
     if (!shown) return;
     if (rig.pistol) rig.pistol.visible = false;
-    if (!arm.seat(figure, rig, mesh, RC.car.state.steer, RC.driveBy && RC.driveBy.hand())) showFigure(false);
+    var db = RC.driveBy;
+    if (!arm.seat(figure, rig, mesh, RC.car.state.steer, db && db.hand(),
+      db && db.pose ? db.pose() : null)) showFigure(false);
     if (contactShadow) contactShadow.visible = false;
   }
 
