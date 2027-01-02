@@ -1308,7 +1308,7 @@ RC.camera = (function () {
     if (!o.isMesh) return;
     var g = o.geometry, range = g.drawRange;
     if (g.attributes.position.count < 3000 || range.count !== Infinity ||
-        o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
+        o.isSkinnedMesh || o.isInstancedMesh) {
       raycaster.intersectObject(o, false, hits);
       return;
     }

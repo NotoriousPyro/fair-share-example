@@ -6,7 +6,8 @@ const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
 
-test('a large wall behind the car brings the camera in until it is gone', () => {
+/* the camera in a scene with one wall behind the car, made of `materials` */
+function behind(materials) {
   const context = { RC: {}, innerWidth: 960, innerHeight: 540, addEventListener() {},
     matchMedia: () => ({ matches: false }), performance: { now: () => 0 },
     document: { addEventListener() {} } };
@@ -22,8 +23,18 @@ test('a large wall behind the car brings the camera in until it is gone', () => 
   run('camera.js');
   RC.camera.init();
   /* he looks along -z, so the camera is behind at +z */
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(20, 20, 40, 40).toNonIndexed(),
-    new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const geometry = new THREE.PlaneGeometry(20, 20, 40, 40).toNonIndexed();
+  const plain = () => new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  let material = plain();
+  if (materials > 1) {
+    material = [];
+    const share = geometry.attributes.position.count / materials;
+    for (let i = 0; i < materials; i++) {
+      material.push(plain());
+      geometry.addGroup(i * share, share, i);
+    }
+  }
+  const wall = new THREE.Mesh(geometry, material);
   wall.position.set(0, 0, 3);
   scene.add(wall);
   scene.updateMatrixWorld(true);
@@ -32,7 +43,24 @@ test('a large wall behind the car brings the camera in until it is gone', () => 
     RC.camera.snap({ pos, heading: 0, speed: 0 });
     return RC.camera.camera.position.z;
   };
+  return { wall, look };
+}
+
+test('a large wall behind the car brings the camera in until it is gone', () => {
+  const { wall, look } = behind(1);
   assert.ok(look() < 3, 'in front of the wall');
   wall.geometry.translate(40, 0, 0);          /* the same mesh, its corners moved */
   assert.ok(look() > 4, 'back at the chase distance');
+});
+
+test('a wall of several materials is searched a few triangles at a time', () => {
+  const { wall, look } = behind(2);
+  let most = 0;
+  const cast = wall.raycast;
+  wall.raycast = function (ray, hits) {
+    most = Math.max(most, Math.min(wall.geometry.drawRange.count, wall.geometry.attributes.position.count));
+    cast.call(this, ray, hits);
+  };
+  assert.ok(look() < 3, 'in front of the wall');
+  assert.ok(most > 0 && most <= 384, most + ' corners at once');
 });
