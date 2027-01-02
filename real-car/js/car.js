@@ -489,7 +489,8 @@ RC.car = (function () {
       if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
       if (o.name === 'airport-terminal') {
         [-2, 2].forEach(function (z) {
-          var post = o.localToWorld(new THREE.Vector3(-hx - o.userData.canopy.depth + 0.15, 0, z));
+          /* the shell's front is the west side (js/models/airport-rooms.js) */
+          var post = o.localToWorld(new THREE.Vector3(z, 0, hz + o.userData.canopy.depth - 0.15));
           solid(post.x, post.z, 0.09, 0.09, null);
         });
       }
@@ -3600,8 +3601,8 @@ RC.car = (function () {
       drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
-      rimMax: RC.transmission.speed(RC.transmission.of(mesh === root ? null : mesh), gearbox.gear,
-        RC.transmission.REDLINE, tyreRadius),
+      /* never below the ground speed: the road may always turn a wheel */
+      rimMax: Math.max(Math.abs(v), RC.transmission.reach(box, gearbox, dt, tyreRadius)),
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,

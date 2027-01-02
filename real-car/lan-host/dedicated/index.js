@@ -26,6 +26,7 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
     leave(player) {
       vehicles.leave(player);
       const was = snapshot.remove(player);
+      world.city.leave(session, player);
       if (!was || !player.key) return;
       left.set(player.key, was);
       if (left.size > 200) left.delete(left.keys().next().value);
@@ -44,13 +45,19 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
 
   /* traffic, passers-by and police round every player */
   const population = populations.create({ read, log, walkers: snapshot.walkers,
+    surveyed: world.surveyed,
     send(type, data, id) {
       const p = session.players.get(id);
       if (p) p.link.send(JSON.stringify({ t: type, id: 1, d: data }), type !== 'busted');
     } });
 
   const timers = [
-    setInterval(() => snapshot.tick(session), snapshot.PERIOD),
+    setInterval(() => {
+      snapshot.tick(session);
+      world.city.tick(session, snapshot.walkers.values());
+      world.watch(snapshot.walkers);
+      world.restock(session);
+    }, snapshot.PERIOD),
     setInterval(() => { if (town) population.tick(); }, population.STEP),
     setInterval(() => {
       session.broadcast('clock', world.time());
