@@ -506,6 +506,7 @@ RC.buildingDamage = (function () {
   /* ---- what holds it up ---- */
 
   var BAY = 3.6;                /* m, about the width of one bay */
+  var STREET_FLOOR = 0.28;      /* m, as models/interiors.js stands a street house */
   var SHRUG = 30000;            /* J a wall takes without harm */
   var TIMBER_HOLDS = 170000, BRICK_HOLDS = 250000, LARGE_HOLDS = 330000;
   var WALL = 0.2;               /* m, half the thickness of a standing wall */
@@ -1380,10 +1381,12 @@ RC.buildingDamage = (function () {
     if (!f.notches) f.notches = [];
     if (torn) tear(f, at, normal, torn);
     else {
-      f.notches.push([at.x - radius, at.x + radius, at.y - radius * 0.55,
-        at.y + radius * 0.55, at.z - radius, at.z + radius]);
+      var hole = [at.x - radius, at.x + radius, at.y - radius * 0.55,
+        at.y + radius * 0.55, at.z - radius, at.z + radius];
+      hole.struck = true;              /* shows what the wall is made of */
+      f.notches.push(hole);
     }
-    if (RC.impactDebris) RC.impactDebris.emit(isTimber(body) ? 'timber' : 'masonry',
+    if (RC.impactDebris) RC.impactDebris.emit(boarded(body) ? 'timber' : 'masonry',
       point, normal, Math.min(28, 6 + Math.sqrt(energy / 1000)));
     straight(body, function () { blastFrame(body, point, radius + 1.6, energy); });
     changes++;
@@ -1391,6 +1394,58 @@ RC.buildingDamage = (function () {
 
   /* All is cut first, over as many frames as it takes, and put up at once:
      until then the building shows as it did, bend and all. */
+  /* of boards on studs, whatever it is held up by */
+  function boarded(body) { return isTimber(body) || /^(lap|batten)$/.test(body.userData.wallFinish); }
+
+  /* The framing shown in the holes struck in a timber home, each once. It
+     leaves with the bay it is in and with repair, like a gutted room. */
+  function* frameHoles(f, holes) {
+    var body = f.body, plan = body.userData.plan, made = [];
+    if (!plan || !plan.outline || !boarded(body)) return made;
+    var floor = body.userData.floorY || plan.floorY || STREET_FLOOR, top = f.eaves || f.storeys * f.storey;
+    /* a street house's storeys are those its walls are drawn in */
+    var storey = body.name === 'house' ? (body.userData.size.height - floor) /
+      Math.max(1, Math.round(body.userData.size.height / 3)) : f.storey;
+    var wall = { outline: plan.outline, windows: plan.windows || [], storey: storey, floor: floor,
+      top: body.name === 'house' ? body.userData.size.height : top };
+    for (var hole of holes) {
+      var geo = RC.models.houseStructure.framing(wall, hole);
+      if (!geo) continue;
+      var at = new THREE.Vector3((hole[0] + hole[1]) / 2, (hole[2] + hole[3]) / 2, (hole[4] + hole[5]) / 2);
+      geo.translate(-at.x, -at.y, -at.z);
+      made.push({ at: at, geo: geo,
+        bent: yield* bentCopy(f, geo, new THREE.Matrix4().makeTranslation(at.x, at.y, at.z)) });
+    }
+    return made;
+  }
+
+  function hang(f, frame) {
+    var group = new THREE.Group();
+    group.userData.ruin = true;
+    group.userData.half = -1;          /* takes no window with it */
+    group.position.copy(frame.at);
+    var mesh = new THREE.Mesh(frame.geo,
+      new THREE.MeshStandardMaterial({ color: 0xb48a56, roughness: 0.85 }));
+    mesh.name = 'framing';
+    mesh.userData.ruin = true;
+    group.add(mesh);
+    f.body.add(group);
+    (f.gutted || (f.gutted = [])).push(group);
+    hangCut(f, mesh, frame.geo, frame.bent);
+  }
+
+  /* a cracked pane cannot hang where its wall has gone */
+  function dropPanes(body, holes) {
+    body.updateWorldMatrix(true, false);
+    panes.forEach(function (p) {
+      if (p.body !== body) return;
+      var at = body.worldToLocal(p.at.clone());
+      if (holes.some(function (b) {
+        return at.x > b[0] && at.x < b[1] && at.y > b[2] && at.y < b[3] && at.z > b[4] && at.z < b[5];
+      })) p.mesh.visible = false;
+    });
+  }
+
   function* notch(f, boxes) {
     var body = f.body, meshes = [], inside = insideOf(body), torn = [];
     var inv = body.matrixWorld.clone().invert();
@@ -1416,6 +1471,8 @@ RC.buildingDamage = (function () {
       torn.push({ mesh: mesh, from: base, geo: cut.keep,
         bent: yield* bentCopy(f, cut.keep, matrix) });
     }
+    var holes = boxes.filter(function (b) { return b.struck; });
+    var framing = yield* frameHoles(f, holes);
     straight(body, function () {
       var stale = false;
       torn.forEach(function (t) {
@@ -1438,7 +1495,13 @@ RC.buildingDamage = (function () {
         mesh.geometry = t.geo;
         hangCut(f, mesh, t.geo, t.bent);
       });
-      if (stale) f.notches.push.apply(f.notches, boxes);
+      if (stale) {
+        f.notches.push.apply(f.notches, boxes);
+        framing.forEach(function (frame) { frame.geo.dispose(); if (frame.bent) frame.bent.geo.dispose(); });
+        return;
+      }
+      framing.forEach(function (frame) { hang(f, frame); });
+      dropPanes(body, holes);
     });
   }
 

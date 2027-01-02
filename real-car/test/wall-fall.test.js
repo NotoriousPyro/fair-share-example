@@ -9,8 +9,9 @@ const THREE = require('../js/vendor/three.min.js');
 test('the cut wall breaks into pieces from where it was, windows stay holes, a restart clears them', () => {
   const RC = { core: { scene: new THREE.Scene() }, car: { state: { pos: new THREE.Vector3() } } };
   const window = { RC };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/fractured-wall.js', 'utf8'),
-    { window, RC, THREE, performance });
+  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
+    { window, RC, THREE, performance }));
   const wall = RC.models.fracturedWall;
   const body = new THREE.Group();
   body.userData.size = { x: 8, z: 6 };
@@ -44,8 +45,9 @@ test('pieces of a boarded house are long boards in the colour its picture shows'
   const green = new Uint8ClampedArray(16 * 16 * 4).map((v, i) => [120, 160, 110, 255][i % 4]);
   const document = { createElement: () => ({ getContext: () => ({
     drawImage() {}, getImageData: () => ({ data: green }) }) }) };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/fractured-wall.js', 'utf8'),
-    { window: { RC }, RC, THREE, performance, document });
+  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInNewContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'),
+    { window: { RC }, RC, THREE, performance, document }));
   const body = new THREE.Group();
   body.userData = { size: { x: 8, z: 6 }, wallFinish: 'lap' };
   const group = new THREE.Group();
@@ -59,4 +61,38 @@ test('pieces of a boarded house are long boards in the colour its picture shows'
     batch.getMatrixAt(i, m);
     assert.ok(new THREE.Vector3().setFromMatrixScale(m).x > 0.6, 'a board, not a brick');
   }
+});
+
+test('loose wall pieces use oriented support, discard cut slivers and wake on a later blow', () => {
+  const RC = { core: { scene: new THREE.Scene() }, car: { state: { pos: new THREE.Vector3(100, 0, 100) }, groundHeight: () => 0 },
+    buildingDamage: { wallChanged() {} } };
+  const context = { window: { RC }, RC, THREE, performance };
+  vm.createContext(context);
+  ['rubble-support', 'fractured-wall'].forEach(name => vm.runInContext(
+    fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context));
+  const wall = RC.models.fracturedWall, body = new THREE.Group();
+  body.name = 'home';
+  body.userData = { size: { x: 8, z: 6, height: 3 }, floorY: 0,
+    plan: { outline: [[-4, 3], [4, 3], [4, -3], [-4, -3]] } };
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.63, 16, 4).translate(0, 0.815, 3),
+    new THREE.MeshStandardMaterial({ color: 0xaaaaaa }));
+  body.add(front);
+  RC.core.scene.add(body);
+  wall.register(body, false);
+  wall.punch(body, { x0: -4, x1: 4, z0: 2.8, z1: 3.2 }, { x: 0, z: -1 }, 10);
+  const pieces = Array.from(wall.pieces(body).values()), batch = RC.core.scene.children[1];
+  const discarded = pieces.filter(p => p.discarded), exposed = pieces.filter(p => !p.discarded);
+  assert.ok(discarded.length > 0, 'the shortened top course leaves real cut-off slivers');
+  assert.ok(exposed.length > 0, 'ordinary bricks remain');
+  assert.ok(discarded.every(p => p.removed && p.slot === undefined), 'a sliver never gets a stale instance slot');
+  assert.strictEqual(batch.count, exposed.length, 'only real fragments are drawn');
+
+  for (let frame = 0; frame < 600; frame++) wall.update(1 / 60);
+  const sleeping = exposed.filter(p => p.sleeping);
+  assert.ok(sleeping.length > 0, 'stable fragments sleep on the floor or supported rubble');
+  const p = sleeping[0];
+  wall.strike(body, { x: p.position.x, z: p.position.z, nx: 0, nz: 1 }, 12, false);
+  assert.strictEqual(p.sleeping, false, 'a later blow wakes a displaced fragment');
+  assert.ok(p.velocity.length() > 0 && p.spin.length() > 0);
+  wall.clear();
 });

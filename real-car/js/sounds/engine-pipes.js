@@ -8,7 +8,8 @@
  * Every path back loses part of the wave, so nothing can build up.
  * It runs where engine-cycle.js runs, and allocates nothing while it does.
  *
- * RC.enginePipes = { exhaust(rate, banks), intake(rate), delay(rate, most) }
+ * RC.enginePipes = { exhaust(rate, lengths), intake(rate), delay(rate, most) }
+ * lengths  m, each bank's runner (the engine's spec.runner)
  * exhaust  -> { tune(load, muffle, free), run(flows) -> the sample outside }
  *             flows: the pressure each bank's open valves push in
  * intake   -> { run(flow) -> the sample at the mouth }
@@ -17,8 +18,8 @@
   'use strict';
   var RC = root.RC = root.RC || {};
 
-  /* metres; the second bank's runner is longer, as round an engine it is */
-  var RUNNERS = [0.75, 0.98], TAIL = 1.5, CHAMBER = 0.45, INTAKE = 0.35;
+  /* metres */
+  var TAIL = 1.5, CHAMBER = 0.45, INTAKE = 0.35;
   var COLD = 420, HOT = 600;        /* m/s in the exhaust, idling and pulling */
   var AIR = 343;                    /* m/s in the intake */
   var VALVE = 0.35;                 /* back off a runner's shut valve end */
@@ -48,9 +49,10 @@
   /* a pipe's there-and-back, in samples */
   function trip(metres, speed, rate) { return 2 * metres / speed * rate; }
 
-  function exhaust(rate, banks) {
+  function exhaust(rate, lengths) {
+    var banks = lengths.length;
     var runners = [], spans = new Float32Array(banks), out = new Float32Array(banks);
-    for (var b = 0; b < banks; b++) runners.push(delay(rate, 2 * RUNNERS[b % 2] / COLD));
+    for (var b = 0; b < banks; b++) runners.push(delay(rate, 2 * lengths[b] / COLD));
     var tail = delay(rate, 2 * TAIL / COLD), chamber = delay(rate, 2 * CHAMBER / COLD);
     var tailSpan = 0, chamberSpan = 0, speed = 0, hz = 0, share = 0, leak = 0;
     var glide = pole(8, rate), endShare = pole(1200, rate), wallShare = pole(1800, rate);
@@ -68,7 +70,9 @@
         var i, mean = 0, sum = 0;
         speed += glide * (target - speed);
         for (i = 0; i < banks; i++) {
-          spans[i] = trip(RUNNERS[i % 2], speed, rate);
+          /* crossed once: longer loops ring so low that a V engine's banks
+             drown its firing */
+          spans[i] = lengths[i] / speed * rate;
           out[i] = runners[i].read(spans[i]);
           mean += out[i] / banks;
           sum += out[i];

@@ -10,14 +10,14 @@ const vm = require('node:vm');
 const game = { console, Math };
 game.window = game;
 vm.createContext(game);
-['engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-families'].forEach(n =>
+['engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-families'].forEach(n =>
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sounds', n + '.js'), 'utf8'), game));
 const { RC } = game;
 const RATE = 48000;
 
 /* what comes out after one push into the first bank */
 function struck(load, banks = 1, seconds = 1) {
-  const pipes = RC.enginePipes.exhaust(RATE, banks), flows = new Float32Array(banks);
+  const pipes = RC.enginePipes.exhaust(RATE, [0.75, 0.98].slice(0, banks)), flows = new Float32Array(banks);
   pipes.tune(load, 1500, false);
   return Array.from({ length: seconds * RATE }, (_, i) => {
     flows[0] = i ? 0 : 1;

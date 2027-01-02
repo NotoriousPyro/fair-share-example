@@ -3,13 +3,16 @@
  * on their seats ring the light ones of the head and cover. Each dies away.
  * It runs where engine-cycle.js runs, and allocates nothing while it does.
  *
- * RC.engineResonance = { create(rate) -> (knock, tick) -> sample } */
+ * RC.engineResonance = { create(rate, ring) -> (knock, tick) -> sample }
+ * ring  Hz of the block's lowest mode (engine-geometry.js); the other block
+ *       modes keep their distance from it */
 (function (root) {
   'use strict';
   var RC = root.RC = root.RC || {};
 
-  /* Hz, sharpness, and how much of each blow it takes */
-  var BLOCK = [[190, 3, 2.2], [430, 5, 1.0], [1150, 6, 0.4]];
+  /* times the ring (block) or Hz (head), sharpness, and how much of each
+     blow it takes */
+  var BLOCK = [[1, 3, 2.2], [2.3, 5, 1.0], [6, 6, 0.4]];
   var HEAD = [[2300, 4, 0.06], [3700, 5, 0.025]];
 
   /* a struck resonance: a band-pass that rings */
@@ -24,16 +27,16 @@
     };
   }
 
-  function create(rate) {
-    function set(list) {
-      var modes = list.map(function (m) { return mode(Math.min(m[0], rate * 0.4), m[1], rate); });
+  function create(rate, ring) {
+    function set(list, base) {
+      var modes = list.map(function (m) { return mode(Math.min(base * m[0], rate * 0.4), m[1], rate); });
       return function (x) {
         var sum = 0;
         for (var i = 0; i < modes.length; i++) sum += list[i][2] * modes[i](x);
         return sum;
       };
     }
-    var block = set(BLOCK), head = set(HEAD);
+    var block = set(BLOCK, ring), head = set(HEAD, 1);
     return function (knock, tick) { return block(knock) + head(tick); };
   }
 
