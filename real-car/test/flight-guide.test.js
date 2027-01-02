@@ -55,3 +55,9 @@ test('getting out takes the tip down', () => {
   page.guide.quiet();
   assert.strictEqual(dropped.length, 1);
 });
+
+test('a helicopter is told how to pivot as soon as it hovers', () => {
+  const { guide, said } = load(true);
+  guide.update(craft('heli', { grounded: false }), 6);
+  assert.match(said[0], /Q E pivot on the spot/);
+});
