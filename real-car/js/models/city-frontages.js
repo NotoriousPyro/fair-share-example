@@ -356,11 +356,78 @@
     return g;
   }
 
-  models.buildings.frontage = function (variant, corner, apron) {
-    var lod = kit.lod('shop', function (band) {
-      return level(variant || 0, corner || 0, apron || 0, band);
+  /* A level wears a look: its parts and what hangs on the door's hinge. The
+     level and the hinge stay themselves, as does whatever else others have
+     put in (the room seen from the street). */
+  function lookOf(g) {
+    var hinge = g.getObjectByName('front-door');
+    var parts = g.children.filter(function (o) { return o !== hinge; });
+    parts.forEach(function (o) { o.userData.ofLook = true; });
+    return { parts: parts, door: hinge.children.slice() };
+  }
+  function wear(g, look) {
+    var hinge = g.getObjectByName('front-door'), blind = g.getObjectByName('upper-blind');
+    g.children.filter(function (o) { return o.userData.ofLook; }).forEach(function (o) { g.remove(o); });
+    look.parts.forEach(function (o) {
+      if (o.name === 'upper-blind') o.visible = blind.visible;
+      g.add(o);
     });
-    lod.userData.premises = lod.levels[0].object.userData.premises;
+    hinge.clear();
+    look.door.forEach(function (o) { hinge.add(o); });
+    g.updateMatrixWorld(true);
+  }
+  function meshes(look, fn) {
+    look.parts.concat(look.door).forEach(function (part) {
+      part.traverse(function (o) { if (o.isMesh) fn(o); });
+    });
+  }
+  /* snow lies on it from its first frame, so its shader is compiled once */
+  function snowed(look) {
+    var snow = root.RC.snowCover;
+    if (snow) meshes(look, function (o) { if (o.name !== 'window-glass') snow.patch(o.material); });
+  }
+  /* what a look made for itself; the distant front's is never given here */
+  function free(look) {
+    meshes(look, function (o) {
+      o.geometry.dispose();
+      if (o.material.map) o.material.map.dispose();
+      o.material.dispose();
+    });
+  }
+
+  models.buildings.frontage = function (variant, corner, apron) {
+    function build(band) { return level(variant || 0, corner || 0, apron || 0, band); }
+    if (!root.RC.buildingStream) {
+      var whole = kit.lod('shop', build);
+      whole.userData.premises = whole.levels[0].object.userData.premises;
+      return whole;
+    }
+    /* until he comes near, every level wears the distant front */
+    var front = kit.atBand('far', build);
+    function plain() {
+      var copy = front.clone();
+      copy.userData = front.userData;
+      return copy;
+    }
+    var lod = kit.lod('shop', function (band) {
+      var g = band === 'far' ? front : plain();
+      lookOf(g);
+      return g;
+    });
+    var near = [lod.levels[0].object, lod.levels[1].object];
+    root.RC.buildingStream.defer(lod, {
+      build: function* () {
+        var full = lookOf(kit.atBand('full', build));
+        yield;
+        return [full, lookOf(kit.atBand('mid', build))];
+      },
+      attach: function (looks) {
+        looks.forEach(snowed);
+        near.forEach(function (g, i) { wear(g, looks[i]); });
+      },
+      detach: function () { near.forEach(function (g) { wear(g, lookOf(plain())); }); },
+      dispose: function (looks) { looks.forEach(free); }
+    });
     return lod;
   };
   models.buildings.frontage.size = function (variant) {

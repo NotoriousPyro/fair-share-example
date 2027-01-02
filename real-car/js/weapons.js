@@ -720,7 +720,7 @@ RC.weapons = (function () {
     var light = new THREE.PointLight(0xffd9a0, 0, 6);
     scene.add(mesh);
     scene.add(light);
-    flash = { mesh: mesh, light: light, t: 0 };
+    flash = { mesh: mesh, light: light, t: 0, unseen: false };
     return flash;
   }
 
@@ -728,6 +728,14 @@ RC.weapons = (function () {
     var f = ensureFlash();
     if (!f) return;
     var held = RC.driveBy && RC.driveBy.gun() || RC.player && RC.player.heldPistol;
+    if (f.held !== held) {
+      /* a put-away gun must not keep a sprite ready to reappear */
+      if (f.held && f.held.userData.flash) {
+        f.held.userData.flash.visible = false;
+        f.held.userData.flash.material.opacity = 0;
+      }
+      f.unseen = false;
+    }
     f.held = held;
     f.mesh.visible = !held;
     if (held) {
@@ -743,6 +751,7 @@ RC.weapons = (function () {
       f.light.position.copy(p);
     }
     f.light.intensity = 2.2;
+    f.unseen = true;
     f.t = FLASH_TIME;
   }
 
@@ -1600,6 +1609,32 @@ RC.weapons = (function () {
     pickupsBuilt = true;
   }
 
+  /* a dedicated city gives these out and restocks them (lan/state.js) */
+  function cityStocks() { return !!(RC.lan && RC.lan.id && RC.lan.dedicated); }
+
+  function takeAmmo(p) {
+    var d = ammoData() || {};
+    addReserve(typeof d.pickupAmount === 'number' ? d.pickupAmount : 12);
+    p.active = false;
+    p.mesh.visible = false;
+    p.timer = typeof d.pickupRespawnSec === 'number' ? d.pickupRespawnSec : 60;
+  }
+
+  function takeStand(s) {
+    var k = HEAVY[s.kind];
+    carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
+    found[s.kind] = true;
+    s.wait = 60;
+    s.mesh.visible = false;
+    clickSound();
+  }
+
+  /* the city's answer to RC.lanState.pickUp: place i of spots() is his */
+  function grantSpot(i) {
+    if (pickups[i]) takeAmmo(pickups[i]);
+    else if (stands[i - pickups.length]) takeStand(stands[i - pickups.length]);
+  }
+
   function updatePickups(dt, pp) {
     var d = ammoData() || {};
     var radius = typeof d.pickupRadius === 'number' ? d.pickupRadius : 4;
@@ -1611,12 +1646,9 @@ RC.weapons = (function () {
         if (!pp || !ammo || ammo.reserve >= cap) continue;
         var dx = p.x - pp.x, dz = p.z - pp.z;
         if (dx * dx + dz * dz <= radius * radius) {
-          addReserve(typeof d.pickupAmount === 'number' ? d.pickupAmount : 12);
-          p.active = false;
-          p.mesh.visible = false;
-          p.timer = typeof d.pickupRespawnSec === 'number' ? d.pickupRespawnSec : 60;
+          if (!(RC.lanState && RC.lanState.pickUp(0, i))) takeAmmo(p);
         }
-      } else {
+      } else if (!cityStocks()) {
         p.timer -= dt;
         if (p.timer <= 0) {
           p.active = true;
@@ -2043,8 +2075,9 @@ RC.weapons = (function () {
       }
     }
     var ps = RC.player.state;
-    stands.forEach(function (s) {
+    stands.forEach(function (s, i) {
       if (s.wait > 0) {
+        if (cityStocks()) return;
         s.wait -= dt;
         if (s.wait <= 0) s.mesh.visible = true;
         return;
@@ -2053,11 +2086,7 @@ RC.weapons = (function () {
       if (ps.mode !== 'foot' || RC.player.down || carried[s.kind] >= k.cap ||
           Math.abs(ps.pos.y - s.mesh.position.y) > 1.5 ||
           Math.hypot(ps.pos.x - s.mesh.position.x, ps.pos.z - s.mesh.position.z) > 1.3) return;
-      carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
-      found[s.kind] = true;
-      s.wait = 60;
-      s.mesh.visible = false;
-      clickSound();
+      if (!(RC.lanState && RC.lanState.pickUp(0, pickups.length + i))) takeStand(s);
     });
     if (stands.length && RC.launcherGuide) RC.launcherGuide.update(dt, stands[0].mesh, carried.launcher);
   }
@@ -2225,6 +2254,7 @@ RC.weapons = (function () {
        before triggerFlash reads its world position. */
     if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
+    if (drive) RC.driveBy.kick();
     if (rounds && !(RC.cheats && RC.cheats.infiniteAmmo)) rounds.mag--;
 
     camera.updateMatrixWorld();
@@ -2503,10 +2533,16 @@ RC.weapons = (function () {
     updateHeavy(dt);
 
     if (flash && flash.t > 0) {
-      flash.t -= dt;
+      /* a slow frame must not use up the flash before it was drawn once */
+      flash.t -= flash.unseen ? 0 : dt;
+      flash.unseen = false;
       var k = Math.max(0, flash.t / FLASH_TIME);
       if (flash.held) {
-        if (flash.held !== RC.player.heldPistol) flash.t = k = 0;
+        /* put away, swapped or let go of: no light stays behind */
+        if (flash.held !== (RC.driveBy && RC.driveBy.gun() || RC.player.heldPistol)) {
+          flash.t = k = 0;
+          flash.unseen = false;
+        }
         flash.held.userData.muzzle.getWorldPosition(flash.light.position);
         flash.held.userData.flash.material.opacity = k;
       } else {
@@ -2516,6 +2552,7 @@ RC.weapons = (function () {
       if (flash.t <= 0) {
         if (flash.held) flash.held.userData.flash.visible = false;
         flash.held = null;
+        flash.unseen = false;
         flash.mesh.visible = false;
         flash.light.intensity = 0;
       }
@@ -2609,6 +2646,7 @@ RC.weapons = (function () {
   }
 
   return {
+    flashTexture: flashTexture,   /* a soft round flame, for a sprite */
     equip: equip,
     preloadLamp: preloadLamp,
     update: update,
@@ -2658,11 +2696,17 @@ RC.weapons = (function () {
       return pickups.map(function (p) { return p.active ? 0 : p.timer; })
         .concat(stands.map(function (s) { return Math.max(0, s.wait || 0); }));
     },
+    handOver: grantSpot,
     takeSpots: function (left) {
       if (!pickupsBuilt || !stands.length || left.length !== pickups.length + stands.length) return;
       left.forEach(function (wait, i) {
         var p = pickups[i], s = stands[i - pickups.length];
-        if (wait <= 0) return;
+        if (wait <= 0) {
+          if (!cityStocks()) return;
+          if (p) { p.active = p.mesh.visible = true; p.timer = 0; }
+          else if (s) { s.wait = 0; s.mesh.visible = true; }
+          return;
+        }
         if (p && p.active) {
           p.active = p.mesh.visible = false;
           p.timer = wait;

@@ -12,13 +12,13 @@ function game(options) {
   const touch = !!options.touch;
   const on = {}, canvas = {}, car = new THREE.Group(), buttons = {}, timers = [], flashes = [];
   const state = { mode: 'driving', car: { kind: 'own' } };
-  let owned = true, app = 'play';
+  let owned = true, app = 'play', free = 1;
   const camera = new THREE.PerspectiveCamera();
   const RC = {
     app: { getState: () => app }, core: { scene: new THREE.Scene(), renderer: { domElement: canvas } },
     player: { state, body: { rig: {} } }, car: { state: { heading: 0 }, exposedCabin: () => car, mesh: car },
-    camera: { camera, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
-    weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned },
+    camera: { camera, freeShare: () => free, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
+    weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned, flashTexture: () => null },
     hud: { flash: t => flashes.push(t) },
     models: { driveByArm: { points: () => ({ window: new THREE.Vector3(-0.8, 1.2, 0) }) },
       pistol: () => gun(), extraWeapons: { make: () => gun() } }
@@ -69,7 +69,7 @@ function game(options) {
   const frames = n => { for (let i = 0; i < n; i++) RC.camera.update(0.05, {}); };
   return { RC, camera, fire, frames, state, canvas, flashes, buttons,
     menu: s => { app = s; }, lose: () => { owned = false; },
-    button: () => buttons['btn-drive-aim'], press, lift,
+    button: () => buttons['btn-drive-aim'], press, lift, wall: share => { free = share; },
     runTimers: () => { timers.splice(0).forEach(t => t.fn()); } };
 }
 
@@ -211,4 +211,41 @@ test('on a desktop width no touch button is built and the hint names the mouse',
   g.frames(2);
   assert.strictEqual(g.button(), undefined, 'no touch button on a desktop width');
   assert.deepStrictEqual(g.flashes, ['Hold right mouse to aim from the car, left click to fire']);
+});
+
+test('a round kicks the gun and the hand up, then they settle; no round, no kick', () => {
+  const g = game();
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  const gun = g.RC.driveBy.gun(), hand = g.RC.driveBy.hand().clone();
+  const up = () => gun.getWorldDirection(new THREE.Vector3()).negate().y;
+  const level = up();
+  assert.strictEqual(g.RC.driveBy.recoil, 0);
+  g.RC.driveBy.kick();
+  assert.ok(up() > level + 0.2, 'up at once');
+  assert.ok(g.RC.driveBy.hand().distanceTo(hand) > 0.04, 'the hand is thrown back with it');
+  /* one very slow frame must still show it */
+  g.RC.camera.update(0.5, {});
+  assert.ok(g.RC.driveBy.recoil > 0.2);
+  g.frames(20);
+  assert.ok(g.RC.driveBy.recoil < 0.001 && Math.abs(up() - level) < 0.01);
+  g.RC.driveBy.kick();
+  g.fire('pointerup', { button: 2, buttons: 0 });
+  g.frames(10);
+  g.RC.driveBy.kick();
+  assert.strictEqual(g.RC.driveBy.shot(), null);
+});
+
+test('a wall beside him brings the view in over the roof, looking the same way', () => {
+  const g = game();
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  const open = g.camera.position.clone(), way = g.camera.quaternion.clone();
+  g.wall(0.3);
+  g.frames(1);
+  const window = g.RC.driveBy.shot().window, at = g.camera.position;
+  const flat = p => Math.hypot(p.x - window.x, p.z - window.z);
+  assert.ok(flat(at) < 0.3 * flat(open), 'this side of the wall');
+  assert.ok(at.y > window.y + 0.5, 'clear of the roof');
+  assert.ok(g.camera.quaternion.angleTo(way) < 1e-6);
 });

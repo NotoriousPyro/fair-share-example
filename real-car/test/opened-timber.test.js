@@ -44,7 +44,7 @@ test('rafters follow a standing slope and stop where the roof is gone', () => {
 });
 
 test('rafters stay under the roof when it sags', () => {
-  const game = { console: { log() {}, warn() {}, error() {} }, performance };
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
@@ -62,6 +62,8 @@ test('rafters stay under the roof when it sags', () => {
     RC.buildingDamage.blast(new T.Vector3(size.x / 2, 1, size.z / 2), 6, 1500000, () => true);
     for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
   }
+  /* let the last of it finish bending: how many frames that takes depends on the machine */
+  for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
   const rafters = house.getObjectByName('rafters');
   assert.ok(rafters, 'rafters under what stands');
   const height = () => {

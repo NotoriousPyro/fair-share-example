@@ -744,7 +744,7 @@ RC.lanVehicles = (function () {
 
   return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
-    bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
+    TYPES: TYPES, bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
     last: function () { return latest; },
     get riding() { return riding; },
     /* the car a passenger sits in, for what he hears (tuning.js) */

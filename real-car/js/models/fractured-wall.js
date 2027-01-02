@@ -13,6 +13,8 @@ RC.models.fracturedWall = (function () {
   var EPS = 0.0001;
 
   function register(body, timber) {
+    /* the building's named parts, for what breaks it part by part */
+    if (RC.buildingParts) RC.buildingParts.register(body);
     if (walls.has(body)) return;
     var finish = body.userData.wallFinish;
     if (finish) timber = finish === 'lap' || finish === 'batten';

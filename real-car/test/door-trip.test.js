@@ -46,8 +46,9 @@ function setup() {
   const entry = context.RC.vehicleEntry;
   let out = false;
   entry.begin(trip, null, () => { out = true; });
-  const frame = () => entry.update(0.05, figure, rig, { pos: new T.Vector3() }, { rest() {} });
-  return { car, trip, entry, frame, out: () => out };
+  const state = { pos: new T.Vector3() };
+  const frame = () => entry.update(0.05, figure, rig, state, { rest() {} });
+  return { T, car, trip, entry, figure, rig, state, frame, out: () => out };
 }
 
 test('he still gets out of a car that is eased out of a broken wall', () => {
@@ -69,4 +70,22 @@ test('a car that is knocked away ends the trip', () => {
   t.frame();
   assert.strictEqual(t.entry.active, false);
   assert.strictEqual(t.out(), false);
+});
+
+test('broken off while he climbs in from the other way, he stands upright', () => {
+  for (const heading of [Math.PI, 1.8, -1.8, 1.3]) {
+    const t = setup();
+    t.car.rotation.y = t.trip.heading = heading;
+    t.car.updateMatrixWorld(true);
+    t.trip.rotation.copy(t.car.quaternion);
+    t.state.heading = heading;
+    for (let i = 0; i < 25; i++) t.frame();
+    assert.ok(t.entry.active, 'part way in');
+    t.entry.cancel();
+    const up = new t.T.Vector3(0, 1, 0).applyQuaternion(t.figure.quaternion);
+    assert.ok(up.y > 0.999, 'head over feet at ' + heading);
+    const facing = new t.T.Vector3(0, 0, -1).applyQuaternion(t.figure.quaternion);
+    assert.ok(Math.abs(facing.x + Math.sin(heading)) < 1e-6, 'facing as he was');
+    assert.strictEqual(t.rig.legL.rotation.x, 0);
+  }
 });

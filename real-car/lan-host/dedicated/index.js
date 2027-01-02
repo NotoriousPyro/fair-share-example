@@ -9,6 +9,7 @@ const permissions = require('./permissions.js');
 const snapshots = require('./snapshot.js');
 const garage = require('./vehicles.js');
 const populations = require('./population.js');
+const errands = require('./missions.js');
 
 function create({ read, name, capacity, password, log = () => {}, town = true }) {
   const game = rules.load(read);
@@ -22,10 +23,13 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
       session.send(player, 'here', at);
       world.welcome(session, player);
       vehicles.join(player);
+      missions.join(session, player);
     },
     leave(player) {
       vehicles.leave(player);
+      missions.leave(player);
       const was = snapshot.remove(player);
+      world.city.leave(session, player);
       if (!was || !player.key) return;
       left.set(player.key, was);
       if (left.size > 200) left.delete(left.keys().next().value);
@@ -35,6 +39,7 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
       else if (type === 'm') snapshot.input(player, data, number);
       else if (type === 'at') snapshot.at(player, data);
       else if (type === 'up') snapshot.up(player, data);
+      else if (type === 'errand') missions.message(session, player, data);
       else if (Object.prototype.hasOwnProperty.call(world.actions, type)) {
         world.actions[type](session, player, data, snapshot.walkers.get(player.id));
       } else if (vehicles.handles(type)) vehicles.message(player, type, data);
@@ -42,15 +47,24 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
   }, log, capacity, permissions.create(password));
   const vehicles = garage.create(read, session, snapshot.walkers, net => population.taken(net));
 
+  const missions = errands.create(game, { walkers: snapshot.walkers, driving: vehicles.driving });
+
   /* traffic, passers-by and police round every player */
   const population = populations.create({ read, log, walkers: snapshot.walkers,
+    surveyed: world.surveyed,
     send(type, data, id) {
       const p = session.players.get(id);
       if (p) p.link.send(JSON.stringify({ t: type, id: 1, d: data }), type !== 'busted');
     } });
 
   const timers = [
-    setInterval(() => snapshot.tick(session), snapshot.PERIOD),
+    setInterval(() => {
+      snapshot.tick(session);
+      world.city.tick(session, snapshot.walkers.values());
+      world.watch(snapshot.walkers);
+      missions.tick(session);
+      world.restock(session);
+    }, snapshot.PERIOD),
     setInterval(() => { if (town) population.tick(); }, population.STEP),
     setInterval(() => {
       session.broadcast('clock', world.time());
@@ -76,7 +90,7 @@ function create({ read, name, capacity, password, log = () => {}, town = true })
         p.link.close();
       });
     },
-    session, world, snapshot, vehicles, population
+    session, world, snapshot, vehicles, population, missions
   };
 }
 

@@ -54,3 +54,44 @@ test('the shops and some windows upstairs are lit after dark, and only then', ()
     assert.strictEqual(shader.uniforms.nightMix.value, 0);
   }
 });
+
+test('a distant shop wears its front only; the rest comes on approach and stays once hit', () => {
+  const w = load([...FRONTAGES, 'world/streaming', 'world/building-stream']);
+  const { THREE, RC } = w;
+  RC.streaming.reach(100, 140, 0, 50);
+  const shop = RC.models.buildings.frontage(0, 1, 2);
+  const [full, mid, far] = shop.levels.map(l => l.object);
+  const size = g => {
+    let n = 0;
+    g.traverse(o => { if (o.isMesh) n += o.geometry.attributes.position.count; });
+    return n;
+  };
+  const hinge = full.getObjectByName('front-door');
+  const stand = new THREE.Group();
+  full.add(stand);                              /* the room seen from the street */
+  const front = size(far);
+  assert.strictEqual(size(full), front);
+  assert.ok(full.getObjectByName('window-glass'), 'its windows show from far off');
+
+  const camera = new THREE.PerspectiveCamera();
+  function at(x) {
+    camera.position.set(x, 0, 0);
+    for (let i = 0; i < 4; i++) RC.streaming.update(camera);
+  }
+  at(0);
+  const whole = size(full);
+  assert.ok(whole > front, 'the near parts came: ' + whole + ' of ' + front);
+  assert.strictEqual(full.getObjectByName('front-door'), hinge, 'the door he holds is the same');
+  assert.ok(hinge.children.length > 0);
+  assert.strictEqual(stand.parent, full);
+  at(1000);
+  assert.strictEqual(size(full), front, 'let go far behind');
+  assert.strictEqual(stand.parent, full);
+
+  RC.buildingStream.ensure(shop);               /* a blow, before he ever came back */
+  assert.strictEqual(size(full), whole);
+  at(0);
+  at(1000);
+  assert.strictEqual(size(full), whole, 'a struck shop keeps what was struck');
+  assert.ok(size(mid) > front);
+});
