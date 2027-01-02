@@ -1723,6 +1723,8 @@ RC.buildingDamage = (function () {
         /* the porch posts first: they stand out in front of the walls */
         if (RC.structuralParts && joules > SHRUG && !fallen(body) &&
             RC.structuralParts.blast(body, point, radius, joules)) changes++;
+        if (RC.residentialExtensions && joules > SHRUG && !fallen(body) &&
+            RC.residentialExtensions.blast(body, point, radius, joules)) changes++;
         if (under && joules > SHRUG &&
             RC.models.landmarkDamage.blast(body, point, radius, joules)) changes++;
         blastFrame(body, point, radius, joules);
@@ -3071,6 +3073,7 @@ RC.buildingDamage = (function () {
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
     if (RC.structuralParts) RC.structuralParts.update(dt);
+    if (RC.residentialExtensions) RC.residentialExtensions.update(dt);
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.update(dt);
     var deformation = RC.models.structuralDeformation;
     for (var i = falling.length - 1; i >= 0; i--) {
@@ -3171,7 +3174,12 @@ RC.buildingDamage = (function () {
 
   function hit(obj, contact, speed, wallSpot, painted, mass) {
     if (speed >= 1) hurt(buildingOf(obj));
-    straight(buildingOf(obj), function () { blow(obj, contact, speed, wallSpot, painted, mass); });
+    var body = buildingOf(obj);
+    straight(body, function () {
+      if (RC.residentialExtensions &&
+          RC.residentialExtensions.hit(body, contact, 0.5 * (mass || 1400) * speed * speed)) changes++;
+      blow(obj, contact, speed, wallSpot, painted, mass);
+    });
   }
 
   /* The walls between the rooms of a broken house, less where one has been
@@ -3280,6 +3288,7 @@ RC.buildingDamage = (function () {
     RC.rotorStrike.clear();
     rebuild();     /* first: a railing was taken before any of it fell */
     if (RC.structuralParts) RC.structuralParts.clear();
+    if (RC.residentialExtensions) RC.residentialExtensions.clear();
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear();
     RC.models.fracturedWall.clear();
     if (RC.vehicleBreach) RC.vehicleBreach.clear();
@@ -3325,6 +3334,7 @@ RC.buildingDamage = (function () {
     }
     RC.models.interiorDamage.clear(body);
     if (RC.structuralParts) RC.structuralParts.clear(body);
+    if (RC.residentialExtensions) RC.residentialExtensions.clear(body);
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.clear(body);
     RC.models.fracturedWall.restore(body);
     if (RC.vehicleBreach) RC.vehicleBreach.clear(body);
