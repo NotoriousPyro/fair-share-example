@@ -450,7 +450,7 @@ RC.car = (function () {
           obj: obj
         });
       }
-      if (o.name === 'home') o.userData.breachFirst = null;    /* see vehicle-breach.js */
+      o.userData.breachFirst = null;    /* see vehicle-breach.js */
       var walls = o.name === 'home' && RC.structuralParts ? RC.structuralParts.walls(o) : null;
       if (walls) {
         walls.forEach(function (b) {

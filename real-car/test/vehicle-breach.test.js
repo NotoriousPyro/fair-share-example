@@ -9,14 +9,16 @@ const vm = require('node:vm');
 function house(kind) {
   const THREE = require('../js/vendor/three.min.js');
   const RC = {}, window = { RC };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/vehicle-breach.js', 'utf8'), { window, RC, THREE, console });
+  ['models/building-parts', 'vehicle-breach'].forEach(name =>
+    vm.runInNewContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), { window, RC, THREE, console }));
   const shell = new THREE.Object3D();
   shell.name = 'home';
   shell.userData = { kind, size: { x: 8, z: 6 }, floorY: 0.3,
+    construction: { walls: kind === 'ranch' ? 'masonry' : 'timber' },
     plan: { outline: [[-4, 3], [4, 3], [4, -3], [-4, -3]] } };
   const broke = [], obstacle = { obj: shell };
   RC.homes = { list: [] };
-  RC.buildingDamage = { timber: b => b.userData.kind !== 'ranch', fallen: () => false,
+  RC.buildingDamage = { fallen: () => false,
     openings: () => null, version: () => 0, breach: (b, rect) => broke.push(rect) };
   const drive = (x, speed) => RC.vehicleBreach.strike(shell, { x, z: 3, nx: 0, nz: 1 },
     { x, z: 5, heading: 0, hx: 0.9, hz: 2, vx: 0, vz: -speed }, 1400);
@@ -53,4 +55,34 @@ test('indoors the walls stop it, low things give way', () => {
   h.drive(0, 30);
   assert.ok(!h.solids().some(b => Math.abs(b.z - 0.8) < 0.1));
   assert.ok(h.solids().some(b => Math.abs(b.z + 0.4) < 0.05));
+});
+
+/* a brick shop with a window from x -3 to 1 and a door at 2.5 */
+function shop() {
+  const h = house('shop');
+  h.shell.name = 'shop';
+  h.shell.userData.construction = { walls: 'masonry', windows: 'shopfront' };
+  h.shell.userData.plan = { outline: h.shell.userData.plan.outline, front: { x: 2.5, z: 3 },
+    windows: [[-1, 3, 4, 2.2, 1]] };
+  return h;
+}
+
+test('a shop gives at its window, where it was hit, and nowhere in its brick', () => {
+  assert.equal(shop().drive(3.6, 30), null, 'the brick pier');
+  const h = shop();
+  assert.ok(h.drive(-1, 12) > 0);
+  assert.ok(!front(h.solids(), -1), 'open at the window');
+  assert.ok(front(h.solids(), 2.5) && front(h.solids(), -3.5), 'the door and pier stand');
+  h.drive(0.9, 30);
+  assert.ok(front(h.solids(), 1.3), 'the hole ends with the glazing');
+});
+
+test('the hole takes the frames and sill of the windows it reaches, on a house or a shop', () => {
+  const h = shop(), parts = h.RC.buildingParts;
+  const cut = parts.openings(h.shell, { x0: -2, x1: 0, z0: 2.7, z1: 3.3 });
+  assert.equal(cut.length, 1);
+  assert.deepEqual(Array.from(cut[0].slice(0, 2)), [-2, 0], 'only as wide as the hole');
+  assert.ok(cut[0][3] > 3.5, 'to over the head of a window 1 + 2.2 up, above the floor at 0.3');
+  assert.ok(cut[0][4] < 3 && cut[0][5] > 3, 'in and out of the wall');
+  assert.equal(parts.openings(h.shell, { x0: 3.4, x1: 3.9, z0: 2.7, z1: 3.3 }).length, 0, 'plain wall');
 });
