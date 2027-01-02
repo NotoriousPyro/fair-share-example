@@ -3,9 +3,7 @@ RC.satnavUI = (function () {
   'use strict';
 
   function drawMini(ctx, project, width, height) {
-    if (RC.satnav.state.status === 'driving') {
-      RC.satnavRoute.draw(ctx, { project: project, width: width, height: height });
-    }
+    RC.satnavRoute.drawAll(ctx, { project: project, width: width, height: height });
   }
 
   var clearInput = null, shut = null;
@@ -124,10 +122,10 @@ RC.satnavUI = (function () {
         ctx.lineWidth = 4;
         ctx.stroke();
       }
-      if (route) {
-        RC.satnavRoute.draw(ctx, view, { route: route, target: pin.target || selected });
-      } else if (pin.target) pin.draw(ctx, view);
-      else if (!selected && live.status === 'driving') RC.satnavRoute.draw(ctx, view);
+      /* a candidate stands in for his drive; the mission's route stays */
+      RC.satnavRoute.drawAll(ctx, view, route ? { route: route, target: pin.target || selected } :
+        pin.target || selected ? false : undefined);
+      if (!route && pin.target) pin.draw(ctx, view);
       RC.missionGuide.draw(ctx, view.project, view.width, view.height);
     }
 
@@ -140,7 +138,8 @@ RC.satnavUI = (function () {
       var at = selected;
       readout.hidden = !at;
       if (at) readout.textContent = at.name + ' · X ' + Math.round(at.x) + ', Z ' + Math.round(at.z);
-      heading.textContent = stop.hidden ? 'Plan a trip' : 'Guiding to ' + live.target.name;
+      var guide = RC.missionGuide.guided().state;
+      heading.textContent = guide.status !== 'driving' ? 'Plan a trip' : 'Guiding to ' + guide.target.name;
       dialog.querySelector('#trip-map span').hidden = list.hidden || !stop.hidden;
       map.draw();
     }
