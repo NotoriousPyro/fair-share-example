@@ -33,3 +33,28 @@ test('it is heard under load and silent standing', () => {
   assert.strictEqual(peak(0), 0);
   assert.ok(peak(20) > 0.01 && peak(20) < 0.05);
 });
+
+/* how loud the tone of one pitch is in a second of a steady box */
+function heard(extra, load, times) {
+  const rate = 16000, g = gears.create(rate);
+  const c = Object.assign(gears.shafts(Object.assign({}, box, extra), 25), { load });
+  g.tune(c);
+  for (let i = 0; i < rate; i++) g.run();
+  const hz = gears.mesh(c).gear * times;
+  let re = 0, im = 0;
+  for (let i = 0; i < rate; i++) {
+    const v = g.run(), a = 2 * Math.PI * hz * i / rate;
+    re += v * Math.cos(a);
+    im += v * Math.sin(a);
+  }
+  return 2 * Math.hypot(re, im) / rate;
+}
+
+test('a race box sings louder than an ordinary one, and coasts on its octave', () => {
+  const race = { race: true };
+  assert.ok(heard(race, 1, 1) > 3 * heard({}, 1, 1));
+  assert.ok(heard(race, 1, 2) > 0.005 && heard({}, 1, 2) < 1e-4, 'only its teeth have overtones');
+  assert.ok(heard(race, 0, 1) < 0.4 * heard(race, 1, 1), 'softer off the throttle');
+  assert.ok(heard(race, 0, 2) > 1.5 * heard(race, 0, 1), 'another note there');
+  assert.ok(heard(race, 1, 2) < heard(race, 1, 1));
+});

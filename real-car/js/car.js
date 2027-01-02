@@ -3788,7 +3788,7 @@ RC.car = (function () {
     state.rpm = gearbox.rpm;
     state.cvt = !!box.cvt;      /* the dash says D, there is no gear to count */
     state.driveline = { ratio: RC.transmission.ratio(gearbox, box), final: box.final,
-      radius: tyreRadius, cvt: state.cvt, shiftTime: box.shiftTime };   /* for its sound */
+      radius: tyreRadius, cvt: state.cvt, race: !!box.race, shiftTime: box.shiftTime };   /* for its sound */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear, box.shiftTime, Math.abs(state.speed)) : 1;
     /* for the cabin's boost dial: nothing where no turbo is fitted */
