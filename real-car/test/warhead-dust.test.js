@@ -46,3 +46,18 @@ test('the flash only fades, and its lamp goes back', () => {
   window.RC.warheadLight.update({ x: 0, y: 0, z: 0 }, 6);
   assert.deepStrictEqual([lamp.intensity, lent], [0, 0]);
 });
+
+test('the roof lamps leave the lent lamp alone, and get their own shape back', () => {
+  const lamps = [];
+  const window = load(['emergency-lighting'], { core: {} });
+  window.RC.emergencyLighting.init({ add: lamp => lamps.push(lamp) });
+  const lamp = window.RC.emergencyLighting.borrow(), angle = lamp.angle;
+  assert.ok(lamp === lamps[1], 'the second lamp');
+  lamp.intensity = 2;
+  lamp.angle = 1.5;
+  window.RC.emergencyLighting.clear();
+  assert.strictEqual(lamp.intensity, 2, 'put out while lent');
+  window.RC.emergencyLighting.giveBack();
+  window.RC.emergencyLighting.clear();
+  assert.deepStrictEqual([lamp.intensity, lamp.angle], [0, angle]);
+});
