@@ -1890,7 +1890,7 @@ RC.hud = (function () {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
+            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
         }
         if (!inRange) {
           var extra = dealer || garage || fence;
