@@ -2229,6 +2229,11 @@ RC.weapons = (function () {
     var long = longGun(), kind = long ? inHand() : null;
     var drive = RC.driveBy && RC.driveBy.shot();
     if (combat.heavy && !long) return launch(x, y);
+    /* their own car is in the way: no round leaves, and nothing is spent */
+    if (drive && drive.obstructed) {
+      if (RC.hud && typeof RC.hud.flash === 'function') RC.hud.flash('Blocked');
+      return { fired: false, reason: 'blocked' };
+    }
     var rounds = long ? RC.extraWeapons.ammo(kind) : ammo;
     var t = nowMs();
     if (t - lastFireAt < (long ? long.interval : FIRE_INTERVAL_MS)) {
